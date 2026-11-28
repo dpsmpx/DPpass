@@ -17,6 +17,7 @@ on:
       - 'tools/device/summarize_server_auto.py'
       - 'tools/device/test_summarize_server_auto.py'
       - 'tools/xray/cmd/zapret2-alpine/**'
+      - 'tools/xray/cmd/dppass-root-socket/**'
       - 'tools/xray/go.mod'
       - 'tools/xray/go.sum'
       - 'tools/xray/native.py'
@@ -89,6 +90,17 @@ jobs:
       - name: Race-check Alpine connection admission and cleanup
         working-directory: tools/xray
         run: CGO_ENABLED=1 go test -race -count=3 ./cmd/zapret2-alpine
+      - name: Test ROOT socket relay and connection shutdown
+        working-directory: tools/xray
+        run: CGO_ENABLED=1 go test -race -count=3 ./cmd/dppass-root-socket
+      - name: Verify ROOT socket relay with IPv4 and IPv6 REDIRECT
+        working-directory: tools/xray
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="$RUNNER_TEMP/dppass-root-socket"
+          CGO_ENABLED=0 go build -trimpath -o "$binary" ./cmd/dppass-root-socket
+          sudo unshare --net -- python3 ../localdpi/tests/root_socket_netns_test.py "$binary"
   portable-windows:
     runs-on: windows-latest
     timeout-minutes: 15
