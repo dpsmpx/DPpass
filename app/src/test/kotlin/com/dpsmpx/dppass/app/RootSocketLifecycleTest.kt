@@ -211,6 +211,11 @@ class RootSocketLifecycleTest {
             assertFalse(File(dir, "installed").exists())
             assertOk(packet.start(owner, true, pidfd, helper))
             assertOk(packet.alive(true))
+            val snapshot = RootPacketMetrics.parse("output " + File(root, "metrics-output").readText() +
+                "input " + File(root, "metrics-input").readText())
+            assertEquals(RootPacketMetrics(2, 3, 0, 0), snapshot?.get("output"))
+            assertEquals(RootPacketMetrics(4, 5, 1, 2), snapshot?.get("input"))
+            assertOk(packet.readMetrics())
             for (tool in listOf("iptables", "ip6tables")) {
                 val installed = rules(tool).filter { "--comment dppass-root-packet" in it }
                 assertEquals(2, installed.size)
@@ -231,7 +236,7 @@ class RootSocketLifecycleTest {
         }
         assertEquals(unrelated, rules("iptables"))
         assertEquals(unrelated, rules("ip6tables"))
-        assertTrue(listOf("pid", "pid6", "watch.pid", "ready", "ready-input", "generation").none { File(root, it).exists() })
+        assertTrue(listOf("pid", "pid6", "watch.pid", "ready", "ready-input", "generation", "metrics-input", "metrics-output").none { File(root, it).exists() })
         for (tool in listOf("iptables", "ip6tables")) {
             assertEquals(listOf("-P INPUT ACCEPT", "-A INPUT -p udp -j ACCEPT"), inputRules(tool))
         }

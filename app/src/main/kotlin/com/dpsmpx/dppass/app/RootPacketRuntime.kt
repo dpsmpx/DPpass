@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.app
 
 import android.content.Context
+import com.dpsmpx.dppass.diagnostics.Safe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -8,8 +9,10 @@ import kotlinx.coroutines.withContext
 internal class RootPacketRuntime(private val context: Context) : AdmittedRootDpiRuntime(RootDpiExecutor.PACKET.kind) {
     private val lifecycle = RootPacketLifecycle()
     private var ipv6 = false
+    private var metrics = RootPacketMetricsCursor()
 
     override fun launch(admission: RootDpiPreflight.Admission) {
+        metrics = RootPacketMetricsCursor()
         check(probe(ipv6 = false)) { "ROOT Packet: недоступно правило IPv4 NFQUEUE" }
         val enableIpv6 = admission.ipv6Output && probe(ipv6 = true)
         val pidfd = RootHelperDeployment.stage(context, RootPackagedHelper.PIDFD)
@@ -35,7 +38,19 @@ internal class RootPacketRuntime(private val context: Context) : AdmittedRootDpi
     }
 
     override suspend fun alive(): Boolean = withContext(Dispatchers.IO) {
-        runCatching { execute(lifecycle.alive(ipv6)) }.isSuccess
+        val healthy = runCatching { execute(lifecycle.alive(ipv6)) }.isSuccess
+        if (healthy) runCatching { reportMetrics() }
+        healthy
+    }
+
+    private fun reportMetrics() {
+        val read = RootCommandRunner.runComplete(listOf("su", "-c", lifecycle.readMetrics()), timeoutMillis = 2_000L)
+        if (read.exitCode != 0) return
+        for ((direction, counts) in metrics.update(read.stdout)) {
+            DeviceLog.log.info("root_packet_verdicts", "direction" to Safe(direction),
+                "sent_v4" to counts.accepted4, "sent_v6" to counts.accepted6,
+                "changed_v4" to counts.changed4, "changed_v6" to counts.changed6)
+        }
     }
 
     private fun probe(ipv6: Boolean): Boolean {

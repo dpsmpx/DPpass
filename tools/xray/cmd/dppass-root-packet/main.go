@@ -36,16 +36,23 @@ func run(ctx context.Context, args []string, uid int, stdin io.Reader, stdout io
 		return planWindow(args[1:], stdin, stdout)
 	}
 	var window *localdpi.TCPWindowOptions
+	var metrics *packetMetrics
 	switch {
-	case len(args) == 2 && args[0] == "serve":
-	case len(args) == 4 && args[0] == "serve-wsize":
+	case (len(args) == 2 || len(args) == 3) && args[0] == "serve":
+		if len(args) == 3 {
+			metrics = newPacketMetrics(args[2])
+		}
+	case (len(args) == 4 || len(args) == 5) && args[0] == "serve-wsize":
 		var err error
-		window, err = windowOptions(args[2:])
+		window, err = windowOptions(args[2:4])
 		if err != nil {
 			return err
 		}
+		if len(args) == 5 {
+			metrics = newPacketMetrics(args[4])
+		}
 	default:
-		return errors.New("usage: dppass-root-packet serve <queue> | serve-wsize <queue> <window|-> <scale|->")
+		return errors.New("usage: dppass-root-packet serve <queue> [metrics-path] | serve-wsize <queue> <window|-> <scale|-> [metrics-path]")
 	}
 	queue, err := strconv.ParseUint(args[1], 10, 16)
 	if err != nil || queue == 0 || strconv.FormatUint(queue, 10) != args[1] {
@@ -54,7 +61,10 @@ func run(ctx context.Context, args []string, uid int, stdin io.Reader, stdout io
 	if uid != 0 {
 		return errors.New("ROOT packet helper requires effective UID 0")
 	}
-	err = serve(ctx, uint16(queue), window, stdout)
+	if metrics != nil && !metrics.validPath() {
+		return errors.New("invalid packet metrics path")
+	}
+	err = serve(ctx, uint16(queue), window, stdout, metrics)
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return nil
 	}

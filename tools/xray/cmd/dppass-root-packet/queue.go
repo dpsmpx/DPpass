@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func serve(ctx context.Context, queue uint16, window *localdpi.TCPWindowOptions, stdout io.Writer) error {
+func serve(ctx context.Context, queue uint16, window *localdpi.TCPWindowOptions, stdout io.Writer, metrics ...*packetMetrics) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -40,6 +40,10 @@ func serve(ctx context.Context, queue uint16, window *localdpi.TCPWindowOptions,
 		}
 	}
 	var activeWindow *localdpi.TCPWindowOptions
+	var counters *packetMetrics
+	if len(metrics) > 0 {
+		counters = metrics[0]
+	}
 	var acceptBuffer [32 + attributeHead + localdpi.TCPWindowPacketLimit]byte
 	accept := func(packet queuedPacket) error {
 		replacement, err := packet.rewriteWindow(activeWindow)
@@ -48,6 +52,9 @@ func serve(ctx context.Context, queue uint16, window *localdpi.TCPWindowOptions,
 		}
 		if err := send(ctx, verdict(acceptBuffer[:0], queue, packet.id, replacement)); err != nil {
 			return fmt.Errorf("send NF_ACCEPT: %w", err)
+		}
+		if counters != nil {
+			counters.record(packet.family, replacement != nil)
 		}
 		return nil
 	}
@@ -71,6 +78,15 @@ func serve(ctx context.Context, queue uint16, window *localdpi.TCPWindowOptions,
 		return err
 	}
 	activeWindow = window
+	if counters != nil {
+		metricsCtx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			counters.publishLoop(metricsCtx)
+		}()
+		defer func() { stop(); <-done }()
+	}
 	return receive(ctx, fd, buffer, queue, 0, accept)
 }
 
