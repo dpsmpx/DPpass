@@ -205,7 +205,7 @@ class RootSocketLifecycleTest {
         val root = File(dir, "root")
         val packet = RootPacketLifecycle(root.path, File(dir, "lock").path, "/bin/sh")
         val owner = RootOwnerIdentity(ProcessHandle.current().pid().toInt(), RootProcessIdentity.currentAppStartTime())
-        val failure = File(dir, "fail-ip6tables-list")
+        val failure = File(dir, "fail-ip6tables-INPUT-list")
         try {
             assertOk(packet.probe(false))
             assertFalse(File(dir, "installed").exists())
@@ -215,10 +215,14 @@ class RootSocketLifecycleTest {
                 val installed = rules(tool).filter { "--comment dppass-root-packet" in it }
                 assertEquals(2, installed.size)
                 assertTrue(installed.all { "--queue-num 46192 --queue-bypass" in it })
+                val inbound = inputRules(tool).filter { "--comment dppass-root-packet" in it }
+                assertEquals(2, inbound.size)
+                assertTrue(inbound.all { "--ctdir REPLY" in it && "--queue-num 46193 --queue-bypass" in it })
             }
             failure.createNewFile()
             assertFalse(shell(packet.stop()).exitCode == 0)
             assertTrue(File(root, "pid.identity").isFile)
+            assertTrue(File(root, "pid6.identity").isFile)
             assertTrue(File(root, "ipv6.intent").isFile)
             assertFalse(shell(RootHotspotInterlock.adaptersIdle(listOf(root.path))).exitCode == 0)
         } finally {
@@ -227,7 +231,10 @@ class RootSocketLifecycleTest {
         }
         assertEquals(unrelated, rules("iptables"))
         assertEquals(unrelated, rules("ip6tables"))
-        assertTrue(listOf("pid", "watch.pid", "ready", "generation").none { File(root, it).exists() })
+        assertTrue(listOf("pid", "pid6", "watch.pid", "ready", "ready-input", "generation").none { File(root, it).exists() })
+        for (tool in listOf("iptables", "ip6tables")) {
+            assertEquals(listOf("-P INPUT ACCEPT", "-A INPUT -p udp -j ACCEPT"), inputRules(tool))
+        }
     }
 
     @Test fun packetRejectsSocketReceiptAndLeavesNoHooks() = withDirectory(packet = true) { dir ->
@@ -244,6 +251,23 @@ class RootSocketLifecycleTest {
             assertOk(packet.stop())
         }
         assertFalse(File(root, "generation").exists())
+    }
+
+    @Test fun packetRejectsMissingInputReadinessAndRollsBackBothChildren() = withDirectory(packet = true) { dir ->
+        val (pidfd, helper) = fixtures(RootPackagedHelper.PACKET)
+        val root = File(dir, "root")
+        val packet = RootPacketLifecycle(root.path, File(dir, "lock").path, "/bin/sh")
+        val owner = RootOwnerIdentity(ProcessHandle.current().pid().toInt(), RootProcessIdentity.currentAppStartTime())
+        File(dir, "bad-input-ready").createNewFile()
+        try {
+            val result = shell(packet.start(owner, false, pidfd, helper))
+            assertFalse(result.exitCode == 0)
+            assertTrue(result.outputTail.contains("NFQUEUE readiness unconfirmed"), result.outputTail)
+            assertFalse(File(dir, "installed").exists())
+        } finally {
+            assertOk(packet.stop())
+        }
+        assertTrue(listOf("pid", "pid6", "generation", "ready-input").none { File(root, it).exists() })
     }
 
     private fun fixtures(kind: RootPackagedHelper = RootPackagedHelper.SOCKET):
@@ -267,6 +291,7 @@ class RootSocketLifecycleTest {
         init {
             for (tool in listOf("iptables", "ip6tables")) {
                 File(dir, "$tool.rules").writeText(unrelated.joinToString("\n", postfix = "\n"))
+                File(dir, "$tool.input.rules").writeText("-P INPUT ACCEPT\n-A INPUT -p udp -j ACCEPT\n")
                 File(dir, tool).apply {
                     writeText(firewallScript)
                     assertTrue(setExecutable(true))
@@ -275,6 +300,8 @@ class RootSocketLifecycleTest {
         }
 
         fun rules(tool: String): List<String> = File(dir, "$tool.rules").readLines()
+
+        fun inputRules(tool: String): List<String> = File(dir, "$tool.input.rules").readLines()
 
         fun assertRule(tool: String, except: String) {
             val rule = "-A OUTPUT -p tcp -m owner ! --uid-owner 0 -m addrtype --dst-type UNICAST ! -d $except " +
@@ -293,6 +320,7 @@ class RootSocketLifecycleTest {
                 environment()["PATH"] = dir.path + ":" + environment()["PATH"]
                 environment()["DPPASS_SOCKET_TEST_DIR"] = dir.path
                 if (packet) environment()["DPPASS_PACKET_TEST"] = "1"
+                if (File(dir, "bad-input-ready").exists()) environment()["DPPASS_PACKET_TEST_BAD_INPUT"] = "1"
                 if (badReady) environment()["DPPASS_SOCKET_TEST_BAD_READY"] = "1"
                 if (requireEvidence) environment()["DPPASS_SOCKET_TEST_REQUIRE_EVIDENCE"] = "1"
             }
@@ -308,13 +336,20 @@ class RootSocketLifecycleTest {
                 table="${'$'}directory/${'$'}tool.rules"
                 kind=nat
                 if test -n "${'$'}{DPPASS_PACKET_TEST:-}"; then kind=mangle; fi
-                test "${'$'}1 ${'$'}2 ${'$'}4" = "-t ${'$'}kind OUTPUT"
+                test "${'$'}1 ${'$'}2" = "-t ${'$'}kind"
+                chain=${'$'}4
+                case "${'$'}chain" in
+                    OUTPUT) ;;
+                    INPUT) test "${'$'}kind" = mangle; table="${'$'}directory/${'$'}tool.input.rules" ;;
+                    *) exit 2 ;;
+                esac
                 action=${'$'}3
                 shift 4
-                record="-A OUTPUT ${'$'}*"
+                record="-A ${'$'}chain ${'$'}*"
                 case "${'$'}action" in
                     -S)
                         test ! -f "${'$'}directory/fail-${'$'}tool-list"
+                        test ! -f "${'$'}directory/fail-${'$'}tool-${'$'}chain-list"
                         cat "${'$'}table"
                         ;;
                     -I)
@@ -327,6 +362,7 @@ class RootSocketLifecycleTest {
                         if test "${'$'}kind" = mangle; then
                             receipt=ready
                             expected="ready 3 1=pass 2=pass 3=pass"
+                            test "${'$'}(cat "${'$'}directory/root/ready-input")" = "ready 3 input=wsize"
                         fi
                         test "${'$'}(cat "${'$'}directory/root/${'$'}receipt")" = "${'$'}expected"
                         { head -n 1 "${'$'}table"; printf '%s\n' "${'$'}record"; tail -n +2 "${'$'}table"; } > "${'$'}table.tmp"
