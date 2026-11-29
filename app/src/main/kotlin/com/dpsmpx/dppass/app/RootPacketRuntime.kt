@@ -4,7 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Экспериментальная базовая ROOT-сессия с фактическим допуском к NFQUEUE. */
+/** Экспериментальная ROOT-сессия с отдельными очередями pass и wsize. */
 internal class RootPacketRuntime(private val context: Context) : AdmittedRootDpiRuntime(RootDpiExecutor.PACKET.kind) {
     private val lifecycle = RootPacketLifecycle()
     private var ipv6 = false

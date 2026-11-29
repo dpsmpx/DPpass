@@ -13,9 +13,15 @@ int main(int argc, char **argv) {
             puts("dppass-root-packet/1");
             return 0;
         }
-        if (argc != 3 || strcmp(argv[1], "serve") != 0 || strcmp(argv[2], "46192") != 0)
+        int output = argc == 3 && strcmp(argv[1], "serve") == 0 && strcmp(argv[2], "46192") == 0;
+        int input = argc == 5 && strcmp(argv[1], "serve-wsize") == 0 && strcmp(argv[2], "46193") == 0 &&
+            strcmp(argv[3], "4096") == 0 && strcmp(argv[4], "-") == 0;
+        if (!output && !input)
             return 1;
-        puts(getenv("DPPASS_SOCKET_TEST_BAD_READY") ? "ready" : "ready 3 1=pass 2=pass 3=pass");
+        if (output)
+            puts(getenv("DPPASS_SOCKET_TEST_BAD_READY") ? "ready" : "ready 3 1=pass 2=pass 3=pass");
+        else
+            puts(getenv("DPPASS_PACKET_TEST_BAD_INPUT") ? "ready" : "ready 3 input=wsize");
         fflush(stdout);
         for (;;)
             pause();

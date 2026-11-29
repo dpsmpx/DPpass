@@ -1,6 +1,6 @@
 package com.dpsmpx.dppass.app
 
-/** Один помощник обслуживает очередь обоих семейств в течение ROOT-сессии. */
+/** Два помощника одной ROOT-сессии: исходящий pass и входящий wsize. */
 internal class RootPacketLifecycle(
     private val directory: String = RootLifecycleTransaction.PACKET_DIRECTORY,
     lockDirectory: String = RootLifecycleTransaction.SHARED_LOCK_DIRECTORY,
@@ -14,7 +14,9 @@ internal class RootPacketLifecycle(
     private val executable = "$directory/${RootPackagedHelper.PACKET.executable}"
     private val watchdog = "$directory/watch.sh"
     private val ready = "$directory/ready"
+    private val inputReady = "$directory/ready-input"
     private val receipt = RootProcessIdentity.exactReceipt(ready, "ready 3 1=pass 2=pass 3=pass\n")
+    private val inputReceipt = RootProcessIdentity.exactReceipt(inputReady, "ready 3 input=wsize\n")
 
     fun probe(ipv6: Boolean): String = rules.probe(ipv6)
 
@@ -30,18 +32,26 @@ internal class RootPacketLifecycle(
             lifecycle.launchWatchdog(watchdog, shell,
                 RootProcessIdentity.appAlive(owner.pid, owner.startTime) + " && " + healthy(ipv6),
                 cleanup(stopWatch = false)),
-            "test ! -e ${quote(ready)} && test ! -L ${quote(ready)} || exit 1",
-            RootProcessIdentity.detachedCommand("${quote(executable)} serve ${RootPacketRules.QUEUE}", ready),
-            "printf '%s\\n' \"\$!\" > ${quote("$directory/pid")}",
-            lifecycle.captureExecutable("pid", executable),
-            "attempts=5; while ! ($receipt); do",
-            "test \"\$attempts\" -gt 0 || { echo 'ROOT: NFQUEUE readiness unconfirmed'; exit 1; }",
-            "sleep 1; attempts=\$((attempts-1)); done",
-            lifecycle.executableHealthy("pid", executable),
+            launchQueue("pid", ready, receipt, "serve ${RootPacketRules.QUEUE}"),
+            // The existing second-child identity slot also covers a second
+            // queue, independent of the IP family.
+            launchQueue("pid6", inputReady, inputReceipt,
+                "serve-wsize ${RootPacketRules.WINDOW_QUEUE} ${RootPacketRules.WINDOW} -"),
             rules.install(ipv6),
         ).joinToString("\n")
         return lifecycle.start(cleanup(), launch, owner, preservePreviousOwner = true, prepare = pidfd.install(directory))
     }
+
+    private fun launchQueue(pid: String, file: String, proof: String, args: String): String = listOf(
+        "test ! -e ${quote(file)} && test ! -L ${quote(file)} || exit 1",
+        RootProcessIdentity.detachedCommand("${quote(executable)} $args", file),
+        "printf '%s\\n' \"\$!\" > ${quote("$directory/$pid")}",
+        lifecycle.captureExecutable(pid, executable),
+        "attempts=5; while ! ($proof); do",
+        "test \"\$attempts\" -gt 0 || { echo 'ROOT: NFQUEUE readiness unconfirmed'; exit 1; }",
+        "sleep 1; attempts=\$((attempts-1)); done",
+        lifecycle.executableHealthy(pid, executable),
+    ).joinToString("\n")
 
     fun stop(): String = lifecycle.stop(cleanup())
 
@@ -50,7 +60,9 @@ internal class RootPacketLifecycle(
     private fun healthy(ipv6: Boolean): String = listOf(
         "test -f ${quote("$directory/pidfd.required")}",
         receipt,
+        inputReceipt,
         lifecycle.executableHealthy("pid", executable),
+        lifecycle.executableHealthy("pid6", executable),
         rules.healthy(ipv6),
     ).joinToString(" && ")
 
@@ -59,7 +71,8 @@ internal class RootPacketLifecycle(
         appendLine(rules.remove())
         if (stopWatch) appendLine(RootPidfdCleanup.stopWatchdog(directory, watchdog, shell, requirePidfd = true))
         appendLine(RootPidfdCleanup.stopExecutable(directory, "pid", executable, requirePidfd = true))
-        appendLine("rm -f ${quote(ready)}")
+        appendLine(RootPidfdCleanup.stopExecutable(directory, "pid6", executable, requirePidfd = true))
+        appendLine("rm -f ${quote(ready)} ${quote(inputReady)}")
     }
 
     private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"

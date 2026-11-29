@@ -1091,9 +1091,9 @@
     <string name="local_backend_root_confirm">Переключиться на %1$s? При следующем подключении могут быть запрошены права root и изменены общесистемные сетевые правила. Автоматическое переключение на ROOT запрещено.</string>
     <string name="local_backend_root_socket_confirm">Выбрать %1$s? При подключении приложение запросит root и перенаправит подходящие TCP-соединения устройства на портах 80 и 443. Адаптивные стратегии в этом режиме пока недоступны.</string>
     <string name="local_backend_root_socket_assets">Для ROOT Socket в APK нужны оба помощника для этого устройства.</string>
-    <string name="local_backend_root_packet">ROOT Packet · тест NFQUEUE</string>
+    <string name="local_backend_root_packet">ROOT Packet · тест входящего wsize</string>
     <string name="local_backend_root_packet_assets">Для ROOT Packet нужна отладочная сборка с обоими помощниками для этого устройства.</string>
-    <string name="local_backend_root_packet_confirm">Выбрать %1$s? При подключении приложение запросит root и направит подходящие исходящие пакеты TCP (80 и 443) и UDP (443) через NFQUEUE без изменения содержимого.</string>
+    <string name="local_backend_root_packet_confirm">Выбрать %1$s? При подключении приложение запросит root. Исходящие TCP (80 и 443) и UDP (443) проходят без изменений. Экспериментальное правило INPUT для всего устройства задаёт окно 4096 у подходящих TCP SYN-ACK, включая ответы root-процессам; loopback и пересылаемый трафик исключены. Это не AUTO и не доказанное улучшение сети.</string>
     <string name="local_backend_root_disconnect">Отключите текущее соединение перед выбором этого ROOT-режима.</string>
     <string name="local_backend_root_start_required">Для запуска ROOT нажмите «Подключить» с выбранным ROOT-исполнителем.</string>
     <string name="local_backend_root_always_on">Для подключения через ROOT отключите системный режим «Постоянная VPN».</string>

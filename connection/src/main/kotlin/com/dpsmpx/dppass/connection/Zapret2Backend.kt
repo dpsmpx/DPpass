@@ -4,7 +4,7 @@ package com.dpsmpx.dppass.connection
 enum class Zapret2Backend(val wire: String) {
     OFF("off"), ROOT("root"), VPN_SERVICE("vpnservice"),
     BYEDPI_ROOT("byedpi-root"), BYEDPI_VPN("byedpi-vpn"),
-    ROOT_SOCKET("root-socket"), ROOT_PACKET("root-packet");
+    ROOT_SOCKET("root-socket"), ROOT_PACKET("root-packet-wsize");
 
     val rooted: Boolean get() = this == ROOT || this == BYEDPI_ROOT || this == ROOT_SOCKET || this == ROOT_PACKET
     val vpn: Boolean get() = this == VPN_SERVICE || this == BYEDPI_VPN

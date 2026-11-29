@@ -10,7 +10,7 @@ class Zapret2BackendTest {
         Zapret2Backend.entries.forEach { assertEquals(it, Zapret2Backend.of(it.wire)) }
     }
     @Test fun unexpectedValuesNeverSelectRoot() {
-        listOf(null, "", "root;whoami", "vpn").forEach {
+        listOf(null, "", "root;whoami", "vpn", "root-packet").forEach {
             assertEquals(Zapret2Backend.OFF, Zapret2Backend.of(it))
         }
     }
@@ -22,7 +22,7 @@ class Zapret2BackendTest {
     }
 
     @Test fun unknownHistoryDefaultsToUnprivilegedAuto() {
-        listOf(null, "", "off", "future", "root;whoami").forEach {
+        listOf(null, "", "off", "future", "root;whoami", "root-packet").forEach {
             assertEquals(Zapret2Backend.VPN_SERVICE, Zapret2Backend.preferredLocal(Zapret2Backend.OFF, it))
         }
     }
