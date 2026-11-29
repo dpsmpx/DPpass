@@ -1062,7 +1062,10 @@
     <string name="local_backend_root_confirm">Switch to %1$s? A subsequent connection can request root access and affect device-wide network rules. No automatic fallback to ROOT is allowed.</string>
     <string name="local_backend_root_socket_confirm">Select %1$s? Connecting will request root and redirect eligible device TCP connections on ports 80 and 443. Adaptive strategies are currently unavailable in this mode.</string>
     <string name="local_backend_root_socket_assets">This APK needs both ROOT Socket helpers for this device.</string>
-    <string name="local_backend_root_socket_disconnect">Disconnect the current session before selecting ROOT Socket.</string>
+    <string name="local_backend_root_packet">ROOT Packet · NFQUEUE test</string>
+    <string name="local_backend_root_packet_assets">ROOT Packet requires a debug APK with both helpers for this device.</string>
+    <string name="local_backend_root_packet_confirm">Select %1$s? Connecting requests root and sends eligible outgoing TCP (80 and 443) and UDP (443) through NFQUEUE with their contents unchanged.</string>
+    <string name="local_backend_root_disconnect">Disconnect the current session before selecting this ROOT mode.</string>
     <string name="local_backend_root_start_required">To start ROOT, tap Connect with a ROOT executor selected.</string>
     <string name="local_backend_root_always_on">Turn off Android Always-on VPN before connecting via ROOT.</string>
     <string name="local_backend_root_unavailable">ROOT executors are unavailable in this side-by-side build.</string>

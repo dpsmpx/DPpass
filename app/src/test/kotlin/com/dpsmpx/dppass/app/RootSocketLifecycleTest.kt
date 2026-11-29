@@ -200,7 +200,54 @@ class RootSocketLifecycleTest {
         }
     }
 
-    private fun fixtures(): Pair<RootHelperDeployment.Staged, RootHelperDeployment.Staged> {
+    @Test fun packetReadinessPrecedesHooksAndOwnedCleanupPreservesProcessOnFailure() = withDirectory(packet = true) { dir ->
+        val (pidfd, helper) = fixtures(RootPackagedHelper.PACKET)
+        val root = File(dir, "root")
+        val packet = RootPacketLifecycle(root.path, File(dir, "lock").path, "/bin/sh")
+        val owner = RootOwnerIdentity(ProcessHandle.current().pid().toInt(), RootProcessIdentity.currentAppStartTime())
+        val failure = File(dir, "fail-ip6tables-list")
+        try {
+            assertOk(packet.probe(false))
+            assertFalse(File(dir, "installed").exists())
+            assertOk(packet.start(owner, true, pidfd, helper))
+            assertOk(packet.alive(true))
+            for (tool in listOf("iptables", "ip6tables")) {
+                val installed = rules(tool).filter { "--comment dppass-root-packet" in it }
+                assertEquals(2, installed.size)
+                assertTrue(installed.all { "--queue-num 46192 --queue-bypass" in it })
+            }
+            failure.createNewFile()
+            assertFalse(shell(packet.stop()).exitCode == 0)
+            assertTrue(File(root, "pid.identity").isFile)
+            assertTrue(File(root, "ipv6.intent").isFile)
+            assertFalse(shell(RootHotspotInterlock.adaptersIdle(listOf(root.path))).exitCode == 0)
+        } finally {
+            failure.delete()
+            assertOk(packet.stop())
+        }
+        assertEquals(unrelated, rules("iptables"))
+        assertEquals(unrelated, rules("ip6tables"))
+        assertTrue(listOf("pid", "watch.pid", "ready", "generation").none { File(root, it).exists() })
+    }
+
+    @Test fun packetRejectsSocketReceiptAndLeavesNoHooks() = withDirectory(packet = true) { dir ->
+        val (pidfd, helper) = fixtures(RootPackagedHelper.PACKET)
+        val root = File(dir, "root")
+        val packet = RootPacketLifecycle(root.path, File(dir, "lock").path, "/bin/sh")
+        val owner = RootOwnerIdentity(ProcessHandle.current().pid().toInt(), RootProcessIdentity.currentAppStartTime())
+        try {
+            val result = shell(packet.start(owner, false, pidfd, helper), badReady = true)
+            assertFalse(result.exitCode == 0)
+            assertTrue(result.outputTail.contains("NFQUEUE readiness unconfirmed"), result.outputTail)
+            assertFalse(File(dir, "installed").exists())
+        } finally {
+            assertOk(packet.stop())
+        }
+        assertFalse(File(root, "generation").exists())
+    }
+
+    private fun fixtures(kind: RootPackagedHelper = RootPackagedHelper.SOCKET):
+        Pair<RootHelperDeployment.Staged, RootHelperDeployment.Staged> {
         val pidfd = System.getenv("DPPASS_ROOT_SOCKET_TEST_PIDFD")
         val socket = System.getenv("DPPASS_ROOT_SOCKET_TEST_HELPER")
         assumeTrue(pidfd != null && socket != null, "requires the host ROOT socket fixtures from CI")
@@ -211,10 +258,10 @@ class RootSocketLifecycleTest {
             return RootHelperDeployment.Staged(file, digest, kind)
         }
         return stage(requireNotNull(pidfd), RootPackagedHelper.PIDFD) to
-            stage(requireNotNull(socket), RootPackagedHelper.SOCKET)
+            stage(requireNotNull(socket), kind)
     }
 
-    private class FirewallFixture(private val dir: File) {
+    private class FirewallFixture(private val dir: File, private val packet: Boolean) {
         val unrelated = listOf("-P OUTPUT ACCEPT", "-A OUTPUT -p udp -j ACCEPT")
 
         init {
@@ -245,6 +292,7 @@ class RootSocketLifecycleTest {
             val command = ProcessBuilder("/bin/sh", "-s").apply {
                 environment()["PATH"] = dir.path + ":" + environment()["PATH"]
                 environment()["DPPASS_SOCKET_TEST_DIR"] = dir.path
+                if (packet) environment()["DPPASS_PACKET_TEST"] = "1"
                 if (badReady) environment()["DPPASS_SOCKET_TEST_BAD_READY"] = "1"
                 if (requireEvidence) environment()["DPPASS_SOCKET_TEST_REQUIRE_EVIDENCE"] = "1"
             }
@@ -258,7 +306,9 @@ class RootSocketLifecycleTest {
                 tool=${'$'}{0##*/}
                 directory=${'$'}DPPASS_SOCKET_TEST_DIR
                 table="${'$'}directory/${'$'}tool.rules"
-                test "${'$'}1 ${'$'}2 ${'$'}4" = '-t nat OUTPUT'
+                kind=nat
+                if test -n "${'$'}{DPPASS_PACKET_TEST:-}"; then kind=mangle; fi
+                test "${'$'}1 ${'$'}2 ${'$'}4" = "-t ${'$'}kind OUTPUT"
                 action=${'$'}3
                 shift 4
                 record="-A OUTPUT ${'$'}*"
@@ -273,7 +323,12 @@ class RootSocketLifecycleTest {
                             iptables) receipt=ready4 ;;
                             ip6tables) receipt=ready6 ;;
                         esac
-                        test "${'$'}(cat "${'$'}directory/root/${'$'}receipt")" = ready
+                        expected=ready
+                        if test "${'$'}kind" = mangle; then
+                            receipt=ready
+                            expected="ready 3 1=pass 2=pass 3=pass"
+                        fi
+                        test "${'$'}(cat "${'$'}directory/root/${'$'}receipt")" = "${'$'}expected"
                         { head -n 1 "${'$'}table"; printf '%s\n' "${'$'}record"; tail -n +2 "${'$'}table"; } > "${'$'}table.tmp"
                         mv "${'$'}table.tmp" "${'$'}table"
                         printf '%s\n' "${'$'}tool" >> "${'$'}directory/installed"
@@ -293,10 +348,10 @@ class RootSocketLifecycleTest {
         }
     }
 
-    private fun withDirectory(block: FirewallFixture.(File) -> Unit) {
+    private fun withDirectory(packet: Boolean = false, block: FirewallFixture.(File) -> Unit) {
         val dir = Files.createTempDirectory("dppass-root-socket-lifecycle").toFile()
         try {
-            FirewallFixture(dir).block(dir)
+            FirewallFixture(dir, packet).block(dir)
         } finally {
             dir.deleteRecursively()
         }

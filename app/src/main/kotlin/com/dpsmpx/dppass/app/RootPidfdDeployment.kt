@@ -10,6 +10,7 @@ import java.security.MessageDigest
 internal enum class RootPackagedHelper(val assetDirectory: String, val executable: String, val version: String) {
     PIDFD("root-pidfd", "root-pidfd", "dppass-root-pidfd/1"),
     SOCKET("root-socket", "dppass-root-socket", "dppass-root-socket/1"),
+    PACKET("root-packet", "dppass-root-packet", "dppass-root-packet/1"),
 }
 
 /** Copies signed APK assets to a private staging file, without executing them. */
@@ -29,11 +30,13 @@ internal object RootHelperDeployment {
     )
 
     /** Проверка наличия для интерфейса. Содержимое проверяется при подготовке файла. */
-    fun socketAvailable(context: Context): Boolean =
-        socketAvailable(Build.SUPPORTED_ABIS.asList(), android.os.Process.is64Bit(), context.assets::open)
+    fun available(context: Context, helper: RootPackagedHelper): Boolean =
+        available(helper, Build.SUPPORTED_ABIS.asList(), android.os.Process.is64Bit(), context.assets::open)
 
-    internal fun socketAvailable(abis: List<String>, is64Bit: Boolean, open: (String) -> InputStream): Boolean =
-        hasAssets(RootPackagedHelper.SOCKET, abis, is64Bit, open) &&
+    internal fun available(
+        helper: RootPackagedHelper, abis: List<String>, is64Bit: Boolean, open: (String) -> InputStream,
+    ): Boolean =
+        hasAssets(helper, abis, is64Bit, open) &&
             hasAssets(RootPackagedHelper.PIDFD, abis, is64Bit, open)
 
     private fun hasAssets(

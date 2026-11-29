@@ -1,7 +1,5 @@
 package com.dpsmpx.dppass.app
 
-import java.security.MessageDigest
-
 /** Владелец слушателей ROOT Socket и их правил перенаправления. */
 internal class RootSocketLifecycle(
     private val directory: String = RootLifecycleTransaction.SOCKET_DIRECTORY,
@@ -33,23 +31,15 @@ internal class RootSocketLifecycle(
     ): String {
         require(pidfd.helper == RootPackagedHelper.PIDFD && socket.helper == RootPackagedHelper.SOCKET)
         require(tcpPlanning || epoch == null)
-        val watchScript = lifecycle.watchdog(
-            RootProcessIdentity.appAlive(owner.pid, owner.startTime) + " && " + healthy(ipv6),
-            cleanup(stopWatch = false),
-        )
         val launch = listOf(
             "set -eu",
             socket.install(directory),
             RootPidfdCleanup.requireForLaunch(directory),
             // Start the watchdog under the shared lock before launching
             // listeners. Its first check sees the resulting generation.
-            "test ! -L ${quote(watchdog)} && { test ! -e ${quote(watchdog)} || test -f ${quote(watchdog)}; } || exit 1",
-            "cat > ${quote(watchdog)} <<'DPPASS_SOCKET_WATCH'\n$watchScript\nDPPASS_SOCKET_WATCH",
-            "chmod 700 ${quote(watchdog)}",
-            RootProcessIdentity.detachedWatchdog(watchdog, "/dev/null", shell),
-            "printf '%s\\n' \"\$!\" > ${quote("$directory/watch.pid")}",
-            lifecycle.captureWatchdog(watchdog),
-            lifecycle.watchdogHealthy(watchdog),
+            lifecycle.launchWatchdog(watchdog, shell,
+                RootProcessIdentity.appAlive(owner.pid, owner.startTime) + " && " + healthy(ipv6),
+                cleanup(stopWatch = false)),
             launchListener("127.0.0.1:$port", "pid", ready4, epoch, evidence4),
             if (ipv6) launchListener("[::1]:$port", "pid6", ready6, epoch, evidence6) else ":",
             redirect.install(ipv6),
@@ -119,16 +109,8 @@ internal class RootSocketLifecycle(
     }
 
     companion object {
-        private val readyDigest = MessageDigest.getInstance("SHA-256")
-            .digest("ready\n".encodeToByteArray()).joinToString("") { "%02x".format(it) }
-
         /** Exact, bounded receipt. PID and generation are checked separately. */
-        internal fun readyReceipt(path: String): String {
-            val file = quote(path)
-            return "test ! -L $file && test -f $file && " +
-                "test \"\$(stat -c %s $file)\" = 6 && receipt=\$(sha256sum < $file) && " +
-                "test \"\${receipt%% *}\" = $readyDigest"
-        }
+        internal fun readyReceipt(path: String): String = RootProcessIdentity.exactReceipt(path, "ready\n")
 
         private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
     }

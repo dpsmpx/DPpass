@@ -8,7 +8,7 @@ import com.dpsmpx.dppass.connection.Zapret2Backend
  * service has already been started with an explicitly selected ROOT backend.
  */
 internal object RootDpiPreflight {
-    enum class Kind { SOCKET, PACKET }
+    enum class Kind { SOCKET, PACKET, NFQUEUE }
 
     data class Admission(val kind: Kind, val ipv6Output: Boolean)
 
@@ -30,7 +30,7 @@ internal object RootDpiPreflight {
         !report.netAdmin -> "ROOT: требуется CAP_NET_ADMIN"
         kind == Kind.PACKET && !report.netRaw -> "ROOT: требуется CAP_NET_RAW"
         kind == Kind.SOCKET && !report.ipv4Nat -> "ROOT: недоступна IPv4 NAT OUTPUT"
-        kind == Kind.PACKET && !report.ipv4Mangle -> "ROOT: недоступна IPv4 mangle OUTPUT"
+        kind != Kind.SOCKET && !report.ipv4Mangle -> "ROOT: недоступна IPv4 mangle OUTPUT"
         else -> null
     }
 
@@ -47,7 +47,7 @@ internal object RootDpiPreflight {
         checkNotNull(report)
         val ipv6Output = when (kind) {
             Kind.SOCKET -> report.ipv6Nat
-            Kind.PACKET -> report.ipv6Mangle
+            Kind.PACKET, Kind.NFQUEUE -> report.ipv6Mangle
         }
         return Admission(kind, ipv6Output)
     }

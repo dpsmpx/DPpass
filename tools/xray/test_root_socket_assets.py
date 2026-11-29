@@ -44,20 +44,21 @@ class RootSocketAssetsTest(unittest.TestCase):
     def test_apk_assets_cover_only_its_native_abis(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "candidate.apk"
-            for extra, bad_digest, expected in ((False, False, None), (True, False, "ABIs"),
-                                                (False, True, "digest")):
-                with ZipFile(path, "w") as apk:
-                    apk.writestr("lib/arm64-v8a/libdppassxray.so", b"fixture")
-                    for abi in ["arm64-v8a"] + (["x86_64"] if extra else []):
-                        raw = fixture(abi)
-                        sha = "0" * 64 if bad_digest else hashlib.sha256(raw).hexdigest()
-                        apk.writestr(f"assets/root-socket/{abi}/helper.bin", raw)
-                        apk.writestr(f"assets/root-socket/{abi}/helper.sha256", sha + "\n")
-                if expected:
-                    with self.assertRaisesRegex(RuntimeError, expected):
-                        native.check_root_socket_apk(path)
-                else:
-                    self.assertEqual(0, native.check_root_socket_apk(path))
+            for kind in ("socket", "packet"):
+                for extra, bad_digest, expected in ((False, False, None), (True, False, "ABIs"),
+                                                    (False, True, "digest")):
+                    with ZipFile(path, "w") as apk:
+                        apk.writestr("lib/arm64-v8a/libdppassxray.so", b"fixture")
+                        for abi in ["arm64-v8a"] + (["x86_64"] if extra else []):
+                            raw = fixture(abi)
+                            sha = "0" * 64 if bad_digest else hashlib.sha256(raw).hexdigest()
+                            apk.writestr(f"assets/root-{kind}/{abi}/helper.bin", raw)
+                            apk.writestr(f"assets/root-{kind}/{abi}/helper.sha256", sha + "\n")
+                    if expected:
+                        with self.assertRaisesRegex(RuntimeError, expected):
+                            native.check_root_helper_apk(path, kind)
+                    else:
+                        self.assertEqual(0, native.check_root_helper_apk(path, kind))
 
 
 if __name__ == "__main__":
