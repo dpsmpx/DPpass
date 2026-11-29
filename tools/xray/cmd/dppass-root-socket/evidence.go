@@ -21,6 +21,9 @@ import (
 
 const maxObservations = 64
 
+// The minority action is sampled on every eighth eligible new flow.
+const rootExplorationPeriod = 8
+
 type networkEpoch struct {
 	generation uint64
 	category   string
@@ -54,7 +57,8 @@ type evidenceJournal struct {
 	sequence                         uint64
 	published                        uint64 // only the periodic flusher uses this
 	rankingGeneration                uint64
-	passSelections                   [localdpi.HTTP + 1]uint8
+	rankMask                         uint8
+	selections                       [localdpi.HTTP + 1]uint8
 }
 
 type observedFlow struct {
@@ -74,25 +78,41 @@ func (j *evidenceJournal) begin() *observedFlow {
 func (f *observedFlow) preferPass(transport localdpi.Transport) bool {
 	j := f.journal
 	current, mask := j.readEpoch()
-	if current.generation == 0 || current != f.epoch {
+	if current.generation == 0 || current != f.epoch ||
+		(transport != localdpi.TLS && transport != localdpi.HTTP) {
 		return true
-	}
-	if mask&(1<<(transport-localdpi.TLS)) == 0 {
-		return false
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if current.generation < j.rankingGeneration {
+	// Revalidate under the counter lock: a delayed selection must not
+	// change the cadence of a new network or a newly published ranking.
+	latest, latestMask := j.readEpoch()
+	if current != latest || current.generation < j.rankingGeneration {
 		return true
 	}
+	mask = latestMask
 	if current.generation != j.rankingGeneration {
 		j.rankingGeneration = current.generation
-		j.passSelections = [localdpi.HTTP + 1]uint8{}
+		j.selections = [localdpi.HTTP + 1]uint8{}
+		j.rankMask = mask
 	}
-	// A neutral pass cannot train split. Keep one split in every eight
-	// ranked flows so a weak score can recover from subsequent evidence.
-	j.passSelections[transport]++
-	return j.passSelections[transport]%8 != 0
+	// Restart only the changed transport's cadence. The other transport
+	// retains its own exploration history when a ranking is updated.
+	for _, t := range []localdpi.Transport{localdpi.TLS, localdpi.HTTP} {
+		bit := uint8(1 << (t-localdpi.TLS))
+		if (j.rankMask ^ mask)&bit != 0 {
+			j.selections[t] = 0
+		}
+	}
+	j.rankMask = mask
+	j.selections[transport] = (j.selections[transport] + 1) % rootExplorationPeriod
+	preferredPass := mask&(1<<(transport-localdpi.TLS)) != 0
+	// Sample both registered actions in either ranking direction.
+	// Baseline observations remain neutral for the split model.
+	if j.selections[transport] == 0 {
+		return !preferredPass
+	}
+	return preferredPass
 }
 
 func (f *observedFlow) applied(decision firstDecision) {
