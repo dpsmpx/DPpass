@@ -370,7 +370,7 @@ class DPpassVpnService : VpnService() {
         // подменяем обычную подписку без явного выбора в настройках.
         when (backend) {
             Zapret2Backend.OFF -> Unit
-            Zapret2Backend.ROOT, Zapret2Backend.BYEDPI_ROOT, Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_PACKET -> {
+            Zapret2Backend.ROOT, Zapret2Backend.BYEDPI_ROOT, Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_SOCKET_AUTO, Zapret2Backend.ROOT_PACKET -> {
                 connectRoot(core, checkNotNull(RootDpiExecutor.of(backend)))
                 return
             }
@@ -627,7 +627,7 @@ class DPpassVpnService : VpnService() {
 
     /** Запуск заранее выбранного ROOT-исполнителя без Android TUN. */
     private suspend fun connectRoot(core: DPpassCore, executor: RootDpiExecutor) {
-        val name = getString(executor.label(this))
+        val name = getString(executor.label)
         progress(TunnelStatus.Connecting(name))
         val root = processRootRuntimeCoordinator.bind(executor.create(applicationContext))
         // Capture the original job before entering NonCancellable.

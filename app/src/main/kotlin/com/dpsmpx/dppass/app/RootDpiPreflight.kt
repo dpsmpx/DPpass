@@ -17,6 +17,10 @@ internal object RootDpiPreflight {
     fun permitsRoot(packageId: String): Boolean =
         packageId != "com.dpsmpx.dppass.alpine.localdpi"
 
+    /** Only explicit test builds may admit the experimental executors. */
+    fun experimentalRootAvailable(packageId: String, debuggable: Boolean, signedCandidate: Boolean): Boolean =
+        permitsRoot(packageId) && (debuggable || (signedCandidate && packageId == "com.dpsmpx.dppass"))
+
     /** Разрешение относится к конкретному исполнителю в текущей команде. */
     fun matchesStartRequest(backend: Zapret2Backend, requestedRoot: String?): Boolean =
         if (backend.rooted) requestedRoot == backend.wire else requestedRoot == null

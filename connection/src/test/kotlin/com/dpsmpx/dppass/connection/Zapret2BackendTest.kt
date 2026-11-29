@@ -34,6 +34,16 @@ class Zapret2BackendTest {
         }
     }
 
+    @Test fun experimentalSocketRequiresDistinctExplicitSelection() {
+        val basic = Zapret2Backend.of("root-socket")
+        val auto = Zapret2Backend.of("root-socket-auto-test")
+        assertEquals(Zapret2Backend.ROOT_SOCKET, basic)
+        assertEquals(Zapret2Backend.ROOT_SOCKET_AUTO, auto)
+        assertTrue(auto.rooted)
+        assertFalse(auto.vpn)
+        assertTrue(Zapret2Backend.requiresRootConfirmation(basic, auto))
+    }
+
     @Test fun rememberedRootSocketRemainsASpecificPrivilegedChoice() {
         val rootSocket = Zapret2Backend.preferredLocal(Zapret2Backend.OFF, "root-socket")
         assertEquals(Zapret2Backend.ROOT_SOCKET, rootSocket)
