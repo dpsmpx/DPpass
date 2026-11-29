@@ -77,10 +77,10 @@ def verify(binary, family, local, destination, table, env, pass_mask=None):
                     while not snapshot.exists() and time.monotonic() < deadline:
                         time.sleep(0.02)
                     assert json.loads(snapshot.read_text()) == {
-                        "version": 1, "executor": 2, "session": session,
+                        "version": 2, "executor": 2, "session": session,
                         "generation": 7, "network": "WIFI", "observations": [
                             {"sequence": 1, "transport": 2, "method": "pass" if pass_mask & 2 else "split",
-                             "downstream_bytes": len(response)},
+                             "downstream_bytes": len(response), "first_reply_timeout": False},
                         ],
                     }
         finally:

@@ -39,6 +39,24 @@ case "$MODE" in
     echo 'Could not download'
     exit 9
     ;;
+  classpath429|classpath403|classpath429_with_test)
+    if (( n == 1 )); then
+      echo '> Task :app:testDebugUnitTest FAILED'
+      echo "Execution failed for task ':app:testDebugUnitTest' (registered by plugin 'com.android.internal.application')."
+      echo "> Could not resolve all files for configuration ':app:debugUnitTestRuntimeClasspath'."
+      echo '   > Could not download nativeruntime-dist-compat-1.0.19.jar'
+      if [[ "$MODE" == classpath403 ]]; then
+        echo 'Received status code 403 from server: Forbidden'
+      else
+        echo 'Received status code 429 from server: Too Many Requests'
+      fi
+      if [[ "$MODE" == classpath429_with_test ]]; then
+        echo 'RootSocketModelLearningTest > fails FAILED'
+        echo '2 tests completed, 1 failed'
+      fi
+      exit 9
+    fi
+    ;;
   other)
     echo 'compilation error'
     exit 6
@@ -61,5 +79,8 @@ check transient 0 2
 check late 0 4
 check persistent 7 4
 check task 9 1
+check classpath429 0 2
+check classpath403 9 1
+check classpath429_with_test 9 1
 check other 6 1
 echo 'Gradle resolution retry fixtures passed'

@@ -12,7 +12,7 @@ import (
 )
 
 func rootSocketSample(transport localdpi.Transport, downstream int64) []byte {
-	return binary.BigEndian.AppendUint64([]byte{byte(transport)}, uint64(downstream))
+	return binary.BigEndian.AppendUint64([]byte{byte(transport), byte(localdpi.Downstream)}, uint64(downstream))
 }
 
 func TestRootSocketModelLearnsOnlyMatchingContext(t *testing.T) {
@@ -76,8 +76,10 @@ func TestRootSocketModelRejectsWrongExecutorAndInvalidEvidence(t *testing.T) {
 		{root, "NONE", sample},
 		{root, "OTHER", rootSocketSample(localdpi.QUIC, adaptivePayloadThreshold)},
 		{root, "OTHER", rootSocketSample(localdpi.HTTP, 0)},
-		{root, "OTHER", sample[:8]},
-		{root, "OTHER", make([]byte, 129*9)},
+		{root, "OTHER", sample[:9]},
+		{root, "OTHER", binary.BigEndian.AppendUint64([]byte{byte(localdpi.HTTP), byte(localdpi.FirstReplyTimeout)}, 1)},
+		{root, "OTHER", binary.BigEndian.AppendUint64([]byte{byte(localdpi.HTTP), byte(localdpi.Cancelled)}, 0)},
+		{root, "OTHER", make([]byte, 129*10)},
 	} {
 		if out, err := TrainRootSocketModel(tc.model, tc.network, tc.batch); err == nil || out != nil {
 			t.Fatal("invalid attempt returned a model")
@@ -155,5 +157,28 @@ func TestRootSocketModelRankingChangesAfterLearning(t *testing.T) {
 	}
 	if got, err := RankRootSocketModel(updated); err != nil || got != 0 {
 		t.Fatalf("post-training preferences = %06b, %v", got, err)
+	}
+}
+
+func TestRootSocketTimeoutTrainsOnlyMatchingContext(t *testing.T) {
+	raw := generatedExecutorTestModel(t, localdpi.RootSocket, 32)
+	w, err := parseExecutorAdaptiveNN(raw, localdpi.RootSocket)
+	if err != nil { t.Fatal(err) }
+	split := localdpi.NeuralIndex("split", localdpi.HTTP)
+	clear(w.Output[split])
+	w.OutputBias[split] = 0
+	raw, err = json.Marshal(w)
+	if err != nil { t.Fatal(err) }
+	batch := binary.BigEndian.AppendUint64([]byte{byte(localdpi.HTTP), byte(localdpi.FirstReplyTimeout)}, 0)
+	updated, err := TrainRootSocketModel(raw, "WIFI", batch)
+	if err != nil { t.Fatal(err) }
+	learned, err := parseExecutorAdaptiveNN(updated, localdpi.RootSocket)
+	if err != nil { t.Fatal(err) }
+	if learned.Observations != 1 || learned.ContextObservations[4] != 1 ||
+		learned.ContextBias[4][split*(adaptiveNNInput+1)] >= 0 {
+		t.Fatal("timeout did not update the matching head negatively")
+	}
+	if got, err := RankRootSocketModel(updated); err != nil || got != 0b100000 {
+		t.Fatalf("timeout preferences = %06b, %v", got, err)
 	}
 }

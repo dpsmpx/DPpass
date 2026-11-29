@@ -31,6 +31,7 @@ type observation struct {
 	Transport  localdpi.Transport `json:"transport"`
 	Method     string             `json:"method"`
 	Downstream int64              `json:"downstream_bytes"`
+	FirstReplyTimeout bool        `json:"first_reply_timeout"`
 }
 
 type evidenceSnapshot struct {
@@ -61,7 +62,9 @@ type observedFlow struct {
 	epoch      networkEpoch
 	initial    atomic.Pointer[firstDecision]
 	earlyReply bool // only the downstream relay reads and writes it
-	reported   bool // downstream relay owns both flags until it finishes
+	reported   bool // downstream relay owns all reply flags
+	seenReply  bool
+	readTimedOut bool
 }
 
 func (j *evidenceJournal) begin() *observedFlow {
@@ -103,8 +106,16 @@ type observedReply struct {
 
 func (r observedReply) Read(b []byte) (int, error) {
 	n, err := r.Reader.Read(b)
-	if n > 0 && r.flow.initial.Load() == nil {
-		r.flow.earlyReply = true
+	if n > 0 {
+		r.flow.seenReply = true
+		if r.flow.initial.Load() == nil {
+			r.flow.earlyReply = true
+		}
+	}
+	// Only a real upstream read error with the kernel timeout code,
+	// never the destination writer's error or a locally imposed deadline.
+	if n == 0 && errors.Is(err, unix.ETIMEDOUT) && r.flow.initial.Load() != nil {
+		r.flow.readTimedOut = true
 	}
 	return n, err
 }
@@ -141,6 +152,18 @@ func (f *observedFlow) finish(ctx context.Context, received int64) {
 		f.reported = true
 		f.journal.record(f.epoch, *decision, received)
 	}
+}
+
+// A timeout is a separate negative transport observation. No new deadline
+// is imposed, and normal EOF, local write errors and cancellation are neutral.
+func (f *observedFlow) finishTimeout(ctx context.Context) {
+	decision := f.initial.Load()
+	if f.reported || decision == nil || f.earlyReply || f.seenReply ||
+		!f.readTimedOut || ctx.Err() != nil {
+		return
+	}
+	f.reported = true
+	f.journal.recordEvidence(f.epoch, *decision, localdpi.SocketFirstReplyTimeout(true, false, 0))
 }
 
 func newEvidenceJournal(epochPath, session, snapshotPath string, caps localdpi.Capabilities) (*evidenceJournal, error) {
@@ -203,7 +226,11 @@ func (j *evidenceJournal) readEpoch() (networkEpoch, uint8) {
 }
 
 func (j *evidenceJournal) record(start networkEpoch, decision firstDecision, received int64) {
-	if start.generation == 0 || !localdpi.SocketDownstream(received).ValidSocketObservation() {
+	j.recordEvidence(start, decision, localdpi.SocketDownstream(received))
+}
+
+func (j *evidenceJournal) recordEvidence(start networkEpoch, decision firstDecision, evidence localdpi.Evidence) {
+	if start.generation == 0 || !evidence.ValidSocketObservation() {
 		return
 	}
 	flow := localdpi.FlowIdentity{
@@ -226,7 +253,7 @@ func (j *evidenceJournal) record(start networkEpoch, decision firstDecision, rec
 		copy(j.observations, j.observations[1:])
 		j.observations = j.observations[:maxObservations-1]
 	}
-	j.observations = append(j.observations, observation{j.sequence, decision.transport, decision.method, received})
+	j.observations = append(j.observations, observation{j.sequence, decision.transport, decision.method, evidence.Bytes, evidence.Kind == localdpi.FirstReplyTimeout})
 }
 
 func (j *evidenceJournal) publish() error {
@@ -247,7 +274,7 @@ func (j *evidenceJournal) publish() error {
 	}
 	seq := j.sequence
 	snapshot := evidenceSnapshot{
-		Version: 1, Executor: localdpi.RootSocket, Session: j.session, Generation: j.epoch.generation,
+		Version: 2, Executor: localdpi.RootSocket, Session: j.session, Generation: j.epoch.generation,
 		Network: j.epoch.category, Observations: append([]observation(nil), j.observations...),
 	}
 	j.mu.Unlock()

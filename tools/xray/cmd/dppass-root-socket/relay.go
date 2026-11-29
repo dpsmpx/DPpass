@@ -104,6 +104,9 @@ func forward(
 		destination = &observedDelivery{Writer: client, ctx: ctx, flow: observation}
 	}
 	received, err := io.Copy(destination, source)
+	if err != nil && observation != nil {
+		observation.finishTimeout(ctx)
+	}
 	replied := finishHalf(client, err)
 	sent := <-finished
 	if sent && replied && observation != nil {
