@@ -14,7 +14,8 @@ import (
 // tcpPlanner uses the shared catalog order, restricted to the TCP writes
 // implemented by this helper. One plan is chosen for each new connection.
 type tcpPlanner struct {
-	candidates [localdpi.HTTP + 1][]string
+	candidates   [localdpi.HTTP + 1][]string
+	capabilities localdpi.Capabilities
 }
 
 func newTCPPlanner(rootAuthorized bool) (*tcpPlanner, error) {
@@ -27,7 +28,7 @@ func newTCPPlanner(rootAuthorized bool) (*tcpPlanner, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &tcpPlanner{}
+	p := &tcpPlanner{capabilities: caps}
 	for _, transport := range []localdpi.Transport{localdpi.TLS, localdpi.HTTP} {
 		p.candidates[transport] = caps.Candidates(transport)
 	}
@@ -46,43 +47,56 @@ func firstTransport(first []byte) localdpi.Transport {
 	return 0
 }
 
-func (p *tcpPlanner) firstCut(first []byte) (int, error) {
-	candidates := p.candidates[firstTransport(first)]
-	if len(candidates) == 0 || candidates[0] == "pass" {
-		return 0, nil
+type firstDecision struct {
+	transport localdpi.Transport
+	method    string
+	cut       int
+}
+
+func (p *tcpPlanner) decide(first []byte) (firstDecision, error) {
+	transport := firstTransport(first)
+	candidates := p.candidates[transport]
+	if len(candidates) == 0 {
+		return firstDecision{}, nil
+	}
+	if candidates[0] == "pass" {
+		return firstDecision{transport: transport, method: "pass"}, nil
 	}
 	if candidates[0] != "split" {
-		return 0, errors.New("unsupported ROOT socket TCP plan")
+		return firstDecision{}, errors.New("unsupported ROOT socket TCP plan")
 	}
 	plan, err := zapret2.BuildValidatedPlan(zapret2.TagPrefix+"split", "tcp", first)
 	if err != nil {
-		return 0, err
+		return firstDecision{}, err
 	}
 	if !plan.Applied || plan.Cut <= 0 || plan.Cut >= len(first) ||
 		len(plan.Fake) != 0 || len(plan.Rewrite) != 0 {
-		return 0, errors.New("invalid ROOT socket TCP plan")
+		return firstDecision{}, errors.New("invalid ROOT socket TCP plan")
 	}
-	return plan.Cut, nil
+	return firstDecision{transport, "split", plan.Cut}, nil
 }
 
 // Read only once before deciding. Incomplete or unknown data passes through
 // immediately, while the reverse direction can relay a server-first reply.
-func (p *tcpPlanner) copy(ctx context.Context, dst io.Writer, src io.Reader) error {
+func (p *tcpPlanner) copy(ctx context.Context, dst io.Writer, src io.Reader, applied func(firstDecision)) error {
 	var buf [zapret2.MaxFirst]byte
 	n, readErr := src.Read(buf[:])
 	if n > 0 {
 		first := buf[:n]
-		cut, err := p.firstCut(first)
+		decision, err := p.decide(first)
 		if err != nil {
 			return err
 		}
-		if cut > 0 {
-			if err := writeChunk(ctx, dst, first[:cut]); err != nil {
+		if decision.cut > 0 {
+			if err := writeChunk(ctx, dst, first[:decision.cut]); err != nil {
 				return err
 			}
 		}
-		if err := writeChunk(ctx, dst, first[cut:]); err != nil {
+		if err := writeChunk(ctx, dst, first[decision.cut:]); err != nil {
 			return err
+		}
+		if applied != nil && decision.method != "" && ctx.Err() == nil {
+			applied(decision)
 		}
 	}
 	if readErr == io.EOF {

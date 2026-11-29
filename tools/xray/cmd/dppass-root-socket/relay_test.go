@@ -106,7 +106,7 @@ func TestRelayHalfCloseAndCapacity(t *testing.T) {
 		done <- serve(ctx, entrance, 1, resolve, func(ctx context.Context, addr netip.AddrPort) (*net.TCPConn, error) {
 			destinations <- addr
 			return dialFixture(ctx, target)
-		}, nil)
+		}, nil, nil)
 	}()
 	client := connect(t, entrance)
 	upstream := accept(t, target)
@@ -135,7 +135,7 @@ func TestRelayCancellationClosesBothSockets(t *testing.T) {
 	go func() {
 		done <- serve(ctx, entrance, 1,
 			func(*net.TCPConn) (netip.AddrPort, error) { return fixtureDestination, nil },
-			func(ctx context.Context, _ netip.AddrPort) (*net.TCPConn, error) { return dialFixture(ctx, target) }, nil)
+			func(ctx context.Context, _ netip.AddrPort) (*net.TCPConn, error) { return dialFixture(ctx, target) }, nil, nil)
 	}()
 	client := connect(t, entrance)
 	upstream := accept(t, target)
@@ -158,7 +158,7 @@ func TestDirectLoopbackDoesNotOpenAnUpstream(t *testing.T) {
 			func(_ context.Context, dest netip.AddrPort) (*net.TCPConn, error) {
 				dials <- dest
 				return nil, io.ErrClosedPipe
-			}, nil)
+			}, nil, nil)
 	}()
 	direct := connect(t, entrance)
 	readAll(t, direct, nil)
@@ -183,7 +183,7 @@ func TestPlannedRelayPreservesServerFirstAndHalfClose(t *testing.T) {
 		done <- serve(ctx, entrance, 1,
 			func(*net.TCPConn) (netip.AddrPort, error) { return fixtureDestination, nil },
 			func(ctx context.Context, _ netip.AddrPort) (*net.TCPConn, error) { return dialFixture(ctx, target) },
-			planner)
+			planner, nil)
 	}()
 	client := connect(t, entrance)
 	upstream := accept(t, target)

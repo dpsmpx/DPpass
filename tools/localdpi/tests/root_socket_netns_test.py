@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify original destinations and scoped REDIRECT inside private network namespaces."""
 
+import json
 import os
 import pathlib
 import select
@@ -8,6 +9,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def command(*args, env):
@@ -38,7 +40,14 @@ def verify(binary, family, local, destination, table, env, tcp_plan=False):
         if source_port == relay_port:
             relay_port = "40530"
         listen = f"[{local}]:{relay_port}" if family == socket.AF_INET6 else f"{local}:{relay_port}"
-        args = [binary, "serve", listen] + (["tcp-plan"] if tcp_plan else [])
+        args = [binary, "serve", listen]
+        if tcp_plan:
+            state = pathlib.Path(env["XTABLES_LOCKFILE"]).parent
+            epoch = state / "epoch"
+            snapshot = state / f"{table}-evidence.json"
+            session = "456789abcdef0123456789abcdef0123"
+            epoch.write_text(f"v1 {session} 7 WIFI\n", encoding="ascii")
+            args += ["tcp-plan", str(epoch), session, str(snapshot)]
         proc = subprocess.Popen(args, stdout=subprocess.PIPE)
         try:
             expect_line(proc, b"ready\n")
@@ -62,6 +71,16 @@ def verify(binary, family, local, destination, table, env, tcp_plan=False):
                 upstream.sendall(response)
                 upstream.shutdown(socket.SHUT_WR)
                 assert read_to_eof(client) == response, f"{table}: response changed"
+                if tcp_plan:
+                    deadline = time.monotonic() + 4
+                    while not snapshot.exists() and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    assert json.loads(snapshot.read_text()) == {
+                        "version": 1, "executor": 2, "session": session,
+                        "generation": 7, "network": "WIFI", "observations": [
+                            {"sequence": 1, "transport": 2, "method": "split", "downstream_bytes": len(response)},
+                        ],
+                    }
         finally:
             proc.terminate()
             try:

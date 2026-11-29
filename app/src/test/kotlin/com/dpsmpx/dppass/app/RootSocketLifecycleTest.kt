@@ -51,8 +51,12 @@ class RootSocketLifecycleTest {
         val first = RootSocketLifecycle(root, lock, "/bin/sh", tcpPlanning = true)
         val second = RootSocketLifecycle(root, lock, "/bin/sh")
         try {
-            assertOk(first.start(owner, true, pidfd, socket), requirePlan = true)
+            val epoch = File(dir, "network epoch").apply { writeText("fixture\n") }
+            val source = RootSocketEpochSource(epoch, "0123456789abcdef0123456789abcdef")
+            assertOk(first.start(owner, true, pidfd, socket, source), requireEvidence = true)
             assertOk(first.alive(true))
+            assertEquals("fixture\n", File(root, "evidence4.json").readText())
+            assertEquals("fixture\n", File(root, "evidence6.json").readText())
             assertTrue(File(root, "pid6.identity").isFile)
             assertRule("iptables", "169.254.0.0/16")
             assertRule("ip6tables", "fe80::/10")
@@ -61,6 +65,8 @@ class RootSocketLifecycleTest {
             assertOk(first.stop())
             assertFalse(shell(first.alive(true)).exitCode == 0)
             assertOk(second.alive(false))
+            assertFalse(File(root, "evidence4.json").exists())
+            assertFalse(File(root, "evidence6.json").exists())
             assertRule("iptables", "169.254.0.0/16")
             assertEquals(unrelated, rules("ip6tables"))
             val watcher = File(root, "watch.pid.identity")
@@ -228,17 +234,17 @@ class RootSocketLifecycleTest {
             assertEquals(listOf(rule, unrelated.last()), rules(tool).drop(1))
         }
 
-        fun assertOk(script: String, requirePlan: Boolean = false) {
-            val result = shell(script, requirePlan = requirePlan)
+        fun assertOk(script: String, requireEvidence: Boolean = false) {
+            val result = shell(script, requireEvidence = requireEvidence)
             assertEquals(0, result.exitCode, result.outputTail)
         }
 
-        fun shell(script: String, badReady: Boolean = false, requirePlan: Boolean = false): RootCommandRunner.Result {
+        fun shell(script: String, badReady: Boolean = false, requireEvidence: Boolean = false): RootCommandRunner.Result {
             val command = ProcessBuilder("/bin/sh", "-s").apply {
                 environment()["PATH"] = dir.path + ":" + environment()["PATH"]
                 environment()["DPPASS_SOCKET_TEST_DIR"] = dir.path
                 if (badReady) environment()["DPPASS_SOCKET_TEST_BAD_READY"] = "1"
-                if (requirePlan) environment()["DPPASS_SOCKET_TEST_REQUIRE_PLAN"] = "1"
+                if (requireEvidence) environment()["DPPASS_SOCKET_TEST_REQUIRE_EVIDENCE"] = "1"
             }
             return RootCommandRunner.runScript(command, script, timeoutMillis = 30_000L)
         }

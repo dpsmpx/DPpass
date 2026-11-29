@@ -12,10 +12,22 @@ int main(int argc, char **argv) {
         return 0;
     }
     int planned = getenv("DPPASS_SOCKET_TEST_REQUIRE_PLAN") != NULL;
-    if (argc != (planned ? 4 : 3) || strcmp(argv[1], "serve") != 0)
+    int evidence = getenv("DPPASS_SOCKET_TEST_REQUIRE_EVIDENCE") != NULL;
+    if (argc != (evidence ? 7 : planned ? 4 : 3) || strcmp(argv[1], "serve") != 0)
         return 1;
-    if (planned && strcmp(argv[3], "tcp-plan") != 0)
+    if ((planned || evidence) && strcmp(argv[3], "tcp-plan") != 0)
         return 1;
+    if (evidence) {
+        FILE *epoch = fopen(argv[4], "r");
+        if (epoch == NULL || strcmp(argv[5], "0123456789abcdef0123456789abcdef") != 0)
+            return 1;
+        fclose(epoch);
+        FILE *snapshot = fopen(argv[6], "w");
+        if (snapshot == NULL)
+            return 1;
+        fputs("fixture\n", snapshot);
+        fclose(snapshot);
+    }
     puts(getenv("DPPASS_SOCKET_TEST_BAD_READY") ? "unready" : "ready");
     fflush(stdout);
     for (;;)
