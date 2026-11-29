@@ -44,9 +44,9 @@ func TestPacketHelperCommandAdmission(t *testing.T) {
 }
 
 func TestPacketConfigAndVerdictFollowKernelABI(t *testing.T) {
-	bind := config(0x1234, 1, true)
-	options := config(0x1234, 2, false)
-	allow := verdict(nil, 0x1234, 0x89abcdef)
+	bind := config(0x1234, 1, true, false)
+	options := config(0x1234, 2, false, false)
+	allow := verdict(nil, 0x1234, 0x89abcdef, nil)
 	for _, tc := range []struct {
 		buf      []byte
 		kind     uint16
@@ -90,7 +90,7 @@ func packetFixture(queue uint16, family byte, id uint32) []byte {
 }
 
 func ackFixture(queue uint16, sequence uint32, code int32) []byte {
-	request := config(queue, sequence, sequence == 1)
+	request := config(queue, sequence, sequence == 1, false)
 	ack := make([]byte, unix.NLMSG_HDRLEN)
 	binary.NativeEndian.PutUint16(ack[4:], unix.NLMSG_ERROR)
 	binary.NativeEndian.PutUint32(ack[8:], sequence)
@@ -104,7 +104,7 @@ func TestPacketProcessingConsumesBothFamiliesAndInterleavedAck(t *testing.T) {
 	after := packetFixture(queue, unix.AF_INET6, 0x89abcdef)
 	out := append(append(before, ackFixture(queue, 2, 0)...), after...)
 	var accepted []uint32
-	accept := func(id uint32) error { accepted = append(accepted, id); return nil }
+	accept := func(packet queuedPacket) error { accepted = append(accepted, packet.id); return nil }
 	if ack, err := process(out, queue, 2, accept); !ack || err != nil ||
 		!reflect.DeepEqual(accepted, []uint32{0, 0x89abcdef}) {
 		t.Fatalf("ack=%v err=%v accepted=%v", ack, err, accepted)
@@ -115,7 +115,7 @@ func TestPacketProcessingConsumesBothFamiliesAndInterleavedAck(t *testing.T) {
 	if ack, err := process(ackFixture(queue, 2, -int32(unix.EBUSY)), queue, 2, accept); ack || !errors.Is(err, unix.EBUSY) {
 		t.Fatalf("kernel rejection: %v %v", ack, err)
 	}
-	if _, err := process(after, queue, 0, func(uint32) error { return io.ErrClosedPipe }); !errors.Is(err, io.ErrClosedPipe) {
+	if _, err := process(after, queue, 0, func(queuedPacket) error { return io.ErrClosedPipe }); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("verdict failure: %v", err)
 	}
 }
@@ -136,7 +136,7 @@ func TestPacketProcessingRejectsMalformedQueueData(t *testing.T) {
 		finishMessage(message(nil, nfqueuePacket, 0, queue, 0)),
 		finishMessage(message(nil, unix.NLMSG_OVERRUN, 0, queue, 0)),
 	} {
-		if ack, err := process(malformed, queue, 2, func(uint32) error {
+		if ack, err := process(malformed, queue, 2, func(queuedPacket) error {
 			t.Errorf("malformed message produced a verdict: %x", malformed)
 			return nil
 		}); ack || err == nil {
@@ -154,7 +154,7 @@ func TestQueueConfigurationWaitHonorsDeadline(t *testing.T) {
 	defer unix.Close(pair[1])
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	err = receive(ctx, pair[0], make([]byte, 128), 1234, 1, func(uint32) error {
+	err = receive(ctx, pair[0], make([]byte, 128), 1234, 1, func(queuedPacket) error {
 		t.Fatal("empty queue attempted a verdict")
 		return nil
 	})
@@ -170,6 +170,6 @@ func FuzzQueueMessages(f *testing.F) {
 	f.Add(ackFixture(queue, 1, 0))
 	f.Add([]byte{1, 0, 0, 0})
 	f.Fuzz(func(t *testing.T, raw []byte) {
-		_, _ = process(raw, queue, 1, func(uint32) error { return nil })
+		_, _ = process(raw, queue, 1, func(queuedPacket) error { return nil })
 	})
 }

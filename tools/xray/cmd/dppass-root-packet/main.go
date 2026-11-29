@@ -35,8 +35,17 @@ func run(ctx context.Context, args []string, uid int, stdin io.Reader, stdout io
 	if len(args) > 0 && args[0] == "plan-wsize" {
 		return planWindow(args[1:], stdin, stdout)
 	}
-	if len(args) != 2 || args[0] != "serve" {
-		return errors.New("usage: dppass-root-packet serve <queue-number>")
+	var window *localdpi.TCPWindowOptions
+	switch {
+	case len(args) == 2 && args[0] == "serve":
+	case len(args) == 4 && args[0] == "serve-wsize":
+		var err error
+		window, err = windowOptions(args[2:])
+		if err != nil {
+			return err
+		}
+	default:
+		return errors.New("usage: dppass-root-packet serve <queue> | serve-wsize <queue> <window|-> <scale|->")
 	}
 	queue, err := strconv.ParseUint(args[1], 10, 16)
 	if err != nil || queue == 0 || strconv.FormatUint(queue, 10) != args[1] {
@@ -45,7 +54,7 @@ func run(ctx context.Context, args []string, uid int, stdin io.Reader, stdout io
 	if uid != 0 {
 		return errors.New("ROOT packet helper requires effective UID 0")
 	}
-	err = serve(ctx, uint16(queue), stdout)
+	err = serve(ctx, uint16(queue), window, stdout)
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return nil
 	}
