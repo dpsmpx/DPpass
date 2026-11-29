@@ -15,6 +15,8 @@ internal class RootPacketLifecycle(
     private val watchdog = "$directory/watch.sh"
     private val ready = "$directory/ready"
     private val inputReady = "$directory/ready-input"
+    private val outputMetrics = "$directory/metrics-output"
+    private val inputMetrics = "$directory/metrics-input"
     private val receipt = RootProcessIdentity.exactReceipt(ready, "ready 3 1=pass 2=pass 3=pass\n")
     private val inputReceipt = RootProcessIdentity.exactReceipt(inputReady, "ready 3 input=wsize\n")
 
@@ -32,11 +34,11 @@ internal class RootPacketLifecycle(
             lifecycle.launchWatchdog(watchdog, shell,
                 RootProcessIdentity.appAlive(owner.pid, owner.startTime) + " && " + healthy(ipv6),
                 cleanup(stopWatch = false)),
-            launchQueue("pid", ready, receipt, "serve ${RootPacketRules.QUEUE}"),
+            launchQueue("pid", ready, receipt, "serve ${RootPacketRules.QUEUE} ${quote(outputMetrics)}"),
             // The existing second-child identity slot also covers a second
             // queue, independent of the IP family.
             launchQueue("pid6", inputReady, inputReceipt,
-                "serve-wsize ${RootPacketRules.WINDOW_QUEUE} ${RootPacketRules.WINDOW} -"),
+                "serve-wsize ${RootPacketRules.WINDOW_QUEUE} ${RootPacketRules.WINDOW} - ${quote(inputMetrics)}"),
             rules.install(ipv6),
         ).joinToString("\n")
         return lifecycle.start(cleanup(), launch, owner, preservePreviousOwner = true, prepare = pidfd.install(directory))
@@ -57,6 +59,19 @@ internal class RootPacketLifecycle(
 
     fun alive(ipv6: Boolean): String = lifecycle.alive(lifecycle.watchdogHealthy(watchdog) + " && " + healthy(ipv6))
 
+    fun readMetrics(): String = lifecycle.alive(buildString {
+        appendLine(readMetricsFile(outputMetrics, "output"))
+        appendLine(readMetricsFile(inputMetrics, "input"))
+    })
+
+    private fun readMetricsFile(file: String, label: String): String {
+        val path = quote(file)
+        return "if test -f $path && test ! -L $path; then\n" +
+            "  printf '%s ' $label\n" +
+            "  dd if=$path bs=128 count=1 2>/dev/null || exit 1\n" +
+            "fi"
+    }
+
     private fun healthy(ipv6: Boolean): String = listOf(
         "test -f ${quote("$directory/pidfd.required")}",
         receipt,
@@ -73,6 +88,7 @@ internal class RootPacketLifecycle(
         appendLine(RootPidfdCleanup.stopExecutable(directory, "pid", executable, requirePidfd = true))
         appendLine(RootPidfdCleanup.stopExecutable(directory, "pid6", executable, requirePidfd = true))
         appendLine("rm -f ${quote(ready)} ${quote(inputReady)}")
+        appendLine("rm -f ${quote(outputMetrics)} ${quote(inputMetrics)} ${quote(directory)}/.root-packet-metrics-*")
     }
 
     private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"

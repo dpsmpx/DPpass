@@ -13,11 +13,16 @@ int main(int argc, char **argv) {
             puts("dppass-root-packet/1");
             return 0;
         }
-        int output = argc == 3 && strcmp(argv[1], "serve") == 0 && strcmp(argv[2], "46192") == 0;
-        int input = argc == 5 && strcmp(argv[1], "serve-wsize") == 0 && strcmp(argv[2], "46193") == 0 &&
+        int output = argc == 4 && strcmp(argv[1], "serve") == 0 && strcmp(argv[2], "46192") == 0;
+        int input = argc == 6 && strcmp(argv[1], "serve-wsize") == 0 && strcmp(argv[2], "46193") == 0 &&
             strcmp(argv[3], "4096") == 0 && strcmp(argv[4], "-") == 0;
         if (!output && !input)
             return 1;
+        FILE *metrics = fopen(argv[output ? 3 : 5], "w");
+        if (metrics == NULL)
+            return 1;
+        fputs(output ? "v1 2 3 0 0\n" : "v1 4 5 1 2\n", metrics);
+        fclose(metrics);
         if (output)
             puts(getenv("DPPASS_SOCKET_TEST_BAD_READY") ? "ready" : "ready 3 1=pass 2=pass 3=pass");
         else
