@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only verification of an installed DPpass prerelease against trusted CI files."""
+"""Read-only verification of an installed APK or extracted DPpass CI bundle."""
 import argparse
 import hashlib
 import re
@@ -129,7 +129,7 @@ def verify_bundle(directory, expected_commit, apksigner="apksigner", aapt="aapt"
             [f'{m["apk_sha256"]}  {filename}'], "bundle_checksum_mismatch")
     source = read_text(entries["BUILD_SOURCE.txt"]).splitlines()
     require(len(source) == 2 and source[0] == "Commit: " + expected_commit and
-            re.fullmatch(r"Actions run: https://github\\.com/dpsmpx/DPpass/actions/runs/[1-9][0-9]*", source[1]),
+            re.fullmatch(r"Actions run: https://github\.com/dpsmpx/DPpass/actions/runs/[1-9][0-9]*", source[1]),
             "bundle_source_mismatch")
     cert = [line for line in read_text(entries["CERTIFICATE.txt"]).splitlines()
             if not line.startswith("#")]

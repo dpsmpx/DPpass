@@ -179,11 +179,11 @@ class VerifyBundleTest(unittest.TestCase):
         (directory / name).write_bytes(raw)
         for file, value in {
             "NATIVE_CANDIDATE.txt": manifest,
-            "UPDATE_VERSION.txt": "165\\n0.8.3-rc.9\\n",
-            "SHA256SUMS.txt": f"{digest}  {name}\\n",
-            "BUILD_SOURCE.txt": "Commit: " + "a" * 40 + "\\nActions run: https://github.com/dpsmpx/DPpass/actions/runs/123\\n",
-            "CERTIFICATE.txt": "# pinned\\nalias: dev\\ncertificate-sha256: " + v.PIN +
-                "\\npackage: " + v.PACKAGE + "\\nlabel: DPpass\\n",
+            "UPDATE_VERSION.txt": "165\n0.8.3-rc.9\n",
+            "SHA256SUMS.txt": f"{digest}  {name}\n",
+            "BUILD_SOURCE.txt": "Commit: " + "a" * 40 + "\nActions run: https://github.com/dpsmpx/DPpass/actions/runs/123\n",
+            "CERTIFICATE.txt": "# pinned\nalias: dev\ncertificate-sha256: " + v.PIN +
+                "\npackage: " + v.PACKAGE + "\nlabel: DPpass\n",
         }.items():
             (directory / file).write_text(value, encoding="utf-8")
         return raw, name
