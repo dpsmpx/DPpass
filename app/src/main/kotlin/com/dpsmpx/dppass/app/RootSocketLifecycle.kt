@@ -1,0 +1,98 @@
+package com.dpsmpx.dppass.app
+
+import java.security.MessageDigest
+
+/** The ROOT Socket owner manages only its own loopback listeners. */
+internal class RootSocketLifecycle(
+    private val directory: String = "/data/adb/dppass-root-socket",
+    lockDirectory: String = RootLifecycleTransaction.SHARED_LOCK_DIRECTORY,
+    private val shell: String = "/system/bin/sh",
+    private val port: Int = 40530,
+) {
+    private val lifecycle = RootLifecycleTransaction(directory, lockDirectory = lockDirectory)
+    private val executable = "$directory/${RootPackagedHelper.SOCKET.executable}"
+    private val watchdog = "$directory/watch.sh"
+    private val ready4 = "$directory/ready4"
+    private val ready6 = "$directory/ready6"
+
+    init {
+        require(port in 1..65535)
+    }
+
+    fun start(
+        owner: RootOwnerIdentity, ipv6: Boolean,
+        pidfd: RootHelperDeployment.Staged, socket: RootHelperDeployment.Staged,
+    ): String {
+        require(pidfd.helper == RootPackagedHelper.PIDFD && socket.helper == RootPackagedHelper.SOCKET)
+        val watchScript = lifecycle.watchdog(
+            RootProcessIdentity.appAlive(owner.pid, owner.startTime) + " && " + healthy(ipv6),
+            cleanup(stopWatch = false),
+        )
+        val launch = listOf(
+            "set -eu",
+            socket.install(directory),
+            RootPidfdCleanup.requireForLaunch(directory),
+            // Start the watchdog under the shared lock before launching
+            // listeners. Its first check sees the resulting generation.
+            "test ! -L ${quote(watchdog)} && { test ! -e ${quote(watchdog)} || test -f ${quote(watchdog)}; } || exit 1",
+            "cat > ${quote(watchdog)} <<'DPPASS_SOCKET_WATCH'\n$watchScript\nDPPASS_SOCKET_WATCH",
+            "chmod 700 ${quote(watchdog)}",
+            RootProcessIdentity.detachedWatchdog(watchdog, "/dev/null", shell),
+            "printf '%s\\n' \"\$!\" > ${quote("$directory/watch.pid")}",
+            lifecycle.captureWatchdog(watchdog),
+            lifecycle.watchdogHealthy(watchdog),
+            launchListener("127.0.0.1:$port", "pid", ready4),
+            if (ipv6) launchListener("[::1]:$port", "pid6", ready6) else ":",
+        ).joinToString("\n")
+        return lifecycle.start(cleanup(), launch, owner, preservePreviousOwner = true, prepare = pidfd.install(directory))
+    }
+
+    fun stop(): String = lifecycle.stop(cleanup())
+
+    fun alive(ipv6: Boolean): String = lifecycle.alive(lifecycle.watchdogHealthy(watchdog) + " && " + healthy(ipv6))
+
+    private fun launchListener(address: String, name: String, readiness: String): String {
+        val file = quote(readiness)
+        val ready = readyReceipt(readiness)
+        return listOf(
+            "test ! -e $file && test ! -L $file || exit 1",
+            RootProcessIdentity.detachedCommand("${quote(executable)} serve ${quote(address)}", readiness),
+            "printf '%s\\n' \"\$!\" > ${quote("$directory/$name")}",
+            lifecycle.captureExecutable(name, executable),
+            "attempts=3; while ! ($ready); do",
+            "test \"\$attempts\" -gt 0 || { echo 'ROOT: socket listener not ready'; exit 1; }",
+            "sleep 1; attempts=\$((attempts-1)); done",
+            lifecycle.executableHealthy(name, executable),
+        ).joinToString("\n")
+    }
+
+    private fun healthy(ipv6: Boolean): String =
+        listenerHealthy("pid", ready4) + if (ipv6) " && " + listenerHealthy("pid6", ready6) else ""
+
+    private fun listenerHealthy(name: String, receipt: String): String =
+        "( test -f ${quote("$directory/pidfd.required")} && ${readyReceipt(receipt)} && " +
+            lifecycle.executableHealthy(name, executable) + " )"
+
+    private fun cleanup(stopWatch: Boolean = true): String = buildString {
+        appendLine("set -e")
+        if (stopWatch) appendLine(RootPidfdCleanup.stopWatchdog(directory, watchdog, shell, requirePidfd = true))
+        appendLine(RootPidfdCleanup.stopExecutable(directory, "pid", executable, requirePidfd = true))
+        appendLine(RootPidfdCleanup.stopExecutable(directory, "pid6", executable, requirePidfd = true))
+        appendLine("rm -f ${quote(ready4)} ${quote(ready6)}")
+    }
+
+    companion object {
+        private val readyDigest = MessageDigest.getInstance("SHA-256")
+            .digest("ready\n".encodeToByteArray()).joinToString("") { "%02x".format(it) }
+
+        /** Exact, bounded receipt. PID and generation are checked separately. */
+        internal fun readyReceipt(path: String): String {
+            val file = quote(path)
+            return "test ! -L $file && test -f $file && " +
+                "test \"\$(stat -c %s $file)\" = 6 && receipt=\$(sha256sum < $file) && " +
+                "test \"\${receipt%% *}\" = $readyDigest"
+        }
+
+        private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+    }
+}

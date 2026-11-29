@@ -23,6 +23,7 @@ internal object RootCommandRunner {
     data class CompleteResult(val exitCode: Int, val stdout: String)
 
     private const val COMPLETE_LIMIT = 256 * 1024
+    private const val SCRIPT_LIMIT = 512 * 1024
 
     /** Read-only evidence commands: no truncation, no stderr and strict UTF-8. */
     fun runComplete(command: List<String>, timeoutMillis: Long = 15_000L): CompleteResult {
@@ -41,13 +42,28 @@ internal object RootCommandRunner {
         return runProcess(ProcessBuilder(args).redirectErrorStream(true).start(), timeoutMillis)
     }
 
+    /** Feed an internally generated script to a shell reading stdin.
+     * Linux limits the size of each exec argument, including sh -c bodies.
+     */
+    fun runScript(command: ProcessBuilder, script: String, timeoutMillis: Long): Result {
+        require(script.isNotBlank() && '\u0000' !in script && timeoutMillis > 0)
+        // Parse the whole body before executing it. An intentional early
+        // exit in a valid transaction must not cut off the writer.
+        val input = "(\n$script\n)\n".encodeToByteArray()
+        require(input.size <= SCRIPT_LIMIT)
+        val process = command.redirectErrorStream(true).start()
+        return runCaptured(process, timeoutMillis, complete = false, script = input)
+    }
+
     // Caller owns this immediate child only, not an arbitrary descendant tree.
     // Exposed internally to exercise termination and stream failures without su.
     internal fun runProcess(process: Process, timeoutMillis: Long): Result {
         return runCaptured(process, timeoutMillis, complete = false)
     }
 
-    private fun runCaptured(process: Process, timeoutMillis: Long, complete: Boolean): Result {
+    private fun runCaptured(
+        process: Process, timeoutMillis: Long, complete: Boolean, script: ByteArray? = null,
+    ): Result {
         val tail = OutputTail()
         val full = ByteArrayOutputStream()
         var overflow = false
@@ -77,12 +93,14 @@ internal object RootCommandRunner {
             }
         }
         val reader = Thread(drain, "dppass-root-output").apply { isDaemon = true }
+        val writer = script?.let { input -> FutureTask<Unit> { process.outputStream.use { it.write(input) } } }
         var primary: Throwable? = null
         try {
             reader.start()
             errorDrain?.let { task -> Thread(task, "dppass-root-stderr").apply { isDaemon = true }.start() }
             // su commands are noninteractive after the external root grant.
-            process.outputStream.close()
+            if (writer == null) process.outputStream.close()
+            else Thread(writer, "dppass-root-script").apply { isDaemon = true }.start()
             if (!process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)) {
                 error("su: timeout")
             }
@@ -95,6 +113,17 @@ internal object RootCommandRunner {
                 error("su: output drain timeout")
             } catch (failure: ExecutionException) {
                 throw IllegalStateException("su: output drain failed", failure.cause ?: failure)
+            }
+            if (writer != null && process.exitValue() == 0) {
+                // A command that rejected the script can close stdin early.
+                // Keep its nonzero exit and diagnostic output authoritative.
+                try {
+                    writer.get(DRAIN_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                } catch (_: TimeoutException) {
+                    error("su: script write timeout")
+                } catch (failure: ExecutionException) {
+                    throw IllegalStateException("su: script write failed", failure.cause ?: failure)
+                }
             }
             val output = if (complete) {
                 check(!overflow) { "su: complete output limit exceeded" }
@@ -123,6 +152,7 @@ internal object RootCommandRunner {
             } finally {
                 if (!drain.isDone) drain.cancel(true)
                 errorDrain?.let { if (!it.isDone) it.cancel(true) }
+                writer?.let { if (!it.isDone) it.cancel(true) }
                 if (interrupted) Thread.currentThread().interrupt()
             }
             if (cleanup != null) {

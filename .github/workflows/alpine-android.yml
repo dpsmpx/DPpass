@@ -50,6 +50,7 @@ on:
       - fix/zapret2-root-model-storage
       - fix/zapret2-root-socket-helper
       - fix/zapret2-root-socket-assets
+      - fix/zapret2-root-socket-lifecycle
       - feat/dpts-csv-export
       - feat/server-favorites-and-scoped-latency
       - fix/dpts-matched-training-evidence
@@ -86,7 +87,7 @@ jobs:
       - name: Preflight Android upgrade version before expensive builds
         env:
           GH_TOKEN: ${{ github.token }}
-          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ (github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/feat/dpts-file-workspace' || github.ref == 'refs/heads/feat/server-favorites-and-scoped-latency' || github.ref == 'refs/heads/fix/dpts-matched-training-evidence' || github.ref == 'refs/heads/feat/dpts-visual-builder' || github.ref == 'refs/heads/fix/zapret2-http-composition' || github.ref == 'refs/heads/feat/dpts-matrix-composer' || github.ref == 'refs/heads/feat/dpts-offline-local' || github.ref == 'refs/heads/fix/zapret2-tls-record-chain' || github.ref == 'refs/heads/feat/dpts-csv-export' || github.ref == 'refs/heads/fix/zapret2-native-tls-chain' || github.ref == 'refs/heads/feat/root-capability-survey' || github.ref == 'refs/heads/fix/zapret2-context-heads-v5' || github.ref == 'refs/heads/feat/dpts-report-archive' || github.ref == 'refs/heads/feat/local-backend-choice' || github.ref == 'refs/heads/fix/zapret2-sparse-renewal' || github.ref == 'refs/heads/fix/zapret2-root-admission' || github.ref == 'refs/heads/fix/zapret2-root-runtime-contract' || github.ref == 'refs/heads/fix/zapret2-auto-executor-state' || github.ref == 'refs/heads/fix/zapret2-root-model-storage' || github.ref == 'refs/heads/fix/zapret2-root-socket-helper' || github.ref == 'refs/heads/fix/zapret2-root-socket-assets') && github.event_name != 'workflow_dispatch' && !contains(github.event.head_commit.message, '[publish prerelease]') }}
+          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ (github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/feat/dpts-file-workspace' || github.ref == 'refs/heads/feat/server-favorites-and-scoped-latency' || github.ref == 'refs/heads/fix/dpts-matched-training-evidence' || github.ref == 'refs/heads/feat/dpts-visual-builder' || github.ref == 'refs/heads/fix/zapret2-http-composition' || github.ref == 'refs/heads/feat/dpts-matrix-composer' || github.ref == 'refs/heads/feat/dpts-offline-local' || github.ref == 'refs/heads/fix/zapret2-tls-record-chain' || github.ref == 'refs/heads/feat/dpts-csv-export' || github.ref == 'refs/heads/fix/zapret2-native-tls-chain' || github.ref == 'refs/heads/feat/root-capability-survey' || github.ref == 'refs/heads/fix/zapret2-context-heads-v5' || github.ref == 'refs/heads/feat/dpts-report-archive' || github.ref == 'refs/heads/feat/local-backend-choice' || github.ref == 'refs/heads/fix/zapret2-sparse-renewal' || github.ref == 'refs/heads/fix/zapret2-root-admission' || github.ref == 'refs/heads/fix/zapret2-root-runtime-contract' || github.ref == 'refs/heads/fix/zapret2-auto-executor-state' || github.ref == 'refs/heads/fix/zapret2-root-model-storage' || github.ref == 'refs/heads/fix/zapret2-root-socket-helper' || github.ref == 'refs/heads/fix/zapret2-root-socket-assets' || github.ref == 'refs/heads/fix/zapret2-root-socket-lifecycle') && github.event_name != 'workflow_dispatch' && !contains(github.event.head_commit.message, '[publish prerelease]') }}
         run: python3 tools/release/check_upgrade_code.py
       - name: Check JNI local package allowlist and Gradle inputs
         run: python3 tools/xray/check_cgo_exports.py && python3 tools/xray/check_native_inputs.py && python3 tools/xray/native.py check-packages
@@ -129,6 +130,14 @@ jobs:
         run: go test ./localdpi ./zapret2 ./bridge ./cmd/zapret2-alpine
       - name: Test Gradle dependency retry policy
         run: bash tools/ci/test-gradle-resolution-retry.sh
+      - name: Build Linux fixtures for the Android ROOT Socket lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Itools/localdpi tools/localdpi/root_pidfd.c tools/localdpi/root_pidfd_cli.c tools/localdpi/root_hotspot_tun.c -o "$RUNNER_TEMP/root-socket-test-pidfd"
+          cc -std=c11 -Wall -Wextra -Werror -O2 tools/localdpi/tests/root_socket_lifecycle_fixture.c -o "$RUNNER_TEMP/root-socket-test-helper"
+          echo "DPPASS_ROOT_SOCKET_TEST_PIDFD=$RUNNER_TEMP/root-socket-test-pidfd" >> "$GITHUB_ENV"
+          echo "DPPASS_ROOT_SOCKET_TEST_HELPER=$RUNNER_TEMP/root-socket-test-helper" >> "$GITHUB_ENV"
       - name: Alpine process-layout and activation/adaptive-selection JVM tests
         shell: bash
         run: bash tools/ci/gradle-resolution-retry.sh :engine:test :connection:test :tunnel:test :app:testDebugUnitTest
@@ -193,7 +202,7 @@ jobs:
       - name: Refuse Android downgrade against last published signed alpha
         env:
           GH_TOKEN: ${{ github.token }}
-          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ (github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/feat/dpts-file-workspace' || github.ref == 'refs/heads/feat/server-favorites-and-scoped-latency' || github.ref == 'refs/heads/fix/dpts-matched-training-evidence' || github.ref == 'refs/heads/feat/dpts-visual-builder' || github.ref == 'refs/heads/fix/zapret2-http-composition' || github.ref == 'refs/heads/feat/dpts-matrix-composer' || github.ref == 'refs/heads/feat/dpts-offline-local' || github.ref == 'refs/heads/fix/zapret2-tls-record-chain' || github.ref == 'refs/heads/feat/dpts-csv-export' || github.ref == 'refs/heads/fix/zapret2-native-tls-chain' || github.ref == 'refs/heads/feat/root-capability-survey' || github.ref == 'refs/heads/fix/zapret2-context-heads-v5' || github.ref == 'refs/heads/feat/dpts-report-archive' || github.ref == 'refs/heads/feat/local-backend-choice' || github.ref == 'refs/heads/fix/zapret2-sparse-renewal' || github.ref == 'refs/heads/fix/zapret2-root-admission' || github.ref == 'refs/heads/fix/zapret2-root-runtime-contract' || github.ref == 'refs/heads/fix/zapret2-auto-executor-state' || github.ref == 'refs/heads/fix/zapret2-root-model-storage' || github.ref == 'refs/heads/fix/zapret2-root-socket-helper' || github.ref == 'refs/heads/fix/zapret2-root-socket-assets') && github.event_name != 'workflow_dispatch' && !contains(github.event.head_commit.message, '[publish prerelease]') }}
+          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ (github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/feat/dpts-file-workspace' || github.ref == 'refs/heads/feat/server-favorites-and-scoped-latency' || github.ref == 'refs/heads/fix/dpts-matched-training-evidence' || github.ref == 'refs/heads/feat/dpts-visual-builder' || github.ref == 'refs/heads/fix/zapret2-http-composition' || github.ref == 'refs/heads/feat/dpts-matrix-composer' || github.ref == 'refs/heads/feat/dpts-offline-local' || github.ref == 'refs/heads/fix/zapret2-tls-record-chain' || github.ref == 'refs/heads/feat/dpts-csv-export' || github.ref == 'refs/heads/fix/zapret2-native-tls-chain' || github.ref == 'refs/heads/feat/root-capability-survey' || github.ref == 'refs/heads/fix/zapret2-context-heads-v5' || github.ref == 'refs/heads/feat/dpts-report-archive' || github.ref == 'refs/heads/feat/local-backend-choice' || github.ref == 'refs/heads/fix/zapret2-sparse-renewal' || github.ref == 'refs/heads/fix/zapret2-root-admission' || github.ref == 'refs/heads/fix/zapret2-root-runtime-contract' || github.ref == 'refs/heads/fix/zapret2-auto-executor-state' || github.ref == 'refs/heads/fix/zapret2-root-model-storage' || github.ref == 'refs/heads/fix/zapret2-root-socket-helper' || github.ref == 'refs/heads/fix/zapret2-root-socket-assets' || github.ref == 'refs/heads/fix/zapret2-root-socket-lifecycle') && github.event_name != 'workflow_dispatch' && !contains(github.event.head_commit.message, '[publish prerelease]') }}
         run: python3 tools/release/check_upgrade_code.py
       - name: Build optimized ARM64 release variant with Alpine and Xray
         shell: bash

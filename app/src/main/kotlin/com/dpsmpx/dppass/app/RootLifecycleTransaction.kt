@@ -207,6 +207,9 @@ internal class RootLifecycleTransaction(
     fun captureWatchdog(script: String): String =
         captureChild(RootChildIdentity.captureScript("$directory/watch.pid", generation, script, procRoot))
 
+    fun watchdogHealthy(script: String): String =
+        RootChildIdentity.matchesScript("$directory/watch.pid", generation, script, procRoot)
+
     // Validate the entire set before removing any sidecar. In particular,
     // an outstanding IPv6/watchdog PID must not erase the primary evidence.
     // A filesystem failure during unlink remains retryable; this is not
