@@ -3,9 +3,10 @@
 set -euo pipefail
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
+rate_limited=false
 for attempt in 1 2 3 4; do
   refresh=()
-  if (( attempt > 1 )); then refresh=(--refresh-dependencies); fi
+  if (( attempt > 1 )) && [[ "$rate_limited" == false ]]; then refresh=(--refresh-dependencies); fi
   set +e
   ./gradlew --no-daemon --console=plain "${refresh[@]}" "$@" 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
@@ -29,6 +30,13 @@ for attempt in 1 2 3 4; do
   if ! grep -Eq 'could not resolve plugin artifact|Could not resolve all (files|artifacts|dependencies)|Could not (GET|HEAD|download)' "$log"; then
     exit "$status"
   fi
-  echo "::warning::Gradle dependency resolution failed; retry $((attempt+1))/4 refreshing metadata using the same pinned versions"
-  sleep "$((15 * (1 << (attempt-1))))"
+  if grep -Eq 'Received status code 429 from server' "$log"; then
+    rate_limited=true
+    echo "::warning::Gradle repository rate limited; retry $((attempt+1))/4 without refreshing cached dependencies"
+    sleep "$((60 * (1 << (attempt-1))))"
+  else
+    rate_limited=false
+    echo "::warning::Gradle dependency resolution failed; retry $((attempt+1))/4 refreshing metadata using the same pinned versions"
+    sleep "$((15 * (1 << (attempt-1))))"
+  fi
 done

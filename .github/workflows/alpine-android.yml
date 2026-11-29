@@ -251,7 +251,7 @@ jobs:
         run: |
           set -euo pipefail
           extra=()
-          if [[ "$GITHUB_REF_NAME" == "feature/dppass-0.8.3" || "$GITHUB_REF_NAME" == "fix/signed-root-candidate-assets" ]]; then
+          if [[ "$GITHUB_REF_NAME" == "feature/dppass-0.8.3" || "$GITHUB_REF_NAME" == "fix/signed-root-candidate-assets" || "$GITHUB_REF_NAME" == "fix/zapret2-acceptance-bundle" ]]; then
             extra+=("-Pdppass.localDpiNativeCandidate=true")
           fi
           ./gradlew --no-daemon --console=plain :app:assembleRelease -Pdppass.alpine=true -Pdppass.nativeAbis=arm64-v8a -Pdppass.abiSplit=true "${extra[@]}"
@@ -279,7 +279,7 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import glob, hashlib, os, zipfile
-          candidate = os.environ["GITHUB_REF_NAME"] in ("feature/dppass-0.8.3", "fix/signed-root-candidate-assets")
+          candidate = os.environ["GITHUB_REF_NAME"] in ("feature/dppass-0.8.3", "fix/signed-root-candidate-assets", "fix/zapret2-acceptance-bundle")
           apks = glob.glob("build/alpine-release-signed/*.apk")
           assert len(apks) == 1, apks
           with zipfile.ZipFile(apks[0]) as z:
@@ -310,7 +310,7 @@ jobs:
           apk="$(find build/alpine-release-signed -maxdepth 1 -type f -name '*.apk' -print -quit)"
           python3 tools/localdpi/check_root_pidfd_apk.py "$apk"
           python3 tools/xray/native.py check-root-socket-apk "$apk"
-          if [[ "$GITHUB_REF_NAME" == "feature/dppass-0.8.3" || "$GITHUB_REF_NAME" == "fix/signed-root-candidate-assets" ]]; then
+          if [[ "$GITHUB_REF_NAME" == "feature/dppass-0.8.3" || "$GITHUB_REF_NAME" == "fix/signed-root-candidate-assets" || "$GITHUB_REF_NAME" == "fix/zapret2-acceptance-bundle" ]]; then
             python3 tools/xray/native.py check-root-packet-apk "$apk"
             role=candidate
           else
@@ -320,7 +320,7 @@ jobs:
           python3 tools/release/check_root_candidate_manifest.py "$RUNNER_TEMP/root-candidate-manifest.txt" "$role"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.dpsmpx.dppass'"
       - name: Prepare verified updater asset for device acceptance
-        if: github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]'))
+        if: github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]')))
         shell: bash
         env:
           UPDATE_MODE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.publication == 'prerelease') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish prerelease]'))) && 'prerelease' || 'artifact' }}
@@ -337,7 +337,7 @@ jobs:
           printf 'Commit: %s\nActions run: https://github.com/%s/actions/runs/%s\n' \
             "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build/update-candidate/BUILD_SOURCE.txt
       - name: Verify signed native candidate includes exact MIT provenance and unchanged reference assets
-        if: github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/fix/signed-root-candidate-assets'
+        if: github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/fix/signed-root-candidate-assets' || github.ref == 'refs/heads/fix/zapret2-acceptance-bundle'
         shell: bash
         run: |
           set -euo pipefail
@@ -346,17 +346,17 @@ jobs:
           python3 tools/localdpi/check_debug_apk.py "$baseline" "$candidate" \
             --commit "$GITHUB_SHA" --manifest build/alpine-release-signed/NATIVE_CANDIDATE.txt
       - name: Attach native candidate identity to updater artifact
-        if: github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]'))
+        if: github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]')))
         run: cp -- build/alpine-release-signed/NATIVE_CANDIDATE.txt build/update-candidate/NATIVE_CANDIDATE.txt
       - name: Verify prepared updater artifact before upload
-        if: github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]'))
+        if: github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]')))
         run: |
           python3 tools/device/verify_installed_candidate.py --bundle build/update-candidate \
             --expected-commit "$GITHUB_SHA" \
             --apksigner "$ANDROID_HOME/build-tools/36.0.0/apksigner" \
             --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt"
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]'))
+        if: github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]')))
         with:
           name: DPpass-verified-update-candidate
           path: build/update-candidate/
