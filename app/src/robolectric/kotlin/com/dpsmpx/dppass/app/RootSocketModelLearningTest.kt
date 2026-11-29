@@ -122,6 +122,70 @@ class RootSocketModelLearningTest {
     }
 
     @Test
+    fun diagnosticsWithoutModelAreGroupedAndDeduplicated() {
+        val learner = RootSocketModelLearning(null)
+        val data = line(4, entry(1, 1, "split", 15000), entry(2, 1, "split", 0, true),
+            entry(3, 2, "pass", 17000)) + line(6, entry(1, 1, "split", 18000))
+        val expected = mapOf(
+            RootSocketObservationKey(4, "TLS", "split") to RootSocketObservationCounts(1, 1),
+            RootSocketObservationKey(4, "HTTP", "pass") to RootSocketObservationCounts(1, 0),
+            RootSocketObservationKey(6, "TLS", "split") to RootSocketObservationCounts(1, 0),
+        )
+        var reports = 0
+        repeat(3) {
+            learner.consume(epoch, data, { _, _, _ -> error("no model") }, report = {
+                assertEquals(expected, it)
+                ++reports == 2
+            }) { _, _ -> error("no model") }
+        }
+        assertEquals(2, reports)
+        learner.consume(epoch, data, { _, _, _ -> error("no model") }, report = { error("duplicate") }) { _, _ ->
+            error("no model")
+        }
+    }
+
+    @Test
+    fun diagnosticCursorIsIndependentOfFailedModelCommit() {
+        val learner = RootSocketModelLearning(byteArrayOf(1))
+        val data = line(4, entry(1, 2, "pass", 20000))
+        var reports = 0
+        var trainings = 0
+        var commits = 0
+        repeat(3) {
+            learner.consume(epoch, data, { _, _, _ ->
+                trainings++
+                byteArrayOf(2)
+            }, report = {
+                assertEquals(mapOf(RootSocketObservationKey(4, "HTTP", "pass") to RootSocketObservationCounts(1, 0)), it)
+                reports++
+                true
+            }) { _, _ -> ++commits == 2 }
+        }
+        assertEquals(1, reports)
+        assertEquals(2, trainings)
+        assertEquals(2, commits)
+    }
+
+    @Test
+    fun diagnosticsRejectMalformedOrStaleSnapshotBeforePublication() {
+        val learner = RootSocketModelLearning(null)
+        val one = line(4, entry(1, 1, "split", 20000))
+        fun read(data: String, current: RootSocketTrainingEpoch = epoch) {
+            learner.consume(current, data, { _, _, _ -> error("no model") },
+                report = { error("invalid report") }) { _, _ -> error("no model") }
+        }
+        read(one, epoch.copy(generation = 8))
+        assertFailsWith<IllegalArgumentException> { read(one + line(6, entry(1, 1, "pass", 0))) }
+        // The rejected batch did not advance the diagnostic cursor.
+        var accepted = 0
+        learner.consume(epoch, one, { _, _, _ -> error("no model") }, report = {
+            accepted++
+            true
+        }) { _, _ -> error("no model") }
+        assertEquals(1, accepted)
+    }
+
+    @Test
     fun exactRootSnapshotCommitLeavesVpnAndRegeneratedModelAlone() {
         val directory = Files.createTempDirectory("dppass-root-learning-test").toFile()
         try {
