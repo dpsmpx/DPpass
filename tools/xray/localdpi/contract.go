@@ -5,6 +5,10 @@ import "fmt"
 // ContractVersion changes only for incompatible executor/evidence semantics.
 const ContractVersion = 1
 
+// SocketPayloadEvidenceBytes is the high transport-reward threshold, not
+// application-level verification. Socket executors share the same boundary.
+const SocketPayloadEvidenceBytes = 128 * 1024
+
 type ExecutorKind uint8
 
 const (

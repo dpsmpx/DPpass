@@ -41,7 +41,7 @@ func newSocketCapabilities() localdpi.Capabilities {
 }
 // 128 KiB of actual downstream traffic is stronger evidence than the
 // small JSON/HTML metadata which can load even while media/CDN stalls.
-const adaptivePayloadThreshold = 128 * 1024
+const adaptivePayloadThreshold = localdpi.SocketPayloadEvidenceBytes
 // Feed/API responses can be smaller than a media segment. Repeated
 // nontrivial payloads are weak evidence, not a successful video probe.
 const adaptiveSmallResponseThreshold = 12 * 1024

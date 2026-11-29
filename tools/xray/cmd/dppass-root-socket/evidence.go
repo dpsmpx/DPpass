@@ -61,6 +61,7 @@ type observedFlow struct {
 	epoch      networkEpoch
 	initial    atomic.Pointer[firstDecision]
 	earlyReply bool // only the downstream relay reads and writes it
+	reported   bool // downstream relay owns both flags until it finishes
 }
 
 func (j *evidenceJournal) begin() *observedFlow {
@@ -108,8 +109,36 @@ func (r observedReply) Read(b []byte) (int, error) {
 	return n, err
 }
 
+// observedDelivery counts only bytes successfully delivered to the local
+// client, not bytes merely read from the upstream socket. The writer wraps
+// the actual socket and does not modify the stream or deadlines.
+type observedDelivery struct {
+	io.Writer
+	ctx       context.Context
+	flow      *observedFlow
+	delivered int64
+}
+
+func (w *observedDelivery) Write(b []byte) (int, error) {
+	n, err := w.Writer.Write(b)
+	if err == nil && n == len(b) && !w.flow.reported {
+		// Saturate at the shared high-reward threshold. Additional bytes
+		// cannot improve this observation and must not overflow the counter.
+		w.delivered = min(int64(localdpi.SocketPayloadEvidenceBytes), w.delivered+int64(n))
+		if w.delivered == localdpi.SocketPayloadEvidenceBytes {
+			w.flow.finish(w.ctx, w.delivered)
+		}
+	}
+	return n, err
+}
+
+// Emit at most one observation per connection. High-volume delivery can
+// be reported while the stream is still open; shorter responses retain the
+// previous clean-half-close rule. Neither is verified application content.
 func (f *observedFlow) finish(ctx context.Context, received int64) {
-	if decision := f.initial.Load(); decision != nil && !f.earlyReply && ctx.Err() == nil {
+	if decision := f.initial.Load(); !f.reported && decision != nil && !f.earlyReply &&
+		ctx.Err() == nil && received > 0 {
+		f.reported = true
 		f.journal.record(f.epoch, *decision, received)
 	}
 }

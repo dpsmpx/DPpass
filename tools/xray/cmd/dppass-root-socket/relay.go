@@ -98,10 +98,12 @@ func forward(
 		finished <- finishHalf(upstream, err)
 	}()
 	var source io.Reader = upstream
+	var destination io.Writer = client
 	if observation != nil {
 		source = observedReply{upstream, observation}
+		destination = &observedDelivery{Writer: client, ctx: ctx, flow: observation}
 	}
-	received, err := io.Copy(client, source)
+	received, err := io.Copy(destination, source)
 	replied := finishHalf(client, err)
 	sent := <-finished
 	if sent && replied && observation != nil {
