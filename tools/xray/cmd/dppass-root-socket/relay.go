@@ -19,6 +19,7 @@ func serve(
 	resolve func(*net.TCPConn) (netip.AddrPort, error),
 	dial func(context.Context, netip.AddrPort) (*net.TCPConn, error),
 	planner *tcpPlanner,
+	journal *evidenceJournal,
 ) error {
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
@@ -41,9 +42,13 @@ func serve(
 		}
 		select {
 		case slots <- struct{}{}:
+			var observation *observedFlow
+			if journal != nil {
+				observation = journal.begin()
+			}
 			workers.Go(func() {
 				defer func() { <-slots }()
-				forward(ctx, client, resolve, dial, planner)
+				forward(ctx, client, resolve, dial, planner, observation)
 			})
 		default:
 			_ = client.Close()
@@ -57,6 +62,7 @@ func forward(
 	resolve func(*net.TCPConn) (netip.AddrPort, error),
 	dial func(context.Context, netip.AddrPort) (*net.TCPConn, error),
 	planner *tcpPlanner,
+	observation *observedFlow,
 ) {
 	defer client.Close()
 	address, err := resolve(client)
@@ -74,29 +80,35 @@ func forward(
 	}
 	stop := context.AfterFunc(ctx, closeBoth)
 	defer stop()
-	copyHalf := func(to *net.TCPConn, send func() error) {
-		if err := send(); err != nil {
+	finishHalf := func(to *net.TCPConn, err error) bool {
+		if err != nil || to.CloseWrite() != nil {
 			closeBoth()
-			return
+			return false
 		}
-		if err := to.CloseWrite(); err != nil {
-			closeBoth()
-		}
+		return true
 	}
-	finished := make(chan struct{})
+	finished := make(chan bool, 1)
 	go func() {
-		defer close(finished)
-		copyHalf(upstream, func() error {
-			if planner != nil {
-				return planner.copy(ctx, upstream, client)
+		var err error
+		if planner != nil {
+			var applied func(firstDecision)
+			if observation != nil {
+				applied = observation.applied
 			}
-			_, err := io.Copy(upstream, client)
-			return err
-		})
+			err = planner.copy(ctx, upstream, client, applied)
+		} else {
+			_, err = io.Copy(upstream, client)
+		}
+		finished <- finishHalf(upstream, err)
 	}()
-	copyHalf(client, func() error {
-		_, err := io.Copy(client, upstream)
-		return err
-	})
-	<-finished
+	var source io.Reader = upstream
+	if observation != nil {
+		source = observedReply{upstream, observation}
+	}
+	received, err := io.Copy(client, source)
+	replied := finishHalf(client, err)
+	sent := <-finished
+	if sent && replied && observation != nil {
+		observation.finish(ctx, received)
+	}
 }

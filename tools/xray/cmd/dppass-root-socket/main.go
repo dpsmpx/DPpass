@@ -31,8 +31,9 @@ func run(ctx context.Context, args []string, uid int, stdout io.Writer) error {
 		_, err := fmt.Fprintln(stdout, protocolVersion)
 		return err
 	}
-	if len(args) < 2 || len(args) > 3 || args[0] != "serve" || (len(args) == 3 && args[2] != "tcp-plan") {
-		return errors.New("usage: dppass-root-socket serve <loopback:port> [tcp-plan]")
+	if (len(args) != 2 && len(args) != 3 && len(args) != 6) ||
+		args[0] != "serve" || (len(args) > 2 && args[2] != "tcp-plan") {
+		return errors.New("usage: dppass-root-socket serve <loopback:port> [tcp-plan [epoch-file session-id snapshot-file]]")
 	}
 	network, address, err := listenerAddress(args[1])
 	if err != nil {
@@ -42,8 +43,15 @@ func run(ctx context.Context, args []string, uid int, stdout io.Writer) error {
 		return errors.New("ROOT socket helper requires effective UID 0")
 	}
 	var planner *tcpPlanner
-	if len(args) == 3 {
+	if len(args) > 2 {
 		planner, err = newTCPPlanner(true)
+		if err != nil {
+			return err
+		}
+	}
+	var journal *evidenceJournal
+	if len(args) == 6 {
+		journal, err = newEvidenceJournal(args[3], args[4], args[5], planner.capabilities)
 		if err != nil {
 			return err
 		}
@@ -57,7 +65,16 @@ func run(ctx context.Context, args []string, uid int, stdout io.Writer) error {
 	if _, err := fmt.Fprintln(stdout, "ready"); err != nil {
 		return err
 	}
-	return serve(ctx, listener.(*net.TCPListener), 64, originalDestination, dialDestination, planner)
+	if journal != nil {
+		flushCtx, cancel := context.WithCancel(ctx)
+		flushed := make(chan struct{})
+		go func() {
+			defer close(flushed)
+			journal.flush(flushCtx)
+		}()
+		defer func() { cancel(); <-flushed }()
+	}
+	return serve(ctx, listener.(*net.TCPListener), 64, originalDestination, dialDestination, planner, journal)
 }
 
 func listenerAddress(raw string) (string, netip.AddrPort, error) {

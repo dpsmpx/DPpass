@@ -1,0 +1,158 @@
+//go:build linux
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dpsmpx/dppass/tools/xray/localdpi"
+)
+
+const evidenceSession = "0123456789abcdef0123456789abcdef"
+
+func newFixtureJournal(t *testing.T) *evidenceJournal {
+	t.Helper()
+	dir := t.TempDir()
+	j, err := newEvidenceJournal(filepath.Join(dir, "epoch"), evidenceSession,
+		filepath.Join(dir, "evidence.json"), testTCPPlanner(t).capabilities)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+func setEpoch(t *testing.T, j *evidenceJournal, value string) {
+	t.Helper()
+	if err := os.WriteFile(j.epochPath, []byte("v1 "+evidenceSession+" "+value), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readSnapshot(t *testing.T, j *evidenceJournal) evidenceSnapshot {
+	t.Helper()
+	if err := j.publish(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(j.snapshotPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(j.snapshotPath)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("invalid private snapshot mode: %v, %v", info, err)
+	}
+	var snapshot evidenceSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func TestEvidenceEpochRequiresExactRegularSessionRecord(t *testing.T) {
+	j := newFixtureJournal(t)
+	for _, bad := range []string{"0 WIFI\n", "01 WIFI\n", "+1 WIFI\n", "1 wifi\n", "1 NONE\n",
+		"1 WIFI", "1 WIFI\n\n", "1 WIFI\nmore", strings.Repeat("9", 100) + " WIFI\n"} {
+		setEpoch(t, j, bad)
+		if j.begin() != nil {
+			t.Fatalf("unexpected admission for %q", bad)
+		}
+	}
+	setEpoch(t, j, "1 WIFI\n")
+	if j.begin() == nil {
+		t.Fatal("valid record rejected")
+	}
+	sibling := j.epochPath + ".original"
+	if err := os.Rename(j.epochPath, sibling); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sibling, j.epochPath); err != nil {
+		t.Fatal(err)
+	}
+	if j.begin() != nil {
+		t.Fatal("epoch symlink accepted")
+	}
+}
+
+func TestEvidenceJournalKeepsBoundedCurrentGeneration(t *testing.T) {
+	j := newFixtureJournal(t)
+	setEpoch(t, j, "1 WIFI\n")
+	old := j.begin()
+	if old == nil {
+		t.Fatal("missing flow epoch")
+	}
+	decision := firstDecision{localdpi.HTTP, "split", 8}
+	// Invalid method/transport combinations cannot turn bytes into evidence.
+	j.record(old.epoch, firstDecision{localdpi.QUIC, "split", 8}, 1)
+	j.record(old.epoch, decision, 0)
+	for n := 1; n <= maxObservations+4; n++ {
+		j.record(old.epoch, decision, int64(n))
+	}
+	a := readSnapshot(t, j)
+	if a.Executor != localdpi.RootSocket || a.Generation != 1 || a.Version != 1 ||
+		a.Network != "WIFI" || a.Session != evidenceSession || len(a.Observations) != maxObservations ||
+		a.Observations[0] != (observation{5, localdpi.HTTP, "split", 5}) {
+		t.Fatalf("unexpected bounded snapshot: %+v", a)
+	}
+	setEpoch(t, j, "2 MOBILE\n")
+	if err := j.publish(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(j.snapshotPath); !os.IsNotExist(err) {
+		t.Fatalf("previous network snapshot was not retired: %v", err)
+	}
+	old.applied(decision)
+	old.finish(context.Background(), 999)
+	next := j.begin()
+	if next == nil {
+		t.Fatal("missing next flow epoch")
+	}
+	next.applied(decision)
+	next.finish(context.Background(), 77)
+	b := readSnapshot(t, j)
+	if b.Generation != 2 || b.Network != "MOBILE" || len(b.Observations) != 1 ||
+		b.Observations[0] != (observation{maxObservations + 5, localdpi.HTTP, "split", 77}) {
+		t.Fatalf("unexpected next-generation snapshot: %+v", b)
+	}
+}
+
+func TestEvidenceRequiresAppliedWriteAndReplyAfterIt(t *testing.T) {
+	j := newFixtureJournal(t)
+	setEpoch(t, j, "7 OTHER\n")
+	ctx := context.Background()
+	flow := j.begin()
+	flow.finish(ctx, 100) // checked plan absent or initial write failed
+	early := j.begin()
+	if _, err := io.Copy(io.Discard, observedReply{bytes.NewBufferString("banner"), early}); err != nil {
+		t.Fatal(err)
+	}
+	early.applied(firstDecision{localdpi.HTTP, "split", 8})
+	early.finish(ctx, 100)
+	cancelled, cancel := context.WithCancel(ctx)
+	flow.applied(firstDecision{localdpi.HTTP, "split", 8})
+	cancel()
+	flow.finish(cancelled, 100)
+	flow.finish(ctx, 0)
+	if j.sequence != 0 {
+		t.Fatalf("neutral events entered the journal: %d", j.sequence)
+	}
+	// The real planner publishes the method only after both writes.
+	confirmed := j.begin()
+	if err := testTCPPlanner(t).copy(ctx, io.Discard, bytes.NewReader(httpFixture), confirmed.applied); err != nil {
+		t.Fatal(err)
+	}
+	count, err := io.Copy(io.Discard, observedReply{bytes.NewBufferString("response"), confirmed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmed.finish(ctx, count)
+	if got := readSnapshot(t, j).Observations; len(got) != 1 || got[0].Downstream != count {
+		t.Fatalf("missing confirmed observation: %+v", got)
+	}
+}

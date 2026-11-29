@@ -1,0 +1,222 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/dpsmpx/dppass/tools/xray/localdpi"
+	"golang.org/x/sys/unix"
+)
+
+const maxObservations = 64
+
+type networkEpoch struct {
+	generation uint64
+	category   string
+}
+
+type observation struct {
+	Sequence   uint64             `json:"sequence"`
+	Transport  localdpi.Transport `json:"transport"`
+	Method     string             `json:"method"`
+	Downstream int64              `json:"downstream_bytes"`
+}
+
+type evidenceSnapshot struct {
+	Version      int                   `json:"version"`
+	Executor     localdpi.ExecutorKind `json:"executor"`
+	Session      string                `json:"session"`
+	Generation   uint64                `json:"generation"`
+	Network      string                `json:"network"`
+	Observations []observation         `json:"observations"`
+}
+
+// Both listeners read one app-owned epoch, and each publishes its own bounded
+// journal. The collector never retains names, addresses or packet bytes.
+type evidenceJournal struct {
+	epochPath, session, snapshotPath string
+	capabilities                     localdpi.Capabilities
+	mu                               sync.Mutex
+	epoch                            networkEpoch
+	observations                     []observation
+	sequence                         uint64
+	published                        uint64 // only the periodic flusher uses this
+}
+
+type observedFlow struct {
+	journal    *evidenceJournal
+	epoch      networkEpoch
+	initial    atomic.Pointer[firstDecision]
+	earlyReply bool // only the downstream relay reads and writes it
+}
+
+func (j *evidenceJournal) begin() *observedFlow {
+	epoch := j.current()
+	if epoch.generation == 0 {
+		return nil
+	}
+	return &observedFlow{journal: j, epoch: epoch}
+}
+
+func (f *observedFlow) applied(decision firstDecision) {
+	f.initial.Store(&decision)
+}
+
+type observedReply struct {
+	io.Reader
+	flow *observedFlow
+}
+
+func (r observedReply) Read(b []byte) (int, error) {
+	n, err := r.Reader.Read(b)
+	if n > 0 && r.flow.initial.Load() == nil {
+		r.flow.earlyReply = true
+	}
+	return n, err
+}
+
+func (f *observedFlow) finish(ctx context.Context, received int64) {
+	if decision := f.initial.Load(); decision != nil && !f.earlyReply && ctx.Err() == nil {
+		f.journal.record(f.epoch, *decision, received)
+	}
+}
+
+func newEvidenceJournal(epochPath, session, snapshotPath string, caps localdpi.Capabilities) (*evidenceJournal, error) {
+	for _, path := range []string{epochPath, snapshotPath} {
+		if !filepath.IsAbs(path) || path == "/" || filepath.Clean(path) != path {
+			return nil, errors.New("invalid ROOT socket evidence path")
+		}
+	}
+	if epochPath == snapshotPath || len(session) != 32 || strings.IndexFunc(session, func(c rune) bool {
+		return !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')
+	}) >= 0 {
+		return nil, errors.New("invalid ROOT socket evidence session")
+	}
+	return &evidenceJournal{epochPath: epochPath, session: session, snapshotPath: snapshotPath, capabilities: caps}, nil
+}
+
+func (j *evidenceJournal) current() networkEpoch {
+	fd, err := unix.Open(j.epochPath, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return networkEpoch{}
+	}
+	file := os.NewFile(uintptr(fd), j.epochPath)
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 80 {
+		return networkEpoch{}
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, 81))
+	if err != nil || len(raw) > 80 || !strings.HasSuffix(string(raw), "\n") {
+		return networkEpoch{}
+	}
+	fields := strings.Split(strings.TrimSuffix(string(raw), "\n"), " ")
+	if len(fields) != 4 || fields[0] != "v1" || fields[1] != j.session {
+		return networkEpoch{}
+	}
+	generation, err := strconv.ParseUint(fields[2], 10, 63)
+	if err != nil || generation == 0 || strconv.FormatUint(generation, 10) != fields[2] {
+		return networkEpoch{}
+	}
+	switch fields[3] {
+	case "MOBILE", "WIFI", "OTHER":
+		return networkEpoch{generation, fields[3]}
+	default:
+		return networkEpoch{}
+	}
+}
+
+func (j *evidenceJournal) record(start networkEpoch, decision firstDecision, received int64) {
+	if start.generation == 0 || !localdpi.SocketDownstream(received).ValidSocketObservation() {
+		return
+	}
+	flow := localdpi.FlowIdentity{
+		Executor: localdpi.RootSocket, Generation: start.generation,
+		Transport: decision.transport, MethodID: decision.method,
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	current := j.current()
+	if current != start || !flow.Matches(j.capabilities, current.generation) ||
+		(start != j.epoch && start.generation <= j.epoch.generation) {
+		return
+	}
+	if j.epoch != start {
+		j.observations = j.observations[:0]
+		j.epoch = start
+	}
+	j.sequence++
+	if len(j.observations) == maxObservations {
+		copy(j.observations, j.observations[1:])
+		j.observations = j.observations[:maxObservations-1]
+	}
+	j.observations = append(j.observations, observation{j.sequence, decision.transport, decision.method, received})
+}
+
+func (j *evidenceJournal) publish() error {
+	j.mu.Lock()
+	if j.current() != j.epoch {
+		j.mu.Unlock()
+		if j.published != 0 {
+			if err := os.Remove(j.snapshotPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			j.published = 0
+		}
+		return nil
+	}
+	if j.sequence == j.published {
+		j.mu.Unlock()
+		return nil
+	}
+	seq := j.sequence
+	snapshot := evidenceSnapshot{
+		Version: 1, Executor: localdpi.RootSocket, Session: j.session, Generation: j.epoch.generation,
+		Network: j.epoch.category, Observations: append([]observation(nil), j.observations...),
+	}
+	j.mu.Unlock()
+	temp, err := os.CreateTemp(filepath.Dir(j.snapshotPath), ".root-socket-evidence-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	err = json.NewEncoder(temp).Encode(snapshot)
+	closeErr := temp.Close()
+	if err != nil || closeErr != nil {
+		return errors.Join(err, closeErr)
+	}
+	if j.current() != (networkEpoch{snapshot.Generation, snapshot.Network}) {
+		return nil
+	}
+	if err := os.Rename(temp.Name(), j.snapshotPath); err != nil {
+		return err
+	}
+	j.published = seq
+	return nil
+}
+
+func (j *evidenceJournal) flush(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			// Evidence is optional. Retain the bounded journal and retry if
+			// the output cannot be written, without affecting the sockets.
+			_ = j.publish()
+		}
+	}
+}

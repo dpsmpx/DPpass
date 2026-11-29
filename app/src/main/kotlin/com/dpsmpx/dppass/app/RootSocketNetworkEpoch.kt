@@ -1,0 +1,130 @@
+package com.dpsmpx.dppass.app
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+
+internal data class RootSocketEpochSource(val file: File, val session: String) {
+    init {
+        require(file.isAbsolute)
+        require(session.length == 32 && session.all { it in '0'..'9' || it in 'a'..'f' })
+    }
+}
+
+/** Один владелец обновляет файл атомарно. Помощники читают его без блокировки. */
+internal class RootSocketEpochFile(val source: RootSocketEpochSource) {
+    private val temporary = File(source.file.parentFile, "${source.file.name}.new")
+    private var generation = 0L
+    private var pending = false
+
+    fun publish(category: String?, networkChanged: Boolean) {
+        if (networkChanged) {
+            generation++
+            pending = true
+        }
+        if (!pending) return
+        try {
+            temporary.writeText("v1 ${source.session} $generation ${category ?: "NONE"}\n")
+            Files.move(temporary.toPath(), source.file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            pending = false
+        } catch (_: IOException) {
+            clear()
+        }
+    }
+
+    fun clear() {
+        source.file.delete()
+        temporary.delete()
+    }
+}
+
+/** Публикует только номер и категорию сети. Адреса остаются в памяти Android. */
+internal class RootSocketNetworkEpoch(context: Context) : AutoCloseable {
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private val epochFile = RootSocketEpochFile(RootSocketEpochSource(
+        File(context.noBackupFilesDir, "root-socket-epoch"),
+        UUID.randomUUID().toString().replace("-", ""),
+    ))
+    val source: RootSocketEpochSource get() = epochFile.source
+    private var closed = false
+    private var registered = false
+    private var network: Network? = null
+    private var category: String? = null
+    private var links: LinkProperties? = null
+    private data class Current(val network: Network, val category: String, val links: LinkProperties)
+    private var current: Current? = null
+
+    private val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = transition {
+            if (this.network != network) {
+                this.network = network
+                category = null
+                links = null
+            }
+        }
+
+        override fun onLost(network: Network) = transition {
+            if (this.network == network) {
+                this.network = null
+                category = null
+                links = null
+            }
+        }
+
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = transition {
+            if (this.network == network) category = categoryOf(capabilities)
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = transition {
+            if (this.network == network) links = properties
+        }
+    }
+
+    @Synchronized
+    fun start() {
+        val manager = connectivity ?: return
+        check(!closed && !registered)
+        epochFile.clear()
+        try {
+            manager.registerDefaultNetworkCallback(callback)
+            registered = true
+        } catch (_: RuntimeException) {
+            // Перенаправление работает и без сбора статистики.
+        }
+    }
+
+    @Synchronized
+    private fun transition(change: RootSocketNetworkEpoch.() -> Unit) {
+        if (closed || !registered) return
+        change()
+        val active = network
+        val type = category
+        val properties = links
+        val next = if (active != null && type != null && properties != null) Current(active, type, properties) else null
+        epochFile.publish(next?.category, networkChanged = next != current)
+        current = next
+    }
+
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        closed = true
+        if (registered) runCatching { connectivity?.unregisterNetworkCallback(callback) }
+        epochFile.clear()
+    }
+
+    private fun categoryOf(capabilities: NetworkCapabilities): String? = when {
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+            !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> null
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "MOBILE"
+        else -> "OTHER"
+    }
+}

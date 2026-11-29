@@ -5,10 +5,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Owns the packaged ROOT Socket processes for a single admitted session. */
-internal class RootSocketRuntime(private val context: Context, tcpPlanning: Boolean) :
+internal class RootSocketRuntime(private val context: Context, private val tcpPlanning: Boolean) :
     AdmittedRootDpiRuntime(RootDpiExecutor.SOCKET.kind) {
     private val lifecycle = RootSocketLifecycle(tcpPlanning = tcpPlanning)
     private var ipv6 = false
+    private var networkEpoch: RootSocketNetworkEpoch? = null
 
     override fun launch(admission: RootDpiPreflight.Admission) {
         val enableIpv6 = admission.ipv6Output && supportsIpv6Redirect()
@@ -19,8 +20,15 @@ internal class RootSocketRuntime(private val context: Context, tcpPlanning: Bool
                 ?: error("ROOT: помощник ROOT Socket отсутствует в APK")
             try {
                 val owner = RootOwnerIdentity(android.os.Process.myPid(), RootProcessIdentity.currentAppStartTime())
-                val startup = lifecycle.start(owner, enableIpv6, pidfd, socket)
-                rootLaunchWithRollback(launch = { execute(startup) }, rollback = { execute(lifecycle.stop()) })
+                val epoch = if (tcpPlanning) RootSocketNetworkEpoch(context).also { it.start() } else null
+                try {
+                    val startup = lifecycle.start(owner, enableIpv6, pidfd, socket, epoch?.source)
+                    rootLaunchWithRollback(launch = { execute(startup) }, rollback = { execute(lifecycle.stop()) })
+                    networkEpoch = epoch
+                } catch (failure: Throwable) {
+                    epoch?.close()
+                    throw failure
+                }
                 ipv6 = enableIpv6
             } finally {
                 socket.discard()
@@ -31,7 +39,11 @@ internal class RootSocketRuntime(private val context: Context, tcpPlanning: Bool
     }
 
     override suspend fun stop(): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching { execute(lifecycle.stop()) }
+        runCatching {
+            networkEpoch?.close()
+            networkEpoch = null
+            execute(lifecycle.stop())
+        }
     }
 
     override suspend fun alive(): Boolean = withContext(Dispatchers.IO) {

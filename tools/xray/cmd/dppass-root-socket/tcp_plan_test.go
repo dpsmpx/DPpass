@@ -73,9 +73,9 @@ func TestRootTCPPlannerAdmissionAndSelection(t *testing.T) {
 		if !ok {
 			t.Fatal("fixture has no host")
 		}
-		cut, err := planner.firstCut(tc.first)
-		if err != nil || cut != s+(e-s)/2 {
-			t.Fatalf("cut = %d, %v", cut, err)
+		decision, err := planner.decide(tc.first)
+		if err != nil || decision != (firstDecision{tc.transport, "split", s + (e-s)/2}) {
+			t.Fatalf("decision = %+v, %v", decision, err)
 		}
 	}
 }
@@ -88,9 +88,9 @@ func TestRootTCPPlannerPassesUnrecognizedOrIncompleteFirstRead(t *testing.T) {
 		[]byte("GET / HTTP/1.1\r\nHost: a.example\r\nHOST: b.example\r\n\r\n"),
 		append(bytes.Clone(httpFixture), make([]byte, 16*1024)...),
 	} {
-		cut, err := planner.firstCut(tc)
-		if err != nil || cut != 0 {
-			t.Fatalf("ineligible input of %d bytes: %d, %v", len(tc), cut, err)
+		decision, err := planner.decide(tc)
+		if err != nil || decision != (firstDecision{}) {
+			t.Fatalf("ineligible input of %d bytes: %+v, %v", len(tc), decision, err)
 		}
 	}
 }
@@ -120,7 +120,7 @@ func TestRootTCPPlannerWritesFirstSplitOnceAndKeepsTail(t *testing.T) {
 		}
 		var w recordingWriter
 		src := io.MultiReader(bytes.NewReader(tc.first), bytes.NewReader(tail))
-		if err := planner.copy(context.Background(), &w, src); err != nil {
+		if err := planner.copy(context.Background(), &w, src, nil); err != nil {
 			t.Fatal(err)
 		}
 		if len(w.chunks) != tc.parts+1 || !bytes.Equal(w.chunks[tc.parts], tail) ||
@@ -147,7 +147,7 @@ func TestRootTCPPlannerDoesNotReplayAfterShortWriteOrCancellation(t *testing.T) 
 	p := testTCPPlanner(t)
 	for _, part := range []int{1, 2} {
 		w := shortWriter{failAt: part}
-		if err := p.copy(context.Background(), &w, bytes.NewReader(httpFixture)); !errors.Is(err, io.ErrShortWrite) ||
+		if err := p.copy(context.Background(), &w, bytes.NewReader(httpFixture), nil); !errors.Is(err, io.ErrShortWrite) ||
 			w.calls != part {
 			t.Fatalf("short write: %v, calls=%d", err, w.calls)
 		}
@@ -155,7 +155,7 @@ func TestRootTCPPlannerDoesNotReplayAfterShortWriteOrCancellation(t *testing.T) 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var cancelled recordingWriter
-	if err := p.copy(ctx, &cancelled, bytes.NewReader(httpFixture)); !errors.Is(err, context.Canceled) || len(cancelled.chunks) != 0 {
+	if err := p.copy(ctx, &cancelled, bytes.NewReader(httpFixture), nil); !errors.Is(err, context.Canceled) || len(cancelled.chunks) != 0 {
 		t.Fatalf("cancelled flow: %v, writes=%d", err, len(cancelled.chunks))
 	}
 }

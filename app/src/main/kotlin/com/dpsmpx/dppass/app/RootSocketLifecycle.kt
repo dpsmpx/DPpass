@@ -19,6 +19,8 @@ internal class RootSocketLifecycle(
     private val watchdog = "$directory/watch.sh"
     private val ready4 = "$directory/ready4"
     private val ready6 = "$directory/ready6"
+    private val evidence4 = "$directory/evidence4.json"
+    private val evidence6 = "$directory/evidence6.json"
 
     init {
         require(port in 1..65535)
@@ -27,8 +29,10 @@ internal class RootSocketLifecycle(
     fun start(
         owner: RootOwnerIdentity, ipv6: Boolean,
         pidfd: RootHelperDeployment.Staged, socket: RootHelperDeployment.Staged,
+        epoch: RootSocketEpochSource? = null,
     ): String {
         require(pidfd.helper == RootPackagedHelper.PIDFD && socket.helper == RootPackagedHelper.SOCKET)
+        require(tcpPlanning || epoch == null)
         val watchScript = lifecycle.watchdog(
             RootProcessIdentity.appAlive(owner.pid, owner.startTime) + " && " + healthy(ipv6),
             cleanup(stopWatch = false),
@@ -46,8 +50,8 @@ internal class RootSocketLifecycle(
             "printf '%s\\n' \"\$!\" > ${quote("$directory/watch.pid")}",
             lifecycle.captureWatchdog(watchdog),
             lifecycle.watchdogHealthy(watchdog),
-            launchListener("127.0.0.1:$port", "pid", ready4),
-            if (ipv6) launchListener("[::1]:$port", "pid6", ready6) else ":",
+            launchListener("127.0.0.1:$port", "pid", ready4, epoch, evidence4),
+            if (ipv6) launchListener("[::1]:$port", "pid6", ready6, epoch, evidence6) else ":",
             redirect.install(ipv6),
         ).joinToString("\n")
         return lifecycle.start(cleanup(), launch, owner, preservePreviousOwner = true, prepare = pidfd.install(directory))
@@ -59,10 +63,15 @@ internal class RootSocketLifecycle(
 
     fun probeIpv6(): String = redirect.probeIpv6()
 
-    private fun launchListener(address: String, name: String, readiness: String): String {
+    private fun launchListener(address: String, name: String, readiness: String,
+                               epoch: RootSocketEpochSource?, snapshot: String): String {
         val file = quote(readiness)
         val ready = readyReceipt(readiness)
-        val command = "${quote(executable)} serve ${quote(address)}" + if (tcpPlanning) " tcp-plan" else ""
+        val command = buildString {
+            append("${quote(executable)} serve ${quote(address)}")
+            if (tcpPlanning) append(" tcp-plan")
+            if (epoch != null) append(" ${quote(epoch.file.absolutePath)} ${quote(epoch.session)} ${quote(snapshot)}")
+        }
         return listOf(
             "test ! -e $file && test ! -L $file || exit 1",
             RootProcessIdentity.detachedCommand(command, readiness),
@@ -92,6 +101,7 @@ internal class RootSocketLifecycle(
         appendLine(RootPidfdCleanup.stopExecutable(directory, "pid", executable, requirePidfd = true))
         appendLine(RootPidfdCleanup.stopExecutable(directory, "pid6", executable, requirePidfd = true))
         appendLine("rm -f ${quote(ready4)} ${quote(ready6)}")
+        appendLine("rm -f ${quote(evidence4)} ${quote(evidence6)} ${quote(directory)}/.root-socket-evidence-*")
     }
 
     companion object {
