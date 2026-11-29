@@ -202,7 +202,7 @@ func TestLiveDeliveryRejectsNeutralAndFailedEvents(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if scenario != "unapplied" && scenario != "late-apply" {
+			if scenario != "unapplied" {
 				flow.applied(firstDecision{localdpi.HTTP, "split", 8})
 			}
 			switch scenario {
@@ -233,7 +233,7 @@ func TestFirstReplyTimeoutEvidenceRequiresActualUpstreamRead(t *testing.T) {
 			flow := j.begin()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			if scenario != "unapplied" {
+			if scenario != "unapplied" && scenario != "late-apply" {
 				flow.applied(firstDecision{localdpi.HTTP, "split", 8})
 			}
 			if scenario == "cancelled" { cancel() }
