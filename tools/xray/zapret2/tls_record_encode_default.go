@@ -22,6 +22,10 @@ func encodeHTTPHostNameCase(first []byte, _ bool) ([]byte,bool) {
 // No native predicate exists in this build; the shared Go check suffices.
 func nativeServerHelloPrefix(_ []byte) bool {return true}
 
+func encodeHTTPHostCombined(first []byte, _ bool) ([]byte,bool) {
+    return localdpi.HTTPHostCombined(first)
+}
+
 func localNativeHTTPDiagnostic(_, _ string, _ []byte, _ bool) bool {return false}
 
 func nativeLocalTLSChainEnabled() bool {return false}

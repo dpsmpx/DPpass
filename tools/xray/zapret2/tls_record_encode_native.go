@@ -54,7 +54,20 @@ func localNativePlan(tag,network string) bool {
 // Only the exact built-in loopback fixture in a diagnostic invocation
 // can select the local HTTP encoder instead of the chosen Alpine planner.
 func localNativeHTTPDiagnostic(tag,network string,first []byte,diagnostic bool) bool {
-    return diagnostic && network=="tcp" && tag==TagPrefix+"http-hostcase" && IsLocalHTTPFixture(first)
+    return diagnostic && network=="tcp" &&
+        (tag==TagPrefix+"http-hostcase" || tag==TagPrefix+"http-host-combined") && IsLocalHTTPFixture(first)
+}
+
+// On the exact tagged loopback fixture, the composed method must execute
+// the original ByeDPI Host-name operation. The second, portable operation
+// preserves framing and authority. No partial rewrite or fallback on failure.
+func encodeHTTPHostCombined(first []byte, diagnostic bool) ([]byte,bool) {
+    if diagnostic && IsLocalHTTPFixture(first) {
+        named,ok:=native.HTTPHostCase(first)
+        if !ok {return nil,false}
+        return localdpi.HTTPHostOWSTab(named)
+    }
+    return localdpi.HTTPHostCombined(first)
 }
 
 func encodeHTTPHostNameCase(first []byte, diagnostic bool) ([]byte,bool) {
