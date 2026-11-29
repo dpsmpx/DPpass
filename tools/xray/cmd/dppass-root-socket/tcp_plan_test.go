@@ -219,3 +219,59 @@ func TestRootTCPPlannerDoesNotReplayAfterShortWriteOrCancellation(t *testing.T) 
 		t.Fatalf("cancelled flow: %v, writes=%d", err, len(cancelled.chunks))
 	}
 }
+
+func TestRootTCPPlannerExploresBothRankDirectionsIndependently(t *testing.T) {
+	p := testTCPPlanner(t)
+	j := newFixtureJournal(t)
+	publish := func(generation int, mask uint8) {
+		t.Helper()
+		line := fmt.Sprintf("v2 %s %d WIFI %d\n", evidenceSession, generation, mask)
+		if err := os.WriteFile(j.epochPath, []byte(line), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hello := tlsFixture(t)
+	check := func(first []byte, want string) {
+		t.Helper()
+		flow := j.begin()
+		var w recordingWriter
+		if err := p.copy(context.Background(), &w, bytes.NewReader(first), flow); err != nil {
+			t.Fatal(err)
+		}
+		decision := flow.initial.Load()
+		if decision == nil || decision.method != want || !bytes.Equal(bytes.Join(w.chunks, nil), first) {
+			t.Fatalf("selected %+v, want %s; stream must be unchanged", decision, want)
+		}
+	}
+	publish(1, 0)
+	for n := 1; n <= 7; n++ {
+		check(httpFixture, "split")
+		check(hello, "split")
+	}
+	// A change to the HTTP preference cannot reset TLS exploration.
+	publish(1, 2)
+	check(httpFixture, "pass")
+	check(hello, "pass")
+	for n := 2; n <= 7; n++ {
+		check(httpFixture, "pass")
+	}
+	check(httpFixture, "split")
+	check(httpFixture, "pass")
+	check(hello, "split")
+	// New generation resets both counters; stale flow is neutral and
+	// does not consume the first selection of the new generation.
+	old := j.begin()
+	publish(2, 0)
+	if !old.preferPass(localdpi.HTTP) {
+		t.Fatal("stale flow did not use the direct baseline")
+	}
+	for n := 1; n <= 7; n++ {
+		check(httpFixture, "split")
+		check(hello, "split")
+	}
+	check(httpFixture, "pass")
+	check(hello, "pass")
+	if !j.begin().preferPass(localdpi.QUIC) {
+		t.Fatal("unsupported transport did not fail safely")
+	}
+}
