@@ -10,6 +10,8 @@ import (
 	"net/netip"
 	"testing"
 	"time"
+
+	"github.com/dpsmpx/dppass/tools/xray/localdpi"
 )
 
 const testTimeout = 3 * time.Second
@@ -203,5 +205,79 @@ func TestPlannedRelayPreservesServerFirstAndHalfClose(t *testing.T) {
 	cancel()
 	if err := waitResult(t, done); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPlannedRelayReportsDeliveredPayloadBeforeConnectionCloses(t *testing.T) {
+	entrance, target := loopback(t), loopback(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	journal := newFixtureJournal(t)
+	setEpoch(t, journal, "1 WIFI\n")
+	planner := testTCPPlanner(t)
+	go func() {
+		done <- serve(ctx, entrance, 1,
+			func(*net.TCPConn) (netip.AddrPort, error) { return fixtureDestination, nil },
+			func(ctx context.Context, _ netip.AddrPort) (*net.TCPConn, error) { return dialFixture(ctx, target) },
+			planner, journal)
+	}()
+	client := connect(t, entrance)
+	upstream := accept(t, target)
+	// Keep the request side open. Wait for the first planned request to
+	// arrive before sending the response. A test-only retry waits for the
+	// journal, not for either socket to close.
+	if _, err := client.Write(httpFixture); err != nil {
+		t.Fatal(err)
+	}
+	request := make([]byte, len(httpFixture))
+	if _, err := io.ReadFull(upstream, request); err != nil || !bytes.Equal(request, httpFixture) {
+		t.Fatalf("request mismatch: %v", err)
+	}
+	// The original first-write contract can conservatively ignore a
+	// response racing the final write. A second request byte proves the
+	// planner has completed and entered ordinary relay.
+	if _, err := client.Write([]byte{0}); err != nil {
+		t.Fatal(err)
+	}
+	var barrier [1]byte
+	if _, err := io.ReadFull(upstream, barrier[:]); err != nil {
+		t.Fatal(err)
+	}
+	response := bytes.Repeat([]byte{42}, localdpi.SocketPayloadEvidenceBytes)
+	if _, err := upstream.Write(response); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len(response))
+	if _, err := io.ReadFull(client, got); err != nil || !bytes.Equal(got, response) {
+		t.Fatalf("response mismatch: %v", err)
+	}
+	until := time.Now().Add(testTimeout)
+	for {
+		journal.mu.Lock()
+		count := journal.sequence
+		journal.mu.Unlock()
+		if count == 1 {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("no live observation before close")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	snapshot := readSnapshot(t, journal)
+	if len(snapshot.Observations) != 1 || snapshot.Observations[0].Downstream != int64(len(response)) {
+		t.Fatalf("unexpected snapshot: %+v", snapshot)
+	}
+	writeAndFinish(t, client, []byte("tail"))
+	readAll(t, upstream, []byte("tail"))
+	writeAndFinish(t, upstream, []byte("reply tail"))
+	readAll(t, client, []byte("reply tail"))
+	cancel()
+	if err := waitResult(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if journal.sequence != 1 {
+		t.Fatal("close duplicated the live observation")
 	}
 }

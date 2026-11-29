@@ -156,3 +156,67 @@ func TestEvidenceRequiresAppliedWriteAndReplyAfterIt(t *testing.T) {
 		t.Fatalf("missing confirmed observation: %+v", got)
 	}
 }
+
+func TestLiveDeliveryReportsOnlyOnceAtSharedThreshold(t *testing.T) {
+	j := newFixtureJournal(t)
+	setEpoch(t, j, "1 WIFI\n")
+	ctx := context.Background()
+	flow := j.begin()
+	flow.applied(firstDecision{localdpi.HTTP, "split", 8})
+	writer := &observedDelivery{Writer: io.Discard, ctx: ctx, flow: flow}
+	half := make([]byte, localdpi.SocketPayloadEvidenceBytes/2)
+	if _, err := writer.Write(half); err != nil {
+		t.Fatal(err)
+	}
+	if j.sequence != 0 {
+		t.Fatal("short live response entered the journal")
+	}
+	if _, err := writer.Write(half); err != nil {
+		t.Fatal(err)
+	}
+	got := readSnapshot(t, j).Observations
+	if len(got) != 1 || got[0].Downstream != localdpi.SocketPayloadEvidenceBytes {
+		t.Fatalf("live observation: %+v", got)
+	}
+	if _, err := writer.Write(half); err != nil {
+		t.Fatal(err)
+	}
+	flow.finish(ctx, 3*int64(len(half)))
+	if j.sequence != 1 {
+		t.Fatal("live and final observations were both recorded")
+	}
+}
+
+func TestLiveDeliveryRejectsNeutralAndFailedEvents(t *testing.T) {
+	for _, scenario := range []string{"early", "unapplied", "stale", "cancelled", "short-write"} {
+		t.Run(scenario, func(t *testing.T) {
+			j := newFixtureJournal(t)
+			setEpoch(t, j, "1 WIFI\n")
+			flow := j.begin()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var dest io.Writer = io.Discard
+			if scenario == "early" {
+				if _, err := io.Copy(io.Discard, observedReply{bytes.NewBufferString("banner"), flow}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario != "unapplied" {
+				flow.applied(firstDecision{localdpi.HTTP, "split", 8})
+			}
+			switch scenario {
+			case "stale":
+				setEpoch(t, j, "2 MOBILE\n")
+			case "cancelled":
+				cancel()
+			case "short-write":
+				dest = &shortWriter{failAt: 1}
+			}
+			writer := &observedDelivery{Writer: dest, ctx: ctx, flow: flow}
+			_, _ = writer.Write(make([]byte, localdpi.SocketPayloadEvidenceBytes))
+			if j.sequence != 0 {
+				t.Fatal("unconfirmed live observation")
+			}
+		})
+	}
+}
