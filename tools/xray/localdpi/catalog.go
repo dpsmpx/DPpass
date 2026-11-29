@@ -116,7 +116,7 @@ func StrategyModelFormat(executor ExecutorKind) string {
     case VPNSocket:
         return ModelFormat()
     case RootSocket:
-        return ModelFormat() + ";executor=root-socket"
+        return ModelFormat() + ";executor=root-socket;tcp-pass-slot=8"
     case RootPacket:
         return ModelFormat() + ";executor=root-packet"
     default:
@@ -140,6 +140,18 @@ func NeuralIndex(id string, t Transport) int {
         index++
     }
     return -1
+}
+
+// RootSocketNeuralIndex admits only the two registered TCP actions.
+ // The ROOT-only layout uses the otherwise unused final QUIC slot for
+ // its TCP pass control. Its format explicitly declares that meaning.
+func RootSocketNeuralIndex(id string, t Transport) int {
+    if t != TLS && t != HTTP { return -1 }
+    switch id {
+    case "split": return NeuralIndex(id, t)
+    case "pass": return NeuralIndex(id, QUIC)
+    default: return -1
+    }
 }
 
 // Profiles returns explicitly selectable planner profiles.

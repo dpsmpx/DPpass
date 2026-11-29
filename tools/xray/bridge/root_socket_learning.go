@@ -10,7 +10,7 @@ import (
 )
 
 // RankRootSocketModel projects V5 onto the socket helper's two supported
-// methods. pass has no TCP model output, so it is a neutral logit of zero.
+// methods. Their separately learned logits are compared in each TCP context.
 // Each network occupies two bits (TLS, HTTP), in OTHER/MOBILE/WIFI order.
 // Untrained heads and ties keep the registered split-first policy.
 func RankRootSocketModel(raw []byte) (byte, error) {
@@ -26,12 +26,14 @@ func RankRootSocketModel(raw []byte) (byte, error) {
 				continue
 			}
 			transport := nnHostTransport(host)
-			index := localdpi.NeuralIndex("split", transport)
-			if index < 0 {
+			split := localdpi.RootSocketNeuralIndex("split", transport)
+			pass := localdpi.RootSocketNeuralIndex("pass", transport)
+			if split < 0 || pass < 0 {
 				continue
 			}
-			score, _ := nnForwardWithKeys(w, host, index, false, network, nil)
-			if score < 0 {
+			splitScore, _ := nnForwardWithKeys(w, host, split, false, network, nil)
+			passScore, _ := nnForwardWithKeys(w, host, pass, false, network, nil)
+			if splitScore < passScore {
 				preferPass |= 1 << (network*2 + int32(transport-localdpi.TLS))
 			}
 		}
@@ -41,12 +43,12 @@ func RankRootSocketModel(raw []byte) (byte, error) {
 
 // TrainRootSocketModel applies a bounded, non-persistent batch to the exact
 // ROOT model passed by the app. The caller owns the epoch and disk commit.
-// Each record is protocol (one byte), evidence kind (one byte), and
-// delivered size (eight bytes, BE). Only explicit first-reply timeouts
+// Each record is protocol, method (1=split, 2=pass), evidence kind
+// (one byte each), and delivered size (eight bytes, BE). Only explicit first-reply timeouts
 // may carry zero bytes.
 // No destination features are present, so this updates contextual heads only.
 func TrainRootSocketModel(raw []byte, network string, batch []byte) ([]byte, error) {
-	const entrySize = 10
+	const entrySize = 11
 	if len(batch) == 0 || len(batch) > 128*entrySize || len(batch)%entrySize != 0 {
 		return nil, errors.New("invalid ROOT socket observation batch")
 	}
@@ -74,14 +76,20 @@ func TrainRootSocketModel(raw []byte, network string, batch []byte) ([]byte, err
 		default:
 			return nil, errors.New("invalid ROOT socket observation transport")
 		}
-		received := int64(binary.BigEndian.Uint64(batch[2:entrySize]))
-		evidence := localdpi.Evidence{Kind: localdpi.EvidenceKind(batch[1]), Bytes: received}
+		var method string
+		switch batch[1] {
+		case 1: method = "split"
+		case 2: method = "pass"
+		default: return nil, errors.New("invalid ROOT socket observation method")
+		}
+		received := int64(binary.BigEndian.Uint64(batch[3:entrySize]))
+		evidence := localdpi.Evidence{Kind: localdpi.EvidenceKind(batch[2]), Bytes: received}
 		if !evidence.ValidSocketObservation() {
 			return nil, errors.New("invalid ROOT socket evidence kind or downstream count")
 		}
-		// split is currently the only trainable action admitted by the
-		// ROOT TCP helper. pass remains a neutral baseline.
-		n.learnObservation(host, "split", received, false)
+		index := localdpi.RootSocketNeuralIndex(method, localdpi.Transport(batch[0]))
+		if index < 0 { return nil, errors.New("unregistered ROOT socket method") }
+		n.learnObservationAtIndex(host, index, received, false)
 		batch = batch[entrySize:]
 	}
 	snapshot := n.export()

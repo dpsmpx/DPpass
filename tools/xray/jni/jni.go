@@ -233,7 +233,7 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeAckZapret2NeuralModel(env 
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeTrainRootSocketModel
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeTrainRootSocketModel(env *C.JNIEnv, _ C.jclass, model C.jbyteArray, network C.jbyteArray, batch C.jbyteArray) C.jbyteArray {
     if C.dppass_length(env, model) > 1<<20 || C.dppass_length(env, network) > 6 ||
-        C.dppass_length(env, batch) > 128*10 {
+        C.dppass_length(env, batch) > 128*11 {
         return status(env, byte(bridge.KindContract), "ROOT socket training input exceeds budget")
     }
     snapshot, err := bridge.TrainRootSocketModel(bytesOf(env, model), string(bytesOf(env, network)), bytesOf(env, batch))

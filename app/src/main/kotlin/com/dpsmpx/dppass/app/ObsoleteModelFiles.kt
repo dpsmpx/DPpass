@@ -18,7 +18,8 @@ internal object ObsoleteModelFiles {
     data class Result(val changed: Boolean, val removed: List<Entry> = emptyList(), val failed: List<Entry> = emptyList())
 
     private fun candidate(name: String): Boolean =
-        name == "strategy-v2.json" || name == "server-v1.json" || pendingName.matches(name)
+        name == "strategy-v2.json" || name == "strategy-root-socket-v5.json" ||
+            name == "server-v1.json" || pendingName.matches(name)
 
     private fun attrs(path: Path): BasicFileAttributes =
         Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
@@ -50,6 +51,12 @@ internal object ObsoleteModelFiles {
                 val format = ModelJsonPreflight.format(raw, MAX_BYTES) ?: return null
                 if (!Regex("dppass-strategy-mlp-v[1-4](:[A-Za-z0-9=,;_-]+)?").matches(format) &&
                     format !in setOf("dppass-zapret2-mlp-v2", "dppass-zapret2-mlp-v3")) return null
+                Reason.RETIRED_STRATEGY
+            }
+            name == "strategy-root-socket-v5.json" -> {
+                // Only the exact retired ROOT model marker is removable.
+                if (ModelJsonPreflight.format(raw, MAX_BYTES) !=
+                    "dppass-strategy-mlp-v5:tcp=split-1,split,fake-3,fake-5,disorder,tlsrec-split;quic=fake-3,fake-5,pass;executor=root-socket") return null
                 Reason.RETIRED_STRATEGY
             }
             name == "server-v1.json" -> {

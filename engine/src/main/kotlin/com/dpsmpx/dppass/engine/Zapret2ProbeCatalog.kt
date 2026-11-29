@@ -32,7 +32,7 @@ object Zapret2ProbeCatalog {
     val modelOutputs: Int = modelTcpMethods.size + modelQuicMethods.size
     val modelFormat: String = "dppass-strategy-mlp-v5:tcp=" +
         modelTcpMethods.joinToString(",") + ";quic=" + modelQuicMethods.joinToString(",")
-    val rootSocketModelFormat: String = modelFormat + ";executor=root-socket"
+    val rootSocketModelFormat: String = modelFormat + ";executor=root-socket;tcp-pass-slot=8"
     val rootPacketModelFormat: String = modelFormat + ";executor=root-packet"
 
     /** Dedicated test ingress; routes through the real protected exp dialer. */

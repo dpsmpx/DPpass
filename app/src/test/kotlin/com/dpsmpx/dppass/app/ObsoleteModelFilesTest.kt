@@ -87,6 +87,19 @@ class ObsoleteModelFilesTest {
         }
     }
 
+    @Test fun onlyExactRetiredRootSocketFormatCanBeRemoved() = withDirectory { root ->
+        val retired = model(root, "strategy-root-socket-v5.json",
+            "dppass-strategy-mlp-v5:tcp=split-1,split,fake-3,fake-5,disorder,tlsrec-split;quic=fake-3,fake-5,pass;executor=root-socket")
+        val active = Zapret2NeuralModel.Kind.ROOT_SOCKET
+        val current = model(root, active.filename, active.format)
+        val preview = requireNotNull(ObsoleteModelFiles.scan(root))
+        assertEquals(listOf(retired.name), preview.map { it.name })
+        assertEquals(preview, ObsoleteModelFiles.clean(root, preview).removed)
+        assertTrue(current.exists())
+        model(root, retired.name, active.format)
+        assertTrue(requireNotNull(ObsoleteModelFiles.scan(root)).isEmpty())
+    }
+
     @Test fun formatMarkerMustBeTopLevelAndUnambiguous() {
         fun format(raw: String) = ModelJsonPreflight.format(raw.encodeToByteArray(), 1024)
         assertEquals("old", format("""{"sparse":{"format":"fake"},"format":"old"}"""))

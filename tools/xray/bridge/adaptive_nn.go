@@ -419,12 +419,16 @@ func (n *adaptiveNeural) learn(host, candidate string, downstream int64) {
 }
 
 func (n *adaptiveNeural) learnObservation(host, candidate string, downstream int64, useSparse bool) {
+    n.learnObservationAtIndex(host, localdpi.NeuralIndex(candidate,nnHostTransport(host)), downstream, useSparse)
+}
+
+// Only executor-specific callers may supply an explicitly admitted output.
+func (n *adaptiveNeural) learnObservationAtIndex(host string, idx int, downstream int64, useSparse bool) {
     // Do not treat an ACK, TLS handshake or short API metadata as proof
     // that video/content is usable.
     if downstream > 0 && downstream < adaptiveSmallResponseThreshold { return }
     quic := strings.HasPrefix(host, "udp:")
-    idx := localdpi.NeuralIndex(candidate,nnHostTransport(host))
-    if idx < 0 { return }
+    if idx < 0 || idx >= adaptiveNNOutput { return }
     reward := 0.0
     if downstream >= adaptivePayloadThreshold { reward = 1 }
     if downstream >= adaptiveSmallResponseThreshold && downstream < adaptivePayloadThreshold { reward = 0.7 }

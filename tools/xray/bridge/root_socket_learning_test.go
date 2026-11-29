@@ -12,7 +12,7 @@ import (
 )
 
 func rootSocketSample(transport localdpi.Transport, downstream int64) []byte {
-	return binary.BigEndian.AppendUint64([]byte{byte(transport), byte(localdpi.Downstream)}, uint64(downstream))
+	return binary.BigEndian.AppendUint64([]byte{byte(transport), 1, byte(localdpi.Downstream)}, uint64(downstream))
 }
 
 func TestRootSocketModelLearnsOnlyMatchingContext(t *testing.T) {
@@ -76,10 +76,11 @@ func TestRootSocketModelRejectsWrongExecutorAndInvalidEvidence(t *testing.T) {
 		{root, "NONE", sample},
 		{root, "OTHER", rootSocketSample(localdpi.QUIC, adaptivePayloadThreshold)},
 		{root, "OTHER", rootSocketSample(localdpi.HTTP, 0)},
-		{root, "OTHER", sample[:9]},
-		{root, "OTHER", binary.BigEndian.AppendUint64([]byte{byte(localdpi.HTTP), byte(localdpi.FirstReplyTimeout)}, 1)},
-		{root, "OTHER", binary.BigEndian.AppendUint64([]byte{byte(localdpi.HTTP), byte(localdpi.Cancelled)}, 0)},
-		{root, "OTHER", make([]byte, 129*10)},
+		{root, "OTHER", sample[:10]},
+		{root, "OTHER", binary.BigEndian.AppendUint64([]byte{byte(localdpi.HTTP), 1, byte(localdpi.FirstReplyTimeout)}, 1)},
+		{root, "OTHER", binary.BigEndian.AppendUint64([]byte{byte(localdpi.HTTP), 1, byte(localdpi.Cancelled)}, 0)},
+		{root, "OTHER", make([]byte, 129*11)},
+		{root, "OTHER", binary.BigEndian.AppendUint64([]byte{byte(localdpi.HTTP), 3, byte(localdpi.Downstream)}, 20000)},
 	} {
 		if out, err := TrainRootSocketModel(tc.model, tc.network, tc.batch); err == nil || out != nil {
 			t.Fatal("invalid attempt returned a model")
@@ -169,7 +170,7 @@ func TestRootSocketTimeoutTrainsOnlyMatchingContext(t *testing.T) {
 	w.OutputBias[split] = 0
 	raw, err = json.Marshal(w)
 	if err != nil { t.Fatal(err) }
-	batch := binary.BigEndian.AppendUint64([]byte{byte(localdpi.HTTP), byte(localdpi.FirstReplyTimeout)}, 0)
+	batch := binary.BigEndian.AppendUint64([]byte{byte(localdpi.HTTP), 1, byte(localdpi.FirstReplyTimeout)}, 0)
 	updated, err := TrainRootSocketModel(raw, "WIFI", batch)
 	if err != nil { t.Fatal(err) }
 	learned, err := parseExecutorAdaptiveNN(updated, localdpi.RootSocket)
@@ -180,5 +181,44 @@ func TestRootSocketTimeoutTrainsOnlyMatchingContext(t *testing.T) {
 	}
 	if got, err := RankRootSocketModel(updated); err != nil || got != 0b100000 {
 		t.Fatalf("timeout preferences = %06b, %v", got, err)
+	}
+}
+
+func TestRootSocketPassLearnsIndependentBaseline(t *testing.T) {
+	raw := generatedExecutorTestModel(t, localdpi.RootSocket, 32)
+	w, err := parseExecutorAdaptiveNN(raw, localdpi.RootSocket)
+	if err != nil { t.Fatal(err) }
+	split := localdpi.RootSocketNeuralIndex("split", localdpi.HTTP)
+	pass := localdpi.RootSocketNeuralIndex("pass", localdpi.HTTP)
+	if pass < 0 || split < 0 || pass == split || localdpi.RootSocketNeuralIndex("pass", localdpi.QUIC) != -1 {
+		t.Fatal("wrong ROOT-only output admission")
+	}
+	clear(w.Output[split])
+	clear(w.Output[pass])
+	w.OutputBias[split], w.OutputBias[pass] = 0, 0
+	raw, err = json.Marshal(w)
+	if err != nil { t.Fatal(err) }
+	success := binary.BigEndian.AppendUint64([]byte{byte(localdpi.HTTP), 2, byte(localdpi.Downstream)}, adaptivePayloadThreshold)
+	updated, err := TrainRootSocketModel(raw, "WIFI", success)
+	if err != nil { t.Fatal(err) }
+	learned, err := parseExecutorAdaptiveNN(updated, localdpi.RootSocket)
+	if err != nil { t.Fatal(err) }
+	if learned.ContextObservations[4] != 1 || learned.ContextBias[4][pass*(adaptiveNNInput+1)] <= 0 ||
+		learned.ContextBias[4][split*(adaptiveNNInput+1)] != 0 {
+		t.Fatal("pass trained the wrong output")
+	}
+	if got, err := RankRootSocketModel(updated); err != nil || got != 0b100000 {
+		t.Fatalf("pass should win its own context: %06b, %v", got, err)
+	}
+	timeout := binary.BigEndian.AppendUint64([]byte{byte(localdpi.HTTP), 2, byte(localdpi.FirstReplyTimeout)}, 0)
+	for i := 0; i < 3; i++ {
+		updated, err = TrainRootSocketModel(updated, "WIFI", timeout)
+		if err != nil { t.Fatal(err) }
+	}
+	if got, err := RankRootSocketModel(updated); err != nil || got != 0 {
+		t.Fatalf("pass timeouts should lower only its own ranking: %06b, %v", got, err)
+	}
+	if _, err := parseExecutorAdaptiveNN(updated, localdpi.VPNSocket); err == nil {
+		t.Fatal("ROOT pass snapshot admitted as VPN")
 	}
 }

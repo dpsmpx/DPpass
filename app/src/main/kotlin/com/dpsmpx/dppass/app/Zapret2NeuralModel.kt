@@ -22,7 +22,7 @@ object Zapret2NeuralModel {
     ) {
         STRATEGY("strategy-v5.json", Zapret2ProbeCatalog.modelFormat, Zapret2ProbeCatalog.modelOutputs, 9),
         SERVER("server-v1.json", "dppass-server-mlp-v4", 1, ServerContextHead.CONTEXTS),
-        ROOT_SOCKET("strategy-root-socket-v5.json", Zapret2ProbeCatalog.rootSocketModelFormat,
+        ROOT_SOCKET("strategy-root-socket-v6.json", Zapret2ProbeCatalog.rootSocketModelFormat,
             Zapret2ProbeCatalog.modelOutputs, 9),
         ROOT_PACKET("strategy-root-packet-v5.json", Zapret2ProbeCatalog.rootPacketModelFormat,
             Zapret2ProbeCatalog.modelOutputs, 9);
@@ -89,8 +89,14 @@ object Zapret2NeuralModel {
             repeat(second) { rows.put(vector(first, first)) }
         }
         val output = JSONArray().also { rows ->
-            repeat(kind.outputRows) { rows.put(vector(if (second > 0) second else first,
-                if (second > 0) second else first)) }
+            repeat(kind.outputRows) { index ->
+                val width = if (second > 0) second else first
+                // ROOT TCP pass has a neutral initial prior, independent
+                // of the randomly generated strategy outputs.
+                rows.put(if (kind == Kind.ROOT_SOCKET && index == kind.outputs - 1)
+                    JSONArray().apply { repeat(width) { put(0.0) } }
+                else vector(width, width))
+            }
         }
         val obj = JSONObject()
             .put("format", kind.format)
