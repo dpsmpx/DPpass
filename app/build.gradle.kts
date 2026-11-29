@@ -304,6 +304,7 @@ if (alpineEnabled) {
         val rootPidfd = rootProject.file("tools/localdpi")
         val ndk = androidComponents.sdkComponents.ndkDirectory
         val sdk = androidComponents.sdkComponents.sdkDirectory
+        val rootSocketAbis = requestedNativeAbis
         val url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/alpine-minirootfs-3.24.3-aarch64.tar.gz"
         val pin = "4d3f80afaebd447c5591a63a73bde380a149fe8b2d85488cafabb2ff97551f50"
         inputs.files(builder, compat, rootProject.file("tools/xray/go.mod"), rootProject.file("tools/xray/go.sum"))
@@ -311,7 +312,7 @@ if (alpineEnabled) {
             rootPidfd.resolve("root_hotspot_tun.c"), rootPidfd.resolve("root_hotspot_tun.h"),
             rootPidfd.resolve("root_pidfd_cli.c"), rootPidfd.resolve("build_root_pidfd.py"))
         inputs.property("rootPidfdNdkVersion", libs.versions.android.ndk.get())
-        inputs.property("rootSocketAbis", requestedNativeAbis)
+        inputs.property("rootSocketAbis", rootSocketAbis)
         inputs.property("rootSocketMinSdk", libs.versions.android.minSdk.get())
         inputs.files(xrayToolDir.resolve("native.py"), xrayToolDir.resolve("goenv.py"))
         inputs.files(rootProject.fileTree("tools/xray/cmd/dppass-root-socket") {
@@ -389,7 +390,7 @@ if (alpineEnabled) {
             val socket = ProcessBuilder(
                 listOf("python3", xrayToolDir.resolve("native.py").absolutePath, "root-socket-assets",
                     "--out", assets.get().asFile.resolve("root-socket").absolutePath) +
-                    requestedNativeAbis.get().flatMap { listOf("--abi", it) },
+                    rootSocketAbis.get().flatMap { listOf("--abi", it) },
             ).redirectErrorStream(true)
                 .apply { environment()["ANDROID_HOME"] = sdk.get().asFile.absolutePath }
                 .start()
