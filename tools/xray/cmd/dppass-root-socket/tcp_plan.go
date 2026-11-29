@@ -53,13 +53,14 @@ type firstDecision struct {
 	cut       int
 }
 
-func (p *tcpPlanner) decide(first []byte) (firstDecision, error) {
+func (p *tcpPlanner) decide(first []byte, flow *observedFlow) (firstDecision, error) {
 	transport := firstTransport(first)
 	candidates := p.candidates[transport]
 	if len(candidates) == 0 {
 		return firstDecision{}, nil
 	}
-	if candidates[0] == "pass" {
+	if candidates[0] == "pass" ||
+		(flow != nil && p.capabilities.Allows(transport, "pass") && flow.preferPass(transport)) {
 		return firstDecision{transport: transport, method: "pass"}, nil
 	}
 	if candidates[0] != "split" {
@@ -78,12 +79,12 @@ func (p *tcpPlanner) decide(first []byte) (firstDecision, error) {
 
 // Read only once before deciding. Incomplete or unknown data passes through
 // immediately, while the reverse direction can relay a server-first reply.
-func (p *tcpPlanner) copy(ctx context.Context, dst io.Writer, src io.Reader, applied func(firstDecision)) error {
+func (p *tcpPlanner) copy(ctx context.Context, dst io.Writer, src io.Reader, flow *observedFlow) error {
 	var buf [zapret2.MaxFirst]byte
 	n, readErr := src.Read(buf[:])
 	if n > 0 {
 		first := buf[:n]
-		decision, err := p.decide(first)
+		decision, err := p.decide(first, flow)
 		if err != nil {
 			return err
 		}
@@ -95,8 +96,8 @@ func (p *tcpPlanner) copy(ctx context.Context, dst io.Writer, src io.Reader, app
 		if err := writeChunk(ctx, dst, first[decision.cut:]); err != nil {
 			return err
 		}
-		if applied != nil && decision.method != "" && ctx.Err() == nil {
-			applied(decision)
+		if flow != nil && flow.epoch.generation != 0 && decision.method != "" && ctx.Err() == nil {
+			flow.applied(decision)
 		}
 	}
 	if readErr == io.EOF {

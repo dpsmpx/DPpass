@@ -91,11 +91,7 @@ func forward(
 	go func() {
 		var err error
 		if planner != nil {
-			var applied func(firstDecision)
-			if observation != nil {
-				applied = observation.applied
-			}
-			err = planner.copy(ctx, upstream, client, applied)
+			err = planner.copy(ctx, upstream, client, observation)
 		} else {
 			_, err = io.Copy(upstream, client)
 		}

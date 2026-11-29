@@ -25,17 +25,29 @@ internal class RootSocketEpochFile(val source: RootSocketEpochSource) {
     private val temporary = File(source.file.parentFile, "${source.file.name}.new")
     private var generation = 0L
     private var pending = false
+    private var passMask = 0
     var published: RootSocketTrainingEpoch? = null
         private set
 
-    fun publish(category: String?, networkChanged: Boolean) {
+    fun publish(category: String?, networkChanged: Boolean, passRanks: Int = 0) {
+        require(passRanks in 0..63)
+        val mask = when (category) {
+            "OTHER" -> passRanks and 3
+            "MOBILE" -> (passRanks shr 2) and 3
+            "WIFI" -> (passRanks shr 4) and 3
+            else -> 0
+        }
         if (networkChanged) {
             generation++
             pending = true
         }
+        if (mask != passMask) {
+            passMask = mask
+            pending = true
+        }
         if (!pending) return
         try {
-            temporary.writeText("v1 ${source.session} $generation ${category ?: "NONE"}\n")
+            temporary.writeText("v2 ${source.session} $generation ${category ?: "NONE"} $passMask\n")
             Files.move(temporary.toPath(), source.file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             pending = false
             published = category?.let { RootSocketTrainingEpoch(source.session, generation, it) }
@@ -64,6 +76,7 @@ internal class RootSocketNetworkEpoch(context: Context) : AutoCloseable {
     private var network: Network? = null
     private var category: String? = null
     private var links: LinkProperties? = null
+    private var passRanks = 0
     private data class Current(val network: Network, val category: String, val links: LinkProperties)
     private var current: Current? = null
 
@@ -94,9 +107,10 @@ internal class RootSocketNetworkEpoch(context: Context) : AutoCloseable {
     }
 
     @Synchronized
-    fun start() {
+    fun start(initialPassRanks: Int = 0) {
         val manager = connectivity ?: return
         check(!closed && !registered)
+        passRanks = initialPassRanks
         epochFile.clear()
         try {
             manager.registerDefaultNetworkCallback(callback)
@@ -110,8 +124,10 @@ internal class RootSocketNetworkEpoch(context: Context) : AutoCloseable {
     fun trainingEpoch(): RootSocketTrainingEpoch? = epochFile.published
 
     @Synchronized
-    fun rotateForModelChange() {
-        if (!closed) epochFile.publish(current?.category, networkChanged = true)
+    fun updateRanking(ranks: Int, modelChanged: Boolean) {
+        if (closed) return
+        passRanks = ranks
+        epochFile.publish(current?.category, networkChanged = modelChanged, passRanks = ranks)
     }
 
     @Synchronized
@@ -126,7 +142,7 @@ internal class RootSocketNetworkEpoch(context: Context) : AutoCloseable {
         val type = category
         val properties = links
         val next = if (active != null && type != null && properties != null) Current(active, type, properties) else null
-        epochFile.publish(next?.category, networkChanged = next != current)
+        epochFile.publish(next?.category, networkChanged = next != current, passRanks = passRanks)
         current = next
     }
 

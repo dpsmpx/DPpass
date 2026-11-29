@@ -60,12 +60,12 @@ func TestEvidenceEpochRequiresExactRegularSessionRecord(t *testing.T) {
 	for _, bad := range []string{"0 WIFI\n", "01 WIFI\n", "+1 WIFI\n", "1 wifi\n", "1 NONE\n",
 		"1 WIFI", "1 WIFI\n\n", "1 WIFI\nmore", strings.Repeat("9", 100) + " WIFI\n"} {
 		setEpoch(t, j, bad)
-		if j.begin() != nil {
+		if j.current().generation != 0 {
 			t.Fatalf("unexpected admission for %q", bad)
 		}
 	}
 	setEpoch(t, j, "1 WIFI\n")
-	if j.begin() == nil {
+	if j.current().generation == 0 {
 		t.Fatal("valid record rejected")
 	}
 	sibling := j.epochPath + ".original"
@@ -75,7 +75,7 @@ func TestEvidenceEpochRequiresExactRegularSessionRecord(t *testing.T) {
 	if err := os.Symlink(sibling, j.epochPath); err != nil {
 		t.Fatal(err)
 	}
-	if j.begin() != nil {
+	if j.current().generation != 0 {
 		t.Fatal("epoch symlink accepted")
 	}
 }
@@ -144,7 +144,7 @@ func TestEvidenceRequiresAppliedWriteAndReplyAfterIt(t *testing.T) {
 	}
 	// The real planner publishes the method only after both writes.
 	confirmed := j.begin()
-	if err := testTCPPlanner(t).copy(ctx, io.Discard, bytes.NewReader(httpFixture), confirmed.applied); err != nil {
+	if err := testTCPPlanner(t).copy(ctx, io.Discard, bytes.NewReader(httpFixture), confirmed); err != nil {
 		t.Fatal(err)
 	}
 	count, err := io.Copy(io.Discard, observedReply{bytes.NewBufferString("response"), confirmed})

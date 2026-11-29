@@ -241,6 +241,18 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeTrainRootSocketModel(env *
     return newBytes(env, append([]byte{statusOK}, snapshot...))
 }
 
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeRankRootSocketModel
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeRankRootSocketModel(env *C.JNIEnv, _ C.jclass, model C.jbyteArray) C.jint {
+    if C.dppass_length(env, model) > 1<<20 {
+        return -1
+    }
+    rank, err := bridge.RankRootSocketModel(bytesOf(env, model))
+    if err != nil {
+        return -1
+    }
+    return C.jint(rank)
+}
+
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSnapshotZapret2NeuralModel
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSnapshotZapret2NeuralModel(env *C.JNIEnv, _ C.jclass) C.jbyteArray {
     return newBytes(env, bridge.ExportZapret2NeuralModel())
