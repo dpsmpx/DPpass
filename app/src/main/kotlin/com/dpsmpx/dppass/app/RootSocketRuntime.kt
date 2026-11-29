@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.app
 
 import android.content.Context
 import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
+import com.dpsmpx.dppass.diagnostics.Safe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -70,10 +71,20 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
         // Восстановить файл даже без модели: это условие допуска
         // помощника, а не только вход в обучение.
         val current = epoch.trainingEpoch() ?: return
-        if (model == null) return
         val read = RootCommandRunner.runComplete(listOf("su", "-c", lifecycle.readEvidence(ipv6)), timeoutMillis = 2_000L)
         if (read.exitCode != 0) return
-        collector.consume(current, read.stdout, JniXrayRuntime::trainRootSocketModel) { expected, updated ->
+        collector.consume(current, read.stdout, JniXrayRuntime::trainRootSocketModel, report = { counts ->
+            epoch.commitIfCurrent(current) {
+                for ((key, value) in counts) {
+                    DeviceLog.log.info("root_socket_observations",
+                        "network" to Safe(current.network), "generation" to current.generation,
+                        "family" to key.family, "transport" to Safe(key.transport), "method" to Safe(key.method),
+                        "delivered" to value.delivered, "first_reply_timeout" to value.firstReplyTimeouts,
+                        "model_present" to (model != null))
+                }
+                true
+            }
+        }) { expected, updated ->
             epoch.commitIfCurrent(current) {
                 if (updated.isEmpty()) return@commitIfCurrent true
                 if (!Zapret2NeuralModel.storeLearnedSnapshot(context, modelKind, updated, expected))
