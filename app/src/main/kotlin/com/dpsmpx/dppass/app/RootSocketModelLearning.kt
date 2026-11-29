@@ -28,7 +28,7 @@ internal class RootSocketModelLearning(initial: ByteArray?) {
         require(lines.size <= 2)
         val next = consumed.copyOf()
         val received = BooleanArray(2)
-        val batch = ByteBuffer.allocate(2 * MAX_OBSERVATIONS * 10)
+        val batch = ByteBuffer.allocate(2 * MAX_OBSERVATIONS * 11)
         for (line in lines) {
             val family = when {
                 line.startsWith("4 ") -> 0
@@ -62,8 +62,9 @@ internal class RootSocketModelLearning(initial: ByteArray?) {
                 require(sequence > previous && transport in 1L..2L && method != null && method in methods &&
                     timeout != null && (if (timeout) downstream == 0L else downstream > 0L))
                 previous = sequence
-                if (sequence > consumed[family] && method == "split") {
+                if (sequence > consumed[family]) {
                     batch.put(transport.toByte())
+                    batch.put((if (method == "split") 1 else 2).toByte())
                     batch.put((if (timeout == true) 2 else 1).toByte())
                     batch.putLong(downstream)
                 }

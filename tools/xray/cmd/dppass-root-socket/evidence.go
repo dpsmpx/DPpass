@@ -108,7 +108,7 @@ func (f *observedFlow) preferPass(transport localdpi.Transport) bool {
 	j.selections[transport] = (j.selections[transport] + 1) % rootExplorationPeriod
 	preferredPass := mask&(1<<(transport-localdpi.TLS)) != 0
 	// Sample both registered actions in either ranking direction.
-	// Baseline observations remain neutral for the split model.
+	// Each registered action supplies evidence only for its own model output.
 	if j.selections[transport] == 0 {
 		return !preferredPass
 	}
