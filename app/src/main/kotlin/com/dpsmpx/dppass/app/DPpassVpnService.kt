@@ -627,7 +627,7 @@ class DPpassVpnService : VpnService() {
 
     /** Запуск заранее выбранного ROOT-исполнителя без Android TUN. */
     private suspend fun connectRoot(core: DPpassCore, executor: RootDpiExecutor) {
-        val name = getString(executor.label)
+        val name = getString(executor.label(this))
         progress(TunnelStatus.Connecting(name))
         val root = processRootRuntimeCoordinator.bind(executor.create(applicationContext))
         // Capture the original job before entering NonCancellable.

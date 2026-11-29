@@ -48,10 +48,10 @@ class RootSocketLifecycleTest {
         val owner = RootOwnerIdentity(ProcessHandle.current().pid().toInt(), RootProcessIdentity.currentAppStartTime())
         val root = File(dir, "root").path
         val lock = File(dir, "lock").path
-        val first = RootSocketLifecycle(root, lock, "/bin/sh")
+        val first = RootSocketLifecycle(root, lock, "/bin/sh", tcpPlanning = true)
         val second = RootSocketLifecycle(root, lock, "/bin/sh")
         try {
-            assertOk(first.start(owner, true, pidfd, socket))
+            assertOk(first.start(owner, true, pidfd, socket), requirePlan = true)
             assertOk(first.alive(true))
             assertTrue(File(root, "pid6.identity").isFile)
             assertRule("iptables", "169.254.0.0/16")
@@ -228,16 +228,17 @@ class RootSocketLifecycleTest {
             assertEquals(listOf(rule, unrelated.last()), rules(tool).drop(1))
         }
 
-        fun assertOk(script: String) {
-            val result = shell(script)
+        fun assertOk(script: String, requirePlan: Boolean = false) {
+            val result = shell(script, requirePlan = requirePlan)
             assertEquals(0, result.exitCode, result.outputTail)
         }
 
-        fun shell(script: String, badReady: Boolean = false): RootCommandRunner.Result {
+        fun shell(script: String, badReady: Boolean = false, requirePlan: Boolean = false): RootCommandRunner.Result {
             val command = ProcessBuilder("/bin/sh", "-s").apply {
                 environment()["PATH"] = dir.path + ":" + environment()["PATH"]
                 environment()["DPPASS_SOCKET_TEST_DIR"] = dir.path
                 if (badReady) environment()["DPPASS_SOCKET_TEST_BAD_READY"] = "1"
+                if (requirePlan) environment()["DPPASS_SOCKET_TEST_REQUIRE_PLAN"] = "1"
             }
             return RootCommandRunner.runScript(command, script, timeoutMillis = 30_000L)
         }

@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.app.ui
 
 import android.app.AlertDialog
+import android.content.Context
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.RootDpiExecutor
 import com.dpsmpx.dppass.app.TunnelState
@@ -10,12 +11,12 @@ import com.dpsmpx.dppass.connection.Zapret2VpnStrategy
 
 /** Общий выбор локального исполнителя на главном экране и в настройках. */
 internal object LocalBackendChoice {
-    fun label(backend: Zapret2Backend): Int = when (backend) {
+    fun label(context: Context, backend: Zapret2Backend): Int = when (backend) {
         Zapret2Backend.OFF -> R.string.zapret2_off
         Zapret2Backend.VPN_SERVICE -> R.string.local_backend_auto
         Zapret2Backend.BYEDPI_VPN -> R.string.local_backend_byedpi_vpn
         Zapret2Backend.ROOT, Zapret2Backend.BYEDPI_ROOT, Zapret2Backend.ROOT_SOCKET ->
-            checkNotNull(RootDpiExecutor.of(backend)).label
+            checkNotNull(RootDpiExecutor.of(backend)).label(context)
     }
 
     fun show(host: Host, includeProvider: Boolean) {
@@ -26,7 +27,7 @@ internal object LocalBackendChoice {
         val options = (if (includeProvider) listOf(Zapret2Backend.OFF) + choices else choices)
             .filter { RootDpiExecutor.of(it)?.unavailable(activity) == null }
         val selected = options.indexOf(expected)
-        val labels = options.map { activity.getString(label(it)) }.toTypedArray()
+        val labels = options.map { activity.getString(label(activity, it)) }.toTypedArray()
         Ui.secure(AlertDialog.Builder(activity)
             .setTitle(R.string.local_backend_choose)
             .setSingleChoiceItems(labels, selected) { dialog, which ->
@@ -69,7 +70,7 @@ internal object LocalBackendChoice {
             val message = if (requested == Zapret2Backend.ROOT_SOCKET) R.string.local_backend_root_socket_confirm
                 else R.string.local_backend_root_confirm
             Ui.secure(AlertDialog.Builder(activity).setTitle(R.string.local_backend_confirm)
-                .setMessage(activity.getString(message, activity.getString(label(requested))))
+                .setMessage(activity.getString(message, activity.getString(label(activity, requested))))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.local_backend_confirm) { _, _ -> apply() }.show())
         } else apply()

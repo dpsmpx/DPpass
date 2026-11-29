@@ -9,6 +9,7 @@ internal class RootSocketLifecycle(
     private val shell: String = "/system/bin/sh",
     private val port: Int = 40530,
     peerDirectories: List<String> = RootLifecycleTransaction.ADAPTER_DIRECTORIES.filter { it != directory },
+    private val tcpPlanning: Boolean = false,
 ) {
     private val lifecycle = RootLifecycleTransaction(
         directory, lockDirectory = lockDirectory, additionalPeerDirectories = peerDirectories,
@@ -61,9 +62,10 @@ internal class RootSocketLifecycle(
     private fun launchListener(address: String, name: String, readiness: String): String {
         val file = quote(readiness)
         val ready = readyReceipt(readiness)
+        val command = "${quote(executable)} serve ${quote(address)}" + if (tcpPlanning) " tcp-plan" else ""
         return listOf(
             "test ! -e $file && test ! -L $file || exit 1",
-            RootProcessIdentity.detachedCommand("${quote(executable)} serve ${quote(address)}", readiness),
+            RootProcessIdentity.detachedCommand(command, readiness),
             "printf '%s\\n' \"\$!\" > ${quote("$directory/$name")}",
             lifecycle.captureExecutable(name, executable),
             "attempts=3; while ! ($ready); do",

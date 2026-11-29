@@ -1054,6 +1054,7 @@
     <string name="local_backend_auto">Local AUTO · VpnService</string>
     <string name="local_backend_root">Zapret2 · ROOT reference</string>
     <string name="local_backend_root_socket">ROOT Socket · basic TCP</string>
+    <string name="local_backend_root_socket_tcp_plan">ROOT Socket · TCP planning test</string>
     <string name="local_backend_byedpi_vpn">ByeDPI · VpnService reference</string>
     <string name="local_backend_byedpi_root">ByeDPI · ROOT reference</string>
     <string name="local_backend_note">Local AUTO is the adaptive socket engine. Reference executors remain available for comparison until physical acceptance. ROOT requires explicit confirmation.</string>

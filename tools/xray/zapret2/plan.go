@@ -26,6 +26,23 @@ func BuildPlan(tag, network string, first []byte) (Plan, error) {
     return buildPlan(tag,network,first,false)
 }
 
+// BuildValidatedPlan uses the in-process planner and the executor-side
+// integrity check. It does not consult the optional Alpine socket.
+func BuildValidatedPlan(tag, network string, first []byte) (Plan, error) {
+    return buildValidatedPlan(tag, network, first, false)
+}
+
+func buildValidatedPlan(tag, network string, first []byte, diagnostic bool) (Plan, error) {
+    p, err := buildPlan(tag, network, first, diagnostic)
+    if err != nil {
+        return Plan{}, err
+    }
+    if err := validatePlan(tag, network, first, p); err != nil {
+        return Plan{}, err
+    }
+    return p, nil
+}
+
 func buildPlan(tag, network string, first []byte, diagnostic bool) (Plan,error) {
     mode,err:=validateRequest(tag,network,first)
     if err!=nil {return Plan{},err}

@@ -306,7 +306,7 @@ class SettingsScreen(host: Host) : Screen(host) {
             Ui.listCard(context).apply {
                 addView(
                     Ui.ListRow(context, R.drawable.ic_shield, context.getString(R.string.local_backend_choose))
-                        .subtitle(context.getString(LocalBackendChoice.label(host.prefs.zapret2Backend)))
+                        .subtitle(context.getString(LocalBackendChoice.label(context, host.prefs.zapret2Backend)))
                         .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
                         .onClick { LocalBackendChoice.show(host, includeProvider = true) },
                     Ui.matchWidth(),

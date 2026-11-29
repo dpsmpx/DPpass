@@ -66,9 +66,16 @@ func TestCommandAdmission(t *testing.T) {
 		t.Fatalf("version: %q, %v", output.String(), err)
 	}
 	output.Reset()
-	if err := run(context.Background(), []string{"serve", "127.0.0.1:40529"}, 1000, &output); err == nil ||
+	for _, args := range [][]string{
+		{"serve", "127.0.0.1:40529"}, {"serve", "127.0.0.1:40529", "tcp-plan"},
+	} {
+		if err := run(context.Background(), args, 1000, &output); err == nil || output.Len() != 0 {
+			t.Fatal("unprivileged caller reached readiness")
+		}
+	}
+	if err := run(context.Background(), []string{"serve", "127.0.0.1:40529", "unknown"}, 0, &output); err == nil ||
 		output.Len() != 0 {
-		t.Fatal("unprivileged caller reached readiness")
+		t.Fatal("unknown TCP profile reached readiness")
 	}
 	for _, raw := range []string{"0.0.0.0:40529", "localhost:40529", "127.0.0.2:40529", "127.0.0.1:0", "[::]:40529"} {
 		if _, _, err := listenerAddress(raw); err == nil {

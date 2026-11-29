@@ -18,6 +18,7 @@ func serve(
 	limit int,
 	resolve func(*net.TCPConn) (netip.AddrPort, error),
 	dial func(context.Context, netip.AddrPort) (*net.TCPConn, error),
+	planner *tcpPlanner,
 ) error {
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
@@ -42,7 +43,7 @@ func serve(
 		case slots <- struct{}{}:
 			workers.Go(func() {
 				defer func() { <-slots }()
-				forward(ctx, client, resolve, dial)
+				forward(ctx, client, resolve, dial, planner)
 			})
 		default:
 			_ = client.Close()
@@ -55,6 +56,7 @@ func forward(
 	client *net.TCPConn,
 	resolve func(*net.TCPConn) (netip.AddrPort, error),
 	dial func(context.Context, netip.AddrPort) (*net.TCPConn, error),
+	planner *tcpPlanner,
 ) {
 	defer client.Close()
 	address, err := resolve(client)
@@ -72,8 +74,8 @@ func forward(
 	}
 	stop := context.AfterFunc(ctx, closeBoth)
 	defer stop()
-	copyHalf := func(to, from *net.TCPConn) {
-		if _, err := io.Copy(to, from); err != nil {
+	copyHalf := func(to *net.TCPConn, send func() error) {
+		if err := send(); err != nil {
 			closeBoth()
 			return
 		}
@@ -84,8 +86,17 @@ func forward(
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		copyHalf(upstream, client)
+		copyHalf(upstream, func() error {
+			if planner != nil {
+				return planner.copy(ctx, upstream, client)
+			}
+			_, err := io.Copy(upstream, client)
+			return err
+		})
 	}()
-	copyHalf(client, upstream)
+	copyHalf(client, func() error {
+		_, err := io.Copy(client, upstream)
+		return err
+	})
 	<-finished
 }
