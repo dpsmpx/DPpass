@@ -18,16 +18,16 @@ int main(int argc, char **argv) {
             strcmp(argv[3], "4096") == 0 && strcmp(argv[4], "-") == 0;
         if (!output && !input)
             return 1;
-        if (output)
-            puts(getenv("DPPASS_SOCKET_TEST_BAD_READY") ? "ready" : "ready 3 1=pass 2=pass 3=pass");
-        else
-            puts(getenv("DPPASS_PACKET_TEST_BAD_INPUT") ? "ready" : "ready 3 input=wsize");
-        fflush(stdout);
         FILE *metrics = fopen(argv[output ? 3 : 5], "w");
         if (metrics == NULL)
             return 1;
         fputs(output ? "v1 2 3 0 0\n" : "v1 4 5 1 2\n", metrics);
         fclose(metrics);
+        if (output)
+            puts(getenv("DPPASS_SOCKET_TEST_BAD_READY") ? "ready" : "ready 3 1=pass 2=pass 3=pass");
+        else
+            puts(getenv("DPPASS_PACKET_TEST_BAD_INPUT") ? "ready" : "ready 3 input=wsize");
+        fflush(stdout);
         for (;;)
             pause();
     }
