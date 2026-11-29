@@ -67,8 +67,10 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
             epoch.updateRanking(rank(model), modelChanged = true)
             return
         }
-        if (model == null) return
+        // Восстановить файл даже без модели: это условие допуска
+        // помощника, а не только вход в обучение.
         val current = epoch.trainingEpoch() ?: return
+        if (model == null) return
         val read = RootCommandRunner.runComplete(listOf("su", "-c", lifecycle.readEvidence(ipv6)), timeoutMillis = 2_000L)
         if (read.exitCode != 0) return
         collector.consume(current, read.stdout, JniXrayRuntime::trainRootSocketModel) { expected, updated ->

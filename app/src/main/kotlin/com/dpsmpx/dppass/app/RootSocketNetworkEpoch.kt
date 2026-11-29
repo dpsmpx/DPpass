@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 
@@ -45,6 +46,14 @@ internal class RootSocketEpochFile(val source: RootSocketEpochSource) {
             passMask = mask
             pending = true
         }
+        // Удаление файла между callback-ами также разрывает эпоху.
+        // Старые потоки не должны снова получить право обучения после
+        // восстановления даже при неизменной категории сети.
+        if (published != null && !Files.isRegularFile(source.file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            generation++
+            published = null
+            pending = true
+        }
         if (!pending) return
         try {
             temporary.writeText("v2 ${source.session} $generation ${category ?: "NONE"} $passMask\n")
@@ -52,7 +61,11 @@ internal class RootSocketEpochFile(val source: RootSocketEpochSource) {
             pending = false
             published = category?.let { RootSocketTrainingEpoch(source.session, generation, it) }
         } catch (_: IOException) {
+            // Не переоткрывать прежнее поколение после неудачной записи
+            // предпочтений. Последующие health checks повторят публикацию.
+            if (published != null) generation++
             clear()
+            pending = true
         }
     }
 
@@ -121,7 +134,11 @@ internal class RootSocketNetworkEpoch(context: Context) : AutoCloseable {
     }
 
     @Synchronized
-    fun trainingEpoch(): RootSocketTrainingEpoch? = epochFile.published
+    fun trainingEpoch(): RootSocketTrainingEpoch? {
+        if (closed || !registered) return null
+        epochFile.publish(current?.category, networkChanged = false, passRanks = passRanks)
+        return epochFile.published
+    }
 
     @Synchronized
     fun updateRanking(ranks: Int, modelChanged: Boolean) {
@@ -132,7 +149,7 @@ internal class RootSocketNetworkEpoch(context: Context) : AutoCloseable {
 
     @Synchronized
     fun commitIfCurrent(expected: RootSocketTrainingEpoch, commit: () -> Boolean): Boolean =
-        !closed && epochFile.published == expected && commit()
+        trainingEpoch() == expected && commit()
 
     @Synchronized
     private fun transition(change: RootSocketNetworkEpoch.() -> Unit) {
