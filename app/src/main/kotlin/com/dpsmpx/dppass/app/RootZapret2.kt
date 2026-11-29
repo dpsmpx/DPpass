@@ -76,7 +76,7 @@ internal class RootZapret2(private val context: Context) :
 
     private fun launchScript(
         bin: File, lua: List<File>, hostsFile: File, allHosts: Boolean, owner: RootOwnerIdentity,
-        helper: RootPidfdDeployment.Staged?, enableIPv6: Boolean,
+        helper: RootHelperDeployment.Staged?, enableIPv6: Boolean,
     ): String {
         val command = quote(ROOT + "/nfqws2") + Zapret2RootProfiles.arguments(allHosts, rootQuic)
         val parts = mutableListOf(

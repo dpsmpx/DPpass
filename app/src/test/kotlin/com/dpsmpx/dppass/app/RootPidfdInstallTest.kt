@@ -9,6 +9,34 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class RootPidfdInstallTest {
+    @Test fun socketPublicationRequiresItsOwnVersionAndOnlyRunsVersionCheck() {
+        if (!File("/bin/sh").canExecute()) return
+        val dir = Files.createTempDirectory("dppass-socket-install").toFile()
+        val source = File(dir, "source")
+        val target = File(dir, "dppass-root-socket")
+        val pidfd = File(dir, "root-pidfd").apply { writeText("existing pidfd") }
+        val calls = File(dir, "calls")
+        fun install(version: String): Int {
+            val contents = "#!/bin/sh\nprintf '%s\\n' \"\$1\" >> '${calls.path}'\necho '$version'\n"
+            source.writeText(contents)
+            val digest = MessageDigest.getInstance("SHA-256").digest(contents.encodeToByteArray())
+                .joinToString("") { "%02x".format(it) }
+            return RootCommandRunner.run(listOf("/bin/sh", "-c",
+                RootPidfdInstall.script(dir.path, source.path, digest, RootPackagedHelper.SOCKET)),
+                timeoutMillis = 5000).exitCode
+        }
+        try {
+            assertFalse(install("dppass-root-pidfd/1") == 0)
+            assertFalse(target.exists())
+            assertEquals(0, install("dppass-root-socket/1"))
+            assertTrue(target.canExecute())
+            assertEquals(listOf("--version", "--version"), calls.readLines())
+            assertEquals("existing pidfd", pidfd.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun verifiedPublicationRetainsOldHelperOnInvalidInput() {
         if (!File("/bin/sh").canExecute()) return
         val dir = Files.createTempDirectory("dppass-pidfd-install").toFile()
