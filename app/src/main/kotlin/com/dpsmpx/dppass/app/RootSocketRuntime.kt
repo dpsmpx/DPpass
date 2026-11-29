@@ -6,7 +6,7 @@ import kotlinx.coroutines.withContext
 
 /** Owns the packaged ROOT Socket processes for a single admitted session. */
 internal class RootSocketRuntime(private val context: Context) :
-    AdmittedRootDpiRuntime(RootDpiPreflight.Kind.SOCKET) {
+    AdmittedRootDpiRuntime(RootDpiExecutor.SOCKET.kind) {
     private val lifecycle = RootSocketLifecycle()
     private var ipv6 = false
 

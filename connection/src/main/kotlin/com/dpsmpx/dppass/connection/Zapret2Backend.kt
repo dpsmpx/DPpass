@@ -3,9 +3,9 @@ package com.dpsmpx.dppass.connection
 /** Separate, local, opt-in transport. Unknown persisted values fail closed. */
 enum class Zapret2Backend(val wire: String) {
     OFF("off"), ROOT("root"), VPN_SERVICE("vpnservice"),
-    BYEDPI_ROOT("byedpi-root"), BYEDPI_VPN("byedpi-vpn");
+    BYEDPI_ROOT("byedpi-root"), BYEDPI_VPN("byedpi-vpn"), ROOT_SOCKET("root-socket");
 
-    val rooted: Boolean get() = this == ROOT || this == BYEDPI_ROOT
+    val rooted: Boolean get() = this == ROOT || this == BYEDPI_ROOT || this == ROOT_SOCKET
     val vpn: Boolean get() = this == VPN_SERVICE || this == BYEDPI_VPN
     val byedpi: Boolean get() = this == BYEDPI_ROOT || this == BYEDPI_VPN
     companion object {

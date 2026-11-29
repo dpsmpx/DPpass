@@ -1,6 +1,10 @@
 package com.dpsmpx.dppass.app
 
+import com.dpsmpx.dppass.app.ui.LocalBackendChoice
 import com.dpsmpx.dppass.connection.Zapret2Backend
+import com.dpsmpx.dppass.core.ProfileId
+import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Diagnostic
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -14,16 +18,45 @@ class RootDpiPreflightTest {
     private val all = RootCapabilitySurvey.Report(true, true, true, true, true, true)
 
     @Test fun experimentalPackageCannotUseSharedLegacyRootState() {
-        assertFalse(RootDpiPreflight.permitsLegacyRoot("com.dpsmpx.dppass.alpine.localdpi"))
-        assertTrue(RootDpiPreflight.permitsLegacyRoot("com.dpsmpx.dppass"))
-        assertTrue(RootDpiPreflight.permitsLegacyRoot("com.dpsmpx.dppass.alpine"))
+        assertFalse(RootDpiPreflight.permitsRoot("com.dpsmpx.dppass.alpine.localdpi"))
+        assertTrue(RootDpiPreflight.permitsRoot("com.dpsmpx.dppass"))
+        assertTrue(RootDpiPreflight.permitsRoot("com.dpsmpx.dppass.alpine"))
     }
 
     @Test fun onlyExplicitRootSelectionsResolveToRootExecutors() {
-        assertEquals(socket, RootDpiPreflight.kind(Zapret2Backend.BYEDPI_ROOT))
-        assertEquals(packet, RootDpiPreflight.kind(Zapret2Backend.ROOT))
+        assertEquals(RootDpiExecutor.SOCKET, RootDpiExecutor.of(Zapret2Backend.ROOT_SOCKET))
+        assertEquals(RootDpiExecutor.BYEDPI, RootDpiExecutor.of(Zapret2Backend.BYEDPI_ROOT))
+        assertEquals(RootDpiExecutor.ZAPRET2, RootDpiExecutor.of(Zapret2Backend.ROOT))
+        assertEquals(socket, RootDpiExecutor.SOCKET.kind)
+        assertEquals(socket, RootDpiExecutor.BYEDPI.kind)
+        assertEquals(packet, RootDpiExecutor.ZAPRET2.kind)
+        assertEquals("root-socket", RootDpiExecutor.SOCKET.profileId)
+        assertEquals("zapret2-root", RootDpiExecutor.ZAPRET2.profileId)
+        assertEquals("byedpi-root", RootDpiExecutor.BYEDPI.profileId)
         for (backend in Zapret2Backend.entries.filterNot { it.rooted }) {
-            assertNull(RootDpiPreflight.kind(backend))
+            assertNull(RootDpiExecutor.of(backend))
+        }
+    }
+
+    @Test fun rootStartNeedsExactExplicitSelectionAndRejectsStaleRequests() {
+        for (current in Zapret2Backend.entries) {
+            assertEquals(!current.rooted, RootDpiPreflight.matchesStartRequest(current, null))
+            assertFalse(RootDpiPreflight.matchesStartRequest(current, "unknown"))
+            for (requested in Zapret2Backend.entries) {
+                assertEquals(current.rooted && requested == current,
+                    RootDpiPreflight.matchesStartRequest(current, requested.wire))
+            }
+        }
+    }
+
+    @Test fun socketChoiceRequiresNoActiveOrStoppingSession() {
+        val failure = TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "fixture"))
+        assertTrue(LocalBackendChoice.maySelectSocket(TunnelStatus.Idle))
+        assertTrue(LocalBackendChoice.maySelectSocket(failure))
+        for (status in listOf(TunnelStatus.Connecting(null),
+            TunnelStatus.Connected(ProfileId("fixture"), "fixture", 1), TunnelStatus.Stopping,
+            failure.copy(trafficBlocked = true), failure.copy(rootCleanupPending = true))) {
+            assertFalse(LocalBackendChoice.maySelectSocket(status))
         }
     }
 

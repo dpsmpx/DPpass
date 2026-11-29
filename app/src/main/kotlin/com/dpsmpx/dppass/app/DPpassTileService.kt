@@ -85,7 +85,7 @@ class DPpassTileService : TileService() {
             // без VPN (D-95) согласие не нужно.
             val backend = AppPrefs(this@DPpassTileService).zapret2Backend
             val withoutVpn = withContext(Dispatchers.IO) { AppGraph.core(this@DPpassTileService).localProxy.enabled() }
-            val needsConsent = backend == Zapret2Backend.VPN_SERVICE ||
+            val needsConsent = backend.vpn ||
                 (backend == Zapret2Backend.OFF && !withoutVpn)
             if (needsConsent && VpnService.prepare(this@DPpassTileService) != null) {
                 openApp()
@@ -98,11 +98,13 @@ class DPpassTileService : TileService() {
                 // Устройство раздачи (D-55) — подключаться есть к чему и без подписки.
                 val relay = prefs.selectedRelay?.let(core.relays::find) != null
                 // Без сервера (D-73) — туннель для сайтов списка, когда серверов нет.
-                prefs.zapret2Backend != Zapret2Backend.OFF ||
+                backend != Zapret2Backend.OFF ||
                     core.activation.state.activeConfig?.profiles?.isNotEmpty() == true || relay ||
                     core.serverlessReady(prefs.splitSites(), prefs.serverless, relaySelected = relay)
             }
-            if (canConnect) DPpassVpnService.start(this@DPpassTileService) else openApp()
+            if (canConnect) {
+                DPpassVpnService.start(this@DPpassTileService, rootBackend = backend.takeIf { it.rooted })
+            } else openApp()
         }
     }
 
