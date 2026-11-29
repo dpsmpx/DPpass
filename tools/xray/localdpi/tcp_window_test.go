@@ -18,7 +18,7 @@ func TestTCPWindowPlanMatchesPinnedZapret2(t *testing.T) {
 		if strings.HasPrefix(line, "#") {
 			continue
 		}
-		values := strings.Split(line, "\t")
+		values := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
 		if len(values) != 9 {
 			t.Fatalf("bad oracle row: %q", line)
 		}
