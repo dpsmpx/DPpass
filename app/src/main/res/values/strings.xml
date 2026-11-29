@@ -1055,7 +1055,9 @@
     <string name="local_backend_auto">Local AUTO · VpnService</string>
     <string name="local_backend_root">Zapret2 · ROOT reference</string>
     <string name="local_backend_root_socket">ROOT Socket · basic TCP</string>
-    <string name="local_backend_root_socket_tcp_plan">ROOT Socket · TCP planning test</string>
+    <string name="local_backend_root_socket_tcp_plan">ROOT Socket · AUTO (test)</string>
+    <string name="local_backend_root_socket_test_build">ROOT Socket AUTO requires an explicit test APK.</string>
+    <string name="local_backend_root_socket_auto_confirm">Select %1$s? Connecting requests root and redirects eligible device TCP connections on ports 80 and 443. The experimental adaptive methods apply only to new connections. This is not proven network improvement.</string>
     <string name="local_backend_byedpi_vpn">ByeDPI · VpnService reference</string>
     <string name="local_backend_byedpi_root">ByeDPI · ROOT reference</string>
     <string name="local_backend_note">Local AUTO is the adaptive socket engine. Reference executors remain available for comparison until physical acceptance. ROOT requires explicit confirmation.</string>
@@ -1063,7 +1065,7 @@
     <string name="local_backend_root_socket_confirm">Select %1$s? Connecting will request root and redirect eligible device TCP connections on ports 80 and 443. Adaptive strategies are currently unavailable in this mode.</string>
     <string name="local_backend_root_socket_assets">This APK needs both ROOT Socket helpers for this device.</string>
     <string name="local_backend_root_packet">ROOT Packet · inbound wsize test</string>
-    <string name="local_backend_root_packet_assets">ROOT Packet requires a debug APK with both helpers for this device.</string>
+    <string name="local_backend_root_packet_assets">ROOT Packet requires an explicit test APK with both helpers for this device.</string>
     <string name="local_backend_root_packet_confirm">Select %1$s? Connecting requests root. Outgoing TCP (80 and 443) and UDP (443) pass unchanged. An experimental device-wide INPUT rule sets the eligible TCP SYN-ACK window to 4096 (including replies to root processes); loopback and forwarded traffic are excluded. This is not AUTO or proven network improvement.</string>
     <string name="local_backend_root_disconnect">Disconnect the current session before selecting this ROOT mode.</string>
     <string name="local_backend_root_start_required">To start ROOT, tap Connect with a ROOT executor selected.</string>

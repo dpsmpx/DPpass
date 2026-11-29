@@ -23,8 +23,21 @@ class RootDpiPreflightTest {
         assertTrue(RootDpiPreflight.permitsRoot("com.dpsmpx.dppass.alpine"))
     }
 
+    @Test fun signedCandidateGatePreservesOrdinaryReleaseAndPackageIsolation() {
+        val official = "com.dpsmpx.dppass"
+        val separate = "com.dpsmpx.dppass.alpine.localdpi"
+        assertFalse(RootDpiPreflight.experimentalRootAvailable(official, false, false))
+        assertTrue(RootDpiPreflight.experimentalRootAvailable(official, false, true))
+        assertTrue(RootDpiPreflight.experimentalRootAvailable(official, true, false))
+        assertFalse(RootDpiPreflight.experimentalRootAvailable(separate, true, true))
+        assertFalse(RootDpiPreflight.experimentalRootAvailable("other.package", false, true))
+    }
+
     @Test fun onlyExplicitRootSelectionsResolveToRootExecutors() {
         assertEquals(RootDpiExecutor.SOCKET, RootDpiExecutor.of(Zapret2Backend.ROOT_SOCKET))
+        assertEquals(RootDpiExecutor.SOCKET_AUTO, RootDpiExecutor.of(Zapret2Backend.ROOT_SOCKET_AUTO))
+        assertEquals(socket, RootDpiExecutor.SOCKET_AUTO.kind)
+        assertFalse(RootDpiPreflight.matchesStartRequest(Zapret2Backend.ROOT_SOCKET_AUTO, "root-socket"))
         assertEquals(RootDpiExecutor.PACKET, RootDpiExecutor.of(Zapret2Backend.ROOT_PACKET))
         assertEquals(RootDpiExecutor.BYEDPI, RootDpiExecutor.of(Zapret2Backend.BYEDPI_ROOT))
         assertEquals(RootDpiExecutor.ZAPRET2, RootDpiExecutor.of(Zapret2Backend.ROOT))

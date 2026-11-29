@@ -1084,7 +1084,9 @@
     <string name="local_backend_auto">Локальный AUTO · VpnService</string>
     <string name="local_backend_root">Zapret2 · ROOT (эталон)</string>
     <string name="local_backend_root_socket">ROOT Socket · базовый TCP</string>
-    <string name="local_backend_root_socket_tcp_plan">ROOT Socket · планирование TCP (тест)</string>
+    <string name="local_backend_root_socket_tcp_plan">ROOT Socket · AUTO (тест)</string>
+    <string name="local_backend_root_socket_test_build">Для ROOT Socket AUTO нужна специальная тестовая сборка.</string>
+    <string name="local_backend_root_socket_auto_confirm">Выбрать %1$s? При подключении приложение запросит root и перенаправит подходящие TCP-соединения устройства на портах 80 и 443. Экспериментальные адаптивные методы применяются только к новым соединениям. Улучшение доступности сети пока не подтверждено.</string>
     <string name="local_backend_byedpi_vpn">ByeDPI · VpnService (эталон)</string>
     <string name="local_backend_byedpi_root">ByeDPI · ROOT (эталон)</string>
     <string name="local_backend_note">Локальный AUTO — адаптивный сокетный движок. Эталонные исполнители доступны для сравнения до физических испытаний. Для ROOT требуется явное подтверждение.</string>
@@ -1092,7 +1094,7 @@
     <string name="local_backend_root_socket_confirm">Выбрать %1$s? При подключении приложение запросит root и перенаправит подходящие TCP-соединения устройства на портах 80 и 443. Адаптивные стратегии в этом режиме пока недоступны.</string>
     <string name="local_backend_root_socket_assets">Для ROOT Socket в APK нужны оба помощника для этого устройства.</string>
     <string name="local_backend_root_packet">ROOT Packet · тест входящего wsize</string>
-    <string name="local_backend_root_packet_assets">Для ROOT Packet нужна отладочная сборка с обоими помощниками для этого устройства.</string>
+    <string name="local_backend_root_packet_assets">Для ROOT Packet нужна специальная тестовая сборка с обоими помощниками для этого устройства.</string>
     <string name="local_backend_root_packet_confirm">Выбрать %1$s? При подключении приложение запросит root. Исходящие TCP (80 и 443) и UDP (443) проходят без изменений. Экспериментальное правило INPUT для всего устройства задаёт окно 4096 у подходящих TCP SYN-ACK, включая ответы root-процессам; loopback и пересылаемый трафик исключены. Это не AUTO и не доказанное улучшение сети.</string>
     <string name="local_backend_root_disconnect">Отключите текущее соединение перед выбором этого ROOT-режима.</string>
     <string name="local_backend_root_start_required">Для запуска ROOT нажмите «Подключить» с выбранным ROOT-исполнителем.</string>

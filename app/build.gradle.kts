@@ -101,6 +101,7 @@ android {
         // случайный для личного release (D-47). Внутреннее имя «DPpass»
         // (экран «О программе», уведомление на своём экране) — @string/app_name.
         manifestPlaceholders["appLabel"] = AppIdentity.STABLE.label
+        manifestPlaceholders["rootAcceptanceCandidate"] = false
         // Тесты на телефоне (D-75): свой Instrumentation без AndroidX Test (D-34).
         testInstrumentationRunner = "com.dpsmpx.dppass.app.device.DeviceTestRunner"
     }
@@ -131,6 +132,7 @@ android {
             // applicationId задаётся per-variant ниже (на buildType его ставить
             // нельзя — у типа сборки только applicationIdSuffix).
             manifestPlaceholders["appLabel"] = releaseIdentity.label
+            manifestPlaceholders["rootAcceptanceCandidate"] = localDpiNativeCandidate
         }
     }
 

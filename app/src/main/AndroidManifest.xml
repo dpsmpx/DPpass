@@ -68,6 +68,10 @@
         android:usesCleartextTraffic="false"
         tools:targetApi="36">
 
+        <meta-data
+            android:name="com.dpsmpx.dppass.ROOT_ACCEPTANCE_CANDIDATE"
+            android:value="${rootAcceptanceCandidate}" />
+
         <activity
             android:name=".app.MainActivity"
             android:exported="true"

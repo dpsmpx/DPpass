@@ -312,7 +312,7 @@ class SettingsScreen(host: Host) : Screen(host) {
                         .onClick { LocalBackendChoice.show(host, includeProvider = true) },
                     Ui.matchWidth(),
                 )
-                if (host.prefs.zapret2Backend !in setOf(Zapret2Backend.OFF, Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_PACKET)) {
+                if (host.prefs.zapret2Backend !in setOf(Zapret2Backend.OFF, Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_SOCKET_AUTO, Zapret2Backend.ROOT_PACKET)) {
                     addView(Ui.divider(context))
                     addView(
                         Ui.ListRow(context, R.drawable.ic_route, context.getString(R.string.zapret2_hostlist_title))
@@ -382,8 +382,8 @@ class SettingsScreen(host: Host) : Screen(host) {
                             .onClick { showStrategyStatus() }, Ui.matchWidth(),
                     )
                 }
-                if (host.prefs.zapret2Backend == Zapret2Backend.ROOT_SOCKET &&
-                    RootDpiExecutor.SOCKET.debugTcpPlanning(context)) {
+                if (host.prefs.zapret2Backend == Zapret2Backend.ROOT_SOCKET_AUTO &&
+                    RootDpiExecutor.SOCKET_AUTO.unavailable(context) == null) {
                     addView(Ui.divider(context))
                     addView(modelRow(Zapret2NeuralModel.Kind.ROOT_SOCKET), Ui.matchWidth())
                 }
