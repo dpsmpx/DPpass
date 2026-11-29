@@ -6,16 +6,18 @@ internal object RootPidfdCleanup {
     private fun regularOrAbsent(file: String) =
         "( test ! -L $file && { test ! -e $file || test -f $file; } )"
 
-    internal const val MAX_HELPER_BYTES = 4 * 1024 * 1024
+    internal const val MAX_HELPER_BYTES = RootHelperDeployment.MAX_BYTES
 
     // Caller supplies a shell-quoted path and its own trusted failure action.
     // Refuse nonregular, foreign-owned or writable-by-others helpers.
-    internal fun helperAdmission(helper: String, fail: String = "exit 1"): String = listOf(
+    internal fun helperAdmission(
+        helper: String, fail: String = "exit 1", kind: RootPackagedHelper = RootPackagedHelper.PIDFD,
+    ): String = listOf(
         "test -f $helper && test ! -L $helper && test -x $helper || $fail",
         "test \"\$(stat -c %u $helper)\" = \"\$(id -u)\" || $fail",
         "mode=\$(stat -c %a $helper) || $fail",
         "case \"\$mode\" in [0-7][0145][0145]) ;; *) $fail ;; esac",
-        "test \"\$( $helper --version )\" = dppass-root-pidfd/1 || $fail",
+        "test \"\$( $helper --version )\" = ${quote(kind.version)} || $fail",
     ).joinToString("\n")
 
     fun requireForLaunch(directory: String): String {

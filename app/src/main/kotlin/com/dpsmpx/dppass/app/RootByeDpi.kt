@@ -43,7 +43,7 @@ internal class RootByeDpi(private val context: Context) :
 
     private fun launchScript(
         binary: File, hosts: File, allHosts: Boolean, owner: RootOwnerIdentity,
-        helper: RootPidfdDeployment.Staged?, enableIPv6: Boolean,
+        helper: RootHelperDeployment.Staged?, enableIPv6: Boolean,
     ): String {
         val args = if (allHosts) ByeDpiRuntime.strategy
             else ByeDpiRuntime.strategy + listOf("--hosts", "$ROOT/hosts", "--auto=none")

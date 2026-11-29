@@ -48,13 +48,17 @@
 3 — нет Go, NDK, mingw-w64 или заголовков JNI (без них библиотеку не собрать, D-25).
 """
 import argparse
+import hashlib
 import os
+from pathlib import Path
 import re
 import shutil
 import struct
 import subprocess
 import sys
 import tomllib
+import tempfile
+from zipfile import BadZipFile, ZipFile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import goenv  # noqa: E402
@@ -82,6 +86,7 @@ WINDOWS_IMPORTS = {"kernel32.dll", "msvcrt.dll"}
 PE_AMD64 = 0x8664
 LDFLAGS_DESKTOP = "-s -w -buildid="
 PAGE_16K = 16384
+ROOT_SOCKET_MAX_BYTES = 4 * 1024 * 1024
 
 # ABI Android → (GOARCH, доп. окружение Go, префикс clang из NDK, машина ELF, 64-бит)
 ABIS = {
@@ -481,6 +486,110 @@ def android(out_dir, abis, experimental_native=False):
     return 0
 
 
+def check_root_socket_elf(data, abi):
+    _, _, _, machine, is64 = ABIS[abi]
+    header_size = 64 if is64 else 52
+    if (not header_size <= len(data) <= ROOT_SOCKET_MAX_BYTES
+            or data[:6] != b"\x7fELF" + bytes([2 if is64 else 1, 1])
+            or struct.unpack_from("<HH", data, 16) != (3, machine)):
+        raise RuntimeError(f"{abi}: invalid ROOT socket PIE header")
+    if is64:
+        phoff = struct.unpack_from("<Q", data, 32)[0]
+        size, count = struct.unpack_from("<HH", data, 54)
+        layout = "<IIQQQQQQ"
+    else:
+        phoff = struct.unpack_from("<I", data, 28)[0]
+        size, count = struct.unpack_from("<HH", data, 42)
+        layout = "<IIIIIIII"
+    if not count or size != struct.calcsize(layout) or phoff < header_size or phoff + size * count > len(data):
+        raise RuntimeError(f"{abi}: invalid ROOT socket program headers")
+    interpreters = []
+    loads = 0
+    for i in range(count):
+        segment = struct.unpack_from(layout, data, phoff + size * i)
+        kind = segment[0]
+        offset, vaddr, file_size = (segment[2], segment[3], segment[5]) if is64 else (segment[1], segment[2], segment[4])
+        if kind in (1, 3) and offset + file_size > len(data):
+            raise RuntimeError(f"{abi}: truncated ROOT socket segment")
+        if kind == 1:
+            alignment = segment[-1]
+            if alignment < PAGE_16K or alignment & (alignment - 1) or offset % alignment != vaddr % alignment:
+                raise RuntimeError(f"{abi}: invalid ROOT socket PT_LOAD alignment")
+            loads += 1
+        if kind == 3:
+            interpreters.append(data[offset:offset + file_size])
+    want = b"/system/bin/linker64\0" if is64 else b"/system/bin/linker\0"
+    if not loads or interpreters != [want]:
+        raise RuntimeError(f"{abi}: invalid ROOT socket Android interpreter")
+
+
+def root_socket_assets(out_dir, abis):
+    versions = catalog_versions()
+    ndk, ndk_version = ndk_dir(versions)
+    api = versions["android-minSdk"]
+    env0 = base_env()
+    bin_dir = Path(ndk) / "toolchains/llvm/prebuilt/linux-x86_64/bin"
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    abis = list(dict.fromkeys(abis))
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        staging = Path(tmp)
+        for abi in abis:
+            goarch, extra, triple, _, _ = ABIS[abi]
+            cc = bin_dir / f"{triple}{api}-clang"
+            if not cc.is_file():
+                raise Missing(f"в NDK {ndk_version} нет {cc.name}")
+            target = staging / abi
+            target.mkdir()
+            binary = target / "helper.bin"
+            env = dict(env0, GOOS="android", GOARCH=goarch, CC=str(cc), **extra)
+            flags = f"-s -w -buildid= -linkmode external -extldflags=-Wl,-z,max-page-size={PAGE_16K}"
+            run(["go", "build", "-buildmode=pie", "-trimpath", "-buildvcs=false", f"-ldflags={flags}",
+                 "-o", str(binary), "./cmd/dppass-root-socket"], env, f"ROOT socket {abi}")
+            if binary.stat().st_size > ROOT_SOCKET_MAX_BYTES:
+                raise RuntimeError(f"{abi}: oversized ROOT socket helper")
+            data = binary.read_bytes()
+            check_root_socket_elf(data, abi)
+            (target / "helper.sha256").write_text(hashlib.sha256(data).hexdigest() + "\n", encoding="ascii")
+        for abi in ABIS:
+            dest = out / abi
+            names = ("helper.bin", "helper.sha256")
+            if abi in abis:
+                dest.mkdir(exist_ok=True)
+                for name in names:
+                    (staging / abi / name).replace(dest / name)
+            elif dest.is_dir():
+                for name in names:
+                    (dest / name).unlink(missing_ok=True)
+                dest.rmdir()
+    print("✓ ROOT socket helper built for " + ", ".join(abis))
+    return 0
+
+
+def check_root_socket_apk(path):
+    with ZipFile(path) as apk:
+        names = apk.namelist()
+        abis = [abi for abi in ABIS if f"lib/{abi}/{LIBRARY}" in names]
+        expected = {f"assets/root-socket/{abi}/{name}" for abi in abis for name in ("helper.bin", "helper.sha256")}
+        actual = [name for name in names if name.startswith("assets/root-socket/") and not name.endswith("/")]
+        if not abis or len(actual) != len(expected) or set(actual) != expected:
+            raise RuntimeError("ROOT socket assets do not match APK ABIs")
+        compressed = 0
+        for abi in abis:
+            base = f"assets/root-socket/{abi}/"
+            info = apk.getinfo(base + "helper.bin")
+            digest = apk.getinfo(base + "helper.sha256")
+            if not 0 < info.file_size <= ROOT_SOCKET_MAX_BYTES or digest.file_size != 65:
+                raise RuntimeError(f"{abi}: invalid ROOT socket asset size")
+            data = apk.read(info)
+            check_root_socket_elf(data, abi)
+            if apk.read(digest) != (hashlib.sha256(data).hexdigest() + "\n").encode("ascii"):
+                raise RuntimeError(f"{abi}: ROOT socket asset digest mismatch")
+            compressed += info.compress_size
+    print(f"✓ ROOT socket APK assets: {', '.join(abis)}; {compressed} compressed bytes")
+    return 0
+
+
 def _remove_header(lib):
     # c-shared пишет рядом заголовок C; он не нужен ни APK, ни тесту.
     header = lib[:-3] + ".h"
@@ -504,6 +613,11 @@ def main(argv):
     a.add_argument("--abi", action="append", choices=sorted(ABIS), help="ABI (по умолчанию — все три)")
     a.add_argument("--experimental-localdpi-native", action="store_true",
                    help="экспериментальная JNI с C-модулем для opt-in APK")
+    r = sub.add_parser("root-socket-assets", help="сборка ROOT Socket для APK")
+    r.add_argument("--out", required=True)
+    r.add_argument("--abi", action="append", choices=sorted(ABIS))
+    c = sub.add_parser("check-root-socket-apk", help="проверка ROOT Socket в APK")
+    c.add_argument("apk")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "check-packages":
@@ -516,11 +630,15 @@ def main(argv):
             return desktop(os.path.abspath(args.out))
         if args.cmd == "windows":
             return windows(os.path.abspath(args.out), args.require_tests)
+        if args.cmd == "root-socket-assets":
+            return root_socket_assets(os.path.abspath(args.out), args.abi or list(ABIS))
+        if args.cmd == "check-root-socket-apk":
+            return check_root_socket_apk(args.apk)
         return android(os.path.abspath(args.out), args.abi or list(ABIS), args.experimental_localdpi_native)
     except Missing as e:
         print(f"✗ {e}")
         return 3
-    except RuntimeError as e:
+    except (RuntimeError, OSError, BadZipFile) as e:
         return fail(str(e))
 
 
