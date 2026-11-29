@@ -8,6 +8,7 @@ package com.dpsmpx.dppass.app
 internal object RootFirewallCleanup {
     enum class Kind(val table: String, val marker: String) {
         SOCKET("nat", "(^|[[:space:]])--comment[[:space:]]+(\"dppass-byedpi\"|'dppass-byedpi'|dppass-byedpi)([[:space:]]|$)"),
+        ROOT_SOCKET("nat", "(^|[[:space:]])--comment[[:space:]]+(\"dppass-root-socket\"|'dppass-root-socket'|dppass-root-socket)([[:space:]]|$)"),
         PACKET("mangle", "(^|[[:space:]])--queue-num[[:space:]]+20529([[:space:]]|$)"),
     }
 

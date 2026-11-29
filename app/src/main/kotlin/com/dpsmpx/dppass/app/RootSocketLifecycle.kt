@@ -2,14 +2,18 @@ package com.dpsmpx.dppass.app
 
 import java.security.MessageDigest
 
-/** The ROOT Socket owner manages only its own loopback listeners. */
+/** Владелец слушателей ROOT Socket и их правил перенаправления. */
 internal class RootSocketLifecycle(
-    private val directory: String = "/data/adb/dppass-root-socket",
+    private val directory: String = RootLifecycleTransaction.SOCKET_DIRECTORY,
     lockDirectory: String = RootLifecycleTransaction.SHARED_LOCK_DIRECTORY,
     private val shell: String = "/system/bin/sh",
     private val port: Int = 40530,
+    peerDirectories: List<String> = RootLifecycleTransaction.ADAPTER_DIRECTORIES.filter { it != directory },
 ) {
-    private val lifecycle = RootLifecycleTransaction(directory, lockDirectory = lockDirectory)
+    private val lifecycle = RootLifecycleTransaction(
+        directory, lockDirectory = lockDirectory, additionalPeerDirectories = peerDirectories,
+    )
+    private val redirect = RootSocketRedirect(directory, port)
     private val executable = "$directory/${RootPackagedHelper.SOCKET.executable}"
     private val watchdog = "$directory/watch.sh"
     private val ready4 = "$directory/ready4"
@@ -43,6 +47,7 @@ internal class RootSocketLifecycle(
             lifecycle.watchdogHealthy(watchdog),
             launchListener("127.0.0.1:$port", "pid", ready4),
             if (ipv6) launchListener("[::1]:$port", "pid6", ready6) else ":",
+            redirect.install(ipv6),
         ).joinToString("\n")
         return lifecycle.start(cleanup(), launch, owner, preservePreviousOwner = true, prepare = pidfd.install(directory))
     }
@@ -50,6 +55,8 @@ internal class RootSocketLifecycle(
     fun stop(): String = lifecycle.stop(cleanup())
 
     fun alive(ipv6: Boolean): String = lifecycle.alive(lifecycle.watchdogHealthy(watchdog) + " && " + healthy(ipv6))
+
+    fun probeIpv6(): String = redirect.probeIpv6()
 
     private fun launchListener(address: String, name: String, readiness: String): String {
         val file = quote(readiness)
@@ -66,8 +73,11 @@ internal class RootSocketLifecycle(
         ).joinToString("\n")
     }
 
-    private fun healthy(ipv6: Boolean): String =
-        listenerHealthy("pid", ready4) + if (ipv6) " && " + listenerHealthy("pid6", ready6) else ""
+    private fun healthy(ipv6: Boolean): String = listOf(
+        listenerHealthy("pid", ready4),
+        if (ipv6) listenerHealthy("pid6", ready6) else ":",
+        redirect.healthy(ipv6),
+    ).joinToString(" && ")
 
     private fun listenerHealthy(name: String, receipt: String): String =
         "( test -f ${quote("$directory/pidfd.required")} && ${readyReceipt(receipt)} && " +
@@ -75,6 +85,7 @@ internal class RootSocketLifecycle(
 
     private fun cleanup(stopWatch: Boolean = true): String = buildString {
         appendLine("set -e")
+        appendLine(redirect.remove())
         if (stopWatch) appendLine(RootPidfdCleanup.stopWatchdog(directory, watchdog, shell, requirePidfd = true))
         appendLine(RootPidfdCleanup.stopExecutable(directory, "pid", executable, requirePidfd = true))
         appendLine(RootPidfdCleanup.stopExecutable(directory, "pid6", executable, requirePidfd = true))

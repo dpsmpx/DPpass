@@ -18,6 +18,7 @@ internal class RootByeDpi(private val context: Context) :
         ROOT, lockDirectory = RootLifecycleTransaction.SHARED_LOCK_DIRECTORY,
         peerDirectory = RootLifecycleTransaction.ZAPRET_DIRECTORY,
         peerCleanup = RootAdapterCleanup.zapret2(),
+        additionalPeerDirectories = listOf(RootLifecycleTransaction.SOCKET_DIRECTORY),
     )
 
     override fun launch(admission: RootDpiPreflight.Admission) {
@@ -105,7 +106,9 @@ internal class RootByeDpi(private val context: Context) :
     private fun cleanup(stopWatch: Boolean = true): String = RootAdapterCleanup.byeDpi(stopWatch)
 
     private fun execute(script: String) {
-        val result = RootCommandRunner.run(listOf("su", "-c", script))
+        val result = RootCommandRunner.runScript(
+            ProcessBuilder("su", "-c", "exec /system/bin/sh -s"), script, timeoutMillis = 15_000L,
+        )
         check(result.exitCode == 0) { "ByeDPI root: " + result.outputTail }
     }
 

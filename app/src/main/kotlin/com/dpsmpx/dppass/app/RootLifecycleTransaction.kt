@@ -22,6 +22,7 @@ internal class RootLifecycleTransaction(
     private val peerDirectory: String? = null,
     private val procRoot: String = "/proc",
     private val peerCleanup: String? = null,
+    private val additionalPeerDirectories: List<String> = emptyList(),
 ) {
     private val lock = "$lockDirectory/lifecycle.lock"
     private val record = "$directory/generation"
@@ -30,7 +31,8 @@ internal class RootLifecycleTransaction(
     private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     init {
-        require(peerDirectory != directory)
+        require(peerDirectory != directory && directory !in additionalPeerDirectories)
+        require(peerDirectory !in additionalPeerDirectories)
         // Validate even before rendering a startup script.
         RootProcessIdentity.generationMatches(record, generation)
     }
@@ -131,8 +133,7 @@ internal class RootLifecycleTransaction(
         "rm -f " + (childPidRecords(dir) + childIdentityRecords(dir) +
             listOf("$dir/ipv6.intent", "$dir/pidfd.required")).joinToString(" ") { quote(it) } + " || exit 1"
 
-    private fun peerAdmissionCheck(): String {
-        val peer = peerDirectory ?: return ":"
+    private fun peerAdmissionCheck(peer: String, cleanup: String? = null): String {
         // Older adapters did not publish a generation. An outstanding PID
         // record may be stale, but absence of a generation does not prove
         // cleanup. Leave reconciliation to the adapter that owns the files.
@@ -153,7 +154,7 @@ internal class RootLifecycleTransaction(
             "rm -f " + quote("$peer/generation") + " || exit 1",
             "echo 'ROOT: retired previous-boot owner metadata'",
             "else",
-            if (peerCleanup != null) "(\n" + recoverStrictPeer(peer, peerCleanup) + "\n) || { " +
+            if (cleanup != null) "(\n" + recoverStrictPeer(peer, cleanup) + "\n) || { " +
                 "echo 'ROOT: other adapter cleanup pending or active'; exit 1; }"
             else "echo 'ROOT: other adapter cleanup pending or active'\n" +
                 RootOwnerStatus.inspect(peer, procRoot) + "\nexit 1",
@@ -288,10 +289,11 @@ internal class RootLifecycleTransaction(
             "chmod 700 " + quote(lockDirectory),
             transaction(listOf(
                 "set -eu",
-                // Refuse a peer with outstanding ownership, even if its
-                // watchdog has not yet completed cleanup. Do not clean it here.
+                // Reconcile only peers for which the available ownership
+                // proof authorizes cleanup or retirement.
                 RootHotspotInterlock.noClaim(lockDirectory),
-                peerAdmissionCheck(),
+                peerDirectory?.let { peerAdmissionCheck(it, peerCleanup) } ?: ":",
+                additionalPeerDirectories.joinToString("\n") { peerAdmissionCheck(it) },
                 "mkdir -p " + quote(directory),
                 directoryOrAbsent(directory),
                 "chmod 700 " + quote(directory),
@@ -423,6 +425,8 @@ internal class RootLifecycleTransaction(
         const val SHARED_LOCK_DIRECTORY = "/data/adb/dppass-root-lifecycle"
         const val ZAPRET_DIRECTORY = "/data/adb/dppass-zapret2"
         const val BYEDPI_DIRECTORY = "/data/adb/dppass-byedpi"
+        const val SOCKET_DIRECTORY = "/data/adb/dppass-root-socket"
+        val ADAPTER_DIRECTORIES = listOf(ZAPRET_DIRECTORY, BYEDPI_DIRECTORY, SOCKET_DIRECTORY)
     }
 
     fun watchdog(condition: String, cleanup: String): String =
