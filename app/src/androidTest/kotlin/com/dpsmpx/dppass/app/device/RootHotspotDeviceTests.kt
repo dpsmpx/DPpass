@@ -16,7 +16,15 @@ import java.io.File
 /** D-120: отдельный запуск с внешним ROOT-помощником, не входит в обычный прогон. */
 object RootHotspotDeviceTests : DeviceSuite {
     override val name = "RootHotspotManual"
-    override val cases = listOf(DeviceCase("localAccessPoint") { device ->
+    override val cases = listOf(DeviceCase("zenfoneOffloadVeto") { _ ->
+        expect(android.os.Build.MODEL == "Zenfone Max Pro M1") { "Тест предназначен для Zenfone" }
+        val snapshot = com.dpsmpx.dppass.app.RootHotspotRootAccess().offload().stable()
+            ?: throw AssertionError("Нет двух совпадающих снимков tethering от ROOT")
+        expect(snapshot.bpf == com.dpsmpx.dppass.app.RootHotspotOffloadEvidence.Bpf.ENABLED) {
+            "Состояние BPF изменилось: этот сценарий требует включённого BPF"
+        }
+        expect(!snapshot.explicitlyDisabled) { "Включённый BPF ошибочно признан отключённым" }
+    }, DeviceCase("localAccessPoint") { device ->
         val activity = device.launch()
         val wifi = device.context.getSystemService(android.net.wifi.WifiManager::class.java)
         val pending = RootHotspotLocalAccessPoint.reservation()
