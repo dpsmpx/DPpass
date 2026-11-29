@@ -63,6 +63,7 @@ on:
       - fix/zapret2-packet-wsize
       - fix/zapret2-packet-wsize-input
       - fix/zapret2-android-wsize
+      - fix/dppass-release-candidate-artifact
       - feat/dpts-csv-export
       - feat/server-favorites-and-scoped-latency
       - fix/dpts-matched-training-evidence
@@ -73,6 +74,15 @@ on:
       - release/dppass-v0.8.3-rc5
       - release/dppass-v0.8.3-rc6
   workflow_dispatch:
+    inputs:
+      publication:
+        description: 'Signed artifact only (default), or explicitly publish a prerelease'
+        type: choice
+        options:
+          - artifact
+          - prerelease
+        default: artifact
+        required: true
 
 concurrency:
   group: alpine-android-${{ github.ref }}
@@ -99,8 +109,10 @@ jobs:
       - name: Preflight Android upgrade version before expensive builds
         env:
           GH_TOKEN: ${{ github.token }}
-          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ (github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/feat/dpts-file-workspace' || github.ref == 'refs/heads/feat/server-favorites-and-scoped-latency' || github.ref == 'refs/heads/fix/dpts-matched-training-evidence' || github.ref == 'refs/heads/feat/dpts-visual-builder' || github.ref == 'refs/heads/fix/zapret2-http-composition' || github.ref == 'refs/heads/feat/dpts-matrix-composer' || github.ref == 'refs/heads/feat/dpts-offline-local' || github.ref == 'refs/heads/fix/zapret2-tls-record-chain' || github.ref == 'refs/heads/feat/dpts-csv-export' || github.ref == 'refs/heads/fix/zapret2-native-tls-chain' || github.ref == 'refs/heads/feat/root-capability-survey' || github.ref == 'refs/heads/fix/zapret2-context-heads-v5' || github.ref == 'refs/heads/feat/dpts-report-archive' || github.ref == 'refs/heads/feat/local-backend-choice' || github.ref == 'refs/heads/fix/zapret2-sparse-renewal' || github.ref == 'refs/heads/fix/zapret2-root-admission' || github.ref == 'refs/heads/fix/zapret2-root-runtime-contract' || github.ref == 'refs/heads/fix/zapret2-auto-executor-state' || github.ref == 'refs/heads/fix/zapret2-root-model-storage' || github.ref == 'refs/heads/fix/zapret2-root-socket-helper' || github.ref == 'refs/heads/fix/zapret2-root-socket-assets' || github.ref == 'refs/heads/fix/zapret2-root-socket-lifecycle' || github.ref == 'refs/heads/fix/zapret2-root-socket-redirect' || github.ref == 'refs/heads/fix/zapret2-root-socket-selection' || github.ref == 'refs/heads/fix/zapret2-root-socket-tcp-plan' || github.ref == 'refs/heads/fix/zapret2-root-socket-evidence' || github.ref == 'refs/heads/fix/zapret2-root-socket-learning' || github.ref == 'refs/heads/fix/zapret2-root-socket-ranking' || github.ref == 'refs/heads/fix/zapret2-root-packet-helper' || github.ref == 'refs/heads/fix/zapret2-integrate-zenfone-offload' || github.ref == 'refs/heads/fix/zapret2-root-packet-android' || github.ref == 'refs/heads/fix/zapret2-packet-wsize' || github.ref == 'refs/heads/fix/zapret2-packet-wsize-input' || github.ref == 'refs/heads/fix/zapret2-android-wsize') && github.event_name != 'workflow_dispatch' && !contains(github.event.head_commit.message, '[publish prerelease]') }}
+          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ (github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/feat/dpts-file-workspace' || github.ref == 'refs/heads/feat/server-favorites-and-scoped-latency' || github.ref == 'refs/heads/fix/dpts-matched-training-evidence' || github.ref == 'refs/heads/feat/dpts-visual-builder' || github.ref == 'refs/heads/fix/zapret2-http-composition' || github.ref == 'refs/heads/feat/dpts-matrix-composer' || github.ref == 'refs/heads/feat/dpts-offline-local' || github.ref == 'refs/heads/fix/zapret2-tls-record-chain' || github.ref == 'refs/heads/feat/dpts-csv-export' || github.ref == 'refs/heads/fix/zapret2-native-tls-chain' || github.ref == 'refs/heads/feat/root-capability-survey' || github.ref == 'refs/heads/fix/zapret2-context-heads-v5' || github.ref == 'refs/heads/feat/dpts-report-archive' || github.ref == 'refs/heads/feat/local-backend-choice' || github.ref == 'refs/heads/fix/zapret2-sparse-renewal' || github.ref == 'refs/heads/fix/zapret2-root-admission' || github.ref == 'refs/heads/fix/zapret2-root-runtime-contract' || github.ref == 'refs/heads/fix/zapret2-auto-executor-state' || github.ref == 'refs/heads/fix/zapret2-root-model-storage' || github.ref == 'refs/heads/fix/zapret2-root-socket-helper' || github.ref == 'refs/heads/fix/zapret2-root-socket-assets' || github.ref == 'refs/heads/fix/zapret2-root-socket-lifecycle' || github.ref == 'refs/heads/fix/zapret2-root-socket-redirect' || github.ref == 'refs/heads/fix/zapret2-root-socket-selection' || github.ref == 'refs/heads/fix/zapret2-root-socket-tcp-plan' || github.ref == 'refs/heads/fix/zapret2-root-socket-evidence' || github.ref == 'refs/heads/fix/zapret2-root-socket-learning' || github.ref == 'refs/heads/fix/zapret2-root-socket-ranking' || github.ref == 'refs/heads/fix/zapret2-root-packet-helper' || github.ref == 'refs/heads/fix/zapret2-integrate-zenfone-offload' || github.ref == 'refs/heads/fix/zapret2-root-packet-android' || github.ref == 'refs/heads/fix/zapret2-packet-wsize' || github.ref == 'refs/heads/fix/zapret2-packet-wsize-input' || github.ref == 'refs/heads/fix/zapret2-android-wsize' || github.ref == 'refs/heads/fix/dppass-release-candidate-artifact') && github.event_name != 'workflow_dispatch' && !contains(github.event.head_commit.message, '[publish prerelease]') }}
         run: python3 tools/release/check_upgrade_code.py
+      - name: Test signed update asset preparation
+        run: python3 -m unittest discover -s tools/release/tests -p 'test_*.py'
       - name: Check JNI local package allowlist and Gradle inputs
         run: python3 tools/xray/check_cgo_exports.py && python3 tools/xray/check_native_inputs.py && python3 tools/xray/native.py check-packages
       - name: Use pinned direct Gradle distribution
@@ -220,7 +232,7 @@ jobs:
       - name: Refuse Android downgrade against last published signed alpha
         env:
           GH_TOKEN: ${{ github.token }}
-          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ (github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/feat/dpts-file-workspace' || github.ref == 'refs/heads/feat/server-favorites-and-scoped-latency' || github.ref == 'refs/heads/fix/dpts-matched-training-evidence' || github.ref == 'refs/heads/feat/dpts-visual-builder' || github.ref == 'refs/heads/fix/zapret2-http-composition' || github.ref == 'refs/heads/feat/dpts-matrix-composer' || github.ref == 'refs/heads/feat/dpts-offline-local' || github.ref == 'refs/heads/fix/zapret2-tls-record-chain' || github.ref == 'refs/heads/feat/dpts-csv-export' || github.ref == 'refs/heads/fix/zapret2-native-tls-chain' || github.ref == 'refs/heads/feat/root-capability-survey' || github.ref == 'refs/heads/fix/zapret2-context-heads-v5' || github.ref == 'refs/heads/feat/dpts-report-archive' || github.ref == 'refs/heads/feat/local-backend-choice' || github.ref == 'refs/heads/fix/zapret2-sparse-renewal' || github.ref == 'refs/heads/fix/zapret2-root-admission' || github.ref == 'refs/heads/fix/zapret2-root-runtime-contract' || github.ref == 'refs/heads/fix/zapret2-auto-executor-state' || github.ref == 'refs/heads/fix/zapret2-root-model-storage' || github.ref == 'refs/heads/fix/zapret2-root-socket-helper' || github.ref == 'refs/heads/fix/zapret2-root-socket-assets' || github.ref == 'refs/heads/fix/zapret2-root-socket-lifecycle' || github.ref == 'refs/heads/fix/zapret2-root-socket-redirect' || github.ref == 'refs/heads/fix/zapret2-root-socket-selection' || github.ref == 'refs/heads/fix/zapret2-root-socket-tcp-plan' || github.ref == 'refs/heads/fix/zapret2-root-socket-evidence' || github.ref == 'refs/heads/fix/zapret2-root-socket-learning' || github.ref == 'refs/heads/fix/zapret2-root-socket-ranking' || github.ref == 'refs/heads/fix/zapret2-root-packet-helper' || github.ref == 'refs/heads/fix/zapret2-integrate-zenfone-offload' || github.ref == 'refs/heads/fix/zapret2-root-packet-android' || github.ref == 'refs/heads/fix/zapret2-packet-wsize' || github.ref == 'refs/heads/fix/zapret2-packet-wsize-input' || github.ref == 'refs/heads/fix/zapret2-android-wsize') && github.event_name != 'workflow_dispatch' && !contains(github.event.head_commit.message, '[publish prerelease]') }}
+          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ (github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/feat/dpts-file-workspace' || github.ref == 'refs/heads/feat/server-favorites-and-scoped-latency' || github.ref == 'refs/heads/fix/dpts-matched-training-evidence' || github.ref == 'refs/heads/feat/dpts-visual-builder' || github.ref == 'refs/heads/fix/zapret2-http-composition' || github.ref == 'refs/heads/feat/dpts-matrix-composer' || github.ref == 'refs/heads/feat/dpts-offline-local' || github.ref == 'refs/heads/fix/zapret2-tls-record-chain' || github.ref == 'refs/heads/feat/dpts-csv-export' || github.ref == 'refs/heads/fix/zapret2-native-tls-chain' || github.ref == 'refs/heads/feat/root-capability-survey' || github.ref == 'refs/heads/fix/zapret2-context-heads-v5' || github.ref == 'refs/heads/feat/dpts-report-archive' || github.ref == 'refs/heads/feat/local-backend-choice' || github.ref == 'refs/heads/fix/zapret2-sparse-renewal' || github.ref == 'refs/heads/fix/zapret2-root-admission' || github.ref == 'refs/heads/fix/zapret2-root-runtime-contract' || github.ref == 'refs/heads/fix/zapret2-auto-executor-state' || github.ref == 'refs/heads/fix/zapret2-root-model-storage' || github.ref == 'refs/heads/fix/zapret2-root-socket-helper' || github.ref == 'refs/heads/fix/zapret2-root-socket-assets' || github.ref == 'refs/heads/fix/zapret2-root-socket-lifecycle' || github.ref == 'refs/heads/fix/zapret2-root-socket-redirect' || github.ref == 'refs/heads/fix/zapret2-root-socket-selection' || github.ref == 'refs/heads/fix/zapret2-root-socket-tcp-plan' || github.ref == 'refs/heads/fix/zapret2-root-socket-evidence' || github.ref == 'refs/heads/fix/zapret2-root-socket-learning' || github.ref == 'refs/heads/fix/zapret2-root-socket-ranking' || github.ref == 'refs/heads/fix/zapret2-root-packet-helper' || github.ref == 'refs/heads/fix/zapret2-integrate-zenfone-offload' || github.ref == 'refs/heads/fix/zapret2-root-packet-android' || github.ref == 'refs/heads/fix/zapret2-packet-wsize' || github.ref == 'refs/heads/fix/zapret2-packet-wsize-input' || github.ref == 'refs/heads/fix/zapret2-android-wsize' || github.ref == 'refs/heads/fix/dppass-release-candidate-artifact') && github.event_name != 'workflow_dispatch' && !contains(github.event.head_commit.message, '[publish prerelease]') }}
         run: python3 tools/release/check_upgrade_code.py
       - name: Build optimized ARM64 release variant with Alpine and Xray
         shell: bash
@@ -285,22 +297,23 @@ jobs:
           python3 tools/localdpi/check_root_pidfd_apk.py "$apk"
           python3 tools/xray/native.py check-root-socket-apk "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.dpsmpx.dppass'"
-      - name: Record verified APK version for updater publication
+      - name: Prepare verified updater asset for device acceptance
         if: github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]'))
         shell: bash
+        env:
+          UPDATE_MODE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.publication == 'prerelease') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish prerelease]'))) && 'prerelease' || 'artifact' }}
         run: |
           set -euo pipefail
-          apk="$(find build/alpine-release-signed -maxdepth 1 -type f -name '*.apk' -print -quit)"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/update-badging.txt"
-          python3 - "$RUNNER_TEMP/update-badging.txt" <<'PY'
-          import pathlib, re, sys
-          lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
-          package, = [line for line in lines if line.startswith("package: ")]
-          match = re.search(r"name='com\.dpsmpx\.dppass' versionCode='([1-9][0-9]{0,9})' versionName='([0-9]+\.[0-9]+\.[0-9]+-(?:rc|alpha)\.[0-9]+)'", package)
-          if not match or int(match[1]) > 2147483647:
-              raise SystemExit("Invalid signed update version")
-          pathlib.Path("build/alpine-release-signed/UPDATE_VERSION.txt").write_text(match[1] + "\n" + match[2] + "\n")
-          PY
+          mapfile -d '' -t apks < <(find build/alpine-release-signed -maxdepth 1 -type f -name '*.apk' -print0)
+          [[ ${#apks[@]} -eq 1 ]] || { echo "::error::Expected one signed ARM64 APK"; exit 1; }
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "${apks[0]}" > "$RUNNER_TEMP/update-badging.txt"
+          python3 tools/release/prepare_update_asset.py \
+            --apk "${apks[0]}" --badging "$RUNNER_TEMP/update-badging.txt" \
+            --mode "$UPDATE_MODE" --out build/update-candidate
+          cp -- build/update-candidate/UPDATE_VERSION.txt build/alpine-release-signed/UPDATE_VERSION.txt
+          cp -- build/alpine-release-signed/CERTIFICATE.txt build/update-candidate/CERTIFICATE.txt
+          printf 'Commit: %s\nActions run: https://github.com/%s/actions/runs/%s\n' \
+            "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build/update-candidate/BUILD_SOURCE.txt
       - name: Verify signed native candidate includes exact MIT provenance and unchanged reference assets
         if: github.ref == 'refs/heads/feature/dppass-0.8.3'
         shell: bash
@@ -310,6 +323,17 @@ jobs:
           candidate="$(find build/alpine-release-signed -maxdepth 1 -name '*.apk' -print -quit)"
           python3 tools/localdpi/check_debug_apk.py "$baseline" "$candidate" \
             --commit "$GITHUB_SHA" --manifest build/alpine-release-signed/NATIVE_CANDIDATE.txt
+      - name: Attach native candidate identity to updater artifact
+        if: github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]'))
+        run: cp -- build/alpine-release-signed/NATIVE_CANDIDATE.txt build/update-candidate/NATIVE_CANDIDATE.txt
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]'))
+        with:
+          name: DPpass-verified-update-candidate
+          path: build/update-candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 21
       - uses: actions/upload-artifact@v4
         with:
           name: DPpass-Alpine-Zapret2-ARM64-release-signed
@@ -334,7 +358,7 @@ jobs:
   publish-release:
     name: Publish tested Alpine APK to Releases
     needs: alpine-android
-    if: github.ref == 'refs/heads/feature/zapret2-alpine-terminal' || github.ref == 'refs/heads/release/zapret2-v0.7.56-neural-auto' || github.ref == 'refs/heads/release/zapret2-v0.7.57-param-auto' || github.ref == 'refs/heads/release/zapret2-v0.7.58-learning' || github.ref == 'refs/heads/release/zapret2-v0.7.59-api-diagnostics' || github.ref == 'refs/heads/release/zapret2-v0.7.60-doh-comparison' || github.ref == 'refs/heads/release/zapret2-v0.7.61-ip-tls-quic' || github.ref == 'refs/heads/release/zapret2-v0.7.62-controls-h2' || github.ref == 'refs/heads/release/zapret2-v0.7.63-http3-api' || github.ref == 'refs/heads/release/zapret2-v0.7.64-h3-google-controls' || github.ref == 'refs/heads/release/zapret2-v0.7.65-quic-reply-headers' || github.ref == 'refs/heads/release/zapret2-v0.7.66-quic-v1-v2-compare' || github.ref == 'refs/heads/release/zapret2-v0.7.67-quic-v1-repeatability' || github.ref == 'refs/heads/release/zapret2-v0.7.68-universal-auto-health' || github.ref == 'refs/heads/release/zapret2-v0.7.69-site-strategy-search' || github.ref == 'refs/heads/release/zapret2-v0.7.70-youtube-host-fallback' || github.ref == 'refs/heads/release/zapret2-v0.7.71-http-transport-fix' || github.ref == 'refs/heads/release/zapret2-v0.7.72-youtube-api-ip-h2-sweep' || github.ref == 'refs/heads/release/zapret2-v0.7.73-youtube-same-ip-sni-control' || github.ref == 'refs/heads/release/zapret2-v0.7.74-youtube-api-tls-version-control' || github.ref == 'refs/heads/release/dpts-v0.8.0-alpha1' || github.ref == 'refs/heads/release/dpts-v0.8.1-unified' || github.ref == 'refs/heads/release/dpts-v0.8.2' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc1' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc2' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc3' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc4' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc5' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc6' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]')))
+    if: (github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && inputs.publication == 'prerelease')) && (github.ref == 'refs/heads/feature/zapret2-alpine-terminal' || github.ref == 'refs/heads/release/zapret2-v0.7.56-neural-auto' || github.ref == 'refs/heads/release/zapret2-v0.7.57-param-auto' || github.ref == 'refs/heads/release/zapret2-v0.7.58-learning' || github.ref == 'refs/heads/release/zapret2-v0.7.59-api-diagnostics' || github.ref == 'refs/heads/release/zapret2-v0.7.60-doh-comparison' || github.ref == 'refs/heads/release/zapret2-v0.7.61-ip-tls-quic' || github.ref == 'refs/heads/release/zapret2-v0.7.62-controls-h2' || github.ref == 'refs/heads/release/zapret2-v0.7.63-http3-api' || github.ref == 'refs/heads/release/zapret2-v0.7.64-h3-google-controls' || github.ref == 'refs/heads/release/zapret2-v0.7.65-quic-reply-headers' || github.ref == 'refs/heads/release/zapret2-v0.7.66-quic-v1-v2-compare' || github.ref == 'refs/heads/release/zapret2-v0.7.67-quic-v1-repeatability' || github.ref == 'refs/heads/release/zapret2-v0.7.68-universal-auto-health' || github.ref == 'refs/heads/release/zapret2-v0.7.69-site-strategy-search' || github.ref == 'refs/heads/release/zapret2-v0.7.70-youtube-host-fallback' || github.ref == 'refs/heads/release/zapret2-v0.7.71-http-transport-fix' || github.ref == 'refs/heads/release/zapret2-v0.7.72-youtube-api-ip-h2-sweep' || github.ref == 'refs/heads/release/zapret2-v0.7.73-youtube-same-ip-sni-control' || github.ref == 'refs/heads/release/zapret2-v0.7.74-youtube-api-tls-version-control' || github.ref == 'refs/heads/release/dpts-v0.8.0-alpha1' || github.ref == 'refs/heads/release/dpts-v0.8.1-unified' || github.ref == 'refs/heads/release/dpts-v0.8.2' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc1' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc2' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc3' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc4' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc5' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc6' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]'))))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -350,6 +374,12 @@ jobs:
         with:
           name: DPpass-Alpine-Zapret2-ARM64-release-signed
           path: release-signed-input
+      - name: Download verified updater candidate for publication
+        if: github.ref == 'refs/heads/feature/dppass-0.8.3'
+        uses: actions/download-artifact@v4
+        with:
+          name: DPpass-verified-update-candidate
+          path: prepared-update
       - name: Prepare versioned APK and checksums
         shell: bash
         run: |
@@ -373,9 +403,12 @@ jobs:
             mapfile -t version < release-signed-input/UPDATE_VERSION.txt
             [[ ${#version[@]} -eq 2 && "${version[0]}" =~ ^[1-9][0-9]{0,9}$ && "${version[1]}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(rc|alpha)\.[0-9]+$ ]]
             digest="$(sha256sum "${signed[0]}" | cut -d' ' -f1)"
-            cp -- "${signed[0]}" "release-assets/DPpass-update-${version[0]}-${digest}-arm64-v8a.apk"
-            cp -- release-signed-input/UPDATE_VERSION.txt release-assets/UPDATE_VERSION.txt
-            cp -- release-signed-input/NATIVE_CANDIDATE.txt release-assets/NATIVE_CANDIDATE.txt
+            asset="DPpass-update-${version[0]}-${digest}-arm64-v8a.apk"
+            cmp -- "${signed[0]}" "prepared-update/$asset"
+            cmp -- release-signed-input/UPDATE_VERSION.txt prepared-update/UPDATE_VERSION.txt
+            cmp -- release-signed-input/NATIVE_CANDIDATE.txt prepared-update/NATIVE_CANDIDATE.txt
+            cp -- "prepared-update/$asset" release-assets/
+            cp -- prepared-update/UPDATE_VERSION.txt prepared-update/NATIVE_CANDIDATE.txt release-assets/
           else
             cp -- "${signed[0]}" "release-assets/DPpass-Neural-${short}-arm64-v8a-release-signed.apk"
           fi
