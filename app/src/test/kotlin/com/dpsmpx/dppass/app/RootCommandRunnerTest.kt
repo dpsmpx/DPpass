@@ -8,6 +8,25 @@ import kotlin.test.assertTrue
 
 class RootCommandRunnerTest {
     @Test
+    fun streamsLargeScriptAndHonorsAnEarlySuccessfulExit() {
+        if (!File("/bin/sh").canExecute()) return
+        val script = "printf ready; exit 0\n" + "# retained script body\n".repeat(8192)
+        val result = RootCommandRunner.runScript(ProcessBuilder("/bin/sh", "-s"), script, timeoutMillis = 5000)
+        assertEquals(0, result.exitCode)
+        assertEquals("ready", result.outputTail)
+    }
+
+    @Test
+    fun scriptWriterCannotHoldUpProcessTimeout() {
+        if (!File("/bin/sh").canExecute()) return
+        val script = "# pending input\n".repeat(8192)
+        val failure = assertFailsWith<IllegalStateException> {
+            RootCommandRunner.runScript(ProcessBuilder("/bin/sh", "-c", "exec sleep 20"), script, timeoutMillis = 200)
+        }
+        assertTrue(failure.message.orEmpty().contains("timeout"))
+    }
+
+    @Test
     fun drainsLargeOutputAndKeepsOnlyBoundedTail() {
         if (!File("/bin/sh").canExecute()) return
         val result = RootCommandRunner.run(

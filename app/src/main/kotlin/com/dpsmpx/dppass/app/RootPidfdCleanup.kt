@@ -38,18 +38,20 @@ internal object RootPidfdCleanup {
         ).joinToString("\n")
     }
 
-    fun stopExecutable(directory: String, name: String, executable: String): String {
+    fun stopExecutable(directory: String, name: String, executable: String, requirePidfd: Boolean = false): String {
         require(name in listOf("pid", "pid6"))
         return stop(directory, name, "stop-executable", quote(executable),
-            RootProcessIdentity.stopExecutable("$directory/$name", executable))
+            RootProcessIdentity.stopExecutable("$directory/$name", executable), requirePidfd = requirePidfd)
     }
 
-    fun stopWatchdog(directory: String, script: String): String =
+    fun stopWatchdog(
+        directory: String, script: String, shell: String = "/system/bin/sh", requirePidfd: Boolean = false,
+    ): String =
         stop(directory, "watch.pid", "stop-script", "\"\$interpreter\" " + quote(script),
-            RootProcessIdentity.stopScript("$directory/watch.pid", script), watchdog = true)
+            RootProcessIdentity.stopScript("$directory/watch.pid", script), shell, requirePidfd)
 
     private fun stop(directory: String, name: String, mode: String, arguments: String,
-                     legacy: String, watchdog: Boolean = false): String {
+                     legacy: String, watchdogShell: String? = null, requirePidfd: Boolean = false): String {
         val pidFile = quote("$directory/$name")
         val identity = quote("$directory/$name.identity")
         val marker = quote("$directory/pidfd.required")
@@ -60,6 +62,7 @@ internal object RootPidfdCleanup {
                 regularOrAbsent(marker) + " || exit 1",
             "if test -e $marker; then test \"\$(cat $marker)\" = v1 || exit 1; fi",
             "if ! test -e $pidFile && ! test -e $identity; then exit 0; fi",
+            if (requirePidfd) "test -f $marker || exit 1" else ":",
             "paired=0",
             "if test -e $pidFile; then",
             "pid=\$(cat $pidFile) || exit 1",
@@ -107,7 +110,7 @@ internal object RootPidfdCleanup {
             "exit 0",
             "fi",
             "if ! $helper gone \"\$pid\" \"\$ticks\" \"\$boot\" >/dev/null; then",
-            if (watchdog) RootProcessIdentity.watchdogInterpreter() else ":",
+            watchdogShell?.let(RootProcessIdentity::watchdogInterpreter) ?: ":",
             "$helper $mode \"\$pid\" \"\$ticks\" \"\$boot\" $arguments 2000 || exit 1",
             "fi",
             "test \"\$(cat $pidFile)\" = \"\$pid\" || exit 1",
