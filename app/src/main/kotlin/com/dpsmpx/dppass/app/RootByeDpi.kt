@@ -18,7 +18,7 @@ internal class RootByeDpi(private val context: Context) :
         ROOT, lockDirectory = RootLifecycleTransaction.SHARED_LOCK_DIRECTORY,
         peerDirectory = RootLifecycleTransaction.ZAPRET_DIRECTORY,
         peerCleanup = RootAdapterCleanup.zapret2(),
-        additionalPeerDirectories = listOf(RootLifecycleTransaction.SOCKET_DIRECTORY),
+        additionalPeerDirectories = listOf(RootLifecycleTransaction.SOCKET_DIRECTORY, RootLifecycleTransaction.PACKET_DIRECTORY),
     )
 
     override fun launch(admission: RootDpiPreflight.Admission) {

@@ -1,5 +1,7 @@
 package com.dpsmpx.dppass.app
 
+import java.security.MessageDigest
+
 /**
  * Shared cleanup guard for legacy ROOT adapters. PID files alone are not
  * process identity: a stale or reused PID may belong to an unrelated app.
@@ -119,6 +121,16 @@ internal object RootProcessIdentity {
      */
     fun detachedCommand(command: String, logFile: String): String =
         command + " </dev/null > " + quote(logFile) + " 2>&1 9>&- &"
+
+    /** Проверяет точный конечный ответ помощника без чтения произвольного объёма. */
+    fun exactReceipt(path: String, expected: String): String {
+        val file = quote(path)
+        val bytes = expected.encodeToByteArray()
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        return "test ! -L $file && test -f $file && " +
+            "test \"\$(stat -c %s $file)\" = ${bytes.size} && receipt=\$(sha256sum < $file) && " +
+            "test \"\${receipt%% *}\" = $digest"
+    }
 
     /** Resolve the same explicit system interpreter for launch and pidfd
      * cleanup. Never choose a watchdog interpreter from the root PATH. */

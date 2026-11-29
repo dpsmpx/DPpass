@@ -2,6 +2,7 @@
 // Подключается, только если найден Android SDK (settings.gradle.kts).
 import com.dpsmpx.dppass.build.AppIdentity
 import com.dpsmpx.dppass.build.LegalNoticesTask
+import com.dpsmpx.dppass.build.RootPacketAssetsTask
 import com.dpsmpx.dppass.build.XrayGeodataTask
 import com.dpsmpx.dppass.build.XrayNativeTask
 import java.net.URI
@@ -17,6 +18,9 @@ plugins {
  * Use -Pdppass.alpine=true to build the ARM64 Linux console; regular APKs stay unchanged.
  */
 val alpineEnabled = providers.gradleProperty("dppass.alpine").map(String::toBoolean).getOrElse(false)
+val requestedNativeAbis = providers.gradleProperty("dppass.nativeAbis")
+    .map { value -> value.split(',').map(String::trim).filter(String::isNotEmpty) }
+    .orElse(emptyList())
 // Debug-only, separate install identity. Never changes the official release.
 val localDpiNativeDebug = providers.gradleProperty("dppass.localDpiNativeDebug")
     .map { it.toBooleanStrict() }.getOrElse(false)
@@ -229,16 +233,28 @@ androidComponents {
             script.set(xray.file("native.py"))
             ndkVersion.set(libs.versions.android.ndk)
             // Только эти ABI (D-88): сборка в Termux — -Pdppass.nativeAbis=arm64-v8a; без свойства — все три.
-            abis.set(
-                providers.gradleProperty("dppass.nativeAbis")
-                    .map { v -> v.split(',').map(String::trim).filter(String::isNotEmpty) }
-                    .orElse(emptyList()),
-            )
+            abis.set(requestedNativeAbis)
             sdkDirectory.set(androidComponents.sdkComponents.sdkDirectory)
         }
         variant.sources.jniLibs?.addGeneratedSourceDirectory(task, XrayNativeTask::outputDir)
         if (experimental) {
             variant.sources.assets?.addStaticSourceDirectory(rootProject.file("tools/localdpi/notice-assets").path)
+        }
+        if (alpineEnabled && !localDpiNativeDebug && variant.buildType == "debug") {
+            val packet = tasks.register<RootPacketAssetsTask>("rootPacketAssetsDebug") {
+                val xray = rootProject.layout.projectDirectory.dir("tools/xray")
+                sources.from(
+                    xray.asFileTree.matching {
+                        include("cmd/dppass-root-packet/*.go", "localdpi/*.go", "native.py", "goenv.py", "go.mod", "go.sum")
+                        exclude("**/*_test.go")
+                    },
+                    rootProject.layout.projectDirectory.file("gradle/libs.versions.toml"),
+                )
+                script.set(xray.file("native.py"))
+                sdkDirectory.set(androidComponents.sdkComponents.sdkDirectory)
+                abis.set(requestedNativeAbis)
+            }
+            variant.sources.assets?.addGeneratedSourceDirectory(packet, RootPacketAssetsTask::outputDir)
         }
 
         // Набор геоданных (D-27): своим сборщиком из источников каталога, в
@@ -288,9 +304,7 @@ if (alpineEnabled) {
         val rootPidfd = rootProject.file("tools/localdpi")
         val ndk = androidComponents.sdkComponents.ndkDirectory
         val sdk = androidComponents.sdkComponents.sdkDirectory
-        val rootSocketAbis = providers.gradleProperty("dppass.nativeAbis")
-            .map { value -> value.split(',').map(String::trim).filter(String::isNotEmpty) }
-            .orElse(emptyList())
+        val rootSocketAbis = requestedNativeAbis
         val url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/alpine-minirootfs-3.24.3-aarch64.tar.gz"
         val pin = "4d3f80afaebd447c5591a63a73bde380a149fe8b2d85488cafabb2ff97551f50"
         inputs.files(builder, compat, rootProject.file("tools/xray/go.mod"), rootProject.file("tools/xray/go.sum"))

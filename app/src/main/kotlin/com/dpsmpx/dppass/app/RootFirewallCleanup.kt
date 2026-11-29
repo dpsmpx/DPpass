@@ -10,6 +10,7 @@ internal object RootFirewallCleanup {
         SOCKET("nat", "(^|[[:space:]])--comment[[:space:]]+(\"dppass-byedpi\"|'dppass-byedpi'|dppass-byedpi)([[:space:]]|$)"),
         ROOT_SOCKET("nat", "(^|[[:space:]])--comment[[:space:]]+(\"dppass-root-socket\"|'dppass-root-socket'|dppass-root-socket)([[:space:]]|$)"),
         PACKET("mangle", "(^|[[:space:]])--queue-num[[:space:]]+20529([[:space:]]|$)"),
+        ROOT_PACKET("mangle", "(^|[[:space:]])--comment[[:space:]]+(\"dppass-root-packet\"|'dppass-root-packet'|dppass-root-packet)([[:space:]]|$)"),
     }
 
     private fun quote(raw: String) = "'" + raw.replace("'", "'\\''") + "'"

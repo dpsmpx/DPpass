@@ -25,11 +25,13 @@ class RootDpiPreflightTest {
 
     @Test fun onlyExplicitRootSelectionsResolveToRootExecutors() {
         assertEquals(RootDpiExecutor.SOCKET, RootDpiExecutor.of(Zapret2Backend.ROOT_SOCKET))
+        assertEquals(RootDpiExecutor.PACKET, RootDpiExecutor.of(Zapret2Backend.ROOT_PACKET))
         assertEquals(RootDpiExecutor.BYEDPI, RootDpiExecutor.of(Zapret2Backend.BYEDPI_ROOT))
         assertEquals(RootDpiExecutor.ZAPRET2, RootDpiExecutor.of(Zapret2Backend.ROOT))
         assertEquals(socket, RootDpiExecutor.SOCKET.kind)
         assertEquals(socket, RootDpiExecutor.BYEDPI.kind)
         assertEquals(packet, RootDpiExecutor.ZAPRET2.kind)
+        assertEquals(RootDpiPreflight.Kind.NFQUEUE, RootDpiExecutor.PACKET.kind)
         assertEquals("root-socket", RootDpiExecutor.SOCKET.profileId)
         assertEquals("zapret2-root", RootDpiExecutor.ZAPRET2.profileId)
         assertEquals("byedpi-root", RootDpiExecutor.BYEDPI.profileId)
@@ -51,12 +53,12 @@ class RootDpiPreflightTest {
 
     @Test fun socketChoiceRequiresNoActiveOrStoppingSession() {
         val failure = TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "fixture"))
-        assertTrue(LocalBackendChoice.maySelectSocket(TunnelStatus.Idle))
-        assertTrue(LocalBackendChoice.maySelectSocket(failure))
+        assertTrue(LocalBackendChoice.maySelectNativeRoot(TunnelStatus.Idle))
+        assertTrue(LocalBackendChoice.maySelectNativeRoot(failure))
         for (status in listOf(TunnelStatus.Connecting(null),
             TunnelStatus.Connected(ProfileId("fixture"), "fixture", 1), TunnelStatus.Stopping,
             failure.copy(trafficBlocked = true), failure.copy(rootCleanupPending = true))) {
-            assertFalse(LocalBackendChoice.maySelectSocket(status))
+            assertFalse(LocalBackendChoice.maySelectNativeRoot(status))
         }
     }
 
@@ -71,6 +73,7 @@ class RootDpiPreflightTest {
         assertNull(RootDpiPreflight.refusal(socket, all.copy(netRaw = false, ipv4Mangle = false)))
         assertEquals("ROOT: требуется CAP_NET_RAW",
             RootDpiPreflight.refusal(packet, all.copy(netRaw = false)))
+        assertNull(RootDpiPreflight.refusal(RootDpiPreflight.Kind.NFQUEUE, all.copy(netRaw = false)))
         assertEquals("ROOT: недоступна IPv4 NAT OUTPUT",
             RootDpiPreflight.refusal(socket, all.copy(ipv4Nat = false)))
         assertNull(RootDpiPreflight.refusal(packet, all.copy(ipv4Nat = false)))

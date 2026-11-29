@@ -24,7 +24,7 @@ internal class RootZapret2(private val context: Context) :
         ROOT, lockDirectory = RootLifecycleTransaction.SHARED_LOCK_DIRECTORY,
         peerDirectory = RootLifecycleTransaction.BYEDPI_DIRECTORY,
         peerCleanup = RootAdapterCleanup.byeDpi(),
-        additionalPeerDirectories = listOf(RootLifecycleTransaction.SOCKET_DIRECTORY),
+        additionalPeerDirectories = listOf(RootLifecycleTransaction.SOCKET_DIRECTORY, RootLifecycleTransaction.PACKET_DIRECTORY),
     )
 
     override fun launch(admission: RootDpiPreflight.Admission) {

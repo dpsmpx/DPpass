@@ -312,7 +312,7 @@ class SettingsScreen(host: Host) : Screen(host) {
                         .onClick { LocalBackendChoice.show(host, includeProvider = true) },
                     Ui.matchWidth(),
                 )
-                if (host.prefs.zapret2Backend !in setOf(Zapret2Backend.OFF, Zapret2Backend.ROOT_SOCKET)) {
+                if (host.prefs.zapret2Backend !in setOf(Zapret2Backend.OFF, Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_PACKET)) {
                     addView(Ui.divider(context))
                     addView(
                         Ui.ListRow(context, R.drawable.ic_route, context.getString(R.string.zapret2_hostlist_title))

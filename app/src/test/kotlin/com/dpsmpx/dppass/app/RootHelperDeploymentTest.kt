@@ -21,7 +21,7 @@ class RootHelperDeploymentTest {
             "root-pidfd/arm64-v8a/helper.sha256", "root-pidfd/arm64-v8a/helper.bin",
         )
         fun available(files: Set<String>, is64Bit: Boolean = true): Boolean =
-            RootHelperDeployment.socketAvailable(abis, is64Bit) { path ->
+            RootHelperDeployment.available(RootPackagedHelper.SOCKET, abis, is64Bit) { path ->
                 if (path in files) ByteArrayInputStream(byteArrayOf()) else throw FileNotFoundException(path)
             }
         assertTrue(available(assets))

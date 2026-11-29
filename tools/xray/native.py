@@ -566,27 +566,28 @@ def root_helper_assets(out_dir, abis, kind):
     return 0
 
 
-def check_root_socket_apk(path):
+def check_root_helper_apk(path, kind):
     with ZipFile(path) as apk:
         names = apk.namelist()
         abis = [abi for abi in ABIS if f"lib/{abi}/{LIBRARY}" in names]
-        expected = {f"assets/root-socket/{abi}/{name}" for abi in abis for name in ("helper.bin", "helper.sha256")}
-        actual = [name for name in names if name.startswith("assets/root-socket/") and not name.endswith("/")]
+        prefix = f"assets/root-{kind}/"
+        expected = {f"{prefix}{abi}/{name}" for abi in abis for name in ("helper.bin", "helper.sha256")}
+        actual = [name for name in names if name.startswith(prefix) and not name.endswith("/")]
         if not abis or len(actual) != len(expected) or set(actual) != expected:
-            raise RuntimeError("ROOT socket assets do not match APK ABIs")
+            raise RuntimeError(f"ROOT {kind} assets do not match APK ABIs")
         compressed = 0
         for abi in abis:
-            base = f"assets/root-socket/{abi}/"
+            base = f"{prefix}{abi}/"
             info = apk.getinfo(base + "helper.bin")
             digest = apk.getinfo(base + "helper.sha256")
             if not 0 < info.file_size <= ROOT_HELPER_MAX_BYTES or digest.file_size != 65:
-                raise RuntimeError(f"{abi}: invalid ROOT socket asset size")
+                raise RuntimeError(f"{abi}: invalid ROOT {kind} asset size")
             data = apk.read(info)
-            check_root_helper_elf(data, abi, "socket")
+            check_root_helper_elf(data, abi, kind)
             if apk.read(digest) != (hashlib.sha256(data).hexdigest() + "\n").encode("ascii"):
-                raise RuntimeError(f"{abi}: ROOT socket asset digest mismatch")
+                raise RuntimeError(f"{abi}: ROOT {kind} asset digest mismatch")
             compressed += info.compress_size
-    print(f"✓ ROOT socket APK assets: {', '.join(abis)}; {compressed} compressed bytes")
+    print(f"✓ ROOT {kind} APK assets: {', '.join(abis)}; {compressed} compressed bytes")
     return 0
 
 
@@ -618,8 +619,9 @@ def main(argv):
         r.add_argument("--out", required=True)
         r.add_argument("--abi", action="append", choices=sorted(ABIS))
         r.set_defaults(root_helper=kind)
-    c = sub.add_parser("check-root-socket-apk", help="проверка ROOT Socket в APK")
-    c.add_argument("apk")
+        c = sub.add_parser(f"check-root-{kind}-apk", help=f"проверка ROOT {kind} в APK")
+        c.add_argument("apk")
+        c.set_defaults(root_helper=kind)
     args = ap.parse_args(argv)
     try:
         if args.cmd == "check-packages":
@@ -634,8 +636,8 @@ def main(argv):
             return windows(os.path.abspath(args.out), args.require_tests)
         if args.cmd in ("root-socket-assets", "root-packet-assets"):
             return root_helper_assets(os.path.abspath(args.out), args.abi or list(ABIS), args.root_helper)
-        if args.cmd == "check-root-socket-apk":
-            return check_root_socket_apk(args.apk)
+        if args.cmd in ("check-root-socket-apk", "check-root-packet-apk"):
+            return check_root_helper_apk(args.apk, args.root_helper)
         return android(os.path.abspath(args.out), args.abi or list(ABIS), args.experimental_localdpi_native)
     except Missing as e:
         print(f"✗ {e}")

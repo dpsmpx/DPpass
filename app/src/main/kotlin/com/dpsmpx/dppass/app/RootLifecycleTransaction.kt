@@ -211,6 +211,21 @@ internal class RootLifecycleTransaction(
     fun watchdogHealthy(script: String): String =
         RootChildIdentity.matchesScript("$directory/watch.pid", generation, script, procRoot)
 
+    /** Первый проход сторожа блокируется до завершения транзакции запуска. */
+    fun launchWatchdog(script: String, shell: String, condition: String, cleanup: String): String {
+        val file = quote(script)
+        val body = watchdog(condition, cleanup)
+        return listOf(
+            "test ! -L $file && { test ! -e $file || test -f $file; } || exit 1",
+            "cat > $file <<'DPPASS_ROOT_WATCH'\n$body\nDPPASS_ROOT_WATCH",
+            "chmod 700 $file",
+            RootProcessIdentity.detachedWatchdog(script, "/dev/null", shell),
+            "printf '%s\\n' \"\$!\" > ${quote("$directory/watch.pid")}",
+            captureWatchdog(script),
+            watchdogHealthy(script),
+        ).joinToString("\n")
+    }
+
     // Validate the entire set before removing any sidecar. In particular,
     // an outstanding IPv6/watchdog PID must not erase the primary evidence.
     // A filesystem failure during unlink remains retryable; this is not
@@ -426,7 +441,8 @@ internal class RootLifecycleTransaction(
         const val ZAPRET_DIRECTORY = "/data/adb/dppass-zapret2"
         const val BYEDPI_DIRECTORY = "/data/adb/dppass-byedpi"
         const val SOCKET_DIRECTORY = "/data/adb/dppass-root-socket"
-        val ADAPTER_DIRECTORIES = listOf(ZAPRET_DIRECTORY, BYEDPI_DIRECTORY, SOCKET_DIRECTORY)
+        const val PACKET_DIRECTORY = "/data/adb/dppass-root-packet"
+        val ADAPTER_DIRECTORIES = listOf(ZAPRET_DIRECTORY, BYEDPI_DIRECTORY, SOCKET_DIRECTORY, PACKET_DIRECTORY)
     }
 
     fun watchdog(condition: String, cleanup: String): String =
