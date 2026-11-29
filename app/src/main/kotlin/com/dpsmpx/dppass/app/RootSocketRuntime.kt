@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.app
 
 import android.content.Context
+import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -10,6 +11,8 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
     private val lifecycle = RootSocketLifecycle(tcpPlanning = tcpPlanning)
     private var ipv6 = false
     private var networkEpoch: RootSocketNetworkEpoch? = null
+    private var learning: RootSocketModelLearning? = null
+    private val modelKind = Zapret2NeuralModel.Kind.ROOT_SOCKET
 
     override fun launch(admission: RootDpiPreflight.Admission) {
         val enableIpv6 = admission.ipv6Output && supportsIpv6Redirect()
@@ -22,9 +25,11 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
                 val owner = RootOwnerIdentity(android.os.Process.myPid(), RootProcessIdentity.currentAppStartTime())
                 val epoch = if (tcpPlanning) RootSocketNetworkEpoch(context).also { it.start() } else null
                 try {
+                    val learner = epoch?.let { RootSocketModelLearning(Zapret2NeuralModel.readVerified(context, modelKind)) }
                     val startup = lifecycle.start(owner, enableIpv6, pidfd, socket, epoch?.source)
                     rootLaunchWithRollback(launch = { execute(startup) }, rollback = { execute(lifecycle.stop()) })
                     networkEpoch = epoch
+                    learning = learner
                 } catch (failure: Throwable) {
                     epoch?.close()
                     throw failure
@@ -42,12 +47,34 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
         runCatching {
             networkEpoch?.close()
             networkEpoch = null
+            learning = null
             execute(lifecycle.stop())
         }
     }
 
     override suspend fun alive(): Boolean = withContext(Dispatchers.IO) {
-        runCatching { execute(lifecycle.alive(ipv6)) }.isSuccess
+        val healthy = runCatching { execute(lifecycle.alive(ipv6)) }.isSuccess
+        if (healthy) runCatching { learnFromRecentFlows() }
+        healthy
+    }
+
+    private fun learnFromRecentFlows() {
+        val collector = learning ?: return
+        val epoch = networkEpoch ?: return
+        val model = Zapret2NeuralModel.readVerified(context, modelKind)
+        if (collector.updateModel(model)) {
+            epoch.rotateForModelChange()
+            return
+        }
+        if (model == null) return
+        val current = epoch.trainingEpoch() ?: return
+        val read = RootCommandRunner.runComplete(listOf("su", "-c", lifecycle.readEvidence(ipv6)), timeoutMillis = 2_000L)
+        if (read.exitCode != 0) return
+        collector.consume(current, read.stdout, JniXrayRuntime::trainRootSocketModel) { expected, updated ->
+            epoch.commitIfCurrent(current) {
+                updated.isEmpty() || Zapret2NeuralModel.storeLearnedSnapshot(context, modelKind, updated, expected)
+            }
+        }
     }
 
     private fun supportsIpv6Redirect(): Boolean {

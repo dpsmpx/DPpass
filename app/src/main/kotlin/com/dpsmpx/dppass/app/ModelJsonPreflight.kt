@@ -11,10 +11,10 @@ internal object ModelJsonPreflight {
         "verified_html_bias", "verified_html_observations", "sparse", "sparse_recency", "observations",
     )
 
-    fun accepts(raw: ByteArray, maxBytes: Int): Boolean {
+    fun accepts(raw: ByteArray, maxBytes: Int, topLevelFields: Set<String> = fields): Boolean {
         if (raw.isEmpty() || raw.size > maxBytes) return false
         return runCatching {
-            Parser(raw.decodeToString(throwOnInvalidSequence = true)).check()
+            Parser(raw.decodeToString(throwOnInvalidSequence = true), topLevelFields).check()
         }.getOrDefault(false)
     }
 
@@ -27,7 +27,7 @@ internal object ModelJsonPreflight {
         }.getOrNull()
     }
 
-    private class Parser(private val source: String) {
+    private class Parser(private val source: String, private val topLevelFields: Set<String> = fields) {
         var format: String? = null
             private set
         private var p = 0
@@ -74,7 +74,7 @@ internal object ModelJsonPreflight {
                 space()
                 val key = string()
                 require(seen.add(key))
-                require(depth != 0 || key in fields)
+                require(depth != 0 || key in topLevelFields)
                 space()
                 expect(':')
                 space()

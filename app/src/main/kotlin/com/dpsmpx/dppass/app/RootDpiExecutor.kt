@@ -17,7 +17,7 @@ internal enum class RootDpiExecutor(
     BYEDPI(Zapret2Backend.BYEDPI_ROOT, R.string.local_backend_byedpi_root, RootDpiPreflight.Kind.SOCKET);
 
     fun label(context: Context): Int =
-        if (this == SOCKET && debugTcpPlanning(context)) R.string.local_backend_root_socket_tcp_plan else defaultLabel
+        if (debugTcpPlanning(context)) R.string.local_backend_root_socket_tcp_plan else defaultLabel
 
     fun unavailable(context: Context): Int? = when {
         !RootDpiPreflight.permitsRoot(context.packageName) -> R.string.local_backend_root_unavailable
@@ -31,8 +31,8 @@ internal enum class RootDpiExecutor(
         BYEDPI -> RootByeDpi(context)
     }
 
-    private fun debugTcpPlanning(context: Context): Boolean =
-        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    fun debugTcpPlanning(context: Context): Boolean =
+        this == SOCKET && (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     companion object {
         fun of(backend: Zapret2Backend): RootDpiExecutor? = entries.firstOrNull { it.backend == backend }

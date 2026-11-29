@@ -12,6 +12,7 @@ import android.view.View
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.ServerAutoMode
 import com.dpsmpx.dppass.app.MainActivity
+import com.dpsmpx.dppass.app.RootDpiExecutor
 import com.dpsmpx.dppass.app.TunnelStatus
 import com.dpsmpx.dppass.app.TunnelState
 import com.dpsmpx.dppass.app.Zapret2NeuralModel
@@ -380,6 +381,11 @@ class SettingsScreen(host: Host) : Screen(host) {
                             .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
                             .onClick { showStrategyStatus() }, Ui.matchWidth(),
                     )
+                }
+                if (host.prefs.zapret2Backend == Zapret2Backend.ROOT_SOCKET &&
+                    RootDpiExecutor.SOCKET.debugTcpPlanning(context)) {
+                    addView(Ui.divider(context))
+                    addView(modelRow(Zapret2NeuralModel.Kind.ROOT_SOCKET), Ui.matchWidth())
                 }
                 // Local fixed suites are available while disconnected,
                 // irrespective of the selected backend.
@@ -884,11 +890,16 @@ class SettingsScreen(host: Host) : Screen(host) {
         }
     }
 
+    private fun modelTitle(kind: Zapret2NeuralModel.Kind): Int = when (kind) {
+        Zapret2NeuralModel.Kind.ROOT_SOCKET -> R.string.model_root_socket_title
+        Zapret2NeuralModel.Kind.SERVER -> R.string.model_server_title
+        else -> R.string.model_strategy_title
+    }
+
     private fun modelRow(kind: Zapret2NeuralModel.Kind): View {
         val size = Zapret2NeuralModel.size(context, kind)
         val budget = Zapret2NeuralModel.parameters(context, kind)
-        val title = if (kind == Zapret2NeuralModel.Kind.STRATEGY)
-            R.string.model_strategy_title else R.string.model_server_title
+        val title = modelTitle(kind)
         val subtitle = when {
             size == null -> context.getString(R.string.model_not_generated)
             budget != null -> context.getString(R.string.model_installed_parameters, budget, size)
@@ -909,8 +920,7 @@ class SettingsScreen(host: Host) : Screen(host) {
                 if (size == Zapret2NeuralModel.DEFAULT_HIDDEN)
                     context.getString(R.string.model_recommended) else ""
         } + context.getString(R.string.model_manual_parameters)).toTypedArray()
-        val title = if (kind == Zapret2NeuralModel.Kind.STRATEGY)
-            R.string.model_strategy_title else R.string.model_server_title
+        val title = modelTitle(kind)
         val dialog = AlertDialog.Builder(context)
             .setTitle(title)
             .setSingleChoiceItems(names, index) { _, selected -> index = selected }
@@ -927,7 +937,7 @@ class SettingsScreen(host: Host) : Screen(host) {
                         TunnelState.status.value is TunnelStatus.Connected) {
                         runCatching { JniXrayRuntime.configureZapret2NeuralModel(ByteArray(0)) }
                     }
-                    com.dpsmpx.dppass.app.ServerAutoModel.resetTransient()
+                    if (kind != Zapret2NeuralModel.Kind.ROOT_SOCKET) com.dpsmpx.dppass.app.ServerAutoModel.resetTransient()
                     host.toast(context.getString(R.string.model_removed))
                 } else host.toast(context.getString(R.string.model_generation_failed))
                 host.changed()
@@ -982,7 +992,7 @@ class SettingsScreen(host: Host) : Screen(host) {
                     requireNotNull(hidden))
             }
             if (result.isSuccess) {
-                com.dpsmpx.dppass.app.ServerAutoModel.resetTransient()
+                if (kind != Zapret2NeuralModel.Kind.ROOT_SOCKET) com.dpsmpx.dppass.app.ServerAutoModel.resetTransient()
                 // Existing streams are not modified, new sockets use the
                 // replacement strategy model. Server weights are loaded by
                 // the next AUTO connection from the existing subscription.
