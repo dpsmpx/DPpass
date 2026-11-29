@@ -11,7 +11,10 @@ int main(int argc, char **argv) {
         puts("dppass-root-socket/1");
         return 0;
     }
-    if (argc != 3 || strcmp(argv[1], "serve") != 0)
+    int planned = getenv("DPPASS_SOCKET_TEST_REQUIRE_PLAN") != NULL;
+    if (argc != (planned ? 4 : 3) || strcmp(argv[1], "serve") != 0)
+        return 1;
+    if (planned && strcmp(argv[3], "tcp-plan") != 0)
         return 1;
     puts(getenv("DPPASS_SOCKET_TEST_BAD_READY") ? "unready" : "ready");
     fflush(stdout);

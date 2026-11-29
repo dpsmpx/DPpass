@@ -281,7 +281,7 @@ class ConnectScreen(host: Host) : Screen(host) {
         )
         pathPicker.addView(
             Ui.text(context, R.style.Text_DPpass_Caption,
-                if (localMode) context.getString(LocalBackendChoice.label(host.prefs.zapret2Backend))
+                if (localMode) context.getString(LocalBackendChoice.label(context, host.prefs.zapret2Backend))
                 else context.getString(R.string.path_provider_explained)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }, Ui.matchWidth(),

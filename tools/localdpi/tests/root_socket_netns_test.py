@@ -26,7 +26,7 @@ def expect_line(proc, line):
     assert ready and proc.stdout.readline() == line, f"missing fixture handoff: {line!r}"
 
 
-def verify(binary, family, local, destination, table, env):
+def verify(binary, family, local, destination, table, env, tcp_plan=False):
     with socket.socket(family, socket.SOCK_STREAM) as server, socket.socket(family, socket.SOCK_STREAM) as client:
         server.settimeout(4)
         client.settimeout(4)
@@ -38,7 +38,8 @@ def verify(binary, family, local, destination, table, env):
         if source_port == relay_port:
             relay_port = "40530"
         listen = f"[{local}]:{relay_port}" if family == socket.AF_INET6 else f"{local}:{relay_port}"
-        proc = subprocess.Popen([binary, "serve", listen], stdout=subprocess.PIPE)
+        args = [binary, "serve", listen] + (["tcp-plan"] if tcp_plan else [])
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE)
         try:
             expect_line(proc, b"ready\n")
             # Only this fixture's bound client port is redirected. The
@@ -52,7 +53,8 @@ def verify(binary, family, local, destination, table, env):
             upstream, _ = server.accept()
             with upstream:
                 upstream.settimeout(4)
-                request = b"original destination fixture\0" * 128
+                request = (b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n" if tcp_plan
+                           else b"original destination fixture\0" * 128)
                 client.sendall(request)
                 client.shutdown(socket.SHUT_WR)
                 assert read_to_eof(upstream) == request, f"{table}: request changed"
@@ -165,8 +167,10 @@ def main():
         command("ip", "-6", "addr", "add", "2001:db8::20/128", "dev", "lo", "nodad", env=env)
         verify(binary, socket.AF_INET, "127.0.0.1", "192.0.2.20", "iptables-nft", env)
         verify(binary, socket.AF_INET6, "::1", "2001:db8::20", "ip6tables-nft", env)
+        verify(binary, socket.AF_INET, "127.0.0.1", "192.0.2.20", "iptables-nft", env, tcp_plan=True)
+        verify(binary, socket.AF_INET6, "::1", "2001:db8::20", "ip6tables-nft", env, tcp_plan=True)
         verify_android_ipv4_rule(binary, env)
-    print("ROOT socket relay verified on IPv4 and IPv6 in a private network namespace")
+    print("ROOT socket baseline and TCP planning verified on IPv4 and IPv6 in a private network namespace")
 
 
 if __name__ == "__main__":

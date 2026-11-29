@@ -1083,6 +1083,7 @@
     <string name="local_backend_auto">Локальный AUTO · VpnService</string>
     <string name="local_backend_root">Zapret2 · ROOT (эталон)</string>
     <string name="local_backend_root_socket">ROOT Socket · базовый TCP</string>
+    <string name="local_backend_root_socket_tcp_plan">ROOT Socket · планирование TCP (тест)</string>
     <string name="local_backend_byedpi_vpn">ByeDPI · VpnService (эталон)</string>
     <string name="local_backend_byedpi_root">ByeDPI · ROOT (эталон)</string>
     <string name="local_backend_note">Локальный AUTO — адаптивный сокетный движок. Эталонные исполнители доступны для сравнения до физических испытаний. Для ROOT требуется явное подтверждение.</string>

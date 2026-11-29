@@ -106,7 +106,7 @@ func TestRelayHalfCloseAndCapacity(t *testing.T) {
 		done <- serve(ctx, entrance, 1, resolve, func(ctx context.Context, addr netip.AddrPort) (*net.TCPConn, error) {
 			destinations <- addr
 			return dialFixture(ctx, target)
-		})
+		}, nil)
 	}()
 	client := connect(t, entrance)
 	upstream := accept(t, target)
@@ -135,7 +135,7 @@ func TestRelayCancellationClosesBothSockets(t *testing.T) {
 	go func() {
 		done <- serve(ctx, entrance, 1,
 			func(*net.TCPConn) (netip.AddrPort, error) { return fixtureDestination, nil },
-			func(ctx context.Context, _ netip.AddrPort) (*net.TCPConn, error) { return dialFixture(ctx, target) })
+			func(ctx context.Context, _ netip.AddrPort) (*net.TCPConn, error) { return dialFixture(ctx, target) }, nil)
 	}()
 	client := connect(t, entrance)
 	upstream := accept(t, target)
@@ -158,7 +158,7 @@ func TestDirectLoopbackDoesNotOpenAnUpstream(t *testing.T) {
 			func(_ context.Context, dest netip.AddrPort) (*net.TCPConn, error) {
 				dials <- dest
 				return nil, io.ErrClosedPipe
-			})
+			}, nil)
 	}()
 	direct := connect(t, entrance)
 	readAll(t, direct, nil)
@@ -170,5 +170,38 @@ func TestDirectLoopbackDoesNotOpenAnUpstream(t *testing.T) {
 	case addr := <-dials:
 		t.Fatalf("non-redirected socket attempted to dial %s", addr)
 	default:
+	}
+}
+
+func TestPlannedRelayPreservesServerFirstAndHalfClose(t *testing.T) {
+	entrance, target := loopback(t), loopback(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	planner := testTCPPlanner(t)
+	go func() {
+		done <- serve(ctx, entrance, 1,
+			func(*net.TCPConn) (netip.AddrPort, error) { return fixtureDestination, nil },
+			func(ctx context.Context, _ netip.AddrPort) (*net.TCPConn, error) { return dialFixture(ctx, target) },
+			planner)
+	}()
+	client := connect(t, entrance)
+	upstream := accept(t, target)
+	banner := []byte("server-first fixture")
+	if _, err := upstream.Write(banner); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len(banner))
+	if _, err := io.ReadFull(client, got); err != nil || !bytes.Equal(got, banner) {
+		t.Fatalf("server-first reply: %q, %v", got, err)
+	}
+	writeAndFinish(t, client, httpFixture)
+	readAll(t, upstream, httpFixture)
+	response := []byte("response after client half-close")
+	writeAndFinish(t, upstream, response)
+	readAll(t, client, response)
+	cancel()
+	if err := waitResult(t, done); err != nil {
+		t.Fatal(err)
 	}
 }

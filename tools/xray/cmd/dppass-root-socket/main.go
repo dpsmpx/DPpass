@@ -31,8 +31,8 @@ func run(ctx context.Context, args []string, uid int, stdout io.Writer) error {
 		_, err := fmt.Fprintln(stdout, protocolVersion)
 		return err
 	}
-	if len(args) != 2 || args[0] != "serve" {
-		return errors.New("usage: dppass-root-socket serve <loopback:port>")
+	if len(args) < 2 || len(args) > 3 || args[0] != "serve" || (len(args) == 3 && args[2] != "tcp-plan") {
+		return errors.New("usage: dppass-root-socket serve <loopback:port> [tcp-plan]")
 	}
 	network, address, err := listenerAddress(args[1])
 	if err != nil {
@@ -40,6 +40,13 @@ func run(ctx context.Context, args []string, uid int, stdout io.Writer) error {
 	}
 	if uid != 0 {
 		return errors.New("ROOT socket helper requires effective UID 0")
+	}
+	var planner *tcpPlanner
+	if len(args) == 3 {
+		planner, err = newTCPPlanner(true)
+		if err != nil {
+			return err
+		}
 	}
 	config := net.ListenConfig{}
 	listener, err := config.Listen(ctx, network, address.String())
@@ -50,7 +57,7 @@ func run(ctx context.Context, args []string, uid int, stdout io.Writer) error {
 	if _, err := fmt.Fprintln(stdout, "ready"); err != nil {
 		return err
 	}
-	return serve(ctx, listener.(*net.TCPListener), 64, originalDestination, dialDestination)
+	return serve(ctx, listener.(*net.TCPListener), 64, originalDestination, dialDestination, planner)
 }
 
 func listenerAddress(raw string) (string, netip.AddrPort, error) {

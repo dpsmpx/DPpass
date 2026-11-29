@@ -109,10 +109,7 @@ func PlanForContext(ctx context.Context,tag,network string,first []byte,diagnost
     // normal HTTP and all other selected Alpine methods fail closed.
     path := PlannerSocket()
     if localNativePlan(tag,network) || localNativeHTTPDiagnostic(tag,network,first,diagnostic) || path=="" {
-        p,err:=buildPlan(tag,network,first,diagnostic)
-        if err!=nil {return Plan{},err}
-        if err:=validatePlan(tag,network,first,p);err!=nil {return Plan{},err}
-        return p,nil
+        return buildValidatedPlan(tag, network, first, diagnostic)
     }
     dialer:=net.Dialer{Timeout:300*time.Millisecond}
     conn, err := dialer.DialContext(ctx,"unix",path)

@@ -90,6 +90,10 @@ func TestUnixPlannerMatchesInProcessAndFailsClosed(t *testing.T) {
     if _, err := PlanFor(TagPrefix+"split-1", "tcp", hello); err == nil {
         t.Fatal("Alpine planner outage must not fall back to direct traffic")
     }
+    local, err := BuildValidatedPlan(TagPrefix+"split-1", "tcp", hello)
+    if err != nil || local.Cut!=1 || !local.Applied {
+        t.Fatalf("explicit local plan must remain independent of the Alpine socket: %+v %v", local, err)
+    }
     _ = SetPlannerSocket("")
     p, err = PlanFor(TagPrefix+"split-1", "tcp", hello)
     if err != nil || p.Cut != 1 { t.Fatal("non-Alpine build must use same shared planner") }
