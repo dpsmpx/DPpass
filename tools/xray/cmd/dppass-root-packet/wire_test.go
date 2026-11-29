@@ -18,7 +18,7 @@ import (
 func TestPacketHelperCommandAdmission(t *testing.T) {
 	ctx := context.Background()
 	var out bytes.Buffer
-	if err := run(ctx, []string{"--version"}, 1000, &out); err != nil || out.String() != "dppass-root-packet/1\n" {
+	if err := run(ctx, []string{"--version"}, 1000, nil, &out); err != nil || out.String() != "dppass-root-packet/1\n" {
 		t.Fatalf("version: %q, %v", &out, err)
 	}
 	out.Reset()
@@ -26,16 +26,16 @@ func TestPacketHelperCommandAdmission(t *testing.T) {
 		nil, {"serve"}, {"serve", "0"}, {"serve", "65536"}, {"serve", "+3"}, {"serve", "03"},
 		{"serve", " 3"}, {"serve", "1", "another"}, {"apply", "100"},
 	} {
-		if err := run(ctx, args, 0, &out); err == nil || out.Len() != 0 {
+		if err := run(ctx, args, 0, nil, &out); err == nil || out.Len() != 0 {
 			t.Fatalf("invalid command admitted: %v", args)
 		}
 	}
-	if err := run(ctx, []string{"serve", "65535"}, 1000, &out); err == nil || out.Len() != 0 {
+	if err := run(ctx, []string{"serve", "65535"}, 1000, nil, &out); err == nil || out.Len() != 0 {
 		t.Fatal("unprivileged command admitted")
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := run(cancelled, []string{"serve", "65535"}, 0, &out); err != nil || out.Len() != 0 {
+	if err := run(cancelled, []string{"serve", "65535"}, 0, nil, &out); err != nil || out.Len() != 0 {
 		t.Fatalf("cancelled command: %v, %q", err, &out)
 	}
 	if err := ready(&out); err != nil || out.String() != "ready 3 1=pass 2=pass 3=pass\n" {

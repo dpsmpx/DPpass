@@ -1,0 +1,14 @@
+# name	flags	old_window	old_scale	window	scale	modify	result_window	result_scale
+both	18	64240	7	4096	2	1	4096	2
+window-only	18	64240	7	4096	-	1	4096	7
+scale-only	18	64240	7	-	2	1	64240	2
+scale-missing	18	64240	-	-	2	0	64240	-
+scale-equal	18	64240	7	-	7	0	64240	7
+scale-higher	18	64240	7	-	8	0	64240	7
+window-equal	18	64240	7	64240	-	1	64240	7
+window-zero	18	64240	-	0	-	1	0	-
+max-window	18	0	0	65535	14	1	65535	0
+scale-zero	18	64240	14	-	0	1	64240	0
+ecn	210	64240	7	4096	2	1	4096	2
+syn	2	64240	7	4096	2	0	64240	7
+ack	16	64240	7	4096	2	0	64240	7

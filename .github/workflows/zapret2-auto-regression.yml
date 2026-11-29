@@ -86,6 +86,20 @@ jobs:
         working-directory: tools/xray
         run: |
           go test -run='^$' -fuzz='^FuzzCommonHostRanges$' -fuzztime=20s -parallel=2 ./localdpi
+      - name: Compare TCP window plans with pinned Zapret2 Lua
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v lua5.4 >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends lua5.4
+          fi
+          (cd tools/localdpi/vendor/zapret2 && sha256sum -c SHA256SUMS)
+          lua5.4 tools/localdpi/tests/zapret2_wsize_reference.lua tools/localdpi/vendor/zapret2/wsize.lua |
+            diff -u tools/xray/localdpi/testdata/zapret2-wsize.tsv -
+      - name: Fuzz bounded TCP window planning
+        working-directory: tools/xray
+        run: go test -run '^$' -fuzz '^FuzzPlanTCPWindow$' -fuzztime 10s -parallel 2 ./localdpi
       - name: Run protected TCP/QUIC AUTO, planner and Alpine tests
         working-directory: tools/xray
         run: go test -count=1 ./localdpi ./localdpi/native ./bridge ./zapret2 ./cmd/zapret2-alpine

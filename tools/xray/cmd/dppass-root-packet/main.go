@@ -21,16 +21,19 @@ const protocolVersion = "dppass-root-packet/1"
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Geteuid(), os.Stdout); err != nil {
+	if err := run(ctx, os.Args[1:], os.Geteuid(), os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, args []string, uid int, stdout io.Writer) error {
+func run(ctx context.Context, args []string, uid int, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 1 && args[0] == "--version" {
 		_, err := fmt.Fprintln(stdout, protocolVersion)
 		return err
+	}
+	if len(args) > 0 && args[0] == "plan-wsize" {
+		return planWindow(args[1:], stdin, stdout)
 	}
 	if len(args) != 2 || args[0] != "serve" {
 		return errors.New("usage: dppass-root-packet serve <queue-number>")
