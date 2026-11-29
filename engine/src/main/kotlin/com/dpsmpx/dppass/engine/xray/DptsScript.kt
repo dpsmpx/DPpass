@@ -302,7 +302,7 @@ object DptsScript {
             "local_http_combined" -> 10000L
             "local_tls" -> 30000L
             "local_tls_chain" -> 20000L
-            "local_acceptance" -> 45000L
+            "local_acceptance" -> 60000L
             else -> budget
         }, observe, suite)
     }

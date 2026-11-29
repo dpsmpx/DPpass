@@ -100,11 +100,11 @@ class VerifyInstalledTest(unittest.TestCase):
             "BUILD: version=0.8.3-rc.9; split_count=0; base_apk_sha256=" + m["apk_sha256"] +
             "; apk_arm64_jni_sha256=" + m["jni_sha256"] +
             "; single_apk_identity=true; physical_network_acceptance=not_measured",
-            "budget_ms=45000", "RUN: completed; training_eligible=false",
-            "Executed: 9/9; missing=0; extra=0",
+            "budget_ms=60000", "RUN: completed; training_eligible=false",
+            "Executed: 12/12; missing=0; extra=0",
             *[f"{label}: verified; applied={applied}; skipped=0; elapsed_ms=10"
               for label, applied in CASES],
-            "Verified: 9/9", "HTTP: 3/3", "TLS 1.2: 3/3", "TLS 1.3: 3/3",
+            "Verified: 12/12", "HTTP: 4/4", "TLS 1.2: 4/4", "TLS 1.3: 4/4",
             "ACCEPTANCE: PASS",
         ])
         version = "165\n0.8.3-rc.9\n"

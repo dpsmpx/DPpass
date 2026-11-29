@@ -12,9 +12,10 @@ CASES = [
     ("HTTP / plain", 0),
     ("HTTP / http-hostcase", 1),
     ("HTTP / http-hostows", 1),
+    ("HTTP / http-host-combined", 1),
     *[(f"TLS {version} / {method}", int(method != "plain"))
       for version in ("1.2", "1.3")
-      for method in ("plain", "multisplit", "tlsrec-split")],
+      for method in ("plain", "multisplit", "tlsrec-split", "tlsrec-chain")],
 ]
 MANIFEST_KEYS = {
     "commit", "native_localdpi", "applicationId", "apk_sha256",
@@ -91,9 +92,9 @@ def verify(manifest, report, expected_version=None):
         return False, "candidate_digest_mismatch"
     if one(lines, "RUN: ") != "RUN: completed; training_eligible=false":
         return False, "run_not_completed"
-    if one(lines, "Executed: ") != "Executed: 9/9; missing=0; extra=0":
+    if one(lines, "Executed: ") != "Executed: 12/12; missing=0; extra=0":
         return False, "incomplete_case_count"
-    if one(lines, "budget_ms=") != "budget_ms=45000":
+    if one(lines, "budget_ms=") != "budget_ms=60000":
         return False, "unexpected_case_budget"
     # The report is a sequential finite fixture, not an unordered set.
     rows = [line for line in lines if re.match(r"^(HTTP|TLS [^:]+) / ", line)]
@@ -104,10 +105,10 @@ def verify(manifest, report, expected_version=None):
         if not row.startswith(prefix) or not re.fullmatch(r"[0-9]{1,8}", row[len(prefix):]):
             return False, "case_not_verified"
     for prefix, expected in (
-        ("Verified: ", "Verified: 9/9"),
-        ("HTTP: ", "HTTP: 3/3"),
-        ("TLS 1.2: ", "TLS 1.2: 3/3"),
-        ("TLS 1.3: ", "TLS 1.3: 3/3"),
+        ("Verified: ", "Verified: 12/12"),
+        ("HTTP: ", "HTTP: 4/4"),
+        ("TLS 1.2: ", "TLS 1.2: 4/4"),
+        ("TLS 1.3: ", "TLS 1.3: 4/4"),
         ("ACCEPTANCE: ", "ACCEPTANCE: PASS"),
     ):
         if one(lines, prefix) != expected:

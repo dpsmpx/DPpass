@@ -237,6 +237,19 @@ class DptsScriptTest {
         }
     }
 
+    @Test fun completeLocalAcceptanceBudgetAndRestrictions() {
+        val source = DptsPresets.scripts.getValue("HTTP и TLS · полная локальная приёмка")
+        val plan = DptsScript.compile(source)
+        assertEquals("local_acceptance", plan.suite)
+        assertEquals(60_000L, plan.budgetMs)
+        assertFalse(plan.observeLearning)
+        assertTrue(plan.probes.isEmpty())
+        for (invalid in listOf(source.replace("example.com", "example.org"),
+            source.replace("learn off", "learn observe"), source + "\nhttps")) {
+            assertFailsWith<DptsCompileException> { DptsScript.compile(invalid) }
+        }
+    }
+
     @Test fun combinedHttpPresetIsLocalOnly() {
         val source = DptsPresets.scripts.getValue("HTTP · составной метод Host")
         val plan = DptsScript.compile(source)

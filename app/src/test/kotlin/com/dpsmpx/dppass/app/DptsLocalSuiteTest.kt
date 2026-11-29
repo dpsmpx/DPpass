@@ -69,10 +69,16 @@ class DptsLocalSuiteTest {
         }
     }
 
-    @Test fun combinedPresetHasNineCasesAndCompilerBudgetMatches() {
+    @Test fun combinedPresetHasTwelveCasesAndCompilerBudgetMatches() {
         val suite = DptsLocalSuite.ACCEPTANCE
-        assertEquals(DptsLocalSuite.HTTP.cases + DptsLocalSuite.TLS.cases, suite.cases)
-        assertEquals(9, suite.cases.size)
+        assertEquals(listOf("HTTP / plain", "HTTP / http-hostcase", "HTTP / http-hostows",
+            "HTTP / http-host-combined", "TLS 1.2 / plain", "TLS 1.2 / multisplit",
+            "TLS 1.2 / tlsrec-split", "TLS 1.2 / tlsrec-chain", "TLS 1.3 / plain",
+            "TLS 1.3 / multisplit", "TLS 1.3 / tlsrec-split", "TLS 1.3 / tlsrec-chain"),
+            suite.cases.map { it.label })
+        assertEquals(12, suite.cases.size)
+        assertEquals(60_000L, suite.budgetMs)
+        assertEquals(3, suite.cases.count { it.method == "plain" })
         for ((id, local) in listOf("local_http_hostcase" to DptsLocalSuite.HTTP,
             "local_http_combined" to DptsLocalSuite.HTTP_COMBINED,
             "local_tls_chain" to DptsLocalSuite.TLS_CHAIN,
@@ -83,9 +89,11 @@ class DptsLocalSuiteTest {
         }
         val rows = suite.cases.map(::row)
         val report = suite.report(rows)
-        for (part in listOf("HTTP: 3/3", "TLS 1.2: 3/3", "TLS 1.3: 3/3", "ACCEPTANCE: PASS")) {
+        for (part in listOf("HTTP: 4/4", "TLS 1.2: 4/4", "TLS 1.3: 4/4", "ACCEPTANCE: PASS")) {
             assertTrue(report.contains(part))
         }
+        val legacy = suite.cases.filterNot { it.method in setOf("http-host-combined", "tlsrec-chain") }.map(::row)
+        assertTrue(suite.report(legacy).contains("ACCEPTANCE: NOT_VERIFIED"))
         for (invalid in listOf(rows.dropLast(1), rows + rows.first(),
             listOf(rows.first().copy(skippedDelta = 1)) + rows.drop(1))) {
             assertTrue(suite.report(invalid).contains("ACCEPTANCE: NOT_VERIFIED"))
