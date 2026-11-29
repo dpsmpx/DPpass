@@ -40,7 +40,8 @@ object RootHotspotDeviceTests : DeviceSuite {
         } finally {
             pending.close()
         }
-    }, DeviceCase("holdAccessPoint") { device -> withAccessPoint(device, false) },
+    }, DeviceCase("activeAccessPointOffloadVeto") { device -> withAccessPoint(device, false, checkOffload = true) },
+        DeviceCase("holdAccessPoint") { device -> withAccessPoint(device, false) },
         DeviceCase("accessPointAndTun") { device -> withAccessPoint(device, true) },
         DeviceCase("clientThroughTun") { device -> withAccessPoint(device, false, client = true) },
         DeviceCase("clientThroughLocal") { device -> withAccessPoint(device, false, client = true, egress = true) },
@@ -154,7 +155,7 @@ object RootHotspotDeviceTests : DeviceSuite {
         }
     }
 
-    private fun withAccessPoint(device: Device, testTun: Boolean, client: Boolean = false, egress: Boolean = false, auto: Boolean = false, vpn: Boolean = false) {
+    private fun withAccessPoint(device: Device, testTun: Boolean, client: Boolean = false, egress: Boolean = false, auto: Boolean = false, vpn: Boolean = false, checkOffload: Boolean = false) {
         // Ручной стенд: параметры временной AP — только в приватном каталоге приложения.
         val activity = device.launch()
         val wifi = device.context.getSystemService(android.net.wifi.WifiManager::class.java)
@@ -176,6 +177,14 @@ object RootHotspotDeviceTests : DeviceSuite {
                 @Suppress("DEPRECATION")
                 val ssid = if (android.os.Build.VERSION.SDK_INT >= 33) config.wifiSsid.toString().trim('"') else config.ssid
                 info.writeText("$ssid\n${config.passphrase}\n")
+                if (checkOffload) {
+                    val observer = com.dpsmpx.dppass.app.RootHotspotRootAccess().offload()
+                    val snapshot = checkNotNull(observer.stable())
+                    expect(snapshot.tether.isolatedLocalOnly != null) { "Нет изолированной активной точки доступа" }
+                    expect(snapshot.bpf == com.dpsmpx.dppass.app.RootHotspotOffloadEvidence.Bpf.ENABLED &&
+                        !snapshot.explicitlyDisabled) { "Не подтверждён запрет по BPF" }
+                    return
+                }
                 if (testTun) receiveTun(device)
                 if (client) clientThroughTun(device, release, stopped, egress, auto, vpn)
                 val deadline = android.os.SystemClock.elapsedRealtime() + 180_000
