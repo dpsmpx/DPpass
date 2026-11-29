@@ -202,7 +202,7 @@ func TestLiveDeliveryRejectsNeutralAndFailedEvents(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if scenario != "unapplied" {
+			if scenario != "unapplied" && scenario != "late-apply" {
 				flow.applied(firstDecision{localdpi.HTTP, "split", 8})
 			}
 			switch scenario {
@@ -226,7 +226,7 @@ type evidenceErrorReader struct { err error }
 func (r evidenceErrorReader) Read([]byte) (int, error) { return 0, r.err }
 
 func TestFirstReplyTimeoutEvidenceRequiresActualUpstreamRead(t *testing.T) {
-	for _, scenario := range []string{"timeout", "eof", "reset", "cancelled", "unapplied", "reply", "stale", "writer"} {
+	for _, scenario := range []string{"timeout", "eof", "reset", "cancelled", "unapplied", "late-apply", "reply", "stale", "writer"} {
 		t.Run(scenario, func(t *testing.T) {
 			j := newFixtureJournal(t)
 			setEpoch(t, j, "1 WIFI\n")
@@ -248,6 +248,9 @@ func TestFirstReplyTimeoutEvidenceRequiresActualUpstreamRead(t *testing.T) {
 			}
 			if scenario != "writer" {
 				_, _ = io.Copy(io.Discard, observedReply{evidenceErrorReader{failure}, flow})
+			}
+			if scenario == "late-apply" {
+				flow.applied(firstDecision{localdpi.HTTP, "split", 8})
 			}
 			flow.finishTimeout(ctx)
 			flow.finishTimeout(ctx)

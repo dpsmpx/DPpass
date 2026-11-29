@@ -454,7 +454,7 @@ class JniXrayRuntime private constructor() : XrayRuntime {
         fun acknowledgeZapret2NeuralModel(snapshot: ByteArray): XrayResult =
             XrayJni.decode(XrayJni.nativeAckZapret2NeuralModel(snapshot))
 
-        /** Stateless batch. Empty means the observations had no eligible downstream evidence. */
+        /** Stateless batch. Empty means no eligible delivery or explicit first-reply timeout evidence. */
         fun trainRootSocketModel(model: ByteArray, network: String, batch: ByteArray): ByteArray {
             val answer = XrayJni.nativeTrainRootSocketModel(model, network.encodeToByteArray(), batch)
             check(answer.isNotEmpty() && answer[0] == 0.toByte()) { "ROOT Socket: пакет обучения отклонён" }

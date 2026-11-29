@@ -114,7 +114,7 @@ func (r observedReply) Read(b []byte) (int, error) {
 	}
 	// Only a real upstream read error with the kernel timeout code,
 	// never the destination writer's error or a locally imposed deadline.
-	if n == 0 && errors.Is(err, unix.ETIMEDOUT) {
+	if n == 0 && errors.Is(err, unix.ETIMEDOUT) && r.flow.initial.Load() != nil {
 		r.flow.readTimedOut = true
 	}
 	return n, err
