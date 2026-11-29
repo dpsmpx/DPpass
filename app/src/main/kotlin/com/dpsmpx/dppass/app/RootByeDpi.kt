@@ -12,7 +12,7 @@ import java.io.File
  * Dedicated rule and root-owned directory; never flush a system chain.
  */
 internal class RootByeDpi(private val context: Context) :
-    AdmittedRootDpiRuntime(RootDpiPreflight.Kind.SOCKET) {
+    AdmittedRootDpiRuntime(RootDpiExecutor.BYEDPI.kind) {
     private val hostlist = AppPrefs(context).zapret2HostlistText
     private val lifecycle = RootLifecycleTransaction(
         ROOT, lockDirectory = RootLifecycleTransaction.SHARED_LOCK_DIRECTORY,

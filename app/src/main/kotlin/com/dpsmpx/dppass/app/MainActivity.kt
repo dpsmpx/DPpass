@@ -397,13 +397,14 @@ class MainActivity : Activity(), Host {
 
     override fun connect() {
         askNotifications()
-        // Root NFQUEUE не использует Android VpnService.Builder.
-        if (prefs.zapret2Backend.rooted) {
-            DPpassVpnService.start(this)
+        val backend = prefs.zapret2Backend
+        // ROOT-исполнители запускаются без разрешения на Android TUN.
+        if (backend.rooted) {
+            DPpassVpnService.start(this, rootBackend = backend)
             return
         }
         // Без VPN (D-95): локальный прокси — согласие на VPN не нужно.
-        if (prefs.zapret2Backend == Zapret2Backend.OFF && graph?.core?.localProxy?.enabled() == true) {
+        if (backend == Zapret2Backend.OFF && graph?.core?.localProxy?.enabled() == true) {
             DPpassVpnService.start(this)
             return
         }
@@ -420,10 +421,11 @@ class MainActivity : Activity(), Host {
         DPpassVpnService.stop(this)
     }
 
-    override fun reconnectIfBusy() {
+    override fun reconnectIfBusy(rootBackend: Zapret2Backend?) {
         if (!TunnelState.status.value.busy) return
-        val needsVpnConsent = prefs.zapret2Backend.vpn ||
-            (prefs.zapret2Backend == Zapret2Backend.OFF && graph?.core?.localProxy?.enabled() != true)
+        val backend = prefs.zapret2Backend
+        if (!RootDpiPreflight.matchesStartRequest(backend, rootBackend?.wire)) return
+        val needsVpnConsent = backend.vpn || (backend == Zapret2Backend.OFF && graph?.core?.localProxy?.enabled() != true)
         if (needsVpnConsent) {
             val consent = VpnService.prepare(this)
             if (consent != null) {
@@ -433,7 +435,7 @@ class MainActivity : Activity(), Host {
                 return
             }
         }
-        DPpassVpnService.reconnect(this, byUser = true)
+        DPpassVpnService.reconnect(this, byUser = true, rootBackend = rootBackend)
         toast(getString(R.string.reconnecting))
     }
 

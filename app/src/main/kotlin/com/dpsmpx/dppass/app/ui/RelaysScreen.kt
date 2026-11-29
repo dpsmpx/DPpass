@@ -196,7 +196,7 @@ class RelaysScreen(host: Host) : SubScreen(host, R.string.relays_title) {
         host.prefs.selectedRelay = id
         if (TunnelState.status.value.busy) {
             host.reconnectIfBusy()
-        } else if (id != null) {
+        } else if (id != null && !host.prefs.zapret2Backend.rooted) {
             host.connect()
         }
         host.changed()

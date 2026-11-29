@@ -28,6 +28,35 @@ internal object RootHelperDeployment {
         android.os.Process.is64Bit(), context.assets::open,
     )
 
+    /** Проверка наличия для интерфейса. Содержимое проверяется при подготовке файла. */
+    fun socketAvailable(context: Context): Boolean =
+        socketAvailable(Build.SUPPORTED_ABIS.asList(), android.os.Process.is64Bit(), context.assets::open)
+
+    internal fun socketAvailable(abis: List<String>, is64Bit: Boolean, open: (String) -> InputStream): Boolean =
+        hasAssets(RootPackagedHelper.SOCKET, abis, is64Bit, open) &&
+            hasAssets(RootPackagedHelper.PIDFD, abis, is64Bit, open)
+
+    private fun hasAssets(
+        helper: RootPackagedHelper, abis: List<String>, is64Bit: Boolean, open: (String) -> InputStream,
+    ): Boolean {
+        fun exists(path: String): Boolean = try {
+            open(path).use { true }
+        } catch (_: FileNotFoundException) {
+            false
+        }
+        for (abi in candidates(helper, abis, is64Bit)) {
+            val base = "${helper.assetDirectory}/$abi"
+            if (exists("$base/helper.sha256")) return exists("$base/helper.bin")
+        }
+        return false
+    }
+
+    private fun candidates(helper: RootPackagedHelper, abis: List<String>, is64Bit: Boolean): List<String> {
+        val known = abis.filter { it in supported }
+        return if (helper == RootPackagedHelper.PIDFD) known.take(1)
+        else known.filter { (it in bit64) == is64Bit }
+    }
+
     internal fun stage(
         directory: File,
         helper: RootPackagedHelper,
@@ -35,12 +64,7 @@ internal object RootHelperDeployment {
         is64Bit: Boolean,
         open: (String) -> InputStream,
     ): Staged? {
-        val candidates = abis.filter { it in supported }
-        if (helper == RootPackagedHelper.PIDFD) {
-            val abi = candidates.firstOrNull() ?: return null
-            return stageAbi(directory, helper, abi, open)
-        }
-        for (abi in candidates.filter { (it in bit64) == is64Bit }) {
+        for (abi in candidates(helper, abis, is64Bit)) {
             stageAbi(directory, helper, abi, open)?.let { return it }
         }
         return null

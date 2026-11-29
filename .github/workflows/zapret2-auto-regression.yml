@@ -26,6 +26,7 @@ on:
       - 'tools/xray/check_native_inputs.py'
       - 'tools/xray/check_cgo_exports.py'
       - 'app/build.gradle.kts'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/RootDpiExecutor.kt'
       - 'desktop/build.gradle.kts'
       - '.github/workflows/zapret2-auto-regression.yml'
 

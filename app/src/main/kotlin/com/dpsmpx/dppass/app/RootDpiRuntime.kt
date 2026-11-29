@@ -12,7 +12,7 @@ internal interface RootDpiRuntime {
     suspend fun alive(): Boolean
 }
 
-/** Common entry point to the reference executors, invoked under the owner lock. */
+/** Общий вход ROOT-исполнителей под блокировкой владельца. */
 internal abstract class AdmittedRootDpiRuntime(
     private val kind: RootDpiPreflight.Kind,
     private val survey: () -> RootCapabilitySurvey.Report? = { RootCapabilitySurvey.run() },
@@ -99,7 +99,7 @@ internal suspend fun RootDpiRuntime.stopForCleanup(): Result<Unit> =
         }
     }
 
-/** Process-wide ownership for the legacy ROOT resources. A fresh service
+/** Process-wide ownership for the ROOT resources. A fresh service
  * instance must not start while another instance owns (or is cleaning) them.
  * An obsolete handle must never stop a newer owner. This does not lock
  * external watchdog scripts or survive process death.

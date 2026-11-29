@@ -12,16 +12,14 @@ internal object RootDpiPreflight {
 
     data class Admission(val kind: Kind, val ipv6Output: Boolean)
 
-    // The side-by-side experimental debug app shares the old adapters'
+    // The side-by-side experimental debug app shares the adapters'
     // fixed root paths and firewall identifiers. It must not use them.
-    fun permitsLegacyRoot(packageId: String): Boolean =
+    fun permitsRoot(packageId: String): Boolean =
         packageId != "com.dpsmpx.dppass.alpine.localdpi"
 
-    fun kind(backend: Zapret2Backend): Kind? = when (backend) {
-        Zapret2Backend.BYEDPI_ROOT -> Kind.SOCKET
-        Zapret2Backend.ROOT -> Kind.PACKET
-        else -> null
-    }
+    /** Разрешение относится к конкретному исполнителю в текущей команде. */
+    fun matchesStartRequest(backend: Zapret2Backend, requestedRoot: String?): Boolean =
+        if (backend.rooted) requestedRoot == backend.wire else requestedRoot == null
 
     /** Required IPv4 prerequisites. IPv6 remains independently optional in
      * the legacy adapters; missing IPv6 tables do not authorize IPv6 rules.

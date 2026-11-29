@@ -8,11 +8,28 @@ import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RootHelperDeploymentTest {
+    @Test fun selectableSocketRequiresBothCompleteAssetPairsForSupportedAbis() {
+        val abis = listOf("arm64-v8a", "x86_64", "armeabi-v7a")
+        val assets = setOf(
+            "root-socket/x86_64/helper.sha256", "root-socket/x86_64/helper.bin",
+            "root-pidfd/arm64-v8a/helper.sha256", "root-pidfd/arm64-v8a/helper.bin",
+        )
+        fun available(files: Set<String>, is64Bit: Boolean = true): Boolean =
+            RootHelperDeployment.socketAvailable(abis, is64Bit) { path ->
+                if (path in files) ByteArrayInputStream(byteArrayOf()) else throw FileNotFoundException(path)
+            }
+        assertTrue(available(assets))
+        assertFalse(available(assets, is64Bit = false))
+        for (missing in assets) assertFalse(available(assets - missing))
+        assertFalse(available(assets + "root-socket/arm64-v8a/helper.sha256"))
+    }
+
     @Test fun socketStagesOnlyAnAvailableMatchingAbi() = withDirectory { dir ->
         val input = "synthetic helper".encodeToByteArray()
         val digest = checksum(input)

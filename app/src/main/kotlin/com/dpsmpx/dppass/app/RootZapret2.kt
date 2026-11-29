@@ -14,7 +14,7 @@ import java.io.File
  * Does not establish Android VPN. No claim of physical-device acceptance.
  */
 internal class RootZapret2(private val context: Context) :
-    AdmittedRootDpiRuntime(RootDpiPreflight.Kind.PACKET) {
+    AdmittedRootDpiRuntime(RootDpiExecutor.ZAPRET2.kind) {
     // Snapshot options at connection startup; mid-session preference changes
     // require reconnect so watchdog and firewall agree on the active rules.
     private val prefs = AppPrefs(context)

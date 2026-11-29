@@ -2,6 +2,8 @@ package com.dpsmpx.dppass.connection
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class Zapret2BackendTest {
     @Test fun valuesRoundTrip() {
@@ -30,5 +32,14 @@ class Zapret2BackendTest {
             assertEquals(requested.rooted && current != requested,
                 Zapret2Backend.requiresRootConfirmation(current, requested))
         }
+    }
+
+    @Test fun rememberedRootSocketRemainsASpecificPrivilegedChoice() {
+        val rootSocket = Zapret2Backend.preferredLocal(Zapret2Backend.OFF, "root-socket")
+        assertEquals(Zapret2Backend.ROOT_SOCKET, rootSocket)
+        assertTrue(rootSocket.rooted)
+        assertFalse(rootSocket.vpn)
+        assertFalse(rootSocket.byedpi)
+        assertTrue(Zapret2Backend.requiresRootConfirmation(Zapret2Backend.OFF, rootSocket))
     }
 }

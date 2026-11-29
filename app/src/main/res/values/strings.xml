@@ -869,7 +869,7 @@
     <string name="zapret2_auto_primary_title">Automatic DPI strategy</string>
     <string name="zapret2_auto_primary_note">Primary mode: AUTO. Manual TCP techniques are tested only inside the built-in diagnostics.</string>
     <string name="path_provider">VPN server</string>
-    <string name="path_local_auto">Local strategies</string>
+    <string name="path_local_auto">Local mode</string>
     <string name="path_provider_explained">Use your configured VPN provider and the selected or automatic server.</string>
     <string name="path_local_explained">Direct connections with local Zapret2 AUTO; no VPN provider.</string>
     <string name="model_server_section">Local server selection model</string>
@@ -1053,10 +1053,16 @@
     <string name="local_backend_choose">Choose local executor</string>
     <string name="local_backend_auto">Local AUTO · VpnService</string>
     <string name="local_backend_root">Zapret2 · ROOT reference</string>
+    <string name="local_backend_root_socket">ROOT Socket · basic TCP</string>
     <string name="local_backend_byedpi_vpn">ByeDPI · VpnService reference</string>
     <string name="local_backend_byedpi_root">ByeDPI · ROOT reference</string>
     <string name="local_backend_note">Local AUTO is the adaptive socket engine. Reference executors remain available for comparison until physical acceptance. ROOT requires explicit confirmation.</string>
     <string name="local_backend_root_confirm">Switch to %1$s? A subsequent connection can request root access and affect device-wide network rules. No automatic fallback to ROOT is allowed.</string>
+    <string name="local_backend_root_socket_confirm">Select %1$s? Connecting will request root and redirect eligible device TCP connections on ports 80 and 443. Adaptive strategies are currently unavailable in this mode.</string>
+    <string name="local_backend_root_socket_assets">This APK needs both ROOT Socket helpers for this device.</string>
+    <string name="local_backend_root_socket_disconnect">Disconnect the current session before selecting ROOT Socket.</string>
+    <string name="local_backend_root_start_required">To start ROOT, tap Connect with a ROOT executor selected.</string>
+    <string name="local_backend_root_always_on">Turn off Android Always-on VPN before connecting via ROOT.</string>
     <string name="local_backend_root_unavailable">ROOT executors are unavailable in this side-by-side build.</string>
     <string name="local_backend_changed">The connection selection changed. Choose the executor again.</string>
     <string name="local_backend_confirm">Select ROOT</string>

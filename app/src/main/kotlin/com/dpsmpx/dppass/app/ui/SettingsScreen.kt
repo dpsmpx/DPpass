@@ -311,7 +311,7 @@ class SettingsScreen(host: Host) : Screen(host) {
                         .onClick { LocalBackendChoice.show(host, includeProvider = true) },
                     Ui.matchWidth(),
                 )
-                if (host.prefs.zapret2Backend != Zapret2Backend.OFF) {
+                if (host.prefs.zapret2Backend !in setOf(Zapret2Backend.OFF, Zapret2Backend.ROOT_SOCKET)) {
                     addView(Ui.divider(context))
                     addView(
                         Ui.ListRow(context, R.drawable.ic_route, context.getString(R.string.zapret2_hostlist_title))
@@ -330,7 +330,7 @@ class SettingsScreen(host: Host) : Screen(host) {
                             host.prefs.zapret2RootQuic,
                         ) { enabled ->
                             host.prefs.zapret2RootQuic = enabled
-                            host.reconnectIfBusy()
+                            host.reconnectIfBusy(rootBackend = Zapret2Backend.ROOT)
                             host.changed()
                         }, Ui.matchWidth(),
                     )
@@ -780,7 +780,9 @@ class SettingsScreen(host: Host) : Screen(host) {
             host.prefs.zapret2HostlistText = hosts.format()
             host.graph?.core?.log?.info("zapret2_hostlist_set", "n" to hosts.domains.size)
             dialog.dismiss()
-            host.reconnectIfBusy()
+            host.reconnectIfBusy(rootBackend = host.prefs.zapret2Backend.takeIf {
+                it == Zapret2Backend.ROOT || it == Zapret2Backend.BYEDPI_ROOT
+            })
             host.changed()
         }
     }

@@ -898,7 +898,7 @@
     <string name="zapret2_auto_primary_title">Автоподбор DPI</string>
     <string name="zapret2_auto_primary_note">Основной режим: AUTO. Стратегии подбираются автоматически, ручные TCP-приёмы скрыты и доступны встроенной диагностике.</string>
     <string name="path_provider">VPN-сервер</string>
-    <string name="path_local_auto">Стратегии</string>
+    <string name="path_local_auto">Локальный режим</string>
     <string name="path_provider_explained">Через VPN-провайдера: выбранный сервер или автоматический подбор.</string>
     <string name="path_local_explained">Прямые соединения через локальный Zapret2 AUTO, без VPN-провайдера.</string>
     <string name="model_server_section">Локальная модель выбора сервера</string>
@@ -1082,10 +1082,16 @@
     <string name="local_backend_choose">Выбрать локальный исполнитель</string>
     <string name="local_backend_auto">Локальный AUTO · VpnService</string>
     <string name="local_backend_root">Zapret2 · ROOT (эталон)</string>
+    <string name="local_backend_root_socket">ROOT Socket · базовый TCP</string>
     <string name="local_backend_byedpi_vpn">ByeDPI · VpnService (эталон)</string>
     <string name="local_backend_byedpi_root">ByeDPI · ROOT (эталон)</string>
     <string name="local_backend_note">Локальный AUTO — адаптивный сокетный движок. Эталонные исполнители доступны для сравнения до физических испытаний. Для ROOT требуется явное подтверждение.</string>
     <string name="local_backend_root_confirm">Переключиться на %1$s? При следующем подключении могут быть запрошены права root и изменены общесистемные сетевые правила. Автоматическое переключение на ROOT запрещено.</string>
+    <string name="local_backend_root_socket_confirm">Выбрать %1$s? При подключении приложение запросит root и перенаправит подходящие TCP-соединения устройства на портах 80 и 443. Адаптивные стратегии в этом режиме пока недоступны.</string>
+    <string name="local_backend_root_socket_assets">Для ROOT Socket в APK нужны оба помощника для этого устройства.</string>
+    <string name="local_backend_root_socket_disconnect">Отключите текущее соединение перед выбором ROOT Socket.</string>
+    <string name="local_backend_root_start_required">Для запуска ROOT нажмите «Подключить» с выбранным ROOT-исполнителем.</string>
+    <string name="local_backend_root_always_on">Для подключения через ROOT отключите системный режим «Постоянная VPN».</string>
     <string name="local_backend_root_unavailable">ROOT-исполнители недоступны в этой параллельной сборке.</string>
     <string name="local_backend_changed">Выбранный режим подключения изменился. Выберите исполнитель ещё раз.</string>
     <string name="local_backend_confirm">Выбрать ROOT</string>
