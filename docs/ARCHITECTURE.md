@@ -87,6 +87,13 @@
   объявления JNI — `engine.xray.XrayRuntime`, загрузка — `AppGraph` и тест
   JNI на хосте.
 
+Отдельный процесс `tools/xray/cmd/dppass-root-packet` реализует базовый
+ROOT Packet из [плана локального ядра](direction/LOCAL_DPI_ENGINE.md).
+Он зависит от каталога `tools/xray/localdpi` и Linux netlink. Сокет
+принадлежит процессу, а установка и снятие сетевых правил принадлежат
+владельцу сессии. Программа получает метаданные NFQUEUE для выдачи
+вердикта. Android CI выполняет кросс-сборку этого процесса отдельно от APK.
+
 Сборка: convention-плагины в `build-logic/` (`dppass.kotlin-library`,
 `dppass.kotlin-application`, `dppass.test-suite`, `dppass.android-app`),
 версии — `gradle/libs.versions.toml`. Байт-код — Java 17 (его принимает

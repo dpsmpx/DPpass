@@ -33,13 +33,13 @@ class RootSocketAssetsTest(unittest.TestCase):
         for abi in native.ABIS:
             with self.subTest(abi=abi):
                 binary = fixture(abi)
-                native.check_root_socket_elf(binary, abi)
+                native.check_root_helper_elf(binary, abi, "socket")
                 with self.assertRaises(RuntimeError):
-                    native.check_root_socket_elf(binary[:-1], abi)
+                    native.check_root_helper_elf(binary[:-1], abi, "socket")
                 with self.assertRaisesRegex(RuntimeError, "alignment"):
-                    native.check_root_socket_elf(fixture(abi, 4096), abi)
+                    native.check_root_helper_elf(fixture(abi, 4096), abi, "socket")
                 with self.assertRaisesRegex(RuntimeError, "interpreter"):
-                    native.check_root_socket_elf(fixture(abi, interpreter=b"/lib/linker\0"), abi)
+                    native.check_root_helper_elf(fixture(abi, interpreter=b"/lib/linker\0"), abi, "socket")
 
     def test_apk_assets_cover_only_its_native_abis(self):
         with tempfile.TemporaryDirectory() as directory:
