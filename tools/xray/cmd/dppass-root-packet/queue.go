@@ -9,10 +9,11 @@ import (
 	"io"
 	"time"
 
+	"github.com/dpsmpx/dppass/tools/xray/localdpi"
 	"golang.org/x/sys/unix"
 )
 
-func serve(ctx context.Context, queue uint16, stdout io.Writer) error {
+func serve(ctx context.Context, queue uint16, window *localdpi.TCPWindowOptions, stdout io.Writer) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -38,9 +39,14 @@ func serve(ctx context.Context, queue uint16, stdout io.Writer) error {
 			}
 		}
 	}
-	var acceptBuffer [32]byte
-	accept := func(id uint32) error {
-		if err := send(ctx, verdict(acceptBuffer[:0], queue, id)); err != nil {
+	var activeWindow *localdpi.TCPWindowOptions
+	var acceptBuffer [32 + attributeHead + localdpi.TCPWindowPacketLimit]byte
+	accept := func(packet queuedPacket) error {
+		replacement, err := packet.rewriteWindow(activeWindow)
+		if err != nil {
+			return err
+		}
+		if err := send(ctx, verdict(acceptBuffer[:0], queue, packet.id, replacement)); err != nil {
 			return fmt.Errorf("send NF_ACCEPT: %w", err)
 		}
 		return nil
@@ -50,7 +56,7 @@ func serve(ctx context.Context, queue uint16, stdout io.Writer) error {
 	defer cancel()
 	for i, bind := range []bool{true, false} {
 		sequence := uint32(i + 1)
-		if err := send(initial, config(queue, sequence, bind)); err != nil {
+		if err := send(initial, config(queue, sequence, bind, window != nil)); err != nil {
 			return fmt.Errorf("configure NFQUEUE: %w", err)
 		}
 		if err := receive(initial, fd, buffer, queue, sequence, accept); err != nil {
@@ -61,13 +67,22 @@ func serve(ctx context.Context, queue uint16, stdout io.Writer) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := ready(stdout); err != nil {
+	if err := queueReady(stdout, window != nil); err != nil {
 		return err
 	}
+	activeWindow = window
 	return receive(ctx, fd, buffer, queue, 0, accept)
 }
 
-func receive(ctx context.Context, fd int, buffer []byte, queue uint16, pending uint32, accept func(uint32) error) error {
+func queueReady(stdout io.Writer, capture bool) error {
+	if !capture {
+		return ready(stdout)
+	}
+	_, err := fmt.Fprintln(stdout, windowReady)
+	return err
+}
+
+func receive(ctx context.Context, fd int, buffer []byte, queue uint16, pending uint32, accept func(queuedPacket) error) error {
 	poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 	for {
 		if err := ctx.Err(); err != nil {

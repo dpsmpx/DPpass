@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/dpsmpx/dppass/tools/xray/localdpi"
 	"golang.org/x/sys/unix"
 )
 
@@ -20,6 +21,10 @@ const (
 	attributeHead  = 4
 	packetHeader   = 1
 	verdictHeader  = 2
+	packetPayload  = 10
+	packetCTInfo   = 12
+	packetCapLen   = 13
+	packetSKBInfo  = 14
 	configCommand  = 1
 	configParams   = 2
 	configMaxLen   = 3
@@ -27,7 +32,9 @@ const (
 	configFlags    = 5
 	bindQueue      = 1
 	copyMetadata   = 1
+	copyPacket     = 2
 	failOpen       = 1
+	withConntrack  = 2
 	acceptPacket   = 1
 	queueLimit     = 256
 )
@@ -51,25 +58,36 @@ func attribute(buf []byte, kind uint16, value []byte) []byte {
 	return buf
 }
 
-func config(queue uint16, sequence uint32, bind bool) []byte {
+func config(queue uint16, sequence uint32, bind, capture bool) []byte {
 	buf := message(nil, nfqueueConfig, unix.NLM_F_REQUEST|unix.NLM_F_ACK, queue, sequence)
 	if bind {
 		buf = attribute(buf, configCommand, []byte{bindQueue, 0, 0, 0})
 	} else {
-		buf = attribute(buf, configParams, []byte{0, 0, 0, 0, copyMetadata})
+		params := [5]byte{0, 0, 0, 0, copyMetadata}
+		flags := uint32(failOpen)
+		if capture {
+			binary.BigEndian.PutUint32(params[:4], localdpi.TCPWindowPacketLimit)
+			params[4] = copyPacket
+			flags |= withConntrack
+		}
+		buf = attribute(buf, configParams, params[:])
 		buf = attribute(buf, configMaxLen, binary.BigEndian.AppendUint32(nil, queueLimit))
-		buf = attribute(buf, configMask, binary.BigEndian.AppendUint32(nil, failOpen))
-		buf = attribute(buf, configFlags, binary.BigEndian.AppendUint32(nil, failOpen))
+		buf = attribute(buf, configMask, binary.BigEndian.AppendUint32(nil, flags))
+		buf = attribute(buf, configFlags, binary.BigEndian.AppendUint32(nil, flags))
 	}
 	return finishMessage(buf)
 }
 
-func verdict(buf []byte, queue uint16, id uint32) []byte {
+func verdict(buf []byte, queue uint16, id uint32, replacement []byte) []byte {
 	buf = message(buf, nfqueueVerdict, unix.NLM_F_REQUEST, queue, 0)
 	var value [8]byte
 	binary.BigEndian.PutUint32(value[:4], acceptPacket)
 	binary.BigEndian.PutUint32(value[4:], id)
-	return finishMessage(attribute(buf, verdictHeader, value[:]))
+	buf = attribute(buf, verdictHeader, value[:])
+	if len(replacement) != 0 {
+		buf = attribute(buf, packetPayload, replacement)
+	}
+	return finishMessage(buf)
 }
 
 func finishMessage(buf []byte) []byte {
@@ -79,41 +97,90 @@ func finishMessage(buf []byte) []byte {
 
 func aligned(length int) int { return (length + 3) &^ 3 }
 
-// Inspect kernel headers only. The application never requests packet payload.
-func packetID(raw []byte, queue uint16) (uint32, error) {
+type queuedPacket struct {
+	id             uint32
+	family, hook   byte
+	payload        []byte // Borrowed until the synchronous verdict is sent.
+	conntrack      uint32
+	captureLength  uint32
+	skbInfo        uint32
+	unsafeMetadata bool
+}
+
+func decodePacket(raw []byte, queue uint16) (queuedPacket, error) {
+	var packet queuedPacket
 	if len(raw) < networkHeader || raw[1] != 0 ||
 		(raw[0] != unix.AF_INET && raw[0] != unix.AF_INET6) ||
 		binary.BigEndian.Uint16(raw[2:]) != queue {
-		return 0, errors.New("unexpected NFQUEUE packet family or queue")
+		return packet, errors.New("unexpected NFQUEUE packet family or queue")
 	}
-	var id uint32
+	packet.family = raw[0]
 	found := false
+	var seen uint16
 	for raw = raw[networkHeader:]; len(raw) > 0; {
 		if len(raw) < attributeHead {
-			return 0, errors.New("short NFQUEUE attribute")
+			return packet, errors.New("short NFQUEUE attribute")
 		}
 		length := int(binary.NativeEndian.Uint16(raw))
 		if length < attributeHead || aligned(length) > len(raw) {
-			return 0, errors.New("invalid NFQUEUE attribute length")
+			return packet, errors.New("invalid NFQUEUE attribute length")
 		}
-		if binary.NativeEndian.Uint16(raw[2:]) == packetHeader {
+		kind := binary.NativeEndian.Uint16(raw[2:])
+		value := raw[attributeHead:length]
+		switch kind {
+		case packetHeader:
 			if found || length != attributeHead+7 {
-				return 0, errors.New("invalid NFQUEUE packet header")
+				return packet, errors.New("invalid NFQUEUE packet header")
 			}
 			found = true
-			id = binary.BigEndian.Uint32(raw[attributeHead:])
+			packet.id = binary.BigEndian.Uint32(value)
+			packet.hook = value[6]
+		case packetPayload, packetCTInfo, packetCapLen, packetSKBInfo:
+			mask := uint16(1) << kind
+			if seen&mask != 0 {
+				packet.unsafeMetadata = true
+			}
+			seen |= mask
+			packet.readWindowMetadata(kind, value)
 		}
 		raw = raw[aligned(length):]
 	}
 	if !found {
-		return 0, errors.New("missing NFQUEUE packet header")
+		return packet, errors.New("missing NFQUEUE packet header")
 	}
-	return id, nil
+	return packet, nil
+}
+
+// Optional bad metadata vetoes mutation while retaining the packet ID for
+// an ordinary accept. A corrupt netlink frame is still a transport error.
+func (p *queuedPacket) readWindowMetadata(kind uint16, value []byte) {
+	if kind == packetPayload {
+		if len(value) > localdpi.TCPWindowPacketLimit {
+			p.unsafeMetadata = true
+		} else {
+			p.payload = value
+		}
+		return
+	}
+	if len(value) != 4 {
+		p.unsafeMetadata = true
+		return
+	}
+	number := binary.BigEndian.Uint32(value)
+	switch kind {
+	case packetCTInfo:
+		p.conntrack = number
+	case packetCapLen:
+		p.captureLength = number
+		p.unsafeMetadata = p.unsafeMetadata || number == 0
+	case packetSKBInfo:
+		p.skbInfo = number
+	}
 }
 
 // Consume all messages in the datagram, including packets interleaved with a
 // configuration receipt. Malformed or lost data terminates the queue owner.
-func process(raw []byte, queue uint16, pending uint32, accept func(uint32) error) (bool, error) {
+func process(raw []byte, queue uint16, pending uint32, accept func(queuedPacket) error) (bool, error) {
 	ack := false
 	for len(raw) != 0 {
 		if len(raw) < unix.NLMSG_HDRLEN {
@@ -126,11 +193,11 @@ func process(raw []byte, queue uint16, pending uint32, accept func(uint32) error
 		body := raw[unix.NLMSG_HDRLEN:length]
 		switch binary.NativeEndian.Uint16(raw[4:]) {
 		case nfqueuePacket:
-			id, err := packetID(body, queue)
+			packet, err := decodePacket(body, queue)
 			if err != nil {
 				return false, err
 			}
-			if err := accept(id); err != nil {
+			if err := accept(packet); err != nil {
 				return false, err
 			}
 		case unix.NLMSG_ERROR:
