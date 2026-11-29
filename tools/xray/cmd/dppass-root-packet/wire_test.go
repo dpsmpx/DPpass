@@ -10,6 +10,7 @@ import (
 	"io"
 	"reflect"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -141,6 +142,24 @@ func TestPacketProcessingRejectsMalformedQueueData(t *testing.T) {
 		}); ack || err == nil {
 			t.Fatalf("malformed message accepted: %x", malformed)
 		}
+	}
+}
+
+func TestQueueConfigurationWaitHonorsDeadline(t *testing.T) {
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(pair[0])
+	defer unix.Close(pair[1])
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	err = receive(ctx, pair[0], make([]byte, 128), 1234, 1, func(uint32) error {
+		t.Fatal("empty queue attempted a verdict")
+		return nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("configuration without a receipt returned %v", err)
 	}
 }
 
