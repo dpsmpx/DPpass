@@ -24,9 +24,9 @@ REPORT = "\n".join([
     "BUILD: version=0.8.3-rc.7-dev; split_count=0; base_apk_sha256=" + "b" * 64 +
     "; apk_arm64_jni_sha256=" + "c" * 64 +
     "; single_apk_identity=true; physical_network_acceptance=not_measured",
-    "budget_ms=45000", "RUN: completed; training_eligible=false",
-    "Executed: 9/9; missing=0; extra=0", *ROWS,
-    "Verified: 9/9", "HTTP: 3/3", "TLS 1.2: 3/3", "TLS 1.3: 3/3",
+    "budget_ms=60000", "RUN: completed; training_eligible=false",
+    "Executed: 12/12; missing=0; extra=0", *ROWS,
+    "Verified: 12/12", "HTTP: 4/4", "TLS 1.2: 4/4", "TLS 1.3: 4/4",
     "ACCEPTANCE: PASS",
 ])
 
@@ -42,8 +42,8 @@ class VerifyAcceptance(unittest.TestCase):
             ("split_count=0", "split_count=1"),
             ("single_apk_identity=true", "single_apk_identity=false"),
             ("RUN: completed", "RUN: interrupted; reason=user_stop"),
-            ("Executed: 9/9; missing=0; extra=0", "Executed: 8/9; missing=1; extra=0"),
-            ("budget_ms=45000", "budget_ms=5000"),
+            ("Executed: 12/12; missing=0; extra=0", "Executed: 11/12; missing=1; extra=0"),
+            ("budget_ms=60000", "budget_ms=5000"),
             (ROWS[0], ROWS[0].replace("applied=0", "applied=1")),
             (ROWS[1], ROWS[1].replace("skipped=0", "skipped=1")),
             (ROWS[2], ROWS[2].replace("verified", "local_http_mismatch / unconfirmed")),
@@ -51,12 +51,23 @@ class VerifyAcceptance(unittest.TestCase):
             (ROWS[4] + "\n" + ROWS[5], ROWS[5] + "\n" + ROWS[4]),
             (ROWS[6], ROWS[6] + "\n" + ROWS[6]),
             (ROWS[7] + "\n", ""),
-            ("Verified: 9/9", "Verified: 8/9"),
-            ("HTTP: 3/3", "HTTP: 2/3"),
+            ("Verified: 12/12", "Verified: 11/12"),
+            ("HTTP: 4/4", "HTTP: 3/4"),
             ("ACCEPTANCE: PASS", "ACCEPTANCE: NOT_VERIFIED"),
         ):
             with self.subTest(before=before, after=after):
                 self.assertFalse(v.verify(MANIFEST, REPORT.replace(before, after, 1))[0])
+
+    def test_rejects_legacy_and_missing_new_methods(self):
+        for label, _ in v.CASES:
+            if label.endswith(("http-host-combined", "tlsrec-chain")):
+                row = next(r for r in ROWS if r.startswith(label + ":"))
+                with self.subTest(label=label):
+                    self.assertFalse(v.verify(MANIFEST, REPORT.replace(row + "\n", ""))[0])
+        legacy_rows = [r for r in ROWS if "http-host-combined:" not in r and "tlsrec-chain:" not in r]
+        legacy = REPORT.replace("\n".join(ROWS), "\n".join(legacy_rows))
+        legacy = legacy.replace("12/12", "9/9").replace("60000", "45000").replace("4/4", "3/3")
+        self.assertFalse(v.verify(MANIFEST, legacy)[0])
 
     def test_ambiguous_or_malformed(self):
         for bad in (

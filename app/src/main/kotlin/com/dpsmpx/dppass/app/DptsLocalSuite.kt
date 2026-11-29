@@ -39,7 +39,11 @@ internal enum class DptsLocalSuite(
             DptsLocalCase("TLS $version / $it", it, target, "local_tls_verified")
         }
     }),
-    ACCEPTANCE("DPpass local HTTP/TLS", HTTP.cases + TLS.cases);
+    ACCEPTANCE("DPpass local HTTP/TLS",
+        (HTTP.cases + HTTP_COMBINED.cases).distinct() +
+            listOf("local_tls12", "local_tls13").flatMap { target ->
+                (TLS.cases + TLS_CHAIN.cases).filter { it.target == target }.distinct()
+            });
 
     companion object {
         fun fromScript(source: String): DptsLocalSuite? {
