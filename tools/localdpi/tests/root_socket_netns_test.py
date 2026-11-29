@@ -28,7 +28,8 @@ def expect_line(proc, line):
     assert ready and proc.stdout.readline() == line, f"missing fixture handoff: {line!r}"
 
 
-def verify(binary, family, local, destination, table, env, tcp_plan=False):
+def verify(binary, family, local, destination, table, env, pass_mask=None):
+    tcp_plan = pass_mask is not None
     with socket.socket(family, socket.SOCK_STREAM) as server, socket.socket(family, socket.SOCK_STREAM) as client:
         server.settimeout(4)
         client.settimeout(4)
@@ -46,7 +47,7 @@ def verify(binary, family, local, destination, table, env, tcp_plan=False):
             epoch = state / "epoch"
             snapshot = state / f"{table}-evidence.json"
             session = "456789abcdef0123456789abcdef0123"
-            epoch.write_text(f"v1 {session} 7 WIFI\n", encoding="ascii")
+            epoch.write_text(f"v2 {session} 7 WIFI {pass_mask}\n", encoding="ascii")
             args += ["tcp-plan", str(epoch), session, str(snapshot)]
         proc = subprocess.Popen(args, stdout=subprocess.PIPE)
         try:
@@ -78,7 +79,8 @@ def verify(binary, family, local, destination, table, env, tcp_plan=False):
                     assert json.loads(snapshot.read_text()) == {
                         "version": 1, "executor": 2, "session": session,
                         "generation": 7, "network": "WIFI", "observations": [
-                            {"sequence": 1, "transport": 2, "method": "split", "downstream_bytes": len(response)},
+                            {"sequence": 1, "transport": 2, "method": "pass" if pass_mask & 2 else "split",
+                             "downstream_bytes": len(response)},
                         ],
                     }
         finally:
@@ -186,8 +188,8 @@ def main():
         command("ip", "-6", "addr", "add", "2001:db8::20/128", "dev", "lo", "nodad", env=env)
         verify(binary, socket.AF_INET, "127.0.0.1", "192.0.2.20", "iptables-nft", env)
         verify(binary, socket.AF_INET6, "::1", "2001:db8::20", "ip6tables-nft", env)
-        verify(binary, socket.AF_INET, "127.0.0.1", "192.0.2.20", "iptables-nft", env, tcp_plan=True)
-        verify(binary, socket.AF_INET6, "::1", "2001:db8::20", "ip6tables-nft", env, tcp_plan=True)
+        verify(binary, socket.AF_INET, "127.0.0.1", "192.0.2.20", "iptables-nft", env, pass_mask=0)
+        verify(binary, socket.AF_INET6, "::1", "2001:db8::20", "ip6tables-nft", env, pass_mask=2)
         verify_android_ipv4_rule(binary, env)
     print("ROOT socket baseline and TCP planning verified on IPv4 and IPv6 in a private network namespace")
 

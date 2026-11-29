@@ -87,3 +87,73 @@ func TestRootSocketModelRejectsWrongExecutorAndInvalidEvidence(t *testing.T) {
 		t.Fatalf("small reply should remain neutral: %v", err)
 	}
 }
+
+func TestRootSocketModelRankingUsesOnlyTrainedTCPHeads(t *testing.T) {
+	raw := generatedExecutorTestModel(t, localdpi.RootSocket, 32)
+	w, err := parseExecutorAdaptiveNN(raw, localdpi.RootSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	split := localdpi.NeuralIndex("split", localdpi.TLS)
+	// Neutralize the frozen prior so this exercises V5 context admission.
+	clear(w.Output[split])
+	w.OutputBias[split] = 0
+	w.Parameters += 1000
+	for _, key := range nnSparseKeys(w, "http:", split, false, 2) {
+		w.Sparse[key] = 4
+	}
+	for context := range w.ContextBias {
+		w.ContextBias[context][split*(adaptiveNNInput+1)] = -1
+	}
+	for _, context := range []int{0, 2, 4, 6, 8} {
+		w.ContextObservations[context] = 1
+		w.Observations++
+	}
+	// OTHER HTTP ties the neutral baseline; MOBILE TLS and WIFI HTTP
+	// prefer it. OTHER TLS prefers it as well. QUIC and the untrained
+	// heads must not produce bits.
+	w.ContextBias[7][split*(adaptiveNNInput+1)] = 0
+	w.ContextObservations[7] = 1
+	w.Observations++
+	raw, err = json.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := RankRootSocketModel(raw); err != nil || got != 0b100101 {
+		t.Fatalf("preference bits = %06b, %v", got, err)
+	}
+	for _, invalid := range [][]byte{
+		nil, generatedTestModel(t, 32), generatedExecutorTestModel(t, localdpi.RootPacket, 32),
+	} {
+		if got, err := RankRootSocketModel(invalid); err == nil || got != 0 {
+			t.Fatal("non-ROOT Socket input supplied preferences")
+		}
+	}
+}
+
+func TestRootSocketModelRankingChangesAfterLearning(t *testing.T) {
+	raw := generatedExecutorTestModel(t, localdpi.RootSocket, 32)
+	w, err := parseExecutorAdaptiveNN(raw, localdpi.RootSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	split := localdpi.NeuralIndex("split", localdpi.HTTP)
+	clear(w.Output[split])
+	w.OutputBias[split] = -0.02
+	w.ContextObservations[4] = 1 // WIFI/HTTP
+	w.Observations = 1
+	raw, err = json.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := RankRootSocketModel(raw); err != nil || got != 0b100000 {
+		t.Fatalf("pre-training preferences = %06b, %v", got, err)
+	}
+	updated, err := TrainRootSocketModel(raw, "WIFI", rootSocketSample(localdpi.HTTP, adaptivePayloadThreshold))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := RankRootSocketModel(updated); err != nil || got != 0 {
+		t.Fatalf("post-training preferences = %06b, %v", got, err)
+	}
+}

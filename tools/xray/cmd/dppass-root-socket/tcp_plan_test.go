@@ -8,8 +8,10 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -73,7 +75,7 @@ func TestRootTCPPlannerAdmissionAndSelection(t *testing.T) {
 		if !ok {
 			t.Fatal("fixture has no host")
 		}
-		decision, err := planner.decide(tc.first)
+		decision, err := planner.decide(tc.first, nil)
 		if err != nil || decision != (firstDecision{tc.transport, "split", s + (e-s)/2}) {
 			t.Fatalf("decision = %+v, %v", decision, err)
 		}
@@ -88,7 +90,7 @@ func TestRootTCPPlannerPassesUnrecognizedOrIncompleteFirstRead(t *testing.T) {
 		[]byte("GET / HTTP/1.1\r\nHost: a.example\r\nHOST: b.example\r\n\r\n"),
 		append(bytes.Clone(httpFixture), make([]byte, 16*1024)...),
 	} {
-		decision, err := planner.decide(tc)
+		decision, err := planner.decide(tc, nil)
 		if err != nil || decision != (firstDecision{}) {
 			t.Fatalf("ineligible input of %d bytes: %+v, %v", len(tc), decision, err)
 		}
@@ -128,6 +130,64 @@ func TestRootTCPPlannerWritesFirstSplitOnceAndKeepsTail(t *testing.T) {
 			t.Fatalf("unexpected writes: %q", w.chunks)
 		}
 	}
+}
+
+func TestRootTCPPlannerUsesCurrentEpochRankingForFirstWrite(t *testing.T) {
+	p := testTCPPlanner(t)
+	j := newFixtureJournal(t)
+	publish := func(generation int, mask string) {
+		t.Helper()
+		line := fmt.Sprintf("v2 %s %d WIFI %s\n", evidenceSession, generation, mask)
+		if err := os.WriteFile(j.epochPath, []byte(line), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(flow *observedFlow, first []byte, wantMethod string, parts int) {
+		t.Helper()
+		tail := []byte("next block")
+		var w recordingWriter
+		src := io.MultiReader(bytes.NewReader(first), bytes.NewReader(tail))
+		if err := p.copy(context.Background(), &w, src, flow); err != nil {
+			t.Fatal(err)
+		}
+		if got := flow.initial.Load(); got == nil || got.method != wantMethod {
+			t.Fatalf("selected %+v, want %s", got, wantMethod)
+		}
+		if len(w.chunks) != parts+1 || !bytes.Equal(w.chunks[parts], tail) ||
+			!bytes.Equal(bytes.Join(w.chunks[:parts], nil), first) {
+			t.Fatalf("unexpected %s writes: %d", wantMethod, len(w.chunks))
+		}
+	}
+
+	publish(1, "0")
+	pending := j.begin()
+	publish(1, "2") // same epoch: only HTTP changes
+	check(pending, httpFixture, "pass", 1)
+	check(j.begin(), tlsFixture(t), "split", 2)
+	for i := 0; i < 6; i++ {
+		check(j.begin(), httpFixture, "pass", 1)
+	}
+	check(j.begin(), httpFixture, "split", 2)
+	pending.finish(context.Background(), 4096)
+	snapshot := readSnapshot(t, j)
+	if len(snapshot.Observations) != 1 || snapshot.Observations[0].Method != "pass" {
+		t.Fatalf("same-epoch ranking lost the actual observation: %+v", snapshot.Observations)
+	}
+
+	stale := j.begin()
+	publish(2, "0")
+	check(stale, httpFixture, "pass", 1)
+	stale.finish(context.Background(), 4096)
+	if j.sequence != 1 {
+		t.Fatal("a stale flow published evidence")
+	}
+	check(j.begin(), httpFixture, "split", 2)
+	beforeMalformed := j.begin()
+	publish(2, "02")
+	if j.current().generation != 0 {
+		t.Fatal("accepted an invalid rank mask")
+	}
+	check(beforeMalformed, httpFixture, "pass", 1)
 }
 
 type shortWriter struct {

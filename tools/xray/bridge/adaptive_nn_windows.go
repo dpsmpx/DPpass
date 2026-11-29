@@ -11,6 +11,10 @@ func TrainRootSocketModel(raw []byte, network string, batch []byte) ([]byte, err
     return nil, errors.New("ROOT socket learning requires Android/Linux bridge")
 }
 
+func RankRootSocketModel(raw []byte) (byte, error) {
+    return 0, errors.New("ROOT socket model unavailable on Windows")
+}
+
 func TrainZapret2NeuralFromDPTS(network, methods string, generation int64) error {
     return errors.New("DPTS neural training requires Android/Linux protected bridge")
 }

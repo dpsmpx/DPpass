@@ -232,6 +232,7 @@ internal object XrayJni {
     @JvmStatic external fun nativeSnapshotZapret2NeuralModel(): ByteArray
     @JvmStatic external fun nativeAckZapret2NeuralModel(snapshot: ByteArray): ByteArray
     @JvmStatic external fun nativeTrainRootSocketModel(model: ByteArray, network: ByteArray, batch: ByteArray): ByteArray
+    @JvmStatic external fun nativeRankRootSocketModel(model: ByteArray): Int
 
     @JvmStatic external fun nativeSetZapret2NeuralNetwork(network: ByteArray): ByteArray
 
@@ -459,6 +460,12 @@ class JniXrayRuntime private constructor() : XrayRuntime {
             check(answer.isNotEmpty() && answer[0] == 0.toByte()) { "ROOT Socket: пакет обучения отклонён" }
             return answer.copyOfRange(1, answer.size)
         }
+
+        /** Two preference bits per network, in OTHER/MOBILE/WIFI order. */
+        fun rankRootSocketModel(model: ByteArray): Int =
+            XrayJni.nativeRankRootSocketModel(model).also {
+                check(it in 0..63) { "ROOT Socket: снимок ранжирования отклонён" }
+            }
 
         fun configureZapret2NeuralNetwork(network: String): XrayResult =
             XrayJni.decode(XrayJni.nativeSetZapret2NeuralNetwork(network.encodeToByteArray()))

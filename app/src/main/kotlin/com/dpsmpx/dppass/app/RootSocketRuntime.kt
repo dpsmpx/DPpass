@@ -23,9 +23,10 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
                 ?: error("ROOT: помощник ROOT Socket отсутствует в APK")
             try {
                 val owner = RootOwnerIdentity(android.os.Process.myPid(), RootProcessIdentity.currentAppStartTime())
-                val epoch = if (tcpPlanning) RootSocketNetworkEpoch(context).also { it.start() } else null
+                val model = if (tcpPlanning) Zapret2NeuralModel.readVerified(context, modelKind) else null
+                val epoch = if (tcpPlanning) RootSocketNetworkEpoch(context).also { it.start(rank(model)) } else null
                 try {
-                    val learner = epoch?.let { RootSocketModelLearning(Zapret2NeuralModel.readVerified(context, modelKind)) }
+                    val learner = epoch?.let { RootSocketModelLearning(model) }
                     val startup = lifecycle.start(owner, enableIpv6, pidfd, socket, epoch?.source)
                     rootLaunchWithRollback(launch = { execute(startup) }, rollback = { execute(lifecycle.stop()) })
                     networkEpoch = epoch
@@ -63,7 +64,7 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
         val epoch = networkEpoch ?: return
         val model = Zapret2NeuralModel.readVerified(context, modelKind)
         if (collector.updateModel(model)) {
-            epoch.rotateForModelChange()
+            epoch.updateRanking(rank(model), modelChanged = true)
             return
         }
         if (model == null) return
@@ -72,10 +73,17 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
         if (read.exitCode != 0) return
         collector.consume(current, read.stdout, JniXrayRuntime::trainRootSocketModel) { expected, updated ->
             epoch.commitIfCurrent(current) {
-                updated.isEmpty() || Zapret2NeuralModel.storeLearnedSnapshot(context, modelKind, updated, expected)
+                if (updated.isEmpty()) return@commitIfCurrent true
+                if (!Zapret2NeuralModel.storeLearnedSnapshot(context, modelKind, updated, expected))
+                    return@commitIfCurrent false
+                epoch.updateRanking(rank(updated), modelChanged = false)
+                true
             }
         }
     }
+
+    private fun rank(model: ByteArray?): Int =
+        if (model == null) 0 else runCatching { JniXrayRuntime.rankRootSocketModel(model) }.getOrDefault(0)
 
     private fun supportsIpv6Redirect(): Boolean {
         val result = run(lifecycle.probeIpv6())

@@ -9,6 +9,36 @@ import (
 	"github.com/dpsmpx/dppass/tools/xray/localdpi"
 )
 
+// RankRootSocketModel projects V5 onto the socket helper's two supported
+// methods. pass has no TCP model output, so it is a neutral logit of zero.
+// Each network occupies two bits (TLS, HTTP), in OTHER/MOBILE/WIFI order.
+// Untrained heads and ties keep the registered split-first policy.
+func RankRootSocketModel(raw []byte) (byte, error) {
+	w, err := parseExecutorAdaptiveNN(raw, localdpi.RootSocket)
+	if err != nil {
+		return 0, err
+	}
+	var preferPass byte
+	for network := int32(0); network < 3; network++ {
+		for _, host := range []string{"", "http:"} {
+			context := nnContext(host, false, network)
+			if w.ContextObservations[context] == 0 {
+				continue
+			}
+			transport := nnHostTransport(host)
+			index := localdpi.NeuralIndex("split", transport)
+			if index < 0 {
+				continue
+			}
+			score, _ := nnForwardWithKeys(w, host, index, false, network, nil)
+			if score < 0 {
+				preferPass |= 1 << (network*2 + int32(transport-localdpi.TLS))
+			}
+		}
+	}
+	return preferPass, nil
+}
+
 // TrainRootSocketModel applies a bounded, non-persistent batch to the exact
 // ROOT model passed by the app. The caller owns the epoch and disk commit.
 // Each record is protocol (one byte) and delivered size (eight bytes, BE).

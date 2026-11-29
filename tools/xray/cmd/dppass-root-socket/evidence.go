@@ -52,6 +52,8 @@ type evidenceJournal struct {
 	observations                     []observation
 	sequence                         uint64
 	published                        uint64 // only the periodic flusher uses this
+	rankingGeneration                uint64
+	passSelections                   [localdpi.HTTP + 1]uint8
 }
 
 type observedFlow struct {
@@ -62,11 +64,31 @@ type observedFlow struct {
 }
 
 func (j *evidenceJournal) begin() *observedFlow {
-	epoch := j.current()
-	if epoch.generation == 0 {
-		return nil
+	return &observedFlow{journal: j, epoch: j.current()}
+}
+
+func (f *observedFlow) preferPass(transport localdpi.Transport) bool {
+	j := f.journal
+	current, mask := j.readEpoch()
+	if current.generation == 0 || current != f.epoch {
+		return true
 	}
-	return &observedFlow{journal: j, epoch: epoch}
+	if mask&(1<<(transport-localdpi.TLS)) == 0 {
+		return false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if current.generation < j.rankingGeneration {
+		return true
+	}
+	if current.generation != j.rankingGeneration {
+		j.rankingGeneration = current.generation
+		j.passSelections = [localdpi.HTTP + 1]uint8{}
+	}
+	// A neutral pass cannot train split. Keep one split in every eight
+	// ranked flows so a weak score can recover from subsequent evidence.
+	j.passSelections[transport]++
+	return j.passSelections[transport]%8 != 0
 }
 
 func (f *observedFlow) applied(decision firstDecision) {
@@ -107,33 +129,47 @@ func newEvidenceJournal(epochPath, session, snapshotPath string, caps localdpi.C
 }
 
 func (j *evidenceJournal) current() networkEpoch {
+	epoch, _ := j.readEpoch()
+	return epoch
+}
+
+func (j *evidenceJournal) readEpoch() (networkEpoch, uint8) {
 	fd, err := unix.Open(j.epochPath, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return networkEpoch{}
+		return networkEpoch{}, 0
 	}
 	file := os.NewFile(uintptr(fd), j.epochPath)
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 80 {
-		return networkEpoch{}
+		return networkEpoch{}, 0
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, 81))
 	if err != nil || len(raw) > 80 || !strings.HasSuffix(string(raw), "\n") {
-		return networkEpoch{}
+		return networkEpoch{}, 0
 	}
 	fields := strings.Split(strings.TrimSuffix(string(raw), "\n"), " ")
-	if len(fields) != 4 || fields[0] != "v1" || fields[1] != j.session {
-		return networkEpoch{}
+	var mask uint8
+	switch {
+	case len(fields) == 4 && fields[0] == "v1":
+	case len(fields) == 5 && fields[0] == "v2" && len(fields[4]) == 1 &&
+		fields[4][0] >= '0' && fields[4][0] <= '3':
+		mask = fields[4][0] - '0'
+	default:
+		return networkEpoch{}, 0
+	}
+	if fields[1] != j.session {
+		return networkEpoch{}, 0
 	}
 	generation, err := strconv.ParseUint(fields[2], 10, 63)
 	if err != nil || generation == 0 || strconv.FormatUint(generation, 10) != fields[2] {
-		return networkEpoch{}
+		return networkEpoch{}, 0
 	}
 	switch fields[3] {
 	case "MOBILE", "WIFI", "OTHER":
-		return networkEpoch{generation, fields[3]}
+		return networkEpoch{generation, fields[3]}, mask
 	default:
-		return networkEpoch{}
+		return networkEpoch{}, 0
 	}
 }
 
