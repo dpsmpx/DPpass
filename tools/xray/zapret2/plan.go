@@ -59,7 +59,7 @@ func buildPlan(tag, network string, first []byte, diagnostic bool) (Plan,error) 
             return p,nil
         }
         if mode.Kind == HTTPHostCombined {
-            if payload,ok:=localdpi.HTTPHostCombined(first);ok {
+            if payload,ok:=encodeHTTPHostCombined(first,diagnostic);ok {
                 p.Applied=true
                 p.Rewrite=payload
             } else {p.Reason="complete HTTP/1 Host with leading OWS required"}

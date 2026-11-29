@@ -149,3 +149,14 @@ The exact built-in HTTP case fixture, when explicitly diagnostic and compiled wi
 ## A4 — native TLS chain composition
 
 The original pinned ByeDPI part_tls function is reused twice by a DPpass-owned bounded wrapper for the fixed three-record local fixture. No upstream file changed or added. The independent portable three-record implementation remains the byte-exact reference. The tagged fixture requires the original C operation and name-parser agreement; the portable selected Alpine route remains unchanged. No general method admission or network effectiveness is claimed.
+
+## A4/A5 — native composition on the exact local HTTP fixture
+
+The tagged candidate now executes the existing pinned ByeDPI Host-name
+operation as the first part of the combined HTTP diagnostic fixture.
+The portable same-length OWS operation is applied only after native
+success; the common validator compares the entire result against the
+independent portable composition. Native failure cannot report a
+portable success on this path. The fixed fixture is the only new
+native dispatch exception; other requests and portable builds retain
+the selected planner. No new upstream source or AUTO admission.

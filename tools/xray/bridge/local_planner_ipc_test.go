@@ -73,7 +73,6 @@ func TestLocalDiagnosticsThroughSelectedPlannerIPC(t *testing.T) {
     mu.Lock()
     defer mu.Unlock()
     if calls[zapret2.TagPrefix+"http-hostows"]!=1 ||
-        calls[zapret2.TagPrefix+"http-host-combined"]!=1 ||
         calls[zapret2.TagPrefix+"multisplit"]!=2 ||
         calls[zapret2.TagPrefix+"plain"]!=0 {
         t.Fatal("unexpected IPC requests",calls)
@@ -83,7 +82,9 @@ func TestLocalDiagnosticsThroughSelectedPlannerIPC(t *testing.T) {
     tlsCalls:=calls[zapret2.TagPrefix+"tlsrec-split"]
     httpCalls:=calls[zapret2.TagPrefix+"http-hostcase"]
     chainCalls:=calls[zapret2.TagPrefix+"tlsrec-chain"]
-    if !((tlsCalls==2 && httpCalls==1 && chainCalls==2) || (tlsCalls==0 && httpCalls==0 && chainCalls==0)) {
+    combinedCalls:=calls[zapret2.TagPrefix+"http-host-combined"]
+    if !((tlsCalls==2 && httpCalls==1 && chainCalls==2 && combinedCalls==1) ||
+        (tlsCalls==0 && httpCalls==0 && chainCalls==0 && combinedCalls==0)) {
         t.Fatal("mixed native/portable fixture backend",calls)
     }
 }
