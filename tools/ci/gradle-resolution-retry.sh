@@ -12,10 +12,19 @@ for attempt in 1 2 3 4; do
   set -e
   if (( status == 0 )); then exit 0; fi
   if (( attempt == 4 )); then exit "$status"; fi
-  # The observed failure happens during configuration, before executing tasks.
-  # Do not retry if a Gradle task has actually failed.
+  # A task may fail before execution when its runtime classpath cannot be
+  # downloaded. Retry only the narrow, observed HTTP 429 dependency case;
+  # actual test failures and multiple failed tasks remain terminal.
   if grep -Eq '^> Task .* FAILED|^Execution failed for task ' "$log"; then
-    exit "$status"
+    if [[ "$(grep -Ec '^> Task .* FAILED' "$log")" != 1 ]] ||
+       ! grep -Eq "^Execution failed for task ':app:testDebugUnitTest'" "$log" ||
+       ! grep -Eq '^> Task :app:testDebugUnitTest FAILED$' "$log" ||
+       ! grep -Eq '^> Could not resolve all files for configuration .*debugUnitTestRuntimeClasspath' "$log" ||
+       ! grep -Eq 'Could not download ' "$log" ||
+       ! grep -Eq 'Received status code 429 from server' "$log" ||
+       grep -Eq '(^|[[:space:]])[0-9]+ tests? completed, [1-9][0-9]* failed|^There were failing tests|^.* > .* FAILED$|^e: ' "$log"; then
+      exit "$status"
+    fi
   fi
   if ! grep -Eq 'could not resolve plugin artifact|Could not resolve all (files|artifacts|dependencies)|Could not (GET|HEAD|download)' "$log"; then
     exit "$status"
