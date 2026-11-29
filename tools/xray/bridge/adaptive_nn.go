@@ -356,6 +356,10 @@ func nnContextSlots(context int, capacity int64) int64 {
 }
 
 func nnForward(w *adaptiveNNWeights, host string, idx int, quic bool, network int32) (float64, []float64) {
+    return nnForwardWithKeys(w, host, idx, quic, network, nnSparseKeys(w, host, idx, quic, network))
+}
+
+func nnForwardWithKeys(w *adaptiveNNWeights, host string, idx int, quic bool, network int32, keys []string) (float64, []float64) {
     f := nnFeatures(host, quic, network)
     h := make([]float64, len(w.Bias))
     for i := range h {
@@ -379,7 +383,7 @@ func nnForward(w *adaptiveNNWeights, host string, idx int, quic bool, network in
     head:=w.ContextBias[context]
     value += head[start]
     for i,v:=range f {value += head[start+1+i]*v}
-    for _, key := range nnSparseKeys(w, host, idx, quic, network) {
+    for _, key := range keys {
         value += w.Sparse[key] * 0.5
     }
     return value, h
@@ -411,6 +415,10 @@ func (n *adaptiveNeural) rank(host string, candidates []string, usage map[string
 func nnClamp(x float64) float64 { return math.Max(-4, math.Min(4, x)) }
 
 func (n *adaptiveNeural) learn(host, candidate string, downstream int64) {
+    n.learnObservation(host, candidate, downstream, true)
+}
+
+func (n *adaptiveNeural) learnObservation(host, candidate string, downstream int64, useSparse bool) {
     // Do not treat an ACK, TLS handshake or short API metadata as proof
     // that video/content is usable.
     if downstream > 0 && downstream < adaptiveSmallResponseThreshold { return }
@@ -424,7 +432,9 @@ func (n *adaptiveNeural) learn(host, candidate string, downstream int64) {
     defer n.mu.Unlock()
     if n.weights == nil { return }
     w := n.weights
-    logit, _ := nnForward(w, host, idx, quic, n.network)
+    var keys []string
+    if useSparse { keys = nnSparseKeys(w, host, idx, quic, n.network) }
+    logit, _ := nnForwardWithKeys(w, host, idx, quic, n.network, keys)
     prob := 1 / (1 + math.Exp(-math.Max(-12, math.Min(12, logit))))
     delta := (reward - prob) * 0.03
     // Keep the shared random feature extractor and prior frozen. Each
@@ -440,7 +450,7 @@ func (n *adaptiveNeural) learn(host, candidate string, downstream int64) {
         w.ContextObservations[context]++
     }
     if w.Observations < 1_000_000_000 { w.Observations++ }
-    nnLearnSparse(w,context,nnSparseKeys(w,host,idx,quic,n.network),delta*0.2)
+    nnLearnSparse(w,context,keys,delta*0.2)
     n.dirty = true
 }
 

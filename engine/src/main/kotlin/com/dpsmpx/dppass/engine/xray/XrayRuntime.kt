@@ -231,6 +231,7 @@ internal object XrayJni {
         network: ByteArray, methods: ByteArray, generation: Long): ByteArray
     @JvmStatic external fun nativeSnapshotZapret2NeuralModel(): ByteArray
     @JvmStatic external fun nativeAckZapret2NeuralModel(snapshot: ByteArray): ByteArray
+    @JvmStatic external fun nativeTrainRootSocketModel(model: ByteArray, network: ByteArray, batch: ByteArray): ByteArray
 
     @JvmStatic external fun nativeSetZapret2NeuralNetwork(network: ByteArray): ByteArray
 
@@ -451,6 +452,13 @@ class JniXrayRuntime private constructor() : XrayRuntime {
         /** Commit the exported model version only after the file write succeeds. */
         fun acknowledgeZapret2NeuralModel(snapshot: ByteArray): XrayResult =
             XrayJni.decode(XrayJni.nativeAckZapret2NeuralModel(snapshot))
+
+        /** Stateless batch. Empty means the observations had no eligible downstream evidence. */
+        fun trainRootSocketModel(model: ByteArray, network: String, batch: ByteArray): ByteArray {
+            val answer = XrayJni.nativeTrainRootSocketModel(model, network.encodeToByteArray(), batch)
+            check(answer.isNotEmpty() && answer[0] == 0.toByte()) { "ROOT Socket: пакет обучения отклонён" }
+            return answer.copyOfRange(1, answer.size)
+        }
 
         fun configureZapret2NeuralNetwork(network: String): XrayResult =
             XrayJni.decode(XrayJni.nativeSetZapret2NeuralNetwork(network.encodeToByteArray()))

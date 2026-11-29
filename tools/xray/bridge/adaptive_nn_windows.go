@@ -7,6 +7,10 @@ import "errors"
 // Android-only optional model. Desktop keeps deterministic behavior.
 func DPTSGeneration() int64 { return -1 }
 
+func TrainRootSocketModel(raw []byte, network string, batch []byte) ([]byte, error) {
+    return nil, errors.New("ROOT socket learning requires Android/Linux bridge")
+}
+
 func TrainZapret2NeuralFromDPTS(network, methods string, generation int64) error {
     return errors.New("DPTS neural training requires Android/Linux protected bridge")
 }

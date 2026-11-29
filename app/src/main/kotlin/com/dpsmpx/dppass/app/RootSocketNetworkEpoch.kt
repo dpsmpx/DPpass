@@ -18,11 +18,15 @@ internal data class RootSocketEpochSource(val file: File, val session: String) {
     }
 }
 
+internal data class RootSocketTrainingEpoch(val session: String, val generation: Long, val network: String)
+
 /** Один владелец обновляет файл атомарно. Помощники читают его без блокировки. */
 internal class RootSocketEpochFile(val source: RootSocketEpochSource) {
     private val temporary = File(source.file.parentFile, "${source.file.name}.new")
     private var generation = 0L
     private var pending = false
+    var published: RootSocketTrainingEpoch? = null
+        private set
 
     fun publish(category: String?, networkChanged: Boolean) {
         if (networkChanged) {
@@ -34,12 +38,14 @@ internal class RootSocketEpochFile(val source: RootSocketEpochSource) {
             temporary.writeText("v1 ${source.session} $generation ${category ?: "NONE"}\n")
             Files.move(temporary.toPath(), source.file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             pending = false
+            published = category?.let { RootSocketTrainingEpoch(source.session, generation, it) }
         } catch (_: IOException) {
             clear()
         }
     }
 
     fun clear() {
+        published = null
         source.file.delete()
         temporary.delete()
     }
@@ -99,6 +105,18 @@ internal class RootSocketNetworkEpoch(context: Context) : AutoCloseable {
             // Перенаправление работает и без сбора статистики.
         }
     }
+
+    @Synchronized
+    fun trainingEpoch(): RootSocketTrainingEpoch? = epochFile.published
+
+    @Synchronized
+    fun rotateForModelChange() {
+        if (!closed) epochFile.publish(current?.category, networkChanged = true)
+    }
+
+    @Synchronized
+    fun commitIfCurrent(expected: RootSocketTrainingEpoch, commit: () -> Boolean): Boolean =
+        !closed && epochFile.published == expected && commit()
 
     @Synchronized
     private fun transition(change: RootSocketNetworkEpoch.() -> Unit) {

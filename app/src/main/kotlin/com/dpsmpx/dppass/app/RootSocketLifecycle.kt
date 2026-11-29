@@ -61,6 +61,20 @@ internal class RootSocketLifecycle(
 
     fun alive(ipv6: Boolean): String = lifecycle.alive(lifecycle.watchdogHealthy(watchdog) + " && " + healthy(ipv6))
 
+    fun readEvidence(ipv6: Boolean): String = lifecycle.alive(buildString {
+        appendLine(readSnapshot(evidence4, 4))
+        if (ipv6) appendLine(readSnapshot(evidence6, 6))
+    })
+
+    private fun readSnapshot(snapshot: String, family: Int): String {
+        val path = quote(snapshot)
+        val limit = RootSocketModelLearning.MAX_SNAPSHOT_BYTES + 1
+        return "if test -f $path && test ! -L $path; then\n" +
+            "  printf '%s ' $family\n" +
+            "  dd if=$path bs=$limit count=1 2>/dev/null || exit 1\n" +
+            "fi"
+    }
+
     fun probeIpv6(): String = redirect.probeIpv6()
 
     private fun launchListener(address: String, name: String, readiness: String,

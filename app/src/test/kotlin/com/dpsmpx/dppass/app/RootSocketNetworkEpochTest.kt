@@ -5,6 +5,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 
 class RootSocketNetworkEpochTest {
     @Test fun repeatedEventsKeepGenerationAndNetworkLossInvalidatesIt() {
@@ -17,10 +18,12 @@ class RootSocketNetworkEpochTest {
             assertFalse(file.exists())
             epoch.publish("WIFI", networkChanged = true)
             assertEquals("v1 $token 1 WIFI\n", file.readText())
+            assertEquals(RootSocketTrainingEpoch(token, 1, "WIFI"), epoch.published)
             epoch.publish("WIFI", networkChanged = false)
             assertEquals("v1 $token 1 WIFI\n", file.readText())
             epoch.publish(null, networkChanged = true)
             assertEquals("v1 $token 2 NONE\n", file.readText())
+            assertNull(epoch.published)
             epoch.publish("WIFI", networkChanged = true)
             assertEquals("v1 $token 3 WIFI\n", file.readText())
             epoch.publish("WIFI", networkChanged = true)
@@ -28,6 +31,7 @@ class RootSocketNetworkEpochTest {
             assertEquals(listOf("epoch"), directory.list().orEmpty().toList())
             epoch.clear()
             assertFalse(file.exists())
+            assertNull(epoch.published)
         } finally {
             directory.deleteRecursively()
         }
