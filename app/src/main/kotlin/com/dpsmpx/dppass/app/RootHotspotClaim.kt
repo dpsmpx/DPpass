@@ -22,9 +22,7 @@ internal class RootHotspotClaim private constructor(
         lockDirectory: String = RootLifecycleTransaction.SHARED_LOCK_DIRECTORY,
         token: UUID = UUID.randomUUID(),
         waitSeconds: Int = 5,
-        adapterDirectories: List<String> = listOf(
-            RootLifecycleTransaction.ZAPRET_DIRECTORY, RootLifecycleTransaction.BYEDPI_DIRECTORY,
-        ),
+        adapterDirectories: List<String> = RootLifecycleTransaction.ADAPTER_DIRECTORIES,
         owner: RootHotspotOwner,
         networkSlot: RootHotspotNetworkSlot,
         procRoot: String = "/proc",
@@ -215,9 +213,7 @@ internal class RootHotspotClaim private constructor(
         fun fromRecord(
             record: RootHotspotOwnerRecord,
             lockDirectory: String = RootLifecycleTransaction.SHARED_LOCK_DIRECTORY,
-            adapterDirectories: List<String> = listOf(
-                RootLifecycleTransaction.ZAPRET_DIRECTORY, RootLifecycleTransaction.BYEDPI_DIRECTORY,
-            ),
+            adapterDirectories: List<String> = RootLifecycleTransaction.ADAPTER_DIRECTORIES,
             procRoot: String = "/proc",
         ): RootHotspotClaim = RootHotspotClaim(record, lockDirectory, 5, adapterDirectories, procRoot)
 
@@ -229,9 +225,7 @@ internal class RootHotspotClaim private constructor(
             networkSlot: RootHotspotNetworkSlot,
             lockDirectory: String = RootLifecycleTransaction.SHARED_LOCK_DIRECTORY,
             token: UUID = UUID.randomUUID(),
-            adapterDirectories: List<String> = listOf(
-                RootLifecycleTransaction.ZAPRET_DIRECTORY, RootLifecycleTransaction.BYEDPI_DIRECTORY,
-            ),
+            adapterDirectories: List<String> = RootLifecycleTransaction.ADAPTER_DIRECTORIES,
             procRoot: String = "/proc",
         ): RootHotspotClaim = fromRecord(
             RootHotspotOwnerRecord(generation, mode, null, token, owner, networkSlot),

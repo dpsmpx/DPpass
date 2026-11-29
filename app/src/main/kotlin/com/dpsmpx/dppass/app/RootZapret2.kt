@@ -24,6 +24,7 @@ internal class RootZapret2(private val context: Context) :
         ROOT, lockDirectory = RootLifecycleTransaction.SHARED_LOCK_DIRECTORY,
         peerDirectory = RootLifecycleTransaction.BYEDPI_DIRECTORY,
         peerCleanup = RootAdapterCleanup.byeDpi(),
+        additionalPeerDirectories = listOf(RootLifecycleTransaction.SOCKET_DIRECTORY),
     )
 
     override fun launch(admission: RootDpiPreflight.Admission) {
@@ -132,7 +133,9 @@ internal class RootZapret2(private val context: Context) :
     private fun cleanup(stopWatch: Boolean = true): String = RootAdapterCleanup.zapret2(stopWatch)
 
     private fun execute(script: String) {
-        val result = RootCommandRunner.run(listOf("su", "-c", script))
+        val result = RootCommandRunner.runScript(
+            ProcessBuilder("su", "-c", "exec /system/bin/sh -s"), script, timeoutMillis = 15_000L,
+        )
         check(result.exitCode == 0) { "su / nfqws2 / iptables: " + result.outputTail }
     }
 

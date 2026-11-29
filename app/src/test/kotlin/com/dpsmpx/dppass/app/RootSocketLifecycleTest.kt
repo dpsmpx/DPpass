@@ -28,6 +28,21 @@ class RootSocketLifecycleTest {
         assertFalse(shell(script).exitCode == 0)
     }
 
+    @Test fun ipv6ProbeDistinguishesUnsupportedRuleAndDoesNotInstallIt() = withDirectory { dir ->
+        val redirect = RootSocketRedirect(File(dir, "root").path, 40530)
+        val probe = redirect.probeIpv6()
+        val failure = File(dir, "ip6tables-check-code")
+        assertOk(probe)
+        for (code in listOf(2, 3)) {
+            failure.writeText("$code\n")
+            assertEquals(RootSocketRedirect.IPV6_RULE_UNSUPPORTED, shell(probe).exitCode)
+        }
+        failure.writeText("4\n")
+        assertEquals(1, shell(probe).exitCode)
+        assertEquals(unrelated, rules("ip6tables"))
+        assertFalse(File(dir, "installed").exists())
+    }
+
     @Test fun startsBothFamiliesAndRejectsAnObsoleteOwner() = withDirectory { dir ->
         val (pidfd, socket) = fixtures()
         val owner = RootOwnerIdentity(ProcessHandle.current().pid().toInt(), RootProcessIdentity.currentAppStartTime())
@@ -39,10 +54,15 @@ class RootSocketLifecycleTest {
             assertOk(first.start(owner, true, pidfd, socket))
             assertOk(first.alive(true))
             assertTrue(File(root, "pid6.identity").isFile)
+            assertRule("iptables", "169.254.0.0/16")
+            assertRule("ip6tables", "fe80::/10")
+            assertTrue(File(root, "ipv6.intent").isFile)
             assertOk(second.start(owner, false, pidfd, socket))
             assertOk(first.stop())
             assertFalse(shell(first.alive(true)).exitCode == 0)
             assertOk(second.alive(false))
+            assertRule("iptables", "169.254.0.0/16")
+            assertEquals(unrelated, rules("ip6tables"))
             val watcher = File(root, "watch.pid.identity")
             val held = File(root, "held")
             assertTrue(watcher.renameTo(held))
@@ -58,6 +78,7 @@ class RootSocketLifecycleTest {
             assertOk(first.stop())
         }
         assertTrue(listOf("pid", "pid6", "watch.pid", "ready4", "ready6", "generation").none { File(root, it).exists() })
+        assertEquals(unrelated, rules("iptables"))
     }
 
     @Test fun malformedReadinessCanBeRolledBack() = withDirectory { dir ->
@@ -78,6 +99,73 @@ class RootSocketLifecycleTest {
             assertOk(lifecycle.stop())
         }
         assertTrue(listOf("pid", "watch.pid", "ready4", "generation").none { File(root, it).exists() })
+        assertFalse(File(dir, "installed").exists(), "rule applied before listener readiness")
+    }
+
+    @Test fun secondFamilyFailureRollsBackTheFirstFamily() = withDirectory { dir ->
+        val (pidfd, socket) = fixtures()
+        val owner = RootOwnerIdentity(ProcessHandle.current().pid().toInt(), RootProcessIdentity.currentAppStartTime())
+        val root = File(dir, "root")
+        val lifecycle = RootSocketLifecycle(root.path, File(dir, "lock").path, "/bin/sh")
+        File(dir, "fail-ip6tables-insert").createNewFile()
+        try {
+            assertFailsWith<IllegalStateException> {
+                rootLaunchWithRollback(launch = {
+                    val result = shell(lifecycle.start(owner, true, pidfd, socket))
+                    check(result.exitCode == 0) { result.outputTail }
+                }, rollback = { assertOk(lifecycle.stop()) })
+            }
+            assertTrue(File(dir, "installed").readLines().contains("iptables"))
+            assertEquals(unrelated, rules("iptables"))
+            assertEquals(unrelated, rules("ip6tables"))
+            assertTrue(listOf("pid", "pid6", "watch.pid", "ipv6.intent", "generation").none { File(root, it).exists() })
+        } finally {
+            assertOk(lifecycle.stop())
+        }
+    }
+
+    @Test fun leavesListenersAndOwnershipUntilRuleRemovalCanBeVerified() = withDirectory { dir ->
+        val (pidfd, socket) = fixtures()
+        val owner = RootOwnerIdentity(ProcessHandle.current().pid().toInt(), RootProcessIdentity.currentAppStartTime())
+        val root = File(dir, "root")
+        val lifecycle = RootSocketLifecycle(root.path, File(dir, "lock").path, "/bin/sh")
+        val blocked = File(dir, "fail-ip6tables-list")
+        try {
+            assertOk(lifecycle.start(owner, true, pidfd, socket))
+            blocked.createNewFile()
+            assertFalse(shell(lifecycle.stop()).exitCode == 0)
+            assertTrue(listOf("pid", "pid6", "watch.pid", "ipv6.intent", "generation").all { File(root, it).isFile })
+            assertRule("ip6tables", "fe80::/10")
+        } finally {
+            blocked.delete()
+            assertOk(lifecycle.stop())
+        }
+        assertEquals(unrelated, rules("iptables"))
+        assertEquals(unrelated, rules("ip6tables"))
+    }
+
+    @Test fun competingGenerationsCannotPublishWhileTheirPeerIsActive() = withDirectory { dir ->
+        val (pidfd, socket) = fixtures()
+        val owner = RootOwnerIdentity(ProcessHandle.current().pid().toInt(), RootProcessIdentity.currentAppStartTime())
+        val root = File(dir, "root").path
+        val lock = File(dir, "lock").path
+        val legacyPath = File(dir, "legacy").path
+        val socketRuntime = RootSocketLifecycle(root, lock, "/bin/sh", peerDirectories = listOf(legacyPath))
+        val legacy = RootLifecycleTransaction(legacyPath, lockDirectory = lock, additionalPeerDirectories = listOf(root))
+        try {
+            assertOk(legacy.start(":", ":", owner))
+            assertFalse(shell(socketRuntime.start(owner, true, pidfd, socket)).exitCode == 0)
+            assertFalse(File(dir, "installed").exists())
+            assertOk(legacy.stop(":"))
+            assertOk(socketRuntime.start(owner, true, pidfd, socket))
+            assertFalse(shell(legacy.start(":", ":", owner)).exitCode == 0)
+            assertFalse(shell(RootHotspotInterlock.adaptersIdle(listOf(root))).exitCode == 0)
+            assertOk(socketRuntime.alive(true))
+        } finally {
+            assertOk(socketRuntime.stop())
+            assertOk(legacy.stop(":"))
+        }
+        assertOk(RootHotspotInterlock.adaptersIdle(listOf(root)))
     }
 
     @Test fun watchdogRetiresListenersWhenOwnerExits() = withDirectory { dir ->
@@ -97,6 +185,7 @@ class RootSocketLifecycleTest {
             )
             assertFalse(File(root, "pid").exists())
             assertFalse(File(root, "watch.pid").exists())
+            assertEquals(unrelated, rules("iptables"))
         } finally {
             ownerProcess.destroyForcibly()
             assertOk(lifecycle.stop())
@@ -117,22 +206,88 @@ class RootSocketLifecycleTest {
             stage(requireNotNull(socket), RootPackagedHelper.SOCKET)
     }
 
-    private fun assertOk(script: String) {
-        val result = shell(script)
-        assertEquals(0, result.exitCode, result.outputTail)
-    }
+    private class FirewallFixture(private val dir: File) {
+        val unrelated = listOf("-P OUTPUT ACCEPT", "-A OUTPUT -p udp -j ACCEPT")
 
-    private fun shell(script: String, badReady: Boolean = false): RootCommandRunner.Result {
-        val command = ProcessBuilder("/bin/sh", "-s").apply {
-            if (badReady) environment()["DPPASS_SOCKET_TEST_BAD_READY"] = "1"
+        init {
+            for (tool in listOf("iptables", "ip6tables")) {
+                File(dir, "$tool.rules").writeText(unrelated.joinToString("\n", postfix = "\n"))
+                File(dir, tool).apply {
+                    writeText(firewallScript)
+                    assertTrue(setExecutable(true))
+                }
+            }
         }
-        return RootCommandRunner.runScript(command, script, timeoutMillis = 25_000L)
+
+        fun rules(tool: String): List<String> = File(dir, "$tool.rules").readLines()
+
+        fun assertRule(tool: String, except: String) {
+            val rule = "-A OUTPUT -p tcp -m owner ! --uid-owner 0 -m addrtype --dst-type UNICAST ! -d $except " +
+                "-m multiport --dports 80,443 -m comment --comment dppass-root-socket -j REDIRECT --to-ports 40530"
+            assertEquals(unrelated.first(), rules(tool).first())
+            assertEquals(listOf(rule, unrelated.last()), rules(tool).drop(1))
+        }
+
+        fun assertOk(script: String) {
+            val result = shell(script)
+            assertEquals(0, result.exitCode, result.outputTail)
+        }
+
+        fun shell(script: String, badReady: Boolean = false): RootCommandRunner.Result {
+            val command = ProcessBuilder("/bin/sh", "-s").apply {
+                environment()["PATH"] = dir.path + ":" + environment()["PATH"]
+                environment()["DPPASS_SOCKET_TEST_DIR"] = dir.path
+                if (badReady) environment()["DPPASS_SOCKET_TEST_BAD_READY"] = "1"
+            }
+            return RootCommandRunner.runScript(command, script, timeoutMillis = 30_000L)
+        }
+
+        companion object {
+            private val firewallScript = """
+                #!/bin/sh
+                set -eu
+                tool=${'$'}{0##*/}
+                directory=${'$'}DPPASS_SOCKET_TEST_DIR
+                table="${'$'}directory/${'$'}tool.rules"
+                test "${'$'}1 ${'$'}2 ${'$'}4" = '-t nat OUTPUT'
+                action=${'$'}3
+                shift 4
+                record="-A OUTPUT ${'$'}*"
+                case "${'$'}action" in
+                    -S)
+                        test ! -f "${'$'}directory/fail-${'$'}tool-list"
+                        cat "${'$'}table"
+                        ;;
+                    -I)
+                        test ! -f "${'$'}directory/fail-${'$'}tool-insert"
+                        case "${'$'}tool" in
+                            iptables) receipt=ready4 ;;
+                            ip6tables) receipt=ready6 ;;
+                        esac
+                        test "${'$'}(cat "${'$'}directory/root/${'$'}receipt")" = ready
+                        { head -n 1 "${'$'}table"; printf '%s\n' "${'$'}record"; tail -n +2 "${'$'}table"; } > "${'$'}table.tmp"
+                        mv "${'$'}table.tmp" "${'$'}table"
+                        printf '%s\n' "${'$'}tool" >> "${'$'}directory/installed"
+                        ;;
+                    -C)
+                        code="${'$'}directory/${'$'}tool-check-code"
+                        if test -f "${'$'}code"; then exit "${'$'}(cat "${'$'}code")"; fi
+                        grep -Fxq -- "${'$'}record" "${'$'}table"
+                        ;;
+                    -D)
+                        grep -Fvx -- "${'$'}record" "${'$'}table" > "${'$'}table.tmp"
+                        mv "${'$'}table.tmp" "${'$'}table"
+                        ;;
+                    *) exit 2 ;;
+                esac
+            """.trimIndent() + "\n"
+        }
     }
 
-    private fun withDirectory(block: (File) -> Unit) {
+    private fun withDirectory(block: FirewallFixture.(File) -> Unit) {
         val dir = Files.createTempDirectory("dppass-root-socket-lifecycle").toFile()
         try {
-            block(dir)
+            FirewallFixture(dir).block(dir)
         } finally {
             dir.deleteRecursively()
         }

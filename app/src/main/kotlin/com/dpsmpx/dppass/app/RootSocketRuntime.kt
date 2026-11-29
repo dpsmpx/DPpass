@@ -11,6 +11,7 @@ internal class RootSocketRuntime(private val context: Context) :
     private var ipv6 = false
 
     override fun launch(admission: RootDpiPreflight.Admission) {
+        val enableIpv6 = admission.ipv6Output && supportsIpv6Redirect()
         val pidfd = RootHelperDeployment.stage(context, RootPackagedHelper.PIDFD)
             ?: error("ROOT: помощник pidfd отсутствует в APK")
         try {
@@ -18,9 +19,9 @@ internal class RootSocketRuntime(private val context: Context) :
                 ?: error("ROOT: помощник ROOT Socket отсутствует в APK")
             try {
                 val owner = RootOwnerIdentity(android.os.Process.myPid(), RootProcessIdentity.currentAppStartTime())
-                val startup = lifecycle.start(owner, admission.ipv6Output, pidfd, socket)
+                val startup = lifecycle.start(owner, enableIpv6, pidfd, socket)
                 rootLaunchWithRollback(launch = { execute(startup) }, rollback = { execute(lifecycle.stop()) })
-                ipv6 = admission.ipv6Output
+                ipv6 = enableIpv6
             } finally {
                 socket.discard()
             }
@@ -37,10 +38,21 @@ internal class RootSocketRuntime(private val context: Context) :
         runCatching { execute(lifecycle.alive(ipv6)) }.isSuccess
     }
 
+    private fun supportsIpv6Redirect(): Boolean {
+        val result = run(lifecycle.probeIpv6())
+        return when (result.exitCode) {
+            0 -> true
+            RootSocketRedirect.IPV6_RULE_UNSUPPORTED -> false
+            else -> error("ROOT Socket: не удалось проверить IPv6: " + result.outputTail)
+        }
+    }
+
     private fun execute(script: String) {
-        val result = RootCommandRunner.runScript(
-            ProcessBuilder("su", "-c", "exec /system/bin/sh -s"), script, timeoutMillis = 30_000L,
-        )
+        val result = run(script)
         check(result.exitCode == 0) { "ROOT Socket: " + result.outputTail }
     }
+
+    private fun run(script: String): RootCommandRunner.Result = RootCommandRunner.runScript(
+        ProcessBuilder("su", "-c", "exec /system/bin/sh -s"), script, timeoutMillis = 30_000L,
+    )
 }
