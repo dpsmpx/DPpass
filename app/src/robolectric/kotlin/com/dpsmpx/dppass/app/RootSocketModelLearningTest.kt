@@ -32,10 +32,12 @@ class RootSocketModelLearningTest {
             assertContentEquals(base, model)
             assertEquals("WIFI", network)
             val bytes = ByteBuffer.wrap(batch)
-            assertEquals(18, bytes.remaining())
+            assertEquals(20, bytes.remaining())
+            assertEquals(1, bytes.get().toInt())
             assertEquals(1, bytes.get().toInt())
             assertEquals(15000L, bytes.long)
             assertEquals(2, bytes.get().toInt())
+            assertEquals(1, bytes.get().toInt())
             assertEquals(19000L, bytes.long)
             trained++
             updated
@@ -67,7 +69,7 @@ class RootSocketModelLearningTest {
         consume(one, epoch.copy(session = "fedcba9876543210fedcba9876543210"))
         for (bad in listOf(
             one + one,
-            one.replace("\"version\":1", "\"version\":1,\"version\":1"),
+            one.replace("\"version\":2", "\"version\":2,\"version\":2"),
             one.replace("\"transport\":1", "\"transport\":\"1\""),
             one.replace("\"downstream_bytes\":20000", "\"downstream_bytes\":0"),
             one.replace("\"executor\":2", "\"executor\":1"),
@@ -75,6 +77,36 @@ class RootSocketModelLearningTest {
             line(4, entry(2, 1, "split", 20000), entry(1, 1, "split", 20000)),
             one.trimEnd(),
         )) assertFailsWith<IllegalArgumentException> { consume(bad) }
+    }
+
+    @Test
+    fun explicitTimeoutIsSeparateFromZeroByteCloseAndPass() {
+        val learner = RootSocketModelLearning(byteArrayOf(1))
+        val data = line(4, entry(1, 1, "split", 0, true), entry(2, 2, "pass", 0, true),
+            entry(3, 2, "split", 20000))
+        var count = 0
+        repeat(2) {
+            learner.consume(epoch, data, { _, _, batch ->
+                val bytes = ByteBuffer.wrap(batch)
+                assertEquals(20, bytes.remaining())
+                assertEquals(1, bytes.get().toInt())
+                assertEquals(2, bytes.get().toInt())
+                assertEquals(0L, bytes.long)
+                assertEquals(2, bytes.get().toInt())
+                assertEquals(1, bytes.get().toInt())
+                assertEquals(20000L, bytes.long)
+                count++
+                byteArrayOf(2)
+            }) { _, _ -> true }
+        }
+        assertEquals(1, count)
+        for (bad in listOf(line(4, entry(4, 1, "split", 0)),
+            line(4, entry(4, 1, "split", 20000, true)),
+            line(4, entry(4, 1, "split", 0, true)).replace("\"first_reply_timeout\":true", "\"first_reply_timeout\":\"true\""))) {
+            assertFailsWith<IllegalArgumentException> {
+                learner.consume(epoch, bad, { _, _, _ -> error("unexpected training") }) { _, _ -> false }
+            }
+        }
     }
 
     @Test
@@ -109,9 +141,9 @@ class RootSocketModelLearningTest {
     }
 
     private fun line(family: Int, vararg entries: String): String =
-        "$family {\"version\":1,\"executor\":2,\"session\":\"${epoch.session}\",\"generation\":${epoch.generation}," +
+        "$family {\"version\":2,\"executor\":2,\"session\":\"${epoch.session}\",\"generation\":${epoch.generation}," +
             "\"network\":\"${epoch.network}\",\"observations\":[${entries.joinToString(",")}]}\n"
 
-    private fun entry(sequence: Long, transport: Int, method: String, bytes: Long): String =
-        "{\"sequence\":$sequence,\"transport\":$transport,\"method\":\"$method\",\"downstream_bytes\":$bytes}"
+    private fun entry(sequence: Long, transport: Int, method: String, bytes: Long, timeout: Boolean = false): String =
+        "{\"sequence\":$sequence,\"transport\":$transport,\"method\":\"$method\",\"downstream_bytes\":$bytes,\"first_reply_timeout\":$timeout}"
 }

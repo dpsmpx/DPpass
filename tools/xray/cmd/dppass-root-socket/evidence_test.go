@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/dpsmpx/dppass/tools/xray/localdpi"
+	"golang.org/x/sys/unix"
 )
 
 const evidenceSession = "0123456789abcdef0123456789abcdef"
@@ -95,9 +96,9 @@ func TestEvidenceJournalKeepsBoundedCurrentGeneration(t *testing.T) {
 		j.record(old.epoch, decision, int64(n))
 	}
 	a := readSnapshot(t, j)
-	if a.Executor != localdpi.RootSocket || a.Generation != 1 || a.Version != 1 ||
+	if a.Executor != localdpi.RootSocket || a.Generation != 1 || a.Version != 2 ||
 		a.Network != "WIFI" || a.Session != evidenceSession || len(a.Observations) != maxObservations ||
-		a.Observations[0] != (observation{5, localdpi.HTTP, "split", 5}) {
+		a.Observations[0] != (observation{5, localdpi.HTTP, "split", 5, false}) {
 		t.Fatalf("unexpected bounded snapshot: %+v", a)
 	}
 	setEpoch(t, j, "2 MOBILE\n")
@@ -117,7 +118,7 @@ func TestEvidenceJournalKeepsBoundedCurrentGeneration(t *testing.T) {
 	next.finish(context.Background(), 77)
 	b := readSnapshot(t, j)
 	if b.Generation != 2 || b.Network != "MOBILE" || len(b.Observations) != 1 ||
-		b.Observations[0] != (observation{maxObservations + 5, localdpi.HTTP, "split", 77}) {
+		b.Observations[0] != (observation{maxObservations + 5, localdpi.HTTP, "split", 77, false}) {
 		t.Fatalf("unexpected next-generation snapshot: %+v", b)
 	}
 }
@@ -216,6 +217,48 @@ func TestLiveDeliveryRejectsNeutralAndFailedEvents(t *testing.T) {
 			_, _ = writer.Write(make([]byte, localdpi.SocketPayloadEvidenceBytes))
 			if j.sequence != 0 {
 				t.Fatal("unconfirmed live observation")
+			}
+		})
+	}
+}
+
+type evidenceErrorReader struct { err error }
+func (r evidenceErrorReader) Read([]byte) (int, error) { return 0, r.err }
+
+func TestFirstReplyTimeoutEvidenceRequiresActualUpstreamRead(t *testing.T) {
+	for _, scenario := range []string{"timeout", "eof", "reset", "cancelled", "unapplied", "reply", "stale", "writer"} {
+		t.Run(scenario, func(t *testing.T) {
+			j := newFixtureJournal(t)
+			setEpoch(t, j, "1 WIFI\n")
+			flow := j.begin()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if scenario != "unapplied" {
+				flow.applied(firstDecision{localdpi.HTTP, "split", 8})
+			}
+			if scenario == "cancelled" { cancel() }
+			if scenario == "stale" { setEpoch(t, j, "2 MOBILE\n") }
+			if scenario == "reply" {
+				_, _ = io.Copy(io.Discard, observedReply{bytes.NewBufferString("response"), flow})
+			}
+			var failure error = unix.ETIMEDOUT
+			switch scenario {
+			case "eof": failure = io.EOF
+			case "reset": failure = unix.ECONNRESET
+			}
+			if scenario != "writer" {
+				_, _ = io.Copy(io.Discard, observedReply{evidenceErrorReader{failure}, flow})
+			}
+			flow.finishTimeout(ctx)
+			flow.finishTimeout(ctx)
+			if scenario == "timeout" {
+				got := readSnapshot(t, j)
+				if got.Version != 2 || len(got.Observations) != 1 ||
+					got.Observations[0] != (observation{1, localdpi.HTTP, "split", 0, true}) {
+					t.Fatalf("timeout observation: %+v", got)
+				}
+			} else if j.sequence != 0 {
+				t.Fatal("neutral event counted as timeout")
 			}
 		})
 	}

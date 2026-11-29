@@ -28,7 +28,7 @@ internal class RootSocketModelLearning(initial: ByteArray?) {
         require(lines.size <= 2)
         val next = consumed.copyOf()
         val received = BooleanArray(2)
-        val batch = ByteBuffer.allocate(2 * MAX_OBSERVATIONS * 9)
+        val batch = ByteBuffer.allocate(2 * MAX_OBSERVATIONS * 10)
         for (line in lines) {
             val family = when {
                 line.startsWith("4 ") -> 0
@@ -41,7 +41,7 @@ internal class RootSocketModelLearning(initial: ByteArray?) {
             require(ModelJsonPreflight.accepts(json.encodeToByteArray(), MAX_SNAPSHOT_BYTES - 1, snapshotFields))
             val snapshot = JSONObject(json)
             require(snapshot.keys().asSequence().toSet() == snapshotFields)
-            require(snapshot.integer("version") == 1L && snapshot.integer("executor") == 2L)
+            require(snapshot.integer("version") == 2L && snapshot.integer("executor") == 2L)
             val session = snapshot.get("session") as? String
             val generation = snapshot.integer("generation")
             val network = snapshot.get("network") as? String
@@ -58,10 +58,13 @@ internal class RootSocketModelLearning(initial: ByteArray?) {
                 val transport = entry.integer("transport")
                 val method = entry.get("method") as? String
                 val downstream = entry.integer("downstream_bytes")
-                require(sequence > previous && transport in 1L..2L && downstream > 0 && method != null && method in methods)
+                val timeout = entry.get("first_reply_timeout") as? Boolean
+                require(sequence > previous && transport in 1L..2L && method != null && method in methods &&
+                    timeout != null && (if (timeout) downstream == 0L else downstream > 0L))
                 previous = sequence
                 if (sequence > consumed[family] && method == "split") {
                     batch.put(transport.toByte())
+                    batch.put((if (timeout == true) 2 else 1).toByte())
                     batch.putLong(downstream)
                 }
             }
@@ -88,6 +91,6 @@ internal class RootSocketModelLearning(initial: ByteArray?) {
         private val networks = setOf("MOBILE", "WIFI", "OTHER")
         private val methods = setOf("split", "pass")
         private val snapshotFields = setOf("version", "executor", "session", "generation", "network", "observations")
-        private val observationFields = setOf("sequence", "transport", "method", "downstream_bytes")
+        private val observationFields = setOf("sequence", "transport", "method", "downstream_bytes", "first_reply_timeout")
     }
 }
