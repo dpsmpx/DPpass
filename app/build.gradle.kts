@@ -242,8 +242,9 @@ androidComponents {
         if (experimental) {
             variant.sources.assets?.addStaticSourceDirectory(rootProject.file("tools/localdpi/notice-assets").path)
         }
-        if (alpineEnabled && !localDpiNativeDebug && variant.buildType == "debug") {
-            val packet = tasks.register<RootPacketAssetsTask>("rootPacketAssetsDebug") {
+        if (alpineEnabled && !localDpiNativeDebug &&
+            (variant.buildType == "debug" || (variant.buildType == "release" && localDpiNativeCandidate))) {
+            val packet = tasks.register<RootPacketAssetsTask>("rootPacketAssets" + variant.name.replaceFirstChar { it.uppercase() }) {
                 val xray = rootProject.layout.projectDirectory.dir("tools/xray")
                 sources.from(
                     xray.asFileTree.matching {
