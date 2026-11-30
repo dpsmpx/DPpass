@@ -87,8 +87,8 @@ object ExpiryReminders {
     /** «Отложить» у будильника. */
     const val SNOOZE_MILLIS: Long = 10 * 60_000L
 
-    /** Срок подписки в миллисекундах; null — поставщик его не сообщил (0 у поставщиков — «бессрочно»). */
-    fun expireMillis(s: Subscription): Long? = s.metadata.traffic?.expireEpochSeconds?.takeIf { it in 1..Long.MAX_VALUE / 1000 }?.let { it * 1000 }
+    /** Epoch seconds through 9999-12-31 UTC; zero, negative or out-of-range dates are not usable expiry metadata. */
+    fun expireMillis(s: Subscription): Long? = s.metadata.traffic?.expireEpochSeconds?.takeIf { it in 1..253_402_300_799L }?.let { it * 1000 }
 
     /**
      * Все напоминания по сроку каждой подписки, по времени. Порог — день

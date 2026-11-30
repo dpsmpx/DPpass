@@ -131,7 +131,12 @@ internal object ExpiryAlarms {
             "days" to Safe(ExpiryReminderSettings.formatDays(next.daysBefore)),
             "minute" to next.minuteOfDay,
         )
-        // Подписки не прочитать — выбор сохранён, отметки и будильник — при следующем чтении.
+        // Disabling must cancel the global alarm even when data cannot be read.
+        if (!next.enabled) {
+            cancelNext(context)
+            pruneNotifications(context, emptySet())
+        }
+        // Подписки не прочитать — выбор сохранён, отметки — при следующем чтении.
         val subs = subscriptions(core) ?: return
         val plan = ExpiryReminders.planned(subs, next, ZoneId.systemDefault())
         prefs.expiryDone = ExpiryReminders.afterChange(plan, Clock.SYSTEM.nowMillis(), prefs.expiryDone)
