@@ -934,49 +934,93 @@ class SettingsScreen(host: Host) : Screen(host) {
             .onClick { chooseModelSize(kind) }
     }
 
+    private var modelEditBusy = false
+
     private fun chooseModelSize(kind: Zapret2NeuralModel.Kind) {
+        if (modelEditBusy) return
+        modelEditBusy = true
+        host.scope.launch {
+            val token = try {
+                withContext(Dispatchers.IO) { Zapret2NeuralModel.editToken(context.applicationContext, kind) }
+            } finally { modelEditBusy = false }
+            if (token == null) {
+                host.toast(context.getString(R.string.model_edit_unavailable))
+                return@launch
+            }
+            showModelChoices(token)
+        }
+    }
+
+    private fun showModelChoices(token: Zapret2NeuralModel.EditToken) {
+        val kind = token.kind
         val sizes = Zapret2NeuralModel.SIZES
-        var index = sizes.indexOf(Zapret2NeuralModel.size(context, kind))
+        var index = sizes.indexOf(token.hidden)
             .takeIf { it >= 0 } ?: sizes.indexOf(Zapret2NeuralModel.DEFAULT_HIDDEN)
         val names = (sizes.map { size ->
             context.getString(R.string.model_size_choice, size) +
                 if (size == Zapret2NeuralModel.DEFAULT_HIDDEN)
                     context.getString(R.string.model_recommended) else ""
         } + context.getString(R.string.model_manual_parameters)).toTypedArray()
-        val title = modelTitle(kind)
         val dialog = AlertDialog.Builder(context)
-            .setTitle(title)
+            .setTitle(modelTitle(kind))
             .setSingleChoiceItems(names, index) { _, selected -> index = selected }
             .setPositiveButton(R.string.model_generate_action) { _, _ ->
-                if (index == sizes.size) chooseParameterBudget(kind)
-                else generateModel(kind, hidden = sizes[index])
+                if (index == sizes.size) chooseParameterBudget(token)
+                else confirmModelGeneration(token, hidden = sizes[index])
             }
             .setNegativeButton(android.R.string.cancel, null)
-        if (Zapret2NeuralModel.isInstalled(context, kind)) {
+        if (token.present) {
             dialog.setNeutralButton(R.string.model_remove_action) { _, _ ->
-                if (Zapret2NeuralModel.delete(context, kind)) {
-                    if (kind == Zapret2NeuralModel.Kind.STRATEGY &&
-                        host.prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE &&
-                        TunnelState.status.value is TunnelStatus.Connected) {
-                        runCatching { JniXrayRuntime.configureZapret2NeuralModel(ByteArray(0)) }
-                    }
-                    if (kind != Zapret2NeuralModel.Kind.ROOT_SOCKET) com.dpsmpx.dppass.app.ServerAutoModel.resetTransient()
-                    host.toast(context.getString(R.string.model_removed))
-                } else host.toast(context.getString(R.string.model_generation_failed))
-                host.changed()
+                Ui.secure(AlertDialog.Builder(context).setTitle(modelTitle(kind))
+                    .setMessage(R.string.model_delete_confirm)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.model_remove_action) { _, _ -> removeModel(token) }.show())
             }
         }
         Ui.secure(dialog.show())
     }
 
-    /**
-     * Explicit parameter count, not hidden neuron count. Refuse values
-     * outside the safe logical limit BEFORE allocating any arrays.
-     */
-    private fun chooseParameterBudget(kind: Zapret2NeuralModel.Kind) {
-        val input = Ui.field(context, R.string.model_parameters_hint,
-            InputType.TYPE_CLASS_NUMBER)
-        input.setText(Zapret2NeuralModel.parameters(context, kind)?.toString() ?: "100000")
+    private fun confirmModelGeneration(token: Zapret2NeuralModel.EditToken, hidden: Int? = null, parameters: Long? = null) {
+        if (!token.present) {
+            generateModel(token, hidden, parameters)
+            return
+        }
+        Ui.secure(AlertDialog.Builder(context).setTitle(modelTitle(token.kind))
+            .setMessage(R.string.model_replace_confirm)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.model_generate_action) { _, _ ->
+                generateModel(token, hidden, parameters)
+            }.show())
+    }
+
+    private fun removeModel(token: Zapret2NeuralModel.EditToken) {
+        if (modelEditBusy) return
+        modelEditBusy = true
+        host.scope.launch {
+            try {
+                val removed = withContext(Dispatchers.IO) {
+                    Zapret2NeuralModel.deleteForEdit(context.applicationContext, token)
+                }
+                if (removed) {
+                    val kind = token.kind
+                    if (kind == Zapret2NeuralModel.Kind.STRATEGY &&
+                        host.prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE &&
+                        TunnelState.status.value is TunnelStatus.Connected) {
+                        runCatching { JniXrayRuntime.configureZapret2NeuralModel(ByteArray(0)) }
+                    }
+                    if (kind == Zapret2NeuralModel.Kind.SERVER) com.dpsmpx.dppass.app.ServerAutoModel.resetTransient()
+                    host.toast(context.getString(R.string.model_removed))
+                } else host.toast(context.getString(R.string.model_edit_unavailable))
+                host.changed()
+            } finally { modelEditBusy = false }
+        }
+    }
+
+    /** Explicit parameter count, not hidden neuron count. */
+    private fun chooseParameterBudget(token: Zapret2NeuralModel.EditToken) {
+        val kind = token.kind
+        val input = Ui.field(context, R.string.model_parameters_hint, InputType.TYPE_CLASS_NUMBER)
+        input.setText(token.parameters?.toString() ?: "100000")
         val dialog = AlertDialog.Builder(context)
             .setTitle(R.string.model_manual_parameters)
             .setMessage(R.string.model_sparse_explanation)
@@ -994,7 +1038,7 @@ class SettingsScreen(host: Host) : Screen(host) {
                         Zapret2NeuralModel.MAX_PARAMETERS)
                 } else {
                     dialog.dismiss()
-                    generateModel(kind, parameters = value)
+                    confirmModelGeneration(token, parameters = value)
                 }
             }
         }
@@ -1003,34 +1047,33 @@ class SettingsScreen(host: Host) : Screen(host) {
     }
 
     private fun generateModel(
-        kind: Zapret2NeuralModel.Kind,
+        token: Zapret2NeuralModel.EditToken,
         hidden: Int? = null,
         parameters: Long? = null,
     ) {
+        if (modelEditBusy) return
+        modelEditBusy = true
         host.scope.launch {
-            val result = withContext(Dispatchers.Default) {
-                if (parameters != null)
-                    Zapret2NeuralModel.generateParameters(context.applicationContext, kind, parameters)
-                else Zapret2NeuralModel.generate(context.applicationContext, kind,
-                    requireNotNull(hidden))
-            }
-            if (result.isSuccess) {
-                if (kind != Zapret2NeuralModel.Kind.ROOT_SOCKET) com.dpsmpx.dppass.app.ServerAutoModel.resetTransient()
-                // Existing streams are not modified, new sockets use the
-                // replacement strategy model. Server weights are loaded by
-                // the next AUTO connection from the existing subscription.
-                if (kind == Zapret2NeuralModel.Kind.STRATEGY &&
-                    host.prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE &&
-                    TunnelState.status.value is TunnelStatus.Connected) {
-                    val status = runCatching {
-                        JniXrayRuntime.configureZapret2NeuralModel(result.getOrThrow())
-                    }.getOrNull()
-                    host.toast(context.getString(
-                        if (status is XrayResult.Failed || status == null)
-                            R.string.model_ready_reconnect else R.string.model_created))
-                } else host.toast(context.getString(R.string.model_created))
-            } else host.toast(context.getString(R.string.model_generation_failed))
-            host.changed()
+            try {
+                val kind = token.kind
+                val result = withContext(Dispatchers.Default) {
+                    Zapret2NeuralModel.generateForEdit(context.applicationContext, token, hidden, parameters)
+                }
+                if (result.isSuccess) {
+                    if (kind == Zapret2NeuralModel.Kind.SERVER) com.dpsmpx.dppass.app.ServerAutoModel.resetTransient()
+                    if (kind == Zapret2NeuralModel.Kind.STRATEGY &&
+                        host.prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE &&
+                        TunnelState.status.value is TunnelStatus.Connected) {
+                        val status = runCatching {
+                            JniXrayRuntime.configureZapret2NeuralModel(result.getOrThrow())
+                        }.getOrNull()
+                        host.toast(context.getString(
+                            if (status is XrayResult.Failed || status == null)
+                                R.string.model_ready_reconnect else R.string.model_created))
+                    } else host.toast(context.getString(R.string.model_created))
+                } else host.toast(context.getString(R.string.model_edit_unavailable))
+                host.changed()
+            } finally { modelEditBusy = false }
         }
     }
 

@@ -1114,6 +1114,9 @@
     <string name="root_socket_status_reserved">Резервный контекст (ROOT Socket не использует)</string>
     <string name="root_socket_status_note">ROOT Socket обучается только на наблюдениях TCP-транспорта. Сохранённое наблюдение не доказывает доставку прикладного содержимого.</string>
     <string name="server_model_status_note">Выбор серверов использует отдельные головы TCP и QUIC. Наблюдения не являются числом успешных подключений.</string>
+    <string name="model_replace_confirm">Заменить эту модель? Накопленное обучение будет потеряно. Другие модели и подписки не изменятся.</string>
+    <string name="model_delete_confirm">Удалить эту модель вместе с накопленным обучением? Другие модели и подписки не изменятся.</string>
+    <string name="model_edit_unavailable">Не удалось изменить модель или её поколение изменилось. Откройте настройки модели снова.</string>
     <string name="strategy_status_title">Состояние модели стратегий</string>
     <string name="strategy_status_summary">Сохранённые наблюдения, архитектура и разреженные веса по контекстам</string>
     <string name="strategy_status_counts">Логические параметры: %1$d\nПлотные параметры: %2$d\nРазмер файла: %3$d байт\nВсего наблюдений: %4$d</string>

@@ -3,6 +3,9 @@ package com.dpsmpx.dppass.app
 import android.content.Context
 import com.dpsmpx.dppass.engine.Zapret2ProbeCatalog
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlin.math.sqrt
 import org.json.JSONArray
@@ -330,6 +333,58 @@ object Zapret2NeuralModel {
     ): Boolean = synchronized(storageGuard) {
         if (!verify(raw, kind)) return@synchronized false
         ModelSnapshotFile.replaceIfUnchanged(file(directory(context), kind), expected, raw, MAX_BYTES)
+    }
+
+    /** Identity of the generation shown to the user, not its changing learned weights. */
+    internal data class EditToken(
+        val kind: Kind, val identity: String, val present: Boolean,
+        val hidden: Int?, val parameters: Long?,
+    )
+
+    internal fun editToken(context: Context, kind: Kind): EditToken? = editToken(directory(context), kind)
+
+    internal fun editToken(directory: File, kind: Kind): EditToken? = synchronized(storageGuard) {
+        runCatching {
+            val source = file(directory, kind)
+            val path = source.toPath()
+            if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) {
+                return@synchronized EditToken(kind, "absent", false, null, null)
+            }
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return@synchronized null
+            val raw = ModelSnapshotFile.readBounded(source, MAX_BYTES) ?: return@synchronized null
+            if (verify(raw, kind)) {
+                val obj = JSONObject(raw.decodeToString())
+                EditToken(kind, "seed:" + obj.getString("seed"), true,
+                    obj.getJSONArray("hidden").length(), obj.getLong("parameters"))
+            } else {
+                // An invalid bounded file can be replaced only after explicit confirmation.
+                val digest = MessageDigest.getInstance("SHA-256").digest(raw)
+                    .joinToString("") { "%02x".format(it.toInt() and 255) }
+                EditToken(kind, "invalid:" + digest, true, null, null)
+            }
+        }.getOrNull()
+    }
+
+    internal fun replaceForEdit(directory: File, expected: EditToken, raw: ByteArray): Boolean =
+        synchronized(storageGuard) {
+            if (editToken(directory, expected.kind) != expected || !verify(raw, expected.kind)) return@synchronized false
+            ModelSnapshotFile.replace(file(directory, expected.kind), raw)
+        }
+
+    internal fun generateForEdit(context: Context, expected: EditToken, hidden: Int?, parameters: Long?): Result<ByteArray> =
+        runCatching {
+            val kind = expected.kind
+            val raw = if (parameters != null) buildParameters(kind, parameters) else build(kind, requireNotNull(hidden))
+            check(replaceForEdit(directory(context), expected, raw))
+            raw
+        }
+
+    internal fun deleteForEdit(context: Context, expected: EditToken): Boolean =
+        deleteForEdit(directory(context), expected)
+
+    internal fun deleteForEdit(directory: File, expected: EditToken): Boolean = synchronized(storageGuard) {
+        if (!expected.present || editToken(directory, expected.kind) != expected) return@synchronized false
+        runCatching { Files.deleteIfExists(file(directory, expected.kind).toPath()) }.getOrDefault(false)
     }
 
     fun generate(context: Context, kind: Kind, hidden: Int): Result<ByteArray> = runCatching {
