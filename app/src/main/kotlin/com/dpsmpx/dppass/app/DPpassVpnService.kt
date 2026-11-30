@@ -270,6 +270,20 @@ class DPpassVpnService : VpnService() {
             ACTION_RECONNECT -> {
                 // Переподключение по выбору пользователя (сервер, «Автоматически») — прежнее закрепление не действует (D-113).
                 val byUser = intent.getBooleanExtra(EXTRA_BY_USER, false)
+                if (intent.hasExtra(EXTRA_SUBSCRIPTION_REVISION)) {
+                    val snapshot = TunnelState.snapshot()
+                    if (!freshRequest || byUser || !SubscriptionReconnectGuard.current(
+                            intent.getLongExtra(EXTRA_SUBSCRIPTION_REVISION, -1L), snapshot, backend,
+                            AppPrefs(this).selectedRelay != null)) {
+                        DeviceLog.log.info("subscription_reconnect_stale")
+                        // A delayed update must not start a new stopped session.
+                        if (!snapshot.status.busy && snapshot.status != TunnelStatus.Stopping) {
+                            stopSelf(startId)
+                            return START_NOT_STICKY
+                        }
+                        return restartPolicy
+                    }
+                }
                 val requestedRoot = if (byUser && freshRequest) intent.getStringExtra(EXTRA_ROOT_BACKEND) else null
                 if (!admitStart(backend, requestedRoot)) return restartPolicy
                 if (byUser) {
@@ -1933,6 +1947,7 @@ class DPpassVpnService : VpnService() {
         const val ACTION_KEEP: String = "com.dpsmpx.dppass.action.KEEP_SERVER"
         private const val EXTRA_PROFILE = "profile"
         private const val EXTRA_BY_USER = "by_user"
+        private const val EXTRA_SUBSCRIPTION_REVISION = "subscription_revision"
         private const val EXTRA_ROOT_BACKEND = "root_backend"
         private const val CHANNEL = "tunnel"
         private const val NOTIFICATION_ID = 1
@@ -1970,6 +1985,11 @@ class DPpassVpnService : VpnService() {
         fun reconnect(context: Context, byUser: Boolean = false, rootBackend: Zapret2Backend? = null) {
             context.startForegroundService(Intent(context, DPpassVpnService::class.java)
                 .setAction(ACTION_RECONNECT).putExtra(EXTRA_BY_USER, byUser).putExtra(EXTRA_ROOT_BACKEND, rootBackend?.wire))
+        }
+
+        internal fun reconnectAfterSubscriptionUpdate(context: Context, revision: Long) {
+            context.startService(Intent(context, DPpassVpnService::class.java)
+                .setAction(ACTION_RECONNECT).putExtra(EXTRA_SUBSCRIPTION_REVISION, revision))
         }
 
         /** Ответ «Перейти» (D-58): [to] становится выбранным сервером. */
