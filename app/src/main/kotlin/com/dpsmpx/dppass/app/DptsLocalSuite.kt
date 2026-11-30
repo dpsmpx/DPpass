@@ -68,6 +68,40 @@ internal enum class DptsLocalSuite(
 
     val budgetMs: Long get() = cases.size * 5000L
 
+    /** Separate schema from network matrices: local fixtures are never live evidence. */
+    fun csv(rows: List<Zapret2GoogleProbe>, interruption: DptsInterruption? = null,
+        buildIdentity: DptsBuildIdentity? = null): String = buildString {
+        val completed = interruption == null && rows.size == cases.size
+        val state = if (completed) "completed" else "interrupted"
+        val reason = if (completed) "" else interruption?.wire ?: "incomplete_rows"
+        val extra = (rows.size - cases.size).coerceAtLeast(0)
+        val acceptance = completed && cases.indices.all { cases[it].verified(rows[it]) }
+        val singleApk = buildIdentity?.let {
+            it.splitCount == 0 && it.baseDigest != null && it.arm64JniDigest != null
+        }
+        val safeOutcome = Regex("[a-z0-9_]{1,80}")
+        append("format,suite,run_state,interruption,budget_ms,extra_rows,acceptance,")
+        append("training_eligible,physical_network_acceptance,version,split_count,base_apk_sha256,")
+        append("apk_arm64_jni_sha256,single_apk_identity,case_index,label,method,target,")
+        append("expected_outcome,observation,outcome,applied_delta,skipped_delta,elapsed_ms,verified\r\n")
+        for ((index, case) in cases.withIndex()) {
+            val row = rows.getOrNull(index)
+            val verified = row?.let(case::verified)
+            val fields = listOf("dpts_local1", name, state, reason, budgetMs.toString(),
+                extra.toString(), if (acceptance) "PASS" else "NOT_VERIFIED",
+                "false", "not_measured", buildIdentity?.version.orEmpty(),
+                buildIdentity?.splitCount?.toString().orEmpty(),
+                buildIdentity?.baseDigest.orEmpty(), buildIdentity?.arm64JniDigest.orEmpty(),
+                singleApk?.toString().orEmpty(), (index + 1).toString(), case.label,
+                case.method, case.target, case.outcome,
+                if (row == null) "missing" else "observed",
+                row?.outcome?.takeIf { safeOutcome.matches(it) }.orEmpty(),
+                row?.appliedDelta?.toString().orEmpty(), row?.skippedDelta?.toString().orEmpty(),
+                row?.elapsedMillis?.toString().orEmpty(), verified?.toString().orEmpty())
+            append(fields.joinToString(",")).append("\r\n")
+        }
+    }
+
     fun report(rows: List<Zapret2GoogleProbe>, interruption: DptsInterruption? = null,
         buildIdentity: DptsBuildIdentity? = null): String =
         buildString {
