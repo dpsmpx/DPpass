@@ -88,7 +88,7 @@ object ExpiryReminders {
     const val SNOOZE_MILLIS: Long = 10 * 60_000L
 
     /** Срок подписки в миллисекундах; null — поставщик его не сообщил (0 у поставщиков — «бессрочно»). */
-    fun expireMillis(s: Subscription): Long? = s.metadata.traffic?.expireEpochSeconds?.takeIf { it > 0 }?.let { it * 1000 }
+    fun expireMillis(s: Subscription): Long? = s.metadata.traffic?.expireEpochSeconds?.takeIf { it in 1..Long.MAX_VALUE / 1000 }?.let { it * 1000 }
 
     /**
      * Все напоминания по сроку каждой подписки, по времени. Порог — день
@@ -108,6 +108,12 @@ object ExpiryReminders {
                 if (at >= expire) null else ExpiryReminder(s.id, s.displayName, expire, n, at)
             }
         }.sortedBy { it.atMillis }
+    }
+
+    /** Only the latest due reminder for this subscription may be snoozed. */
+    fun snoozeCandidate(planned: List<ExpiryReminder>, nowMillis: Long, key: String): ExpiryReminder? {
+        val candidate = planned.firstOrNull { it.key == key && it.atMillis <= nowMillis && nowMillis < it.expireMillis } ?: return null
+        return candidate.takeIf { r -> planned.none { it.subscription == r.subscription && it.atMillis > r.atMillis && it.atMillis <= nowMillis } }
     }
 
     /** Ближайшее напоминание впереди: на него ставится будильник Android. */
