@@ -11,6 +11,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -87,9 +88,12 @@ class MainActivity : Activity(), Host {
     /** Документ экспорта до выбора файла (D-11): только в памяти, после записи — забыт. */
     private var pendingExport: String? = null
     private var backCallback: OnBackInvokedCallback? = null
+    private var firstFrameObserver: StartupFrameObserver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val activityStarted = Clock.MONOTONIC.nowMillis()
+        val frameStarted = SystemClock.elapsedRealtime()
+        val firstActivity = StartupFrameObserver.claimFirstActivity()
         super.onCreate(savedInstanceState)
         updates.restore(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
@@ -109,6 +113,7 @@ class MainActivity : Activity(), Host {
             addView(this@MainActivity.overlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
         edgeToEdge(root)
+        firstFrameObserver = StartupFrameObserver.attach(window, frameStarted, firstActivity)
         setContentView(root)
         DeviceLog.log.info("activity_create")
         showTab(requestedTab(intent) ?: prefs.tab.coerceIn(0, tabs.lastIndex))
@@ -670,6 +675,8 @@ class MainActivity : Activity(), Host {
     }
 
     override fun onStop() {
+        firstFrameObserver?.close()
+        firstFrameObserver = null
         super.onStop()
         // Интерфейс ушёл с экрана — отмечаем в журнале; наружу ничего не копируется (D-47).
         // Поворот экрана — не уход.
@@ -677,6 +684,8 @@ class MainActivity : Activity(), Host {
     }
 
     override fun onDestroy() {
+        firstFrameObserver?.close()
+        firstFrameObserver = null
         scope.cancel()
         super.onDestroy()
     }

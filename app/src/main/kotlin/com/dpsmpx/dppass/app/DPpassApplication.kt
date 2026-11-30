@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.app
 
 import android.app.Application
+import android.os.SystemClock
 
 /**
  * Процесс приложения. Здесь — только то, что должно начаться раньше
@@ -10,8 +11,10 @@ import android.app.Application
  */
 class DPpassApplication : Application() {
     override fun onCreate() {
+        val started = SystemClock.elapsedRealtime()
         super.onCreate()
         DeviceLog.init(this)
         SubscriptionJobService.schedule(this)
+        StartupPerformance.record(StartupPerformance.Phase.APPLICATION_CREATE, started, SystemClock.elapsedRealtime())
     }
 }

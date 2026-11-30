@@ -9,7 +9,9 @@ import sys
 from summarize_server_auto import MAX_INPUT, TIMESTAMP, count, select_lines
 
 PHASES = ("ACTIVITY_SHELL", "GRAPH_BUILD", "GEODATA_PREPARE", "ENGINE_LOAD",
-          "ACTIVITY_GRAPH_WAIT", "ACTIVITY_RESTORE", "ACTIVITY_GRAPH_RENDER")
+          "ACTIVITY_GRAPH_WAIT", "ACTIVITY_RESTORE", "ACTIVITY_GRAPH_RENDER",
+          "APPLICATION_CREATE", "ACTIVITY_FIRST_FRAME_CALLBACK", "ACTIVITY_FIRST_FRAME_DURATION",
+          "PROCESS_FIRST_ACTIVITY_FRAME_CALLBACK")
 MODES = ("SUBSCRIPTION", "RELAY", "LOCAL_PROXY", "SERVERLESS", "LOCAL_VPN", "BYEDPI_VPN",
          "ROOT_SOCKET", "ROOT_SOCKET_AUTO", "ROOT_PACKET", "ROOT_ZAPRET2", "ROOT_BYEDPI")
 EVENTS = ("startup_phase", "connection_ready_timing", "connection_downstream_timing", "activation_timing")
@@ -123,7 +125,9 @@ def render(samples, notes=()):
     rows += ["", "Вложенные этапы запуска не суммируются. Запрошенное восстановление не означает успех.",
              "ready — готовность по состоянию сервиса; downstream — первое наблюдаемое увеличение "
              "счётчика после базового отсчёта; after_ready — время от готовности до этого наблюдения.",
-             "Не измеряется первый пользовательский байт, кадр интерфейса или доступность содержимого.",
+             "Метрики FIRST_FRAME используют Android FrameMetrics: длительность кадра и время доставки "
+             "callback, не момент показа пикселей. Возраст процесса при первом Activity не доказывает холодный запуск.",
+             "Не измеряется первый пользовательский байт или доступность содержимого.",
              "Это только записанные завершённые измерения одного фрагмента журнала; отсутствие "
              "строки не является нулём или отказом. Отсчёты не связываются в пары по порядку, "
              "поэтому доля успешных подключений не вычисляется. ROOT не имеет downstream-замера."]
