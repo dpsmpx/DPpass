@@ -224,7 +224,7 @@ class EncryptingBlobStore(
     private val keys: KeyProvider,
     private val random: SecureRandom = SecureRandom(),
 ) : BlobStore {
-    override fun read(key: String): Outcome<ByteArray?> {
+    override fun read(key: String): Outcome<ByteArray?> = synchronized(keys) {
         val raw = when (val r = inner.read(key)) {
             is Outcome.Failure -> return r
             is Outcome.Success -> r.value ?: return Outcome.Success(null)
@@ -248,7 +248,7 @@ class EncryptingBlobStore(
         }
     }
 
-    override fun write(key: String, bytes: ByteArray): Outcome<Unit> {
+    override fun write(key: String, bytes: ByteArray): Outcome<Unit> = synchronized(keys) {
         StorageKeys.check(key)?.let { return Outcome.failure(it) }
         val dataKey = when (val k = keys.key()) {
             is Outcome.Failure -> return k
@@ -266,9 +266,9 @@ class EncryptingBlobStore(
         return inner.write(key, byteArrayOf(VERSION) + nonce + sealed)
     }
 
-    override fun delete(key: String): Outcome<Unit> = inner.delete(key)
+    override fun delete(key: String): Outcome<Unit> = synchronized(keys) { inner.delete(key) }
 
-    override fun keys(prefix: String): Outcome<List<String>> = inner.keys(prefix)
+    override fun keys(prefix: String): Outcome<List<String>> = synchronized(keys) { inner.keys(prefix) }
 
     private companion object {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
