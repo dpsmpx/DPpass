@@ -37,6 +37,7 @@ import com.dpsmpx.dppass.app.ui.SubscriptionsScreen
 import com.dpsmpx.dppass.app.ui.Ui
 import com.dpsmpx.dppass.app.ui.Zapret2AutoTestScreen
 import com.dpsmpx.dppass.connection.LocalProxyOffer
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
@@ -88,6 +89,7 @@ class MainActivity : Activity(), Host {
     private var backCallback: OnBackInvokedCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val activityStarted = Clock.MONOTONIC.nowMillis()
         super.onCreate(savedInstanceState)
         updates.restore(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
@@ -110,16 +112,26 @@ class MainActivity : Activity(), Host {
         setContentView(root)
         DeviceLog.log.info("activity_create")
         showTab(requestedTab(intent) ?: prefs.tab.coerceIn(0, tabs.lastIndex))
+        StartupPerformance.record(StartupPerformance.Phase.ACTIVITY_SHELL, activityStarted)
         updates.check(manual = false)
         pendingImport = sharedText(intent)
         sharedImage(intent)?.let(::readQr)
         scope.launch {
             val (g, restored) = withContext(Dispatchers.IO) {
+                val graphStarted = Clock.MONOTONIC.nowMillis()
                 val g = AppGraph.graph(this@MainActivity)
-                g to if (g.core.activation.state.activeConfig == null) g.core.restoreAwaitingActivation() else emptyList()
+                StartupPerformance.record(StartupPerformance.Phase.ACTIVITY_GRAPH_WAIT, graphStarted)
+                val restoreRequested = g.core.activation.state.activeConfig == null
+                val restoreStarted = Clock.MONOTONIC.nowMillis()
+                val restored = if (restoreRequested) g.core.restoreAwaitingActivation() else emptyList()
+                StartupPerformance.record(StartupPerformance.Phase.ACTIVITY_RESTORE, restoreStarted,
+                    restored = restoreRequested)
+                g to restored
             }
+            val renderStarted = Clock.MONOTONIC.nowMillis()
             graph = g
             changed()
+            StartupPerformance.record(StartupPerformance.Phase.ACTIVITY_GRAPH_RENDER, renderStarted)
             // Сохранённое не прочитать — ключ утрачен (D-19): сказать сразу и с выходом, а не пустым экраном.
             StorageLost.find(restored)?.let { problem(getString(R.string.storage_lost_title), it) }
             pendingImport?.let {
