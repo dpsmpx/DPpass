@@ -128,4 +128,29 @@ class ExpiryRemindersTest {
         assertEquals(1, ExpiryReminders.daysLeft(at(30, 1), at(29, 23), zone))
         assertEquals(5, ExpiryReminders.daysLeft(at(30, 15), at(25, 10), zone))
     }
+
+    @Test fun overflowedProviderExpiryIsNotAValidDate() {
+        val original = sub("a", at(30, 15))
+        val broken = original.copy(metadata = SubscriptionMetadata(traffic = TrafficInfo(null, null, null, Long.MAX_VALUE)))
+        assertNull(ExpiryReminders.expireMillis(broken))
+        assertTrue(ExpiryReminders.planned(listOf(broken), on, zone).isEmpty())
+    }
+
+    @Test fun snoozeOnlyAcceptsLatestDueThresholdBeforeExpiry() {
+        val plan = ExpiryReminders.planned(listOf(sub("a", at(30, 15))), on, zone)
+        val first = plan[0]
+        val second = plan[1]
+        assertNull(ExpiryReminders.snoozeCandidate(plan, at(24, 10), first.key))
+        assertEquals(first, ExpiryReminders.snoozeCandidate(plan, at(25, 11), first.key))
+        assertNull(ExpiryReminders.snoozeCandidate(plan, at(29, 11), first.key))
+        assertEquals(second, ExpiryReminders.snoozeCandidate(plan, at(29, 11), second.key))
+        assertNull(ExpiryReminders.snoozeCandidate(plan, at(30, 16), second.key))
+        assertNull(ExpiryReminders.snoozeCandidate(emptyList(), at(29, 11), second.key))
+    }
+
+    @Test fun differentSubscriptionThresholdDoesNotInvalidateSnooze() {
+        val plan = ExpiryReminders.planned(listOf(sub("a", at(30, 15)), sub("b", at(29, 15))), on, zone)
+        val a = plan.first { it.subscription.value == "a" }
+        assertEquals(a, ExpiryReminders.snoozeCandidate(plan, at(28, 11), a.key))
+    }
 }
