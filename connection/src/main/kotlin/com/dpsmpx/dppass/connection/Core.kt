@@ -119,7 +119,7 @@ class DPpassCore(
 ) {
     val log: Logger = Logger("core", logSink, clock::nowMillis)
     private val quarantine = Quarantine(store, clock)
-    val activation: ActivationService = ActivationService(compiler, engine, ActivationStore(store, quarantine), clock)
+    val activation: ActivationService = ActivationService(compiler, engine, ActivationStore(store, quarantine), clock, performanceLog = log)
     val health: HealthBook = HealthBook(policy)
 
     /** Задержка до серверов по последнему замеру (D-41). */

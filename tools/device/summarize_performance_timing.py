@@ -12,7 +12,9 @@ PHASES = ("ACTIVITY_SHELL", "GRAPH_BUILD", "GEODATA_PREPARE", "ENGINE_LOAD",
           "ACTIVITY_GRAPH_WAIT", "ACTIVITY_RESTORE", "ACTIVITY_GRAPH_RENDER")
 MODES = ("SUBSCRIPTION", "RELAY", "LOCAL_PROXY", "SERVERLESS", "LOCAL_VPN", "BYEDPI_VPN",
          "ROOT_SOCKET", "ROOT_SOCKET_AUTO", "ROOT_PACKET", "ROOT_ZAPRET2", "ROOT_BYEDPI")
-EVENTS = ("startup_phase", "connection_ready_timing", "connection_downstream_timing")
+EVENTS = ("startup_phase", "connection_ready_timing", "connection_downstream_timing", "activation_timing")
+ACTIVATION_PHASES = ("WAIT_LOCK", "READ_STATE", "VALIDATION", "CAPABILITY", "COMPILE",
+                     "BACKEND_VALIDATION", "HEALTH_CHECK", "COMMIT", "REJECTION_HISTORY", "TOTAL")
 MAX_MS = 3_600_000
 
 
@@ -37,6 +39,13 @@ def parse_event(event, tokens):
         if restored not in (("true", "false") if phase == "ACTIVITY_RESTORE" else ("null",)):
             raise ValueError("invalid restore state")
         return [(("startup", phase, restored), count(f["elapsed_ms"], MAX_MS))]
+    if event == EVENTS[3]:
+        f = fields_of(tokens, {"phase", "elapsed_ms", "outcome"})
+        phase, outcome = f["phase"], f["outcome"]
+        if phase not in ACTIVATION_PHASES or outcome not in (
+                ("ACTIVATED", "REJECTED") if phase == "TOTAL" else ("RETURNED",)):
+            raise ValueError("invalid activation measurement")
+        return [(("activation", phase, outcome), count(f["elapsed_ms"], MAX_MS))]
     downstream = event == EVENTS[2]
     f = fields_of(tokens, {"mode", "elapsed_ms", "ready_ms", "after_ready_ms"} if downstream
                   else {"mode", "elapsed_ms"})
@@ -59,7 +68,9 @@ def parse_log(text):
     samples = defaultdict(list)
     for number, line in lines:
         parts = line.split(maxsplit=4)
-        if len(parts) < 4 or parts[2] != "app" or parts[3] not in EVENTS:
+        if len(parts) < 4 or parts[3] not in EVENTS:
+            continue
+        if parts[2] != ("core" if parts[3] == EVENTS[3] else "app"):
             continue
         try:
             if len(parts) != 5 or parts[1] != "INFO" or not TIMESTAMP.fullmatch(parts[0]):
@@ -98,6 +109,17 @@ def render(samples, notes=()):
             if mode.startswith("ROOT_") and key != "ready":
                 continue
             rows.append(f"| {mode} | {key} | {describe(samples.get(('connection', mode, key)))} |")
+    if any(key[0] == "activation" for key in samples):
+        rows += ["", "### Активация конфигурации", "",
+                 "| Этап | Результат | Отсчётов | Мин., мс | Медиана, мс | Макс., мс |",
+                 "|---|---|---:|---:|---:|---:|"]
+        for phase in ACTIVATION_PHASES:
+            for outcome in (("ACTIVATED", "REJECTED") if phase == "TOTAL" else ("RETURNED",)):
+                values = samples.get(("activation", phase, outcome))
+                if values:
+                    rows.append(f"| {phase} | {outcome} | {describe(values)} |")
+        rows += ["", "TOTAL включает ожидание блокировки; RETURNED означает возврат этапа, "
+                 "не его успех. Отменённые и незавершённые вызовы не имеют TOTAL."]
     rows += ["", "Вложенные этапы запуска не суммируются. Запрошенное восстановление не означает успех.",
              "ready — готовность по состоянию сервиса; downstream — первое наблюдаемое увеличение "
              "счётчика после базового отсчёта; after_ready — время от готовности до этого наблюдения.",

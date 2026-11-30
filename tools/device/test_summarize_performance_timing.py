@@ -71,6 +71,24 @@ class TimingTests(unittest.TestCase):
             with self.subTest(line=line), self.assertRaisesRegex(ValueError, "^некорректное измерение времени, строка 1$"):
                 v.parse_log(line)
 
+    def test_activation_phases_and_outcomes(self):
+        prefix = "2026-11-30T04:00:00Z INFO core activation_timing "
+        samples, _ = v.parse_log("\n".join([
+            prefix + "phase=TOTAL elapsed_ms=123 outcome=ACTIVATED",
+            prefix + "phase=TOTAL elapsed_ms=7 outcome=REJECTED",
+            prefix + "phase=WAIT_LOCK elapsed_ms=0 outcome=RETURNED",
+            prefix + "phase=COMPILE elapsed_ms=3 outcome=RETURNED"]))
+        report = v.render(samples)
+        self.assertIn("| TOTAL | ACTIVATED | 1 | 123 | 123 | 123 |", report)
+        self.assertIn("| TOTAL | REJECTED | 1 | 7 | 7 | 7 |", report)
+        self.assertIn("| WAIT_LOCK | RETURNED | 1 | 0 | 0 | 0 |", report)
+        for fields in ["phase=TOTAL elapsed_ms=3 outcome=RETURNED",
+                       "phase=COMPILE elapsed_ms=3 outcome=ACTIVATED",
+                       "phase=UNKNOWN elapsed_ms=3 outcome=RETURNED",
+                       "phase=TOTAL elapsed_ms=-1 outcome=REJECTED"]:
+            with self.assertRaises(ValueError):
+                v.parse_log(prefix + fields)
+
     def test_bounds_and_cli(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "log.txt"
