@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Summarize DPpass resource series offline; never infer network acceptance."""
+import argparse
+import json
+from pathlib import Path
+import statistics
+import sys
+
+from sample_device_resources import SCENARIOS, bounds
+
+MAX_BYTES = 256 * 1024
+MAX_SERIES = 20
+ROW_KEYS = {"elapsed_ms", "pss_kib", "rss_kib", "swap_pss_kib", "battery_level",
+            "battery_scale", "external_power", "device_charge_uah"}
+KEYS = {"format", "scenario_user_label", "scenario_verified", "android_sdk",
+        "interval_seconds", "samples", "pss_kib", "battery_attribution",
+        "physical_network_acceptance", "process_restart"}
+
+
+def checked_int(value, low, high):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError("invalid integer")
+    return value
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON field")
+        result[key] = value
+    return result
+
+
+def read_series(path):
+    with Path(path).open("rb") as file:
+        raw = file.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise ValueError("series too large")
+    return validate(json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object))
+
+
+def validate(data):
+    if (not isinstance(data, dict) or set(data) != KEYS
+            or data["format"] != "dppass_device_resources_v1"
+            or data["scenario_user_label"] not in SCENARIOS
+            or data["scenario_verified"] is not False
+            or data["battery_attribution"] != "whole_device_only"
+            or data["physical_network_acceptance"] != "not_measured"
+            or data["process_restart"] != "not_observed_at_sample_boundaries"):
+        raise ValueError("invalid resource series contract")
+    checked_int(data["android_sdk"], 26, 1000)
+    interval = checked_int(data["interval_seconds"], 5, 300)
+    rows = data["samples"]
+    if not isinstance(rows, list):
+        raise ValueError("invalid samples")
+    bounds(len(rows), interval)
+    previous = -1
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != ROW_KEYS:
+            raise ValueError("invalid sample fields")
+        elapsed = checked_int(row["elapsed_ms"], 0, 12_000_000)
+        if elapsed <= previous:
+            raise ValueError("non-increasing sample timestamps")
+        previous = elapsed
+        checked_int(row["pss_kib"], 1, 2147483647)
+        for key in ("rss_kib", "swap_pss_kib", "device_charge_uah"):
+            if row[key] is not None:
+                checked_int(row[key], 0, 2147483647)
+        scale = checked_int(row["battery_scale"], 1, 100000)
+        checked_int(row["battery_level"], 0, scale)
+        if row["external_power"] is not None and type(row["external_power"]) is not bool:
+            raise ValueError("invalid external power")
+    pss = [row["pss_kib"] for row in rows]
+    expected = {"min": min(pss), "median": statistics.median(pss), "max": max(pss)}
+    saved = data["pss_kib"]
+    if (not isinstance(saved, dict) or set(saved) != set(expected)
+            or any(type(saved[k]) not in (int, float) or saved[k] != v for k, v in expected.items())):
+        raise ValueError("inconsistent PSS summary")
+    return data
+
+
+def summarize(data):
+    rows = data["samples"]
+    elapsed = rows[-1]["elapsed_ms"] - rows[0]["elapsed_ms"]
+    def median(key):
+        values = [row[key] for row in rows]
+        return statistics.median(values) if all(v is not None for v in values) else None
+    power = [row["external_power"] for row in rows]
+    power_status = ("external" if any(v is True for v in power) else
+                    "unplugged_at_samples" if all(v is False for v in power) else "unknown")
+    scales = {row["battery_scale"] for row in rows}
+    charges = [row["device_charge_uah"] for row in rows]
+    # Endpoint change only. Never extrapolate a rate or attribute to DPpass.
+    charge_change = None
+    level_change = None
+    if elapsed >= 300_000 and power_status == "unplugged_at_samples" and len(scales) == 1:
+        level_change = 100 * (rows[-1]["battery_level"] - rows[0]["battery_level"]) / rows[0]["battery_scale"]
+        if all(value is not None and value > 0 for value in charges):
+            charge_change = (charges[-1] - charges[0]) / 1000
+    return {"scenario": data["scenario_user_label"], "sdk": data["android_sdk"],
+            "samples": len(rows), "seconds": elapsed / 1000,
+            "pss_min": data["pss_kib"]["min"], "pss_median": data["pss_kib"]["median"],
+            "pss_max": data["pss_kib"]["max"], "rss_median": median("rss_kib"),
+            "swap_median": median("swap_pss_kib"), "power": power_status,
+            "level_change_pp": level_change, "charge_change_mah": charge_change}
+
+
+def render(series, compare_baseline=False):
+    if not 1 <= len(series) <= MAX_SERIES:
+        raise ValueError("invalid number of series")
+    summaries = [summarize(validate(data)) for data in series]
+    baseline = summaries[0]
+    if compare_baseline and any(row["sdk"] != baseline["sdk"] for row in summaries):
+        raise ValueError("baseline comparison requires identical Android SDK")
+    def mib(value):
+        return "—" if value is None else f"{value / 1024:.2f}"
+    def signed(value):
+        return "—" if value is None else f"{value:+.2f}"
+    lines = ["# DPpass — resource measurement summary", "",
+             "Scenario labels are operator supplied; device identity and workload are not verified.",
+             "Memory is the main app process only. Battery changes are whole-device endpoints, not app consumption.",
+             "Network acceptance is not measured. External power is observed only at sample boundaries.", "",
+             "| Series | Scenario | SDK | Samples | Duration s | PSS min / median / max MiB | "
+             "RSS median MiB | Swap PSS median MiB | Power | Battery Δ p.p. | Charge Δ mAh |"
+             + (" PSS median Δ vs #1 MiB |" if compare_baseline else ""),
+             "|---:|---|---:|---:|---:|---:|---:|---:|---|---:|---:|"
+             + ("---:|" if compare_baseline else "")]
+    for index, row in enumerate(summaries, 1):
+        lines.append(f"| {index} | {row['scenario']} | {row['sdk']} | {row['samples']} | {row['seconds']:.1f} | "
+                     f"{mib(row['pss_min'])} / {mib(row['pss_median'])} / {mib(row['pss_max'])} | "
+                     f"{mib(row['rss_median'])} | {mib(row['swap_median'])} | {row['power']} | "
+                     f"{signed(row['level_change_pp'])} | {signed(row['charge_change_mah'])} |"
+                     + (f" {signed((row['pss_median'] - baseline['pss_median']) / 1024)} |"
+                        if compare_baseline else ""))
+    if compare_baseline:
+        lines += ["", "Baseline deltas requested by operator; identical SDK does not prove comparable hardware or workload."]
+    lines += ["", "Battery endpoint changes require at least five minutes, consistent scale, and all sampled power states unplugged. "
+              "Unavailable measurements remain blank (—). No rates are extrapolated."]
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("series", nargs="+", help="JSON files from sample_device_resources.py, in display order")
+    parser.add_argument("--compare-baseline", action="store_true", help="show PSS median difference from first series")
+    args = parser.parse_args()
+    try:
+        if len(args.series) > MAX_SERIES:
+            raise ValueError("too many series")
+        print(render([read_series(path) for path in args.series], args.compare_baseline))
+    except (OSError, ValueError, RecursionError):
+        print("RESOURCE_SUMMARY_ERROR: invalid, inconsistent or unreadable series", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
