@@ -1125,10 +1125,12 @@ class DPpassVpnService : VpnService() {
                 val interactive = power.isInteractive
                 val notify = pace.tick(interactive)
                 if (interactive) {
-                    if (qualityTick++ % 2 == 0) {
-                        // Never fall back to the loopback SOCKS hop for ByeDPI.
-                        val local = byeDpi
-                        quality = if (local != null) local.passiveQuality() else runCatching { JniXrayRuntime.passiveQuality() }.getOrNull()
+                    val local = byeDpi
+                    if (local != null) {
+                        // Cached local result is cheap: enforce expiry on every display tick.
+                        quality = local.passiveQuality()
+                    } else if (qualityTick++ % 2 == 0) {
+                        quality = runCatching { JniXrayRuntime.passiveQuality() }.getOrNull()
                     }
                     val displayStats = runCatching { JniXrayRuntime.displayTraffic() }.getOrNull() ?: session.stats()
                     val traffic = meter.sample(displayStats, Clock.MONOTONIC.nowMillis()).copy(
