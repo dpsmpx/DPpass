@@ -177,4 +177,30 @@ class StorageRecoveryTest {
             pool.shutdownNow()
         }
     }
+
+    @Test fun retiredProviderCannotResurrectArchivedState() {
+        seed()
+        val provider = WrappedKeyProvider(keys, wrapper, { StorageReset.hasData(data) })
+        val encrypted = EncryptingBlobStore(data, provider)
+        assertTrue(StorageReset(data, provider, clock, retireProvider = true).reset().isSuccess)
+        assertFalse(provider.key().isSuccess)
+        assertFalse(encrypted.read("activation/state").isSuccess)
+        assertFalse(encrypted.write("activation/state", byteArrayOf(8)).isSuccess)
+        assertFalse(encrypted.delete("lost/42/activation/state").isSuccess)
+        assertFalse(encrypted.keys("").isSuccess)
+        assertContentEquals(byteArrayOf(5), data.read("lost/42/activation/state").valueOrNull())
+    }
+
+    @Test fun partialRecoveryAlsoRetiresOldStore() {
+        seed()
+        val faulty = object : BlobStore by data {
+            override fun delete(key: String): Outcome<Unit> =
+                Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "injected")
+        }
+        val provider = WrappedKeyProvider(keys, wrapper, { StorageReset.hasData(faulty) })
+        val encrypted = EncryptingBlobStore(faulty, provider)
+        assertFalse(StorageReset(faulty, provider, clock, retireProvider = true).reset().isSuccess)
+        assertFalse(encrypted.write("activation/state", byteArrayOf(8)).isSuccess)
+        assertContentEquals(byteArrayOf(5), data.read("activation/state").valueOrNull())
+    }
 }
