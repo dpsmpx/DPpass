@@ -203,4 +203,64 @@ class StorageRecoveryTest {
         assertFalse(encrypted.write("activation/state", byteArrayOf(8)).isSuccess)
         assertContentEquals(byteArrayOf(5), data.read("activation/state").valueOrNull())
     }
+
+    @Test fun wrapperRecoveryOccursOnlyAfterArchivedRecordsAndEnvelope() {
+        seed()
+        var prepared = 0
+        val recoveryWrapper = object : KeyWrapper by wrapper {
+            override fun prepareAfterReset() {
+                assertFalse(StorageReset.hasData(data))
+                assertContentEquals(envelope, keys.read("lost/42/dek.wrapped").valueOrNull())
+                assertContentEquals(envelope, keys.read(WrappedKeyProvider.KEY).valueOrNull())
+                prepared++
+            }
+        }
+        val provider = WrappedKeyProvider(keys, recoveryWrapper, { StorageReset.hasData(data) })
+        assertFalse(provider.key().isSuccess)
+        assertEquals(0, prepared)
+        assertTrue(StorageReset(data, provider, clock).reset().isSuccess)
+        assertEquals(1, prepared)
+        assertNull(keys.read(WrappedKeyProvider.KEY).valueOrNull())
+    }
+
+    @Test fun wrapperRecoveryFailureKeepsCurrentEnvelopeAndArchive() {
+        seed()
+        val faulty = object : KeyWrapper by wrapper {
+            override fun prepareAfterReset() { error("temporary platform failure") }
+        }
+        val provider = WrappedKeyProvider(keys, faulty, { StorageReset.hasData(data) })
+        val result = StorageReset(data, provider, clock, retireProvider = true).reset()
+        assertEquals(DiagCode.STORAGE_DATA_KEY_UNAVAILABLE, result.errors.single().code)
+        assertContentEquals(envelope, keys.read(WrappedKeyProvider.KEY).valueOrNull())
+        assertContentEquals(envelope, keys.read("lost/42/dek.wrapped").valueOrNull())
+        assertContentEquals(byteArrayOf(5), data.read("lost/42/activation/state").valueOrNull())
+        assertFalse(provider.key().isSuccess)
+    }
+
+    @Test fun incompleteArchiveNeverInvokesPlatformRecovery() {
+        seed()
+        var invoked = false
+        val observed = object : KeyWrapper by wrapper {
+            override fun prepareAfterReset() { invoked = true }
+        }
+        val raw = object : BlobStore by data {
+            override fun delete(key: String): Outcome<Unit> =
+                Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "injected")
+        }
+        val provider = WrappedKeyProvider(keys, observed, { StorageReset.hasData(raw) })
+        assertFalse(StorageReset(raw, provider, clock).reset().isSuccess)
+        assertFalse(invoked)
+    }
+
+    @Test fun missingEnvelopeAndPermanentWrapperFailureIsExplicitKeyLoss() {
+        val invalidated = object : KeyWrapper {
+            override fun exists() = true
+            override fun create() = Unit
+            override fun wrap(plain: ByteArray): ByteArray = throw KeyWrapper.KeyLost("invalidated")
+            override fun unwrap(sealed: ByteArray) = error("no envelope")
+        }
+        val provider = WrappedKeyProvider(keys, invalidated, { StorageReset.hasData(data) })
+        assertEquals(DiagCode.STORAGE_DATA_KEY_LOST, provider.key().errors.single().code)
+        assertNull(keys.read(WrappedKeyProvider.KEY).valueOrNull())
+    }
 }

@@ -37,6 +37,19 @@ class KeystoreKeyWrapper : KeyWrapper {
         gen.generateKey()
     }
 
+    override fun prepareAfterReset() {
+        val store = keyStore()
+        if (!store.containsAlias(ALIAS)) return
+        val existing = store.getKey(ALIAS, null) as? SecretKey
+            ?: throw KeyWrapper.KeyLost("ключ Keystore не получен при восстановлении")
+        KeystoreRecovery.prepare(
+            probe = { Cipher.getInstance(TRANSFORMATION).init(Cipher.ENCRYPT_MODE, existing) },
+            permanentlyInvalid = { it is KeyPermanentlyInvalidatedException },
+            removeInvalid = { store.deleteEntry(ALIAS) },
+            createReplacement = ::create,
+        )
+    }
+
     override fun wrap(plain: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         init(cipher, Cipher.ENCRYPT_MODE, null)
