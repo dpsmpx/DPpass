@@ -99,4 +99,78 @@ class DptsLocalSuiteTest {
             assertTrue(suite.report(invalid).contains("ACCEPTANCE: NOT_VERIFIED"))
         }
     }
+
+    private fun csvRows(csv: String): List<Map<String, String>> {
+        assertTrue(csv.endsWith("\r\n"))
+        val lines = csv.removeSuffix("\r\n").split("\r\n")
+        val header = lines.first().split(",")
+        assertEquals(header.size, header.distinct().size)
+        return lines.drop(1).map {
+            val fields = it.split(",")
+            assertEquals(header.size, fields.size)
+            header.zip(fields).toMap()
+        }
+    }
+
+    @Test fun localCsvExportsAllFixedCasesInOrderWithNoTraining() {
+        for (suite in DptsLocalSuite.entries) {
+            val rows = csvRows(suite.csv(suite.cases.map(::row)))
+            assertEquals(suite.cases.map { it.label }, rows.map { it["label"] })
+            assertEquals(suite.cases.indices.map { (it + 1).toString() }, rows.map { it["case_index"] })
+            assertTrue(rows.all {
+                it["format"] == "dpts_local1" && it["suite"] == suite.name &&
+                    it["run_state"] == "completed" && it["verified"] == "true" &&
+                    it["acceptance"] == "PASS" && it["training_eligible"] == "false" &&
+                    it["physical_network_acceptance"] == "not_measured" &&
+                    it["observation"] == "observed" && it["version"] == ""
+            })
+        }
+    }
+
+    @Test fun localCsvDistinguishesMissingFromUnverifiedAndRetainsStopReason() {
+        val suite = DptsLocalSuite.ACCEPTANCE
+        val good = row(suite.cases.first())
+        val rows = csvRows(suite.csv(listOf(good, row(suite.cases[1]).copy(skippedDelta = 1)),
+            DptsInterruption.USER_STOP))
+        assertEquals(12, rows.size)
+        assertEquals("true", rows[0]["verified"])
+        assertEquals("false", rows[1]["verified"])
+        assertEquals("1", rows[1]["skipped_delta"])
+        assertTrue(rows.drop(2).all { it["observation"] == "missing" && it["verified"] == "" &&
+            it["elapsed_ms"] == "" && it["outcome"] == "" })
+        assertTrue(rows.all { it["run_state"] == "interrupted" &&
+            it["interruption"] == DptsInterruption.USER_STOP.wire && it["acceptance"] == "NOT_VERIFIED" })
+    }
+
+    @Test fun localCsvCannotClaimPassWithExtraRowsOrUntrustedOutcome() {
+        val suite = DptsLocalSuite.HTTP
+        val good = suite.cases.map(::row)
+        val extra = csvRows(suite.csv(good + good.first()))
+        assertEquals(3, extra.size)
+        assertTrue(extra.all { it["extra_rows"] == "1" && it["acceptance"] == "NOT_VERIFIED" })
+        val unsafe = csvRows(suite.csv(listOf(good.first().copy(outcome = "=1,2\r\nother")) + good.drop(1)))
+        assertEquals("", unsafe.first()["outcome"])
+        assertEquals("false", unsafe.first()["verified"])
+        assertTrue(unsafe.all { it["acceptance"] == "NOT_VERIFIED" })
+    }
+
+    @Test fun localCsvCarriesAvailableBuildMetadataWithoutClaimingNetworkSuccess() {
+        val suite = DptsLocalSuite.HTTP
+        val file = java.io.File.createTempFile("dpts-local-csv", ".apk")
+        try {
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("lib/arm64-v8a/libdppassxray.so"))
+                zip.write(byteArrayOf(1, 2, 3))
+                zip.closeEntry()
+            }
+            val identity = DptsBuildIdentity.capture(file, 0, "0.8.3-rc.12")
+            val result = csvRows(suite.csv(suite.cases.map(::row), buildIdentity = identity))
+            assertTrue(result.all { it["version"] == identity.version &&
+                it["base_apk_sha256"] == identity.baseDigest &&
+                it["apk_arm64_jni_sha256"] == identity.arm64JniDigest &&
+                it["single_apk_identity"] == "true" && it["physical_network_acceptance"] == "not_measured" })
+        } finally {
+            file.delete()
+        }
+    }
 }

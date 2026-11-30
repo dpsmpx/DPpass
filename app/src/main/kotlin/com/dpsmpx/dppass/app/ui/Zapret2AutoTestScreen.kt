@@ -375,6 +375,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 invalidateDptsRun()
                 if (source != dptsEditor.text.toString()) return
                 val report = suite.report(rows, reason, buildIdentity)
+                matrixCsv = suite.csv(rows, reason, buildIdentity)
                 archiveReady = true
                 resultText.text = report
                 resultText.visibility = View.VISIBLE
@@ -417,6 +418,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                     progress.progress = rows.size
                 }
                 publishCompletedReport(suite.reportLabel, suite.report(rows, buildIdentity = buildIdentity), R.string.dpts_copied)
+                matrixCsv = suite.csv(rows, buildIdentity = buildIdentity)
             } catch (_: DiagnosticIncomplete) {
                 ensureActive()
                 interrupted(if (session != currentSession(session.offline)) DptsInterruption.SESSION_CHANGED
