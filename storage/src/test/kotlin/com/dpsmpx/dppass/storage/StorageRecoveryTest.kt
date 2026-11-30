@@ -106,4 +106,75 @@ class StorageRecoveryTest {
         assertContentEquals(envelope, keys.read(WrappedKeyProvider.KEY).valueOrNull())
         assertContentEquals(byteArrayOf(7), data.read("new/state").valueOrNull())
     }
+
+    @Test fun cachedKeyCannotBeChangedByCaller() {
+        val usable = object : KeyWrapper {
+            override fun exists() = true
+            override fun create() = Unit
+            override fun wrap(plain: ByteArray) = plain.copyOf()
+            override fun unwrap(sealed: ByteArray) = sealed.copyOf()
+        }
+        val provider = WrappedKeyProvider(keys, usable, { StorageReset.hasData(data) })
+        val returned = provider.key().valueOrNull()!!
+        val original = returned.copyOf()
+        returned.fill(0)
+        assertContentEquals(original, provider.key().valueOrNull())
+        val second = provider.key().valueOrNull()!!
+        second.fill(1)
+        assertContentEquals(original, provider.key().valueOrNull())
+    }
+
+    @Test fun resetWaitsForEncryptedWriteAndArchivesItWithItsEnvelope() {
+        val usable = object : KeyWrapper {
+            override fun exists() = true
+            override fun create() = Unit
+            override fun wrap(plain: ByteArray) = plain.copyOf()
+            override fun unwrap(sealed: ByteArray) = sealed.copyOf()
+        }
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val resetting = java.util.concurrent.CountDownLatch(1)
+        val raw = object : BlobStore by data {
+            override fun write(key: String, bytes: ByteArray): Outcome<Unit> {
+                if (key == "activation/state") {
+                    entered.countDown()
+                    check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                }
+                return data.write(key, bytes)
+            }
+        }
+        val provider = WrappedKeyProvider(keys, usable, { StorageReset.hasData(raw) })
+        val encrypted = EncryptingBlobStore(raw, provider)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val write = pool.submit<Outcome<Unit>> { encrypted.write("activation/state", byteArrayOf(7)) }
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val reset = pool.submit<Outcome<String>> {
+                resetting.countDown()
+                StorageReset(raw, provider, clock).reset()
+            }
+            assertTrue(resetting.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            try {
+                reset.get(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                throw AssertionError("reset completed while encrypted write was blocked")
+            } catch (_: java.util.concurrent.TimeoutException) {
+                // The recovery must wait until the whole encrypted operation finishes.
+            }
+            release.countDown()
+            assertTrue(write.get(5, java.util.concurrent.TimeUnit.SECONDS).isSuccess)
+            assertEquals("lost/42", reset.get(5, java.util.concurrent.TimeUnit.SECONDS).valueOrNull())
+            assertNull(data.read("activation/state").valueOrNull())
+            val archived = data.read("lost/42/activation/state").valueOrNull()!!
+            val oldKey = keys.read("lost/42/dek.wrapped").valueOrNull()!!
+            val restored = InMemoryBlobStore().apply { write("activation/state", archived) }
+            assertContentEquals(byteArrayOf(7), EncryptingBlobStore(restored, KeyProvider {
+                Outcome.Success(oldKey)
+            }).read("activation/state").valueOrNull())
+            assertTrue(encrypted.write("activation/new", byteArrayOf(8)).isSuccess)
+            assertContentEquals(byteArrayOf(8), encrypted.read("activation/new").valueOrNull())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
 }

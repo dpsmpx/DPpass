@@ -57,13 +57,17 @@ class WrappedKeyProvider(
     private val dataPresent: () -> Boolean,
     private val random: SecureRandom = SecureRandom(),
 ) : KeyProvider {
-    @Volatile
+    // The same monitor covers encrypted operations and explicit recovery.
     private var cached: ByteArray? = null
 
-    override fun key(): Outcome<ByteArray> {
-        cached?.let { return Outcome.Success(it) }
-        return synchronized(this) {
-            cached?.let { Outcome.Success(it) } ?: load().also { r -> r.valueOrNull()?.let { cached = it } }
+    override fun key(): Outcome<ByteArray> = synchronized(this) {
+        cached?.let { return Outcome.Success(it.copyOf()) }
+        when (val loaded = load()) {
+            is Outcome.Failure -> loaded
+            is Outcome.Success -> {
+                cached = loaded.value.copyOf()
+                loaded
+            }
         }
     }
 
@@ -99,6 +103,7 @@ class WrappedKeyProvider(
             if (archived == null || !archived.contentEquals(expected)) return recoveryConflict()
             store.delete(KEY).let { if (it is Outcome.Failure) return it }
         }
+        cached?.fill(0)
         cached = null
         Outcome.Success(Unit)
     }
