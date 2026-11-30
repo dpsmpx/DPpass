@@ -211,7 +211,18 @@ class DPpassVpnService : VpnService() {
     /** Серверы, о которых пользователь ответил «Остаться» (D-58): до остановки туннеля, то есть этого сервиса. */
     private val declined: MutableSet<ProfileId> = Collections.synchronizedSet(HashSet())
 
+    private var recoveryPermit = false
+
+    override fun onCreate() {
+        super.onCreate()
+        recoveryPermit = AppGraph.storageRecovery.acquireTunnel()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!recoveryPermit) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val backend = AppPrefs(this).zapret2Backend
         val restartPolicy = if (backend.rooted) START_NOT_STICKY else START_STICKY
         val freshRequest = (flags and (START_FLAG_REDELIVERY or START_FLAG_RETRY)) == 0
@@ -1804,9 +1815,15 @@ class DPpassVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        if (!recoveryPermit) {
+            scope.cancel()
+            super.onDestroy()
+            return
+        }
         // Сервис уходит: уборка — в области процесса, она переживёт этот объект.
         val snapshot = TunnelState.snapshot()
         AppGraph.scope.launch {
+            try {
             val (cleaned, ownedRoot) = lifecycle.withLock {
                 val hadRoot = rootRuntime != null
                 try {
@@ -1825,6 +1842,9 @@ class DPpassVpnService : VpnService() {
             // Never publish a destroyed instance's result over a newer status,
             // including an equal-valued state published by another instance.
             if (TunnelState.setIfCurrent(snapshot, next)) announce()
+            } finally {
+                AppGraph.storageRecovery.releaseTunnel()
+            }
         }
         // Без туннеля вопрос о сбое сервера (D-58) ни к чему.
         ServerSwitch.clear(this)
@@ -1973,6 +1993,7 @@ class DPpassVpnService : VpnService() {
         private const val SHARE_CONFIRM_MILLIS = 1_500L
 
         fun start(context: Context, rootBackend: Zapret2Backend? = null) {
+            if (AppGraph.storageRecovery.blocked()) return
             context.startForegroundService(Intent(context, DPpassVpnService::class.java)
                 .setAction(ACTION_START).putExtra(EXTRA_ROOT_BACKEND, rootBackend?.wire))
         }
@@ -1983,11 +2004,13 @@ class DPpassVpnService : VpnService() {
 
         /** [byUser] — выбор пользователя (сервер, «Автоматически»): закрепление сервера (D-113) сбрасывается. */
         fun reconnect(context: Context, byUser: Boolean = false, rootBackend: Zapret2Backend? = null) {
+            if (AppGraph.storageRecovery.blocked()) return
             context.startForegroundService(Intent(context, DPpassVpnService::class.java)
                 .setAction(ACTION_RECONNECT).putExtra(EXTRA_BY_USER, byUser).putExtra(EXTRA_ROOT_BACKEND, rootBackend?.wire))
         }
 
         internal fun reconnectAfterSubscriptionUpdate(context: Context, revision: Long) {
+            if (AppGraph.storageRecovery.blocked()) return
             context.startService(Intent(context, DPpassVpnService::class.java)
                 .setAction(ACTION_RECONNECT).putExtra(EXTRA_SUBSCRIPTION_REVISION, revision))
         }

@@ -35,6 +35,7 @@ class SubscriptionJobService : JobService() {
     private var running: Job? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
+        if (AppGraph.storageRecovery.blocked()) return false
         val token = ownership.begin(params.jobId)
         running?.cancel()
         running = scope.launch {
