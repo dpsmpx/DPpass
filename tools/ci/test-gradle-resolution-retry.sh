@@ -11,7 +11,7 @@ n=0
 if [[ -f count ]]; then read -r n < count; fi
 n=$((n+1))
 echo "$n" > count
-if (( n > 1 )); then
+if (( n > 1 )) && [[ "$MODE" != *429* ]]; then
   [[ " $* " == *" --refresh-dependencies "* ]] || exit 99
 else
   [[ " $* " != *" --refresh-dependencies "* ]] || exit 99
@@ -57,6 +57,15 @@ case "$MODE" in
       exit 9
     fi
     ;;
+  config429|persistent429)
+    if (( n == 1 )) || [[ "$MODE" == persistent429 ]]; then
+      echo "Configuration cache state could not be cached"
+      echo "> Could not resolve all files for configuration ':app:robolectricAndroid29'."
+      echo "   > Could not download android-all-instrumented.jar"
+      echo "Received status code 429 from server: Too Many Requests"
+      exit 7
+    fi
+    ;;
   other)
     echo 'compilation error'
     exit 6
@@ -82,5 +91,7 @@ check task 9 1
 check classpath429 0 2
 check classpath403 9 1
 check classpath429_with_test 9 1
+check config429 0 2
+check persistent429 7 4
 check other 6 1
 echo 'Gradle resolution retry fixtures passed'

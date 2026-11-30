@@ -3,6 +3,7 @@ import hashlib
 import io
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 import zipfile
 
@@ -168,6 +169,78 @@ class VerifyInstalledTest(unittest.TestCase):
             raise subprocess.TimeoutExpired(args, timeout)
         with self.assertRaises(subprocess.TimeoutExpired):
             v.verify(manifest, "165\n0.8.3-rc.9\n", command=fail)
+
+
+class VerifyBundleTest(unittest.TestCase):
+    def make_bundle(self, directory):
+        raw, manifest = fixture()
+        digest = hashlib.sha256(raw).hexdigest()
+        name = f"DPpass-update-165-{digest}-arm64-v8a.apk"
+        (directory / name).write_bytes(raw)
+        for file, value in {
+            "NATIVE_CANDIDATE.txt": manifest,
+            "UPDATE_VERSION.txt": "165\n0.8.3-rc.9\n",
+            "SHA256SUMS.txt": f"{digest}  {name}\n",
+            "BUILD_SOURCE.txt": "Commit: " + "a" * 40 + "\nActions run: https://github.com/dpsmpx/DPpass/actions/runs/123\n",
+            "CERTIFICATE.txt": "# pinned\nalias: dev\ncertificate-sha256: " + v.PIN +
+                "\npackage: " + v.PACKAGE + "\nlabel: DPpass\n",
+        }.items():
+            (directory / file).write_text(value, encoding="utf-8")
+        return raw, name
+
+    def test_bundle_without_adb(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            raw, _ = self.make_bundle(directory)
+            device = FakeDevice(raw)
+            self.assertEqual(v.verify_bundle(directory, "a" * 40, command=device),
+                             (165, "0.8.3-rc.9"))
+            self.assertEqual([call[0] for call in device.calls], ["apksigner", "aapt"])
+
+    def test_bundle_metadata_and_bytes_fail_closed(self):
+        for case, reason in [
+            ("commit", "candidate_commit_mismatch"),
+            ("source", "bundle_source_mismatch"),
+            ("checksum", "bundle_checksum_mismatch"),
+            ("certificate", "bundle_certificate_mismatch"),
+            ("extra", "bundle_members_mismatch"),
+            ("missing", "bundle_metadata_missing"),
+            ("symlink", "regular_bundle_files_required"),
+            ("rename", "bundle_members_mismatch"),
+            ("tamper", "apk_digest_mismatch"),
+            ("signer", "signer_mismatch"),
+            ("version", "package_or_version_mismatch"),
+        ]:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                raw, name = self.make_bundle(directory)
+                device = FakeDevice(raw)
+                commit = "a" * 40
+                if case == "commit":
+                    commit = "b" * 40
+                elif case == "source":
+                    (directory / "BUILD_SOURCE.txt").write_text("wrong")
+                elif case == "checksum":
+                    (directory / "SHA256SUMS.txt").write_text("wrong")
+                elif case == "certificate":
+                    (directory / "CERTIFICATE.txt").write_text("wrong")
+                elif case == "extra":
+                    (directory / "extra").touch()
+                elif case == "missing":
+                    (directory / "BUILD_SOURCE.txt").unlink()
+                elif case == "symlink":
+                    (directory / "BUILD_SOURCE.txt").unlink()
+                    (directory / "BUILD_SOURCE.txt").symlink_to(directory / "UPDATE_VERSION.txt")
+                elif case == "rename":
+                    (directory / name).rename(directory / "wrong.apk")
+                elif case == "tamper":
+                    (directory / name).write_bytes(b"x" * len(raw))
+                elif case == "signer":
+                    device.signer = "wrong"
+                elif case == "version":
+                    device.badging = device.badging.replace("rc.9", "rc.8")
+                with self.assertRaisesRegex(v.Mismatch, reason):
+                    v.verify_bundle(directory, commit, command=device)
 
 
 if __name__ == "__main__":
