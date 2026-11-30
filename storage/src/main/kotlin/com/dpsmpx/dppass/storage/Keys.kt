@@ -67,18 +67,36 @@ class WrappedKeyProvider(
         }
     }
 
-    /**
-     * Отложить обёрнутый ключ в [lostPrefix] и забыть ключ: следующий
-     * [key] создаст новый. Только из [StorageReset] — после того как
-     * записи, зашифрованные прежним ключом, отложены.
-     */
-    internal fun reset(lostPrefix: String): Outcome<Unit> = synchronized(this) {
+    /** Inventory includes earlier key-only archives from interrupted resets. */
+    internal fun archiveKeys(): Outcome<List<String>> = store.keys("lost/")
+
+    /** Copy the current envelope before moving any encrypted record. */
+    internal fun backupForReset(prefix: String): Outcome<ByteArray?> = synchronized(this) {
         val sealed = when (val r = store.read(KEY)) {
             is Outcome.Failure -> return r
             is Outcome.Success -> r.value
         }
         if (sealed != null) {
-            store.write("$lostPrefix/$KEY", sealed).let { if (it is Outcome.Failure) return it }
+            copyForRecovery(store, "$prefix/$KEY", sealed).let { if (it is Outcome.Failure) return it }
+        }
+        Outcome.Success(sealed)
+    }
+
+    /** Forget the current key only if the saved envelope still matches it. */
+    internal fun finishReset(prefix: String, expected: ByteArray?): Outcome<Unit> = synchronized(this) {
+        val current = when (val r = store.read(KEY)) {
+            is Outcome.Failure -> return r
+            is Outcome.Success -> r.value
+        }
+        if (expected == null) {
+            if (current != null) return recoveryConflict()
+        } else {
+            if (current == null || !current.contentEquals(expected)) return recoveryConflict()
+            val archived = when (val r = store.read("$prefix/$KEY")) {
+                is Outcome.Failure -> return r
+                is Outcome.Success -> r.value
+            }
+            if (archived == null || !archived.contentEquals(expected)) return recoveryConflict()
             store.delete(KEY).let { if (it is Outcome.Failure) return it }
         }
         cached = null
@@ -157,8 +175,9 @@ fun interface StorageRecovery {
  * отложенное остаётся на случай, если ключ найдётся. Только действием
  * пользователя: молча хранилище не сбрасывается никогда.
  *
- * Сначала переносятся записи, потом ключ: обрыв посередине оставляет
- * часть записей на месте при прежнем ключе, повторный сброс доделывает.
+ * Сначала копируется конверт ключа, затем записи, только после проверки
+ * остатка забывается действующий ключ. Прерванный сброс оставляет
+ * частичный архив с копией конверта; новый сброс выбирает другое имя.
  */
 class StorageReset(
     /** Записи как они лежат на диске — без шифрования поверх (под [EncryptingBlobStore]). */
@@ -166,21 +185,47 @@ class StorageReset(
     private val keys: WrappedKeyProvider,
     private val clock: Clock,
 ) : StorageRecovery {
-    override fun reset(): Outcome<String> {
-        val prefix = "$LOST/${clock.nowMillis()}"
-        val items = when (val k = data.keys("")) {
+    override fun reset(): Outcome<String> = synchronized(keys) {
+        val inventory = when (val k = data.keys("")) {
             is Outcome.Failure -> return k
-            is Outcome.Success -> k.value.filter { !it.startsWith("$LOST/") }
+            is Outcome.Success -> k.value
         }
-        for (key in items) {
+        val archivedKeys = when (val k = keys.archiveKeys()) {
+            is Outcome.Failure -> return k
+            is Outcome.Success -> k.value
+        }
+        val occupied = (inventory + archivedKeys).asSequence()
+            .filter { it.startsWith("$LOST/") }
+            .map { it.substringAfter('/').substringBefore('/') }.toSet()
+        val timestamp = clock.nowMillis().coerceAtLeast(0).toString()
+        val id = (0..1023).asSequence().map { if (it == 0) timestamp else "$timestamp-$it" }
+            .firstOrNull { it !in occupied }
+            ?: return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "не найдено свободное имя архива восстановления")
+        val prefix = "$LOST/$id"
+        val sealed = when (val backup = keys.backupForReset(prefix)) {
+            is Outcome.Failure -> return backup
+            is Outcome.Success -> backup.value
+        }
+        for (key in inventory.filter { !it.startsWith("$LOST/") }) {
             val bytes = when (val r = data.read(key)) {
                 is Outcome.Failure -> return r
-                is Outcome.Success -> r.value ?: continue
+                is Outcome.Success -> r.value ?: return recoveryConflict()
             }
-            data.write("$prefix/$key", bytes).let { if (it is Outcome.Failure) return it }
+            copyForRecovery(data, "$prefix/$key", bytes).let { if (it is Outcome.Failure) return it }
+            // Verify source again before deleting; changed data remains in place.
+            val current = when (val r = data.read(key)) {
+                is Outcome.Failure -> return r
+                is Outcome.Success -> r.value
+            }
+            if (current == null || !current.contentEquals(bytes)) return recoveryConflict()
             data.delete(key).let { if (it is Outcome.Failure) return it }
         }
-        return when (val r = keys.reset(prefix)) {
+        val remaining = when (val k = data.keys("")) {
+            is Outcome.Failure -> return k
+            is Outcome.Success -> k.value
+        }
+        if (remaining.any { !it.startsWith("$LOST/") }) return recoveryConflict()
+        return when (val r = keys.finishReset(prefix, sealed)) {
             is Outcome.Failure -> r
             is Outcome.Success -> Outcome.Success(prefix)
         }
@@ -193,5 +238,25 @@ class StorageReset(
         /** Есть ли в [data] записи, кроме отложенных; не прочитать — считать, что есть. */
         fun hasData(data: BlobStore): Boolean =
             data.keys("").valueOrNull()?.any { !it.startsWith("$LOST/") } ?: true
+    }
+}
+
+private fun recoveryConflict(): Outcome.Failure =
+    Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "данные восстановления изменились; исходник не удалён")
+
+/** Never replace a different archive entry; verify the copy before deletion. */
+private fun copyForRecovery(store: BlobStore, target: String, bytes: ByteArray): Outcome<Unit> {
+    val existing = when (val r = store.read(target)) {
+        is Outcome.Failure -> return r
+        is Outcome.Success -> r.value
+    }
+    if (existing != null) {
+        if (!existing.contentEquals(bytes)) return recoveryConflict()
+    } else {
+        store.write(target, bytes).let { if (it is Outcome.Failure) return it }
+    }
+    return when (val r = store.read(target)) {
+        is Outcome.Failure -> r
+        is Outcome.Success -> if (r.value?.contentEquals(bytes) == true) Outcome.Success(Unit) else recoveryConflict()
     }
 }

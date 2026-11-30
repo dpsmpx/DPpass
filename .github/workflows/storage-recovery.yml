@@ -1,0 +1,23 @@
+name: Storage recovery tests
+on:
+  push:
+    branches:
+      - fix/storage-reset-archive
+  pull_request:
+    paths:
+      - 'storage/src/**'
+      - '.github/workflows/storage-recovery.yml'
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - run: bash tools/ci/gradle-resolution-retry.sh :storage:test
