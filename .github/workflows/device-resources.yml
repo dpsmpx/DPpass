@@ -4,12 +4,14 @@ on:
     paths:
       - 'tools/device/*device_resources.py'
       - 'tools/device/*summarize_root_socket.py'
+      - 'tools/device/*summarize_performance_timing.py'
       - 'tools/device/*summarize_server_auto.py'
       - '.github/workflows/device-resources.yml'
   pull_request:
     paths:
       - 'tools/device/*device_resources.py'
       - 'tools/device/*summarize_root_socket.py'
+      - 'tools/device/*summarize_performance_timing.py'
       - 'tools/device/*summarize_server_auto.py'
       - '.github/workflows/device-resources.yml'
 permissions:
