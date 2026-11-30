@@ -15,6 +15,7 @@ import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.diagnostics.Logger
 import com.dpsmpx.dppass.engine.BackendCompiler
 import com.dpsmpx.dppass.engine.CapabilityChecker
 import com.dpsmpx.dppass.engine.CompilePlan
@@ -93,7 +94,10 @@ class ActivationService(
     private val store: ActivationStore,
     private val clock: Clock,
     private val historyLimit: Int = 32,
+    performanceLog: Logger? = null,
+    monotonic: Clock = Clock.MONOTONIC,
 ) {
+    private val timing = ActivationTiming(performanceLog, monotonic)
     private val mutations = Mutex()
 
     @Volatile
@@ -157,18 +161,25 @@ class ActivationService(
         withTun: Boolean = true,
         preCheck: PreActivationCheck? = null,
         expectedState: ActivationState? = null,
-    ): ActivationResult = mutations.withLock {
-        if (expectedState != null && state !== expectedState) {
-            // A background refresh must not replace a newer activation.
-            val reason = Diagnostic.error(DiagCode.ACTIVATION_REJECTED,
-                "активная конфигурация изменилась во время фонового обновления; результат не применён")
-            return@withLock ActivationResult.Rejected(
-                ActivationRecord(state.nextRevision, clock.nowMillis(), source, sourceChecksum, null,
-                    profileId?.value, ActivationStatus.REJECTED, ActivationStep.COMMIT, reason.message),
-                listOf(reason),
-            )
+    ): ActivationResult {
+        val started = timing.now()
+        val result = mutations.withLock {
+            timing.record(ActivationTiming.Phase.WAIT_LOCK, started)
+            if (expectedState != null && state !== expectedState) {
+                // A background refresh must not replace a newer activation.
+                val reason = Diagnostic.error(DiagCode.ACTIVATION_REJECTED,
+                    "активная конфигурация изменилась во время фонового обновления; результат не применён")
+                return@withLock ActivationResult.Rejected(
+                    ActivationRecord(state.nextRevision, clock.nowMillis(), source, sourceChecksum, null,
+                        profileId?.value, ActivationStatus.REJECTED, ActivationStep.COMMIT, reason.message),
+                    listOf(reason),
+                )
+            }
+            activateLocked(ir, source, sourceChecksum, profileId, withTun, preCheck)
         }
-        activateLocked(ir, source, sourceChecksum, profileId, withTun, preCheck)
+        timing.record(ActivationTiming.Phase.TOTAL, started,
+            if (result is ActivationResult.Activated) ActivationTiming.Outcome.ACTIVATED else ActivationTiming.Outcome.REJECTED)
+        return result
     }
 
     private suspend fun activateLocked(
@@ -180,7 +191,7 @@ class ActivationService(
         preCheck: PreActivationCheck? = null,
     ): ActivationResult {
         val pid = profileId ?: ir.profiles.firstOrNull()?.id
-        val readable = ensureReadable()
+        val readable = timing.measure(ActivationTiming.Phase.READ_STATE) { ensureReadable() }
         if (readable is Outcome.Failure) {
             val record = ActivationRecord(
                 state.nextRevision, clock.nowMillis(), source, sourceChecksum, null, pid?.value,
@@ -198,7 +209,9 @@ class ActivationService(
             )
             val top = Diagnostic.error(DiagCode.ACTIVATION_REJECTED, "конфигурация не активирована на шаге $step; действующая сохранена")
                 .copy(causes = diags.filter { it.isError })
-            commit(state.copy(history = trim(state.history + record), nextRevision = revision + 1))
+            timing.measure(ActivationTiming.Phase.REJECTION_HISTORY) {
+                commit(state.copy(history = trim(state.history + record), nextRevision = revision + 1))
+            }
             return ActivationResult.Rejected(record, listOf(top) + restoreNotes + diags.filter { !it.isError })
         }
 
@@ -206,21 +219,23 @@ class ActivationService(
         // Сохраняется только то, что прочитается при следующем запуске (restore —
         // тот же ConfigLoader). Иначе конфигурация работала бы до перезапуска, а
         // потом всё состояние ушло бы в карантин (6 октября 2026 — повтор id в подписке).
-        val loadable = ConfigLoader().load(ConfigWriter.write(ir, ConfigWriter.Mode.FULL))
+        val loadable = timing.measure(ActivationTiming.Phase.VALIDATION) {
+            ConfigLoader().load(ConfigWriter.write(ir, ConfigWriter.Mode.FULL))
+        }
         if (loadable is Outcome.Failure) return reject(ActivationStep.VALIDATION, loadable.diagnostics)
         val plan = CompilePlan(pid, withTun)
-        val caps = CapabilityChecker.check(ir, compiler.capabilities, plan)
+        val caps = timing.measure(ActivationTiming.Phase.CAPABILITY) { CapabilityChecker.check(ir, compiler.capabilities, plan) }
         if (caps.any { it.isError }) return reject(ActivationStep.CAPABILITY, caps)
-        val compiled = when (val c = compiler.compile(ir, plan)) {
+        val compiled = when (val c = timing.measure(ActivationTiming.Phase.COMPILE) { compiler.compile(ir, plan) }) {
             is Outcome.Failure -> return reject(ActivationStep.COMPILE, c.diagnostics)
             is Outcome.Success -> c
         }
-        val v = engine.validate(compiled.value)
+        val v = timing.measure(ActivationTiming.Phase.BACKEND_VALIDATION) { engine.validate(compiled.value) }
         if (v is Outcome.Failure) return reject(ActivationStep.BACKEND_VALIDATION, v.diagnostics, compiled.value.checksum)
         // Находки проверки ядром (например, неполная проверка при работающем ядре, D-25) — не теряются.
         val notes = caps + compiled.diagnostics + v.diagnostics
         if (preCheck != null) {
-            val h = preCheck.check(ir, compiled.value)
+            val h = timing.measure(ActivationTiming.Phase.HEALTH_CHECK) { preCheck.check(ir, compiled.value) }
             if (h is Outcome.Failure) return reject(ActivationStep.HEALTH_CHECK, h.diagnostics, compiled.value.checksum)
         }
         val record = ActivationRecord(
@@ -236,7 +251,7 @@ class ActivationService(
             history = trim(state.history + listOfNotNull(superseded) + record),
             nextRevision = revision + 1,
         )
-        val saved = commit(next)
+        val saved = timing.measure(ActivationTiming.Phase.COMMIT) { commit(next) }
         if (saved is Outcome.Failure) {
             // Не удалось сохранить — значит, не активировано: состояние в памяти не меняется.
             return ActivationResult.Rejected(record.copy(status = ActivationStatus.REJECTED, failedStep = ActivationStep.COMMIT), saved.diagnostics)
