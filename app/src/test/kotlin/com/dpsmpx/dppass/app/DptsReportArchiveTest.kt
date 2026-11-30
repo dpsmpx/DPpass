@@ -49,4 +49,76 @@ class DptsReportArchiveTest {
         assertFalse(archive.delete(record.copy(id = "../subscription")))
         assertTrue(unrelated.exists())
     }
+
+    @Test fun damagedEntriesRemainVisibleAndCanBeExplicitlyRemoved() = withArchive { dir, archive ->
+        assertTrue(archive.save("first", "csv", 1))
+        assertTrue(archive.save("keep", null, 2))
+        val first = requireNotNull(archive.list()).last()
+        val file = File(dir, first.id + ".report")
+        file.writeBytes(byteArrayOf(1, 2, 3))
+        val inventory = requireNotNull(archive.inventory())
+        assertEquals(2, inventory.occupied)
+        assertEquals(listOf("keep"), inventory.records.map { it.report })
+        val damaged = inventory.damaged.single()
+        assertEquals(first.id, damaged.id)
+        assertEquals(3, damaged.bytes)
+        assertTrue(archive.deleteDamaged(damaged))
+        assertEquals(1, requireNotNull(archive.inventory()).occupied)
+        assertFalse(file.exists())
+    }
+
+    @Test fun changedOrRestoredDamagedEntryCannotBeDeleted() = withArchive { dir, archive ->
+        assertTrue(archive.save("valid", null, 1))
+        val record = requireNotNull(archive.list()).single()
+        val file = File(dir, record.id + ".report")
+        val good = file.readBytes()
+        file.writeBytes(byteArrayOf(1))
+        val damaged = requireNotNull(archive.inventory()).damaged.single()
+        file.writeBytes(byteArrayOf(2))
+        assertFalse(archive.deleteDamaged(damaged))
+        file.writeBytes(good)
+        assertFalse(archive.deleteDamaged(damaged))
+        assertEquals(listOf(record), archive.list())
+    }
+
+    @Test fun emptyDamagedEntryFreesAFullArchiveSlot() = withArchive { dir, archive ->
+        repeat(DptsReportArchive.MAX_RECORDS) { assertTrue(archive.save("report $it", null, it + 1L)) }
+        val record = requireNotNull(archive.list()).last()
+        File(dir, record.id + ".report").writeBytes(byteArrayOf())
+        assertFalse(archive.save("new", null))
+        val inventory = requireNotNull(archive.inventory())
+        assertEquals(DptsReportArchive.MAX_RECORDS, inventory.occupied)
+        assertEquals(0, inventory.damaged.single().bytes)
+        assertTrue(archive.deleteDamaged(inventory.damaged.single()))
+        assertTrue(archive.save("new", null))
+    }
+
+    @Test fun foreignAndLinkedFilesAreNotRecoveryTargets() = withArchive { dir, archive ->
+        assertTrue(archive.save("valid", null, 1))
+        val record = requireNotNull(archive.list()).single()
+        val file = File(dir, record.id + ".report")
+        val foreign = File(dir, "subscription.json").apply { writeText("keep") }
+        file.writeBytes(byteArrayOf(1))
+        val damaged = requireNotNull(archive.inventory()).damaged.single()
+        assertFalse(archive.deleteDamaged(damaged.copy(id = "../subscription")))
+        assertTrue(file.delete())
+        Files.createSymbolicLink(file.toPath(), foreign.toPath())
+        val inventory = requireNotNull(archive.inventory())
+        assertEquals(1, inventory.blocked)
+        assertTrue(inventory.damaged.isEmpty())
+        assertFalse(archive.deleteDamaged(damaged))
+        assertEquals("keep", foreign.readText())
+    }
+
+    @Test fun oversizedFilesAreCountedButNeverReadOrRemoved() = withArchive { dir, archive ->
+        assertTrue(archive.save("valid", null, 1))
+        val record = requireNotNull(archive.list()).single()
+        val file = File(dir, record.id + ".report")
+        file.writeBytes(ByteArray(2 * DptsReportArchive.MAX_FIELD_BYTES + 21))
+        val inventory = requireNotNull(archive.inventory())
+        assertEquals(1, inventory.occupied)
+        assertEquals(1, inventory.blocked)
+        assertTrue(inventory.damaged.isEmpty())
+        assertTrue(file.exists())
+    }
 }

@@ -1068,6 +1068,10 @@
     <string name="model_cleanup_changed">Список или содержимое файлов изменились. Ничего не удалено. Повторите просмотр.</string>
     <string name="model_cleanup_done">Удалено: %1$d файлов; %2$d байт. Не удалось удалить: %3$d.</string>
     <string name="model_cleanup_failed_files">Не удалены:</string>
+    <string name="dpts_archive_inventory">Архив: занято %1$d/%2$d · недоступно %3$d</string>
+    <string name="dpts_archive_damaged_entry">Повреждённый отчёт · %1$s · %2$d байт</string>
+    <string name="dpts_archive_damaged_confirm">Удалить повреждённый отчёт %1$s (%2$d байт) без восстановления? Будет удалён только неизменившийся повреждённый файл. Скрипты, текущие результаты и модели останутся.</string>
+    <string name="dpts_archive_blocked_only">В архиве есть недоступные или слишком большие файлы. Они учитываются в лимите, но безопасно удалить их здесь нельзя.</string>
     <string name="dpts_archive_title">Архив отчётов диагностики</string>
     <string name="dpts_archive_save">Сохранить текущий отчёт в архив</string>
     <string name="dpts_archive_saved">Отчёт сохранён на устройстве</string>
