@@ -328,7 +328,8 @@ class DPpassVpnService : VpnService() {
             }
             TunnelState.set(TunnelStatus.Connecting(null))
             announce()
-            connecting = scope.launch { connectOrFail(backend) }
+            val performance = ConnectionPerformance(Clock.MONOTONIC.nowMillis())
+            connecting = scope.launch { connectOrFail(backend, performance) }
         }
     }
 
@@ -338,7 +339,7 @@ class DPpassVpnService : VpnService() {
      * молча, и экран ждал (путь подключения на API 26, 31.10.2026). Отмена —
      * не отказ; нехватка памяти и прочие сбои машины — дальше, как были.
      */
-    private suspend fun connectOrFail(backend: Zapret2Backend) {
+    private suspend fun connectOrFail(backend: Zapret2Backend, performance: ConnectionPerformance) {
         try {
             // Do not begin another connection while a previous service
             // still owns ROOT resources. Only abandoned owners may be retried.
@@ -352,7 +353,7 @@ class DPpassVpnService : VpnService() {
                 return
             }
             currentCoroutineContext().ensureActive()
-            connect(backend)
+            connect(backend, performance)
         } catch (e: CancellationException) {
             throw e
         } catch (e: VirtualMachineError) {
@@ -362,7 +363,7 @@ class DPpassVpnService : VpnService() {
         }
     }
 
-    private suspend fun connect(backend: Zapret2Backend) {
+    private suspend fun connect(backend: Zapret2Backend, performance: ConnectionPerformance) {
         val graph = AppGraph.graph(this)
         val core = graph.core
         if (core.activation.state.activeConfig == null) core.restoreAwaitingActivation()
@@ -371,7 +372,7 @@ class DPpassVpnService : VpnService() {
         when (backend) {
             Zapret2Backend.OFF -> Unit
             Zapret2Backend.ROOT, Zapret2Backend.BYEDPI_ROOT, Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_SOCKET_AUTO, Zapret2Backend.ROOT_PACKET -> {
-                connectRoot(core, checkNotNull(RootDpiExecutor.of(backend)))
+                connectRoot(core, checkNotNull(RootDpiExecutor.of(backend)), performance)
                 return
             }
             Zapret2Backend.VPN_SERVICE, Zapret2Backend.BYEDPI_VPN -> {
@@ -404,7 +405,7 @@ class DPpassVpnService : VpnService() {
                 // Other candidates remain available to private diagnostics.
                 val useByeDpi = backend == Zapret2Backend.BYEDPI_VPN
                 val trick = if (useByeDpi) null else DesyncTrick.Auto
-                connectServerless(graph, sites, settings, trick,
+                connectServerless(graph, sites, settings, performance, trick,
                     if (useByeDpi) "ByeDPI VPN local" else "Zapret2 VPN local",
                     !useByeDpi && p.zapret2VpnForceTcp, !useByeDpi && p.zapret2VpnCatchAllHttps,
                     useByeDpi = useByeDpi)
@@ -441,7 +442,7 @@ class DPpassVpnService : VpnService() {
                 fail(Diagnostic.error(DiagCode.PROFILES_EMPTY, why))
                 return
             }
-            connectServerless(graph, sites, serverless)
+            connectServerless(graph, sites, serverless, performance)
             return
         }
         val ir = if (relay != null && target != null) core.relayConfig(relay, target.address) else core.activation.state.activeConfig
@@ -596,7 +597,12 @@ class DPpassVpnService : VpnService() {
                     // Режим сессии — до того, как колбэк сети может взять его заново (D-67).
                     sessionRegime = if (contradicted) null else regime
                     watchNetwork(target?.network)
-                    startTicker(report.session)
+                    val mode = when {
+                        local != null -> ConnectionPerformance.Mode.LOCAL_PROXY
+                        relay != null -> ConnectionPerformance.Mode.RELAY
+                        else -> ConnectionPerformance.Mode.SUBSCRIPTION
+                    }
+                    startTicker(report.session, timing = performance.ready(mode))
                     // IPv6 через сервер (D-66): только когда TUN его берёт и путь — свой сервер, а не устройство раздачи.
                     val checkIpv6 = relay == null && tunSpec?.ipv6Mode == Ipv6Mode.TUNNELED
                     startSupervisor(core, graph.engine, ir, report.profileId, checkIpv6)
@@ -626,7 +632,7 @@ class DPpassVpnService : VpnService() {
     }
 
     /** Запуск заранее выбранного ROOT-исполнителя без Android TUN. */
-    private suspend fun connectRoot(core: DPpassCore, executor: RootDpiExecutor) {
+    private suspend fun connectRoot(core: DPpassCore, executor: RootDpiExecutor, performance: ConnectionPerformance) {
         val name = getString(executor.label)
         progress(TunnelStatus.Connecting(name))
         val root = processRootRuntimeCoordinator.bind(executor.create(applicationContext))
@@ -666,6 +672,13 @@ class DPpassVpnService : VpnService() {
         }
         progress(TunnelStatus.Connected(ProfileId(executor.profileId), name,
             core.clock.nowMillis(), Clock.MONOTONIC.nowMillis()))
+        performance.ready(when (executor) {
+            RootDpiExecutor.SOCKET -> ConnectionPerformance.Mode.ROOT_SOCKET
+            RootDpiExecutor.SOCKET_AUTO -> ConnectionPerformance.Mode.ROOT_SOCKET_AUTO
+            RootDpiExecutor.PACKET -> ConnectionPerformance.Mode.ROOT_PACKET
+            RootDpiExecutor.ZAPRET2 -> ConnectionPerformance.Mode.ROOT_ZAPRET2
+            RootDpiExecutor.BYEDPI -> ConnectionPerformance.Mode.ROOT_BYEDPI
+        })
         rootWatch = scope.launch {
             while (isActive) {
                 delay(5_000L)
@@ -698,6 +711,7 @@ class DPpassVpnService : VpnService() {
         graph: AppGraph.Graph,
         sites: SplitSites,
         settings: ServerlessSettings,
+        performance: ConnectionPerformance,
         desync: DesyncTrick? = null,
         label: String? = null,
         forceQuicTcp: Boolean = false,
@@ -902,7 +916,12 @@ class DPpassVpnService : VpnService() {
                     val backend = if (useByeDpi) Zapret2Backend.BYEDPI_VPN else
                         if (desync != null) Zapret2Backend.VPN_SERVICE else null
                     watchNetwork(strategySession = backend == Zapret2Backend.VPN_SERVICE)
-                    startTicker(session, backend)
+                    val mode = when (backend) {
+                        Zapret2Backend.VPN_SERVICE -> ConnectionPerformance.Mode.LOCAL_VPN
+                        Zapret2Backend.BYEDPI_VPN -> ConnectionPerformance.Mode.BYEDPI_VPN
+                        else -> ConnectionPerformance.Mode.SERVERLESS
+                    }
+                    startTicker(session, backend, performance.ready(mode))
                     byeDpi?.let { daemon ->
                         byeDpiWatch?.cancel()
                         byeDpiWatch = scope.launch {
@@ -989,7 +1008,8 @@ class DPpassVpnService : VpnService() {
             "other_up" to d.otherUp, "other_down" to d.otherDown)
     }
 
-    private fun startTicker(session: EngineSession, localBackend: Zapret2Backend? = null) {
+    private fun startTicker(session: EngineSession, localBackend: Zapret2Backend? = null,
+        timing: ConnectionPerformance.Ready? = null) {
         ticker?.cancel()
         val diagnosticEnabled = localBackend == Zapret2Backend.VPN_SERVICE
         val backendName = when (localBackend) {
@@ -1017,6 +1037,7 @@ class DPpassVpnService : VpnService() {
             val core = AppGraph.core(this@DPpassVpnService)
             // Учёт трафика (D-92) — и с выключенным экраном: приращения сеанса, сеть — та, что под туннелем.
             val usage = UsageMeter()
+            val firstDownstream = timing?.let { ConnectionPerformance.FirstDownstream(it.started, it.at) }
             val graph = AppGraph.graph(this@DPpassVpnService)
             val owners = graph.owners
             var diagUp = 0L
@@ -1030,7 +1051,11 @@ class DPpassVpnService : VpnService() {
             var lastStages = initialStages
             var ticks = 0L
             while (isActive) {
-                core.usage.record(usage.delta(session.stats()), underlyingType)?.let { UsageAlerts.show(this@DPpassVpnService, core, it) }
+                val stats = session.stats()
+                firstDownstream?.observe(Clock.MONOTONIC.nowMillis(), stats.downlinkBytes)?.let { sample ->
+                    timing?.reportDownstream(sample)
+                }
+                core.usage.record(usage.delta(stats), underlyingType)?.let { UsageAlerts.show(this@DPpassVpnService, core, it) }
                 // Журнал уникальных соединений (D-106) пополняется и с закрытым экраном: закрытые ядро держит
                 // 5 минут, опроса раз в 10 с хватает. Без журнала опрашивать незачем — таблицу опрашивает её экран.
                 if (ticks++ % ANALYZER_EVERY_TICKS == 0L && core.analyzer.settings().let { it.enabled && it.keepUnique }) core.analyzer.poll(owners)
