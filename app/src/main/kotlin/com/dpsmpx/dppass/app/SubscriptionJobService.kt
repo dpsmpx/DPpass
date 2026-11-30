@@ -7,13 +7,18 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import com.dpsmpx.dppass.app.ui.MainThread
 import com.dpsmpx.dppass.diagnostics.Outcome
+import kotlinx.coroutines.CancellationException
 import com.dpsmpx.dppass.diagnostics.Safe
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /**
  * Автообновление подписок (D-39). `JobScheduler` будит раз в час при
@@ -25,43 +30,77 @@ import kotlinx.coroutines.launch
  * обновления — напоминание о конце подписки (D-76): срок мог смениться.
  */
 class SubscriptionJobService : JobService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + MainThread)
+    private val ownership = SubscriptionJobOwnership()
     private var running: Job? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
+        val token = ownership.begin(params.jobId)
+        running?.cancel()
         running = scope.launch {
             try {
-                val graph = AppGraph.graph(this@SubscriptionJobService)
-                val core = graph.core
-                if (core.activation.state.activeConfig == null) core.restore()
-                val r = core.subscriptions.refreshDue(graph.fetcher, graph.appVersion)
-                when (r) {
-                    null -> Unit
-                    is Outcome.Failure -> r.errors.forEach(core.log::diagnostic)
-                    is Outcome.Success -> {
-                        val run = r.value
-                        core.log.info("subscription_auto_update", "applied" to run.applied, "update" to Safe(run.update::class.simpleName ?: "?"))
-                        val connected = (TunnelState.status.value as? TunnelStatus.Connected)?.profileId
-                        // Через устройство раздачи (D-55) туннель от серверов подписки не зависит.
-                        if (AppPrefs(this@SubscriptionJobService).selectedRelay == null && run.needsReconnect(connected)) {
-                            // Сервис туннеля уже в foreground: обычный запуск из фона ему разрешён.
-                            startService(Intent(this@SubscriptionJobService, DPpassVpnService::class.java).setAction(DPpassVpnService.ACTION_RECONNECT))
+                val run = withContext(Dispatchers.IO) {
+                    val graph = AppGraph.graph(this@SubscriptionJobService)
+                    val core = graph.core
+                    if (core.activation.state.activeConfig == null) core.restore()
+                    ensureActive()
+                    val result = core.subscriptions.refreshDue(graph.fetcher, graph.appVersion)
+                    ensureActive()
+                    val value = when (result) {
+                        null -> null
+                        is Outcome.Failure -> {
+                            result.errors.forEach(core.log::diagnostic)
+                            null
+                        }
+                        is Outcome.Success -> result.value.also {
+                            core.log.info("subscription_auto_update", "applied" to it.applied,
+                                "update" to Safe(it.update::class.simpleName ?: "?"))
                         }
                     }
+                    // A returned refresh outcome may have changed the expiry.
+                    ExpiryAlarms.sync(this@SubscriptionJobService, core)
+                    value
                 }
-                // Срок мог смениться; заодно — пропущенное напоминание, если окно будильника Android опоздало (D-76).
-                ExpiryAlarms.sync(this@SubscriptionJobService, core)
+                ensureActive()
+                val snapshot = TunnelState.snapshot()
+                val prefs = AppPrefs(this@SubscriptionJobService)
+                val connected = (snapshot.status as? TunnelStatus.Connected)?.profileId
+                // A local executor or relay is not a subscription session.
+                // Require membership in the previous applied configuration.
+                if (run != null && connected != null && run.before?.profile(connected) != null &&
+                    SubscriptionReconnectGuard.eligible(snapshot, prefs.zapret2Backend, prefs.selectedRelay != null) &&
+                    run.needsReconnect(connected)) {
+                    DPpassVpnService.reconnectAfterSubscriptionUpdate(this@SubscriptionJobService, snapshot.revision)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                DeviceLog.log.warning("subscription_auto_update_failed")
             } finally {
-                jobFinished(params, false)
+                // onStopJob/onDestroy already terminate scheduler ownership.
+                // A late completion must not finish a replacement run.
+                if (ownership.finish(token)) {
+                    running = null
+                    jobFinished(params, false)
+                }
             }
         }
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        running?.cancel()
-        // Срок ещё не вышел — следующая попытка через час сама.
+        if (ownership.stop(params.jobId)) {
+            running?.cancel()
+            running = null
+        }
         return false
+    }
+
+    override fun onDestroy() {
+        ownership.clear()
+        running = null
+        scope.cancel()
+        super.onDestroy()
     }
 
     companion object {
