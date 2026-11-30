@@ -940,6 +940,11 @@
     <string name="dpts_script_loaded">Script loaded into editor.</string>
     <string name="dpts_invalid_save">Enter a script name (1–80 chars) and some text.</string>
     <string name="dpts_save_limit">30 saved scripts maximum.</string>
+    <string name="dpts_overwrite_confirm">Replace saved script %1$s with the current editor text?</string>
+    <string name="dpts_script_changed">Saved script changed or is unavailable. The catalog has been refreshed; editor text is retained.</string>
+    <string name="dpts_rename_script">Rename selected saved script</string>
+    <string name="dpts_rename_exists">This saved name is already occupied.</string>
+    <string name="dpts_script_renamed">Saved script renamed.</string>
     <string name="dpts_script_saved">Script saved locally.</string>
     <string name="dpts_suite_unsupported">This built-in suite is not supported.</string>
     <string name="dpts_train_no_run">Run a complete direct DPTS matrix first on this network.</string>
