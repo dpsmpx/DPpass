@@ -1,0 +1,28 @@
+name: Desktop subscription tests
+on:
+  push:
+    branches:
+      - fix/desktop-subscription-reconnect
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-subscription.yml'
+  pull_request:
+    paths:
+      - 'desktop/src/**'
+      - 'connection/src/**'
+      - '.github/workflows/desktop-subscription.yml'
+permissions:
+  contents: read
+jobs:
+  desktop-subscription:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Test desktop subscription refresh
+        run: bash tools/ci/gradle-resolution-retry.sh :desktop:test --tests com.dpsmpx.dppass.desktop.SubscriptionAutoUpdateTest

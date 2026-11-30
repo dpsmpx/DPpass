@@ -6,6 +6,7 @@ import com.dpsmpx.dppass.connection.ConnectionReport
 import com.dpsmpx.dppass.connection.Degradation
 import com.dpsmpx.dppass.connection.HealthChecker
 import com.dpsmpx.dppass.connection.ServerlessSettings
+import com.dpsmpx.dppass.connection.SubscriptionRun
 import com.dpsmpx.dppass.connection.UsageAlert
 import com.dpsmpx.dppass.connection.UsageMeter
 import com.dpsmpx.dppass.core.Clock
@@ -236,6 +237,23 @@ class DesktopSession(
         else -> null
     }
 
+    /** The actual server session, not a remembered relay preference or serverless TUN. */
+    fun subscriptionProfile(): ProfileId? {
+        val ctx = current ?: return null
+        return connectedProfile()?.takeIf { !ctx.viaRelay && ctx.profileId == it }
+    }
+
+    /** Check the actual session and activation again before acting on a delayed refresh. */
+    fun reconnectAfterSubscriptionUpdate(run: SubscriptionRun) {
+        val ctx = current ?: return
+        fun stillCurrent(): Boolean =
+            current === ctx && connectedProfile() == ctx.profileId &&
+                graph.core.activation.state.activeConfig === run.after &&
+                subscriptionUpdateNeedsReconnect(run, ctx.profileId, ctx.viaRelay)
+        if (!stillCurrent()) return
+        reconnectGuarded(prefs.selectedServer, ::stillCurrent)
+    }
+
     /** Туннель есть — переподключить с новыми настройками (D-81); нет — ничего, они в силе со следующего подключения. */
     fun reconnectIfConnected() {
         if (on) reconnect(prefs.selectedServer)
@@ -246,14 +264,19 @@ class DesktopSession(
      * план заново, начиная с [preferred]. Пока ждали блокировку, отключились —
      * переподключать нечего.
      */
-    fun reconnect(preferred: ProfileId?) {
+    fun reconnect(preferred: ProfileId?) = reconnectGuarded(preferred) { true }
+
+    private fun reconnectGuarded(preferred: ProfileId?, stillCurrent: () -> Boolean) {
+        if (!stillCurrent()) return
         val running = job
         job = scope.launch {
+            if (!stillCurrent()) return@launch
             running?.cancel()
             running?.join()
+            if (!stillCurrent()) return@launch
             stopRecovery()
             lock.withLock {
-                if (!on) return@withLock
+                if (!on || !stillCurrent()) return@withLock
                 stopNow()
                 connectNow(preferred)
             }

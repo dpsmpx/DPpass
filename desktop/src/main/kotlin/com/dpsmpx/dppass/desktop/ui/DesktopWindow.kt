@@ -60,7 +60,7 @@ class DesktopWindow(
             connect.render(session.status.value)
         }
         subscriptions = SubscriptionsPanel(graph, scope, changed, { run ->
-            if (run.needsReconnect(session.connectedProfile())) session.reconnectIfConnected()
+            session.reconnectAfterSubscriptionUpdate(run)
         }) { session.reconnectIfConnected() }
         val import = ImportFlow(graph, scope, { frame }, subscriptions, changed, {
             relays?.let {
@@ -115,8 +115,8 @@ class DesktopWindow(
             graph.core,
             graph.fetcher,
             DesktopGraph.VERSION,
-            session::connectedProfile,
-            { session.reconnect(prefs.selectedServer) },
+            session::subscriptionProfile,
+            { run -> scope.launch(Edt) { session.reconnectAfterSubscriptionUpdate(run) } },
         ) {
             scope.launch(Edt) {
                 subscriptions.reload()

@@ -83,6 +83,23 @@ class SubscriptionAutoUpdateTest {
     }
 
     @Test
+    fun changedSubscriptionDoesNotReconnectForeignOrRelayProfile() = runBlocking {
+        val id = core.subscriptions.add(URL, null).valueOrNull()!!.id
+        core.subscriptions.refresh(id, fetcher, "test")
+        val old = core.activation.state.activeConfig!!.profiles.first().id
+        connected = ProfileId("foreign")
+        clock.advance(HALF_DAY)
+        fetcher.body = "trojan://test-password-1@198.51.100.32:443?sni=b.example.com#B"
+        val run = auto.runOnce()!!
+        assertTrue(run.applied)
+        assertEquals(0, reconnects)
+        assertFalse(subscriptionUpdateNeedsReconnect(run, connected, viaRelay = false))
+        assertFalse(subscriptionUpdateNeedsReconnect(run, old, viaRelay = true))
+        assertFalse(subscriptionUpdateNeedsReconnect(run, null, viaRelay = false))
+        assertTrue(subscriptionUpdateNeedsReconnect(run, old, viaRelay = false))
+    }
+
+    @Test
     fun failedFetchIsLoggedAndDoesNotReconnect() = runBlocking {
         val id = core.subscriptions.add(URL, null).valueOrNull()!!.id
         core.subscriptions.refresh(id, fetcher, "test")
