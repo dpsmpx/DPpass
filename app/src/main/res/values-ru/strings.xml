@@ -556,6 +556,10 @@
     <string name="storage_reset_text">Ключ, которым DPpass шифрует свои данные, утрачен — так бывает после сброса блокировки экрана, восстановления или переноса. Подписки, серверы и настройки не прочитать.\n\nСброс отложит всё сохранённое как есть в служебную папку приложения (ничего не удаляется) и начнёт с пустого: подписки и свои серверы нужно будет добавить заново.</string>
     <string name="storage_reset_confirm">Сбросить</string>
     <string name="storage_reset_done">Хранилище сброшено — добавьте подписку заново</string>
+    <string name="storage_reset_stop_first">Сначала отключите туннель и дождитесь завершения остановки.</string>
+    <string name="storage_reset_running">Сохранение резервных копий. Не закрывайте процесс приложения.</string>
+    <string name="storage_reset_restart">Для завершения восстановления закройте DPpass этой кнопкой и откройте снова.</string>
+    <string name="storage_reset_exit">Закрыть DPpass</string>
     <string name="storage_reset_failed">Хранилище не сброшено</string>
     <!-- Экспорт конфигурации (D-11) -->
     <string name="export_title">Экспорт конфигурации</string>

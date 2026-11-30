@@ -59,8 +59,20 @@ class WrappedKeyProvider(
 ) : KeyProvider {
     // The same monitor covers encrypted operations and explicit recovery.
     private var cached: ByteArray? = null
+    private var retired = false
+
+    internal fun accessDenied(): Outcome.Failure? = synchronized(this) {
+        if (retired) Outcome.failure(DiagCode.STORAGE_DATA_KEY_UNAVAILABLE, "хранилище закрыто до перезапуска процесса") else null
+    }
+
+    internal fun retire() = synchronized(this) {
+        retired = true
+        cached?.fill(0)
+        cached = null
+    }
 
     override fun key(): Outcome<ByteArray> = synchronized(this) {
+        accessDenied()?.let { return it }
         cached?.let { return Outcome.Success(it.copyOf()) }
         when (val loaded = load()) {
             is Outcome.Failure -> loaded
@@ -189,8 +201,11 @@ class StorageReset(
     private val data: BlobStore,
     private val keys: WrappedKeyProvider,
     private val clock: Clock,
+    /** Android retires the old graph even if recovery only partially succeeds. */
+    private val retireProvider: Boolean = false,
 ) : StorageRecovery {
     override fun reset(): Outcome<String> = synchronized(keys) {
+        if (retireProvider) keys.retire()
         val inventory = when (val k = data.keys("")) {
             is Outcome.Failure -> return k
             is Outcome.Success -> k.value

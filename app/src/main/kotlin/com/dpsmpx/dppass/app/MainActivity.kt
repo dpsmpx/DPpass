@@ -89,6 +89,7 @@ class MainActivity : Activity(), Host {
     private var pendingExport: String? = null
     private var backCallback: OnBackInvokedCallback? = null
     private var firstFrameObserver: StartupFrameObserver? = null
+    private var recoveryDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val activityStarted = Clock.MONOTONIC.nowMillis()
@@ -119,6 +120,8 @@ class MainActivity : Activity(), Host {
         showTab(requestedTab(intent) ?: prefs.tab.coerceIn(0, tabs.lastIndex))
         StartupPerformance.record(StartupPerformance.Phase.ACTIVITY_SHELL, activityStarted)
         updates.check(manual = false)
+        scope.launch { AppGraph.storageRecovery.state.collect(::showStorageRecovery) }
+        if (AppGraph.storageRecovery.blocked()) return
         pendingImport = sharedText(intent)
         sharedImage(intent)?.let(::readQr)
         scope.launch {
@@ -152,6 +155,7 @@ class MainActivity : Activity(), Host {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (AppGraph.storageRecovery.blocked()) return
         requestedTab(intent)?.let(::showTab)
         sharedText(intent)?.let(::deliver)
         sharedImage(intent)?.let(::readQr)
@@ -395,16 +399,20 @@ class MainActivity : Activity(), Host {
                 .setTitle(R.string.storage_reset_title)
                 .setMessage(R.string.storage_reset_text)
                 .setPositiveButton(R.string.storage_reset_confirm) { _, _ ->
-                    val core = graph?.core ?: return@setPositiveButton
-                    if (TunnelState.status.value.busy) disconnect()
-                    scope.launch {
-                        when (val r = withContext(Dispatchers.IO) { core.resetStorage() }) {
-                            is Outcome.Success -> {
-                                toast(getString(R.string.storage_reset_done))
-                                changed()
-                            }
-                            is Outcome.Failure -> problem(getString(R.string.storage_reset_failed), r.errors.first())
+                    val g = graph ?: return@setPositiveButton
+                    if (!AppGraph.storageRecovery.begin(TunnelState.status.value)) {
+                        toast(getString(R.string.storage_reset_stop_first))
+                        return@setPositiveButton
+                    }
+                    // Process scope: rotation or Activity destruction cannot cancel the archive.
+                    AppGraph.scope.launch(Dispatchers.IO) {
+                        val result = try {
+                            g.storageReset.reset()
+                        } catch (e: Exception) {
+                            Outcome.failure(Diagnostic.fromThrowable(DiagCode.STORAGE_WRITE_FAILED,
+                                "сброс хранилища прерван", e))
                         }
+                        AppGraph.storageRecovery.complete(result)
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
@@ -412,7 +420,34 @@ class MainActivity : Activity(), Host {
         )
     }
 
+    private fun showStorageRecovery(state: StorageRecoveryGate.State) {
+        recoveryDialog?.dismiss()
+        recoveryDialog = null
+        if (state == StorageRecoveryGate.State.Open || isFinishing || isDestroyed) return
+        val builder = AlertDialog.Builder(this).setCancelable(false)
+        when (state) {
+            StorageRecoveryGate.State.Open -> return
+            StorageRecoveryGate.State.Resetting -> builder.setTitle(R.string.storage_reset_title)
+                .setMessage(R.string.storage_reset_running)
+            is StorageRecoveryGate.State.Finished -> {
+                val message = when (val result = state.result) {
+                    is Outcome.Success -> getString(R.string.storage_reset_done)
+                    is Outcome.Failure -> getString(R.string.storage_reset_failed) + "\n" + result.errors.first().render()
+                }
+                builder.setTitle(R.string.storage_reset_title)
+                    .setMessage(message + "\n\n" + getString(R.string.storage_reset_restart))
+                    .setPositiveButton(R.string.storage_reset_exit) { _, _ ->
+                        // Explicit exit after the storage operation completed; no active tunnel owner.
+                        finishAndRemoveTask()
+                        android.os.Process.killProcess(android.os.Process.myPid())
+                    }
+            }
+        }
+        recoveryDialog = builder.show().also(Ui::secure)
+    }
+
     override fun connect() {
+        if (AppGraph.storageRecovery.blocked()) return
         askNotifications()
         val backend = prefs.zapret2Backend
         // ROOT-исполнители запускаются без разрешения на Android TUN.
@@ -622,6 +657,7 @@ class MainActivity : Activity(), Host {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (AppGraph.storageRecovery.blocked()) return
         when {
             requestCode == REQUEST_VPN && resultCode == RESULT_OK -> {
                 val reconnect = pendingVpnReconnect
@@ -686,6 +722,8 @@ class MainActivity : Activity(), Host {
     override fun onDestroy() {
         firstFrameObserver?.close()
         firstFrameObserver = null
+        recoveryDialog?.dismiss()
+        recoveryDialog = null
         scope.cancel()
         super.onDestroy()
     }
