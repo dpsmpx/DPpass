@@ -1109,6 +1109,11 @@
     <string name="local_backend_root_unavailable">ROOT-исполнители недоступны в этой параллельной сборке.</string>
     <string name="local_backend_changed">Выбранный режим подключения изменился. Выберите исполнитель ещё раз.</string>
     <string name="local_backend_confirm">Выбрать ROOT</string>
+    <string name="root_socket_status_title">Состояние модели ROOT Socket AUTO</string>
+    <string name="server_model_status_title">Состояние модели выбора серверов</string>
+    <string name="root_socket_status_reserved">Резервный контекст (ROOT Socket не использует)</string>
+    <string name="root_socket_status_note">ROOT Socket обучается только на наблюдениях TCP-транспорта. Сохранённое наблюдение не доказывает доставку прикладного содержимого.</string>
+    <string name="server_model_status_note">Выбор серверов использует отдельные головы TCP и QUIC. Наблюдения не являются числом успешных подключений.</string>
     <string name="strategy_status_title">Состояние модели стратегий</string>
     <string name="strategy_status_summary">Сохранённые наблюдения, архитектура и разреженные веса по контекстам</string>
     <string name="strategy_status_counts">Логические параметры: %1$d\nПлотные параметры: %2$d\nРазмер файла: %3$d байт\nВсего наблюдений: %4$d</string>
