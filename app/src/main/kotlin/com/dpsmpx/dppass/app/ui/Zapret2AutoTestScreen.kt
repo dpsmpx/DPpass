@@ -587,21 +587,52 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         archiveBusy = true
         host.scope.launch {
             try {
-                val records = withContext(Dispatchers.IO) { archive.list() }
-                if (records == null || records.isEmpty()) {
-                    host.toast(context.getString(if (records == null) R.string.dpts_archive_unavailable else R.string.dpts_archive_empty))
+                val inventory = withContext(Dispatchers.IO) { archive.inventory() }
+                if (inventory == null || inventory.occupied == 0) {
+                    host.toast(context.getString(if (inventory == null) R.string.dpts_archive_unavailable else R.string.dpts_archive_empty))
                     return@launch
                 }
+                val records = inventory.records
+                val damaged = inventory.damaged
                 val date = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
                 val labels = records.map { record ->
                     date.format(Date(record.time)) + " · " + record.report.lineSequence().firstOrNull().orEmpty().take(100) +
                         (if (record.csv != null) " · CSV" else "")
+                } + damaged.map { entry ->
+                    context.getString(R.string.dpts_archive_damaged_entry, entry.id, entry.bytes)
                 }
-                AlertDialog.Builder(context).setTitle(R.string.dpts_archive_title)
-                    .setItems(labels.toTypedArray()) { _, index -> showArchivedReport(records[index]) }
-                    .setNegativeButton(android.R.string.cancel, null).show()
+                val title = context.getString(R.string.dpts_archive_inventory, inventory.occupied,
+                    DptsReportArchive.MAX_RECORDS, inventory.blocked)
+                val dialog = AlertDialog.Builder(context).setTitle(title)
+                    .setNegativeButton(android.R.string.cancel, null)
+                if (labels.isEmpty()) dialog.setMessage(R.string.dpts_archive_blocked_only)
+                else dialog.setItems(labels.toTypedArray()) { _, index ->
+                    if (!diagnostic.busy) {
+                        if (index < records.size) showArchivedReport(records[index])
+                        else confirmDamagedReport(damaged[index - records.size])
+                    }
+                }
+                dialog.show()
             } finally { archiveBusy = false }
         }
+    }
+
+    private fun confirmDamagedReport(entry: DptsReportArchive.Damaged) {
+        if (archiveBusy || diagnostic.busy) return
+        AlertDialog.Builder(context).setTitle(R.string.dpts_archive_delete)
+            .setMessage(context.getString(R.string.dpts_archive_damaged_confirm, entry.id, entry.bytes))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.dpts_archive_delete) { _, _ ->
+                if (!archiveBusy && !diagnostic.busy) {
+                    archiveBusy = true
+                    host.scope.launch {
+                        try {
+                            val removed = withContext(Dispatchers.IO) { archive.deleteDamaged(entry) }
+                            host.toast(context.getString(if (removed) R.string.dpts_archive_deleted else R.string.dpts_archive_unavailable))
+                        } finally { archiveBusy = false }
+                    }
+                }
+            }.show()
     }
 
     private fun showArchivedReport(record: DptsReportArchive.Record) {
