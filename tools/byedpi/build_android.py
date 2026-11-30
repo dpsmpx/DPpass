@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 from android_auth import patch
+from android_quality import patch_quality
 from smoke import smoke
 
 REPO = "https://github.com/hufrea/byedpi.git"
@@ -38,13 +39,14 @@ def main():
         if actual != COMMIT:
             raise ValueError("Unexpected ByeDPI source commit")
         patch(src / "proxy.c")
+        patch_quality(src / "proxy.c")
         host = src / "ciadpi-host-test"
         run(["cc", "-D_DEFAULT_SOURCE", "-D_GNU_SOURCE", "-std=c99", "-O2", "-I.", *SOURCES, "-o", str(host)], cwd=src)
         smoke(host, src / "protect.sock")
         assets = ROOT / "app/src/main/assets/byedpi"
         assets.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src / "LICENSE", assets / "LICENSE.txt")
-        entries = ["source=https://github.com/hufrea/byedpi/tree/" + COMMIT, "patch=DPpass local SOCKS authentication"]
+        entries = ["source=https://github.com/hufrea/byedpi/tree/" + COMMIT, "patch=DPpass local SOCKS authentication", "patch=DPpass bounded external TCP_INFO observations"]
         for abi in abis:
             out = ROOT / "app/src/main/jniLibs" / abi / "libciadpi.so"
             out.parent.mkdir(parents=True, exist_ok=True)
