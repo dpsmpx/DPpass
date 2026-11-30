@@ -89,6 +89,18 @@ class TimingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 v.parse_log(prefix + fields)
 
+    def test_first_frame_metrics_are_separate(self):
+        samples, _ = v.parse_log("\n".join([
+            startup("APPLICATION_CREATE", 15),
+            startup("ACTIVITY_FIRST_FRAME_CALLBACK", 50),
+            startup("ACTIVITY_FIRST_FRAME_DURATION", 16),
+            startup("PROCESS_FIRST_ACTIVITY_FRAME_CALLBACK", 140)]))
+        report = v.render(samples)
+        self.assertIn("| ACTIVITY_FIRST_FRAME_CALLBACK | — | 1 | 50 | 50 | 50 |", report)
+        self.assertIn("| ACTIVITY_FIRST_FRAME_DURATION | — | 1 | 16 | 16 | 16 |", report)
+        self.assertIn("| PROCESS_FIRST_ACTIVITY_FRAME_CALLBACK | — | 1 | 140 | 140 | 140 |", report)
+        self.assertIn("не доказывает холодный запуск", report)
+
     def test_bounds_and_cli(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "log.txt"
