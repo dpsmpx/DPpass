@@ -1053,7 +1053,7 @@ class DPpassVpnService : VpnService() {
             while (isActive) {
                 val stats = session.stats()
                 firstDownstream?.observe(Clock.MONOTONIC.nowMillis(), stats.downlinkBytes)?.let { sample ->
-                    timing?.reportDownstream(sample)
+                    timing.reportDownstream(sample)
                 }
                 core.usage.record(usage.delta(stats), underlyingType)?.let { UsageAlerts.show(this@DPpassVpnService, core, it) }
                 // Журнал уникальных соединений (D-106) пополняется и с закрытым экраном: закрытые ядро держит
