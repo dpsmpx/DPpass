@@ -214,13 +214,15 @@ class DPpassCore(
      * поставщика явно. Подписка получает новую удачную ревизию только
      * после успешной активации.
      */
-    suspend fun activateSubscription(base: ConfigIr, candidate: SubscriptionCandidate): Pair<Subscription, ActivationResult> {
+    suspend fun activateSubscription(base: ConfigIr, candidate: SubscriptionCandidate,
+        expectedState: ActivationState? = null): Pair<Subscription, ActivationResult> {
         val ir = base.copy(
             profiles = candidate.profiles,
             routing = candidate.providerRouting ?: base.routing,
             dns = candidate.providerDns ?: base.dns,
         )
-        val r = activation.activate(ir, "subscription:${candidate.subscription.id}#${candidate.revision.number}", candidate.revision.checksum)
+        val r = activation.activate(ir, "subscription:${candidate.subscription.id}#${candidate.revision.number}", candidate.revision.checksum,
+            expectedState = expectedState)
         logActivation(r)
         val sub = when (r) {
             is ActivationResult.Activated -> candidate.subscription.recordSuccess(candidate.revision, candidate.metadata)

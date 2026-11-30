@@ -265,6 +265,18 @@ class SubscriptionService(
             is Outcome.Failure -> return s
             is Outcome.Success -> s.value
         }
+        return refreshSnapshot(st, id, fetcher, appVersion, force, binding)
+    }
+
+    private suspend fun refreshSnapshot(
+        st: SubscriptionsState,
+        id: SubscriptionId,
+        fetcher: SubscriptionFetcher,
+        appVersion: String,
+        force: Boolean = false,
+        binding: RoutingBinding? = null,
+        expectedActivation: ActivationState? = null,
+    ): Outcome<SubscriptionRun> {
         val sub = st.find(id) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "нет подписки $id")
         val fetched = if (st.activeId == id && !force) sub else sub.copy(lastSuccessful = null)
         val forUpdate = binding?.let { fetched.copy(binding = it) } ?: fetched
@@ -281,7 +293,11 @@ class SubscriptionService(
                     "подписки изменились во время загрузки: результат не применён, повторите обновление",
                 )
             }
-            applyRefresh(latest, sub, update, binding)
+            if (expectedActivation != null && core.activation.state !== expectedActivation) {
+                return@withLock Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED,
+                    "активная конфигурация изменилась во время фонового обновления; результат не применён")
+            }
+            applyRefresh(latest, sub, update, binding, expectedActivation)
         }
     }
 
@@ -290,6 +306,7 @@ class SubscriptionService(
         sub: Subscription,
         update: UpdateResult,
         binding: RoutingBinding?,
+        expectedActivation: ActivationState? = null,
     ): Outcome<SubscriptionRun> {
         val id = sub.id
         core.subscriptionNotes(update)
@@ -320,7 +337,7 @@ class SubscriptionService(
                     providerRouting = c.providerRouting?.let { ProviderPolicy.routing(it, policy, lists) },
                     providerDns = c.providerDns?.let { ProviderPolicy.dns(it, policy, lists) },
                 )
-                val (s, a) = core.activateSubscription(base, layered)
+                val (s, a) = core.activateSubscription(base, layered, expectedActivation)
                 when (a) {
                     is ActivationResult.Activated -> s.copy(lastCheckedMillis = clock.nowMillis(), providerPolicyOffered = c.offersPolicy)
                     // Ревизия не применена — и профиль её не принят (D-08).
@@ -410,16 +427,25 @@ class SubscriptionService(
      */
     suspend fun refreshDue(fetcher: SubscriptionFetcher, appVersion: String): Outcome<SubscriptionRun>? {
         val st = state().valueOrNull() ?: return null
-        val active = st.activeId?.let(st::find) ?: return null
-        if (active.source !is SubscriptionSource.Url || !UpdateSchedule.due(active, clock.nowMillis())) return null
-        return refresh(active.id, fetcher, appVersion)
+        val activation = core.activation.state
+        val active = appliedUrl(st, activation) ?: return null
+        if (!UpdateSchedule.due(active, clock.nowMillis())) return null
+        return refreshSnapshot(st, active.id, fetcher, appVersion, expectedActivation = activation)
     }
 
     /** Ближайший срок фонового обновления, мс от сейчас; null — автообновления нет. */
     fun nextDueMillis(): Long? {
         val st = state().valueOrNull() ?: return null
-        val active = st.activeId?.let(st::find)?.takeIf { it.source is SubscriptionSource.Url } ?: return null
+        val active = appliedUrl(st, core.activation.state) ?: return null
         return UpdateSchedule.waitMillis(active, clock.nowMillis())
+    }
+
+    private fun appliedUrl(st: SubscriptionsState, activation: ActivationState): Subscription? {
+        val source = activation.active?.source ?: return null
+        if (activation.activeConfig == null) return null
+        return st.activeId?.let(st::find)?.takeIf {
+            it.source is SubscriptionSource.Url && source.substringBefore('#') == "subscription:" + it.id
+        }
     }
 
     companion object {

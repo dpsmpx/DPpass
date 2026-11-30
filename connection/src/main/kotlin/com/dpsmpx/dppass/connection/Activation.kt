@@ -156,7 +156,20 @@ class ActivationService(
         profileId: ProfileId? = null,
         withTun: Boolean = true,
         preCheck: PreActivationCheck? = null,
-    ): ActivationResult = mutations.withLock { activateLocked(ir, source, sourceChecksum, profileId, withTun, preCheck) }
+        expectedState: ActivationState? = null,
+    ): ActivationResult = mutations.withLock {
+        if (expectedState != null && state !== expectedState) {
+            // A background refresh must not replace a newer activation.
+            val reason = Diagnostic.error(DiagCode.ACTIVATION_REJECTED,
+                "активная конфигурация изменилась во время фонового обновления; результат не применён")
+            return@withLock ActivationResult.Rejected(
+                ActivationRecord(state.nextRevision, clock.nowMillis(), source, sourceChecksum, null,
+                    profileId?.value, ActivationStatus.REJECTED, ActivationStep.COMMIT, reason.message),
+                listOf(reason),
+            )
+        }
+        activateLocked(ir, source, sourceChecksum, profileId, withTun, preCheck)
+    }
 
     private suspend fun activateLocked(
         ir: ConfigIr,
