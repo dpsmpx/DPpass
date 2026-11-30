@@ -469,15 +469,14 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             .setMessage(context.getString(R.string.dpts_delete_confirm, entry.id.name))
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.dpts_delete_script) { _, _ ->
-                if (!diagnostic.busy && personalScripts[entry.id.name] == entry.source) {
-                    context.getSharedPreferences("dpts_saved_scripts", Context.MODE_PRIVATE)
-                        .edit().remove(key).apply()
-                    personalScripts.remove(entry.id.name)
+                if (!diagnostic.busy && savedPreferences().all[key] == entry.source) {
+                    savedPreferences().edit().remove(key).apply()
+                    reloadPersonalScripts()
                     refreshScriptCatalog()
                     // The editable text remains available even after deleting
                     // the saved catalog entry. Built-ins are never removed.
                     statusText.text = context.getString(R.string.dpts_script_deleted)
-                }
+                } else if (!diagnostic.busy) scriptEditRejected()
             }.show()
     }
 
@@ -491,28 +490,102 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         statusText.text = context.getString(R.string.dpts_script_loaded)
     }
 
+    private fun savedPreferences() =
+        context.getSharedPreferences("dpts_saved_scripts", Context.MODE_PRIVATE)
+
+    private fun reloadPersonalScripts() {
+        personalScripts.clear()
+        personalScripts.putAll(DptsSavedScripts.restore(savedPreferences().all))
+    }
+
+    private fun scriptEditRejected() {
+        reloadPersonalScripts()
+        refreshScriptCatalog()
+        statusText.text = context.getString(R.string.dpts_script_changed)
+    }
+
     private fun saveCurrentScript() {
         if (diagnostic.busy) return
         val name = dptsNameInput.text.toString().trim()
         val source = dptsEditor.text.toString()
-        if (!DptsSavedScripts.validDraft(name, source)) {
-            statusText.text = context.getString(R.string.dpts_invalid_save)
+        val expected = personalScripts[name]
+        when (DptsSavedScripts.saveAdmission(savedPreferences().all, name, source, expected)) {
+            DptsSavedScripts.Edit.READY -> Unit
+            DptsSavedScripts.Edit.LIMIT -> {
+                statusText.text = context.getString(R.string.dpts_save_limit)
+                return
+            }
+            DptsSavedScripts.Edit.INVALID -> {
+                statusText.text = context.getString(R.string.dpts_invalid_save)
+                return
+            }
+            else -> { scriptEditRejected(); return }
+        }
+        if (expected != null && expected != source) {
+            AlertDialog.Builder(context).setTitle(R.string.dpts_save_script)
+                .setMessage(context.getString(R.string.dpts_overwrite_confirm, name))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.dpts_save_script) { _, _ ->
+                    saveConfirmedScript(name, source, expected)
+                }.show()
+        } else saveConfirmedScript(name, source, expected)
+    }
+
+    private fun saveConfirmedScript(name: String, source: String, expected: String?) {
+        if (diagnostic.busy) return
+        if (dptsNameInput.text.toString().trim() != name || dptsEditor.text.toString() != source ||
+            DptsSavedScripts.saveAdmission(savedPreferences().all, name, source, expected) != DptsSavedScripts.Edit.READY) {
+            scriptEditRejected()
             return
         }
-        if (name !in personalScripts && personalScripts.size >= DptsSavedScripts.MAX_SCRIPTS) {
-            statusText.text = context.getString(R.string.dpts_save_limit)
-            return
-        }
-        // Drafts may be saved before they compile; no source is executed
-        // during save/load and the runner always checks the complete grammar.
         val id = DptsSavedScripts.ScriptId(name, true)
         val key = DptsSavedScripts.preferenceKey(id) ?: return
-        personalScripts[name] = source
-        context.getSharedPreferences("dpts_saved_scripts", Context.MODE_PRIVATE)
-            .edit().putString(key, source).apply()
+        savedPreferences().edit().putString(key, source).apply()
+        reloadPersonalScripts()
         persistEditor()
         refreshScriptCatalog(id)
         statusText.text = context.getString(R.string.dpts_script_saved)
+    }
+
+    private fun renameSelectedScript(entry: DptsSavedScripts.ScriptEntry) {
+        if (diagnostic.busy || !entry.id.personal) return
+        val input = EditText(context).apply {
+            isSingleLine = true
+            filters = arrayOf(InputFilter.LengthFilter(DptsSavedScripts.MAX_NAME_LENGTH))
+            setText(entry.id.name)
+        }
+        val dialog = AlertDialog.Builder(context).setTitle(R.string.dpts_rename_script)
+            .setView(input).setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.dpts_rename_script, null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (diagnostic.busy) { dialog.dismiss(); return@setOnClickListener }
+                val name = input.text.toString().trim()
+                val values = savedPreferences().all
+                when (DptsSavedScripts.renameAdmission(values, entry, name)) {
+                    DptsSavedScripts.Edit.READY -> {
+                        val old = DptsSavedScripts.preferenceKey(entry.id) ?: return@setOnClickListener
+                        val id = DptsSavedScripts.ScriptId(name, true)
+                        val key = DptsSavedScripts.preferenceKey(id) ?: return@setOnClickListener
+                        savedPreferences().edit().remove(old).putString(key, entry.source).apply()
+                        // Rename the editor label only if it still contains the exact saved draft.
+                        if (dptsNameInput.text.toString() == entry.id.name &&
+                            dptsEditor.text.toString() == entry.source) {
+                            dptsNameInput.setText(name)
+                            persistEditor()
+                        }
+                        reloadPersonalScripts()
+                        refreshScriptCatalog(id)
+                        statusText.text = context.getString(R.string.dpts_script_renamed)
+                        dialog.dismiss()
+                    }
+                    DptsSavedScripts.Edit.OCCUPIED -> input.error = context.getString(R.string.dpts_rename_exists)
+                    DptsSavedScripts.Edit.INVALID -> input.error = context.getString(R.string.dpts_invalid_save)
+                    else -> { dialog.dismiss(); scriptEditRejected() }
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun showFileActions() {
@@ -542,6 +615,9 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             R.string.dpts_share_script to { shareText(dptsEditor.text.toString()) },
             R.string.dpts_archive_title to { openArchive() },
         )
+        selectedScript()?.takeIf { it.id.personal }?.let { entry ->
+            actions += R.string.dpts_rename_script to { renameSelectedScript(entry) }
+        }
         if (resultText.visibility == View.VISIBLE && resultText.text.isNotBlank()) {
             actions += R.string.dpts_export_report to {
                 host.saveDocument("DPpass-DPTS-report.txt", resultText.text.toString())

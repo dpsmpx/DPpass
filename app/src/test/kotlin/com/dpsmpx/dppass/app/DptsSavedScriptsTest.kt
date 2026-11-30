@@ -78,4 +78,31 @@ class DptsSavedScriptsTest {
         assertEquals((0..29).map { "draft%02d".format(it) }, restored.keys.toList())
         assertEquals(restored, DptsSavedScripts.restore(mixed.toList().reversed().toMap()))
     }
+
+    @Test fun saveRequiresExactExistingSourceAndRefusesHiddenOrMalformedTarget() {
+        val old = mapOf("script.one" to "old")
+        val ready = DptsSavedScripts.Edit.READY
+        assertEquals(ready, DptsSavedScripts.saveAdmission(old, "one", "new", "old"))
+        assertEquals(DptsSavedScripts.Edit.CHANGED, DptsSavedScripts.saveAdmission(old, "one", "new", null))
+        assertEquals(DptsSavedScripts.Edit.CHANGED, DptsSavedScripts.saveAdmission(emptyMap<String, String>(), "one", "new", "old"))
+        assertEquals(DptsSavedScripts.Edit.OCCUPIED, DptsSavedScripts.saveAdmission(mapOf("script.one" to 42), "one", "new", null))
+        assertEquals(DptsSavedScripts.Edit.OCCUPIED, DptsSavedScripts.saveAdmission(mapOf("script.one" to ""), "one", "new", null))
+        assertEquals(DptsSavedScripts.Edit.INVALID, DptsSavedScripts.saveAdmission(old, "", "new", null))
+    }
+
+    @Test fun saveCountsAllReservedKeysButAllowsReplacingExistingDraftAtLimit() {
+        val values = (0 until DptsSavedScripts.MAX_SCRIPTS).associate { "script.$it" to "draft" }
+        assertEquals(DptsSavedScripts.Edit.LIMIT, DptsSavedScripts.saveAdmission(values, "new", "draft", null))
+        assertEquals(DptsSavedScripts.Edit.READY, DptsSavedScripts.saveAdmission(values, "0", "updated", "draft"))
+    }
+
+    @Test fun renameCannotOverwriteOtherDraftOrUseBuiltInIdentity() {
+        val entry = DptsSavedScripts.ScriptEntry(DptsSavedScripts.ScriptId("old", true), "draft")
+        val values = mapOf("script.old" to "draft", "script.used" to 42)
+        assertEquals(DptsSavedScripts.Edit.READY, DptsSavedScripts.renameAdmission(values, entry, "new"))
+        assertEquals(DptsSavedScripts.Edit.OCCUPIED, DptsSavedScripts.renameAdmission(values, entry, "used"))
+        assertEquals(DptsSavedScripts.Edit.CHANGED, DptsSavedScripts.renameAdmission(mapOf("script.old" to "changed"), entry, "new"))
+        assertEquals(DptsSavedScripts.Edit.INVALID, DptsSavedScripts.renameAdmission(values, entry, "old"))
+        assertEquals(DptsSavedScripts.Edit.INVALID, DptsSavedScripts.renameAdmission(values, entry.copy(id = entry.id.copy(personal = false)), "new"))
+    }
 }
