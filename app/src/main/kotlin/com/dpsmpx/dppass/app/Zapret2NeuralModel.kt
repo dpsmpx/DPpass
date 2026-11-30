@@ -235,19 +235,19 @@ object Zapret2NeuralModel {
     internal data class ContextStatus(val observations: Long, val sparse: Int, val quota: Long)
 
     /** One consistent durable snapshot, not live counters or a network quality claim. */
-    internal fun strategyStatus(context: Context): StrategyStatus? =
-        readVerified(context, Kind.STRATEGY)?.let(::strategyStatus)
+    internal fun strategyStatus(context: Context, kind: Kind = Kind.STRATEGY): StrategyStatus? =
+        readVerified(context, kind)?.let { strategyStatus(it, kind) }
 
-    internal fun strategyStatus(raw: ByteArray): StrategyStatus? {
-        if (!verify(raw, Kind.STRATEGY)) return null
+    internal fun strategyStatus(raw: ByteArray, kind: Kind = Kind.STRATEGY): StrategyStatus? {
+        if (kind == Kind.ROOT_PACKET || !verify(raw, kind)) return null
         return runCatching {
             val model = JSONObject(raw.decodeToString())
             val hidden = model.getJSONArray("hidden").length()
             val deep = model.getJSONArray("deep_hidden").length()
-            val dense = denseCount(Kind.STRATEGY, hidden, deep)
+            val dense = denseCount(kind, hidden, deep)
             val budget = model.getLong("parameters")
             val cap = minOf(budget - dense, MAX_SPARSE_ENTRIES.toLong())
-            val count = Kind.STRATEGY.contexts
+            val count = kind.contexts
             val occupied = IntArray(count)
             for (key in model.getJSONObject("sparse").keys()) occupied[(key.toLong() % count).toInt()]++
             val observed = model.getJSONArray("context_observations")
@@ -256,7 +256,7 @@ object Zapret2NeuralModel {
                 List(count) { i ->
                     val quota = if (cap <= i) 0L else 1L + (cap - 1L - i) / count
                     ContextStatus(observed.getLong(i), occupied[i], quota)
-                }, List(3) { i -> html?.getLong(i) ?: 0L })
+                }, if (kind == Kind.STRATEGY) List(3) { i -> html?.getLong(i) ?: 0L } else emptyList())
         }.getOrNull()
     }
 

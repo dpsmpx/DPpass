@@ -375,17 +375,14 @@ class SettingsScreen(host: Host) : Screen(host) {
                     addView(Ui.divider(context))
                     addView(modelRow(Zapret2NeuralModel.Kind.STRATEGY), Ui.matchWidth())
                     addView(Ui.divider(context))
-                    addView(
-                        Ui.ListRow(context, R.drawable.ic_speed, context.getString(R.string.strategy_status_title))
-                            .subtitle(context.getString(R.string.strategy_status_summary))
-                            .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
-                            .onClick { showStrategyStatus() }, Ui.matchWidth(),
-                    )
+                    addView(modelStatusRow(Zapret2NeuralModel.Kind.STRATEGY), Ui.matchWidth())
                 }
                 if (host.prefs.zapret2Backend == Zapret2Backend.ROOT_SOCKET_AUTO &&
                     RootDpiExecutor.SOCKET_AUTO.unavailable(context) == null) {
                     addView(Ui.divider(context))
                     addView(modelRow(Zapret2NeuralModel.Kind.ROOT_SOCKET), Ui.matchWidth())
+                    addView(Ui.divider(context))
+                    addView(modelStatusRow(Zapret2NeuralModel.Kind.ROOT_SOCKET), Ui.matchWidth())
                 }
                 // Local fixed suites are available while disconnected,
                 // irrespective of the selected backend.
@@ -417,6 +414,8 @@ class SettingsScreen(host: Host) : Screen(host) {
         body.addView(Ui.section(context, context.getString(R.string.model_server_section)))
         body.addView(Ui.listCard(context).apply {
             addView(modelRow(Zapret2NeuralModel.Kind.SERVER), Ui.matchWidth())
+            addView(Ui.divider(context))
+            addView(modelStatusRow(Zapret2NeuralModel.Kind.SERVER), Ui.matchWidth())
             addView(Ui.divider(context))
             addView(
                 Ui.ListRow(context, R.drawable.ic_speed, context.getString(R.string.model_cleanup_title))
@@ -858,13 +857,25 @@ class SettingsScreen(host: Host) : Screen(host) {
 
     private var strategyStatusBusy = false
 
-    private fun showStrategyStatus() {
+    private fun modelStatusTitle(kind: Zapret2NeuralModel.Kind): Int = when (kind) {
+        Zapret2NeuralModel.Kind.ROOT_SOCKET -> R.string.root_socket_status_title
+        Zapret2NeuralModel.Kind.SERVER -> R.string.server_model_status_title
+        else -> R.string.strategy_status_title
+    }
+
+    private fun modelStatusRow(kind: Zapret2NeuralModel.Kind): View =
+        Ui.ListRow(context, R.drawable.ic_speed, context.getString(modelStatusTitle(kind)))
+            .subtitle(context.getString(R.string.strategy_status_summary))
+            .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
+            .onClick { showStrategyStatus(kind) }
+
+    private fun showStrategyStatus(kind: Zapret2NeuralModel.Kind) {
         if (strategyStatusBusy) return
         strategyStatusBusy = true
         host.scope.launch {
             try {
                 val state = withContext(Dispatchers.IO) {
-                    Zapret2NeuralModel.strategyStatus(context.applicationContext)
+                    Zapret2NeuralModel.strategyStatus(context.applicationContext, kind)
                 }
                 val message = if (state == null) context.getString(R.string.model_not_generated)
                 else buildString {
@@ -872,19 +883,31 @@ class SettingsScreen(host: Host) : Screen(host) {
                         state.parameters, state.dense, state.bytes, state.observations))
                     append("\n").append(context.getString(R.string.strategy_status_architecture, state.hidden, state.deep))
                     val networks = listOf(R.string.strategy_status_mobile, R.string.strategy_status_wifi, R.string.strategy_status_other)
-                    val protocols = listOf("TLS", "HTTP", "QUIC")
+                    val protocols = when (kind) {
+                        Zapret2NeuralModel.Kind.SERVER -> listOf("TCP", "QUIC")
+                        Zapret2NeuralModel.Kind.ROOT_SOCKET -> listOf("TLS", "HTTP", context.getString(R.string.root_socket_status_reserved))
+                        else -> listOf("TLS", "HTTP", "QUIC")
+                    }
                     for ((network, name) in networks.withIndex()) {
                         append("\n\n").append(context.getString(name))
                         for ((protocol, label) in protocols.withIndex()) {
-                            val head = state.contexts[network * 3 + protocol]
+                            val head = state.contexts[network * protocols.size + protocol]
                             append("\n").append(context.getString(R.string.strategy_status_head,
                                 label, head.observations, head.sparse, head.quota))
                         }
-                        append("\n").append(context.getString(R.string.strategy_status_html, state.html[network]))
+                        if (kind == Zapret2NeuralModel.Kind.STRATEGY) {
+                            append("\n").append(context.getString(R.string.strategy_status_html, state.html[network]))
+                        }
+                    }
+                    if (kind == Zapret2NeuralModel.Kind.ROOT_SOCKET) {
+                        append("\n\n").append(context.getString(R.string.root_socket_status_note))
+                    }
+                    if (kind == Zapret2NeuralModel.Kind.SERVER) {
+                        append("\n\n").append(context.getString(R.string.server_model_status_note))
                     }
                     append("\n\n").append(context.getString(R.string.strategy_status_note))
                 }
-                Ui.secure(AlertDialog.Builder(context).setTitle(R.string.strategy_status_title)
+                Ui.secure(AlertDialog.Builder(context).setTitle(modelStatusTitle(kind))
                     .setMessage(message).setPositiveButton(android.R.string.ok, null).show())
             } finally { strategyStatusBusy = false }
         }

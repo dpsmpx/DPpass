@@ -1080,6 +1080,11 @@
     <string name="local_backend_root_unavailable">ROOT executors are unavailable in this side-by-side build.</string>
     <string name="local_backend_changed">The connection selection changed. Choose the executor again.</string>
     <string name="local_backend_confirm">Select ROOT</string>
+    <string name="root_socket_status_title">ROOT Socket AUTO model status</string>
+    <string name="server_model_status_title">Server selection model status</string>
+    <string name="root_socket_status_reserved">Reserved context (not used by ROOT Socket)</string>
+    <string name="root_socket_status_note">ROOT Socket learns TCP transport observations only. A saved observation does not prove application content delivery.</string>
+    <string name="server_model_status_note">Server selection uses separate TCP and QUIC heads. Observations are not a count of successful connections.</string>
     <string name="strategy_status_title">Strategy model status</string>
     <string name="strategy_status_summary">Saved observations, architecture and sparse storage per context</string>
     <string name="strategy_status_counts">Logical parameters: %1$d\nDense parameters: %2$d\nFile size: %3$d bytes\nTotal observations: %4$d</string>
