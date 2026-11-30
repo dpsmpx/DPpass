@@ -15,13 +15,16 @@ def patch_quality(path: Path):
 
 /* No addresses or payload leave this helper. The upstream event loop is single threaded. */
 static void dppass_tcp_quality(int fd) {
-    static int64_t previous_ms = -1;
-    if (!getenv("DPPASS_TCP_QUALITY")) return;
+    static int64_t previous_attempt_ms = -1, previous_sample_ms = -1;
+    const char *enabled = getenv("DPPASS_TCP_QUALITY");
+    if (!enabled || strcmp(enabled, "1")) return;
     struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts)) return;
+    /* Android elapsedRealtime uses the same suspend-inclusive clock. */
+    if (clock_gettime(CLOCK_BOOTTIME, &ts)) return;
     int64_t now = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-    if (previous_ms >= 0 && now - previous_ms < 2000) return;
-    previous_ms = now;
+    if (previous_sample_ms >= 0 && now - previous_sample_ms < 2000) return;
+    if (previous_attempt_ms >= 0 && now - previous_attempt_ms < 250) return;
+    previous_attempt_ms = now;
     union sockaddr_u peer;
     socklen_t peer_len = sizeof(peer);
     memset(&peer, 0, sizeof(peer));
@@ -41,13 +44,14 @@ static void dppass_tcp_quality(int fd) {
             info.tcpi_state != 1 || !info.tcpi_rtt ||
             info.tcpi_rtt > 60000000 || info.tcpi_rttvar > 60000000) return;
     char line[96];
-    int n = snprintf(line, sizeof(line), "DPPASS_TCP_INFO %u %u\n",
-            (unsigned)info.tcpi_rtt, (unsigned)info.tcpi_rttvar);
+    int n = snprintf(line, sizeof(line), "DPPASS_TCP_INFO_V2 %lld %u %u\n",
+            (long long)now, (unsigned)info.tcpi_rtt, (unsigned)info.tcpi_rttvar);
     if (n <= 0 || n >= (int)sizeof(line)) return;
     struct pollfd out = { .fd = STDOUT_FILENO, .events = POLLOUT };
     /* stdout is a drained pipe in the Android mode; do not wait for capacity. */
-    if (poll(&out, 1, 0) == 1 && (out.revents & POLLOUT))
-        (void)write(STDOUT_FILENO, line, (size_t)n);
+    if (poll(&out, 1, 0) == 1 && (out.revents & POLLOUT) &&
+            write(STDOUT_FILENO, line, (size_t)n) == n)
+        previous_sample_ms = now;
 }
 #endif
 

@@ -15,11 +15,14 @@ internal class ByeDpiQuality {
                 if (!overflow) {
                     val match = FORMAT.matchEntire(line.toString())
                     if (match != null) {
-                        val rtt = match.groupValues[1].toLongOrNull()
-                        val variation = match.groupValues[2].toLongOrNull()
-                        if (rtt != null && variation != null && rtt in 1..60_000_000L && variation in 0..60_000_000L) {
+                        val measured = match.groupValues[1].toLongOrNull()
+                        val rtt = match.groupValues[2].toLongOrNull()
+                        val variation = match.groupValues[3].toLongOrNull()
+                        if (measured != null && measured > at && measured in 0..now &&
+                            now - measured <= FRESH_MILLIS && rtt != null && variation != null &&
+                            rtt in 1..60_000_000L && variation in 0..60_000_000L) {
                             sample = longArrayOf(rtt, variation)
-                            at = now
+                            at = measured
                         }
                     }
                 }
@@ -35,9 +38,10 @@ internal class ByeDpiQuality {
     }
 
     @Synchronized fun latest(now: Long): LongArray? =
-        if (at < 0 || now < at || now - at > 6_000L) null else sample?.copyOf()
+        if (at < 0 || now < at || now - at > FRESH_MILLIS) null else sample?.copyOf()
 
     private companion object {
-        val FORMAT = Regex("DPPASS_TCP_INFO ([0-9]{1,8}) ([0-9]{1,8})")
+        const val FRESH_MILLIS = 6_000L
+        val FORMAT = Regex("DPPASS_TCP_INFO_V2 ([0-9]{1,16}) ([0-9]{1,8}) ([0-9]{1,8})")
     }
 }

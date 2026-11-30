@@ -1,7 +1,7 @@
 name: ByeDPI external quality
 on:
   push:
-    branches: [feat/byedpi-external-quality]
+    branches: [feat/byedpi-external-quality, fix/byedpi-quality-freshness]
   pull_request:
     paths:
       - 'tools/byedpi/**'
@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build pinned upstream with Android NDK and host smoke test
-        run: python3 tools/byedpi/build_android.py --ndk "$ANDROID_NDK_HOME" --abis arm64-v8a
+        run: python3 tools/byedpi/build_android.py --ndk "$ANDROID_NDK_HOME" --abis arm64-v8a --quality-smoke
   kotlin:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from android_auth import patch
 from android_quality import patch_quality
@@ -25,6 +26,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ndk", required=True, type=Path)
     parser.add_argument("--abis", default="arm64-v8a")
+    parser.add_argument("--quality-smoke", action="store_true", help="run an isolated Linux network namespace test using sudo")
     a = parser.parse_args()
     llvm = a.ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin"
     abis = a.abis.split(",")
@@ -43,6 +45,9 @@ def main():
         host = src / "ciadpi-host-test"
         run(["cc", "-D_DEFAULT_SOURCE", "-D_GNU_SOURCE", "-std=c99", "-O2", "-I.", *SOURCES, "-o", str(host)], cwd=src)
         smoke(host, src / "protect.sock")
+        if a.quality_smoke:
+            run(["sudo", "-n", "unshare", "--net", "--", sys.executable,
+                 str(ROOT / "tools/byedpi/quality_smoke.py"), str(host)])
         assets = ROOT / "app/src/main/assets/byedpi"
         assets.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src / "LICENSE", assets / "LICENSE.txt")
