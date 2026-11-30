@@ -1006,6 +1006,9 @@
     <string name="servers_remove_favorite">Remove server from favorites</string>
     <string name="dpts_connection_or_local">Connect experimental Zapret2 VpnService for remote probes, or select a fixed local HTTP/TLS preset while disconnected.</string>
     <string name="dpts_export_csv">Export matrix as CSV</string>
+    <string name="root_capability_copy">Copy capability report</string>
+    <string name="root_capability_copied">Capability report copied</string>
+    <string name="root_capability_copy_failed">Capability report not copied; save it to a file instead.</string>
     <string name="root_capability_title">ROOT capabilities</string>
     <string name="root_capability_summary">Read-only kernel and firewall capability survey</string>
     <string name="root_capability_intro">Run only while disconnected. This requests root access through su, reads effective capabilities and queries existing IPv4/IPv6 OUTPUT chains. It does not install rules, start services, send traffic or change settings.</string>

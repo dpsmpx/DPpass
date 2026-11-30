@@ -13,6 +13,33 @@ internal object RootCapabilitySurvey {
         val ipv6Mangle: Boolean,
     )
 
+    /** A portable observation, not an admission result. Missing output is not a negative capability. */
+    fun export(report: Report?, version: String, sdk: Int): String = buildString {
+        val safeVersion = version.takeIf { it.matches(Regex("[A-Za-z0-9._+\\-]{1,80}")) } ?: "unknown"
+        fun observed(value: Boolean?): String = when (value) {
+            true -> "confirmed"
+            false -> "not_confirmed"
+            null -> "not_measured"
+        }
+        appendLine("=== DPpass ROOT capability survey v1 ===")
+        appendLine("version=" + safeVersion)
+        appendLine("android_sdk=" + (sdk.takeIf { it in 26..1000 }?.toString() ?: "unknown"))
+        appendLine("survey=" + if (report == null) "unavailable" else "observed")
+        appendLine("root_uid=" + observed(report?.let { true }))
+        appendLine("cap_net_admin=" + observed(report?.netAdmin))
+        appendLine("cap_net_raw=" + observed(report?.netRaw))
+        appendLine("ipv4_nat_output=" + observed(report?.ipv4Nat))
+        appendLine("ipv4_mangle_output=" + observed(report?.ipv4Mangle))
+        appendLine("ipv6_nat_output=" + observed(report?.ipv6Nat))
+        appendLine("ipv6_mangle_output=" + observed(report?.ipv6Mangle))
+        appendLine("nfqueue=not_measured")
+        appendLine("selinux_admission=not_measured")
+        appendLine("engine_operation=not_measured")
+        appendLine("physical_network_acceptance=not_measured")
+        appendLine("training_eligible=false")
+        appendLine("Read-only observation. No admission decision, rule changes or network tests.")
+    }
+
     private val running = AtomicBoolean(false)
 
     fun script(): String = listOf(

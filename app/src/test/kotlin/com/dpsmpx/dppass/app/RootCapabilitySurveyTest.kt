@@ -46,4 +46,27 @@ class RootCapabilitySurveyTest {
             RootCommandRunner.CompleteResult(0, valid)
         })
     }
+
+    @Test fun portableReportSeparatesUnknownFromNotConfirmed() {
+        val report = RootCapabilitySurvey.export(parse(valid), "0.8.3-rc.12", 35)
+        assertTrue(report.contains("version=0.8.3-rc.12\nandroid_sdk=35\nsurvey=observed\n"))
+        assertTrue(report.contains("root_uid=confirmed\ncap_net_admin=confirmed\ncap_net_raw=confirmed\n"))
+        assertTrue(report.contains("ipv6_nat_output=not_confirmed\n"))
+        for (key in listOf("nfqueue", "selinux_admission", "engine_operation", "physical_network_acceptance")) {
+            assertTrue(report.contains("$key=not_measured\n"))
+        }
+        assertTrue(report.contains("training_eligible=false\n"))
+        assertFalse(report.contains("0000000000003000"))
+        val missing = RootCapabilitySurvey.export(null, "unknown", 26)
+        assertTrue(missing.contains("survey=unavailable\nroot_uid=not_measured\n"))
+        assertTrue(missing.contains("ipv4_nat_output=not_measured\n"))
+        assertFalse(missing.contains("=confirmed"))
+        assertFalse(missing.contains("=not_confirmed"))
+    }
+
+    @Test fun portableReportCannotInjectRawMetadata() {
+        val report = RootCapabilitySurvey.export(null, "x\nroot_uid=confirmed", -1)
+        assertTrue(report.contains("version=unknown\nandroid_sdk=unknown\n"))
+        assertFalse(report.contains("root_uid=confirmed"))
+    }
 }

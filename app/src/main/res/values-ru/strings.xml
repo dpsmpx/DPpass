@@ -1035,6 +1035,9 @@
     <string name="servers_remove_favorite">Убрать сервер из избранного</string>
     <string name="dpts_connection_or_local">Для удалённых проб подключите Zapret2 VpnService, либо выберите локальный HTTP/TLS-пресет при отключённом VPN.</string>
     <string name="dpts_export_csv">Экспорт матрицы в CSV</string>
+    <string name="root_capability_copy">Копировать отчёт о возможностях</string>
+    <string name="root_capability_copied">Отчёт о возможностях скопирован</string>
+    <string name="root_capability_copy_failed">Отчёт не скопирован; сохраните его в файл.</string>
     <string name="root_capability_title">Возможности ROOT</string>
     <string name="root_capability_summary">Проверка возможностей ядра и межсетевого экрана без изменения правил</string>
     <string name="root_capability_intro">Запуск только при отключённом DPpass. Запрашиваются права root через su, читаются действующие возможности процесса и существующие цепочки OUTPUT IPv4/IPv6. Правила, сервисы, трафик и настройки не изменяются.</string>
