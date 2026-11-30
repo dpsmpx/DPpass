@@ -18,7 +18,7 @@ JNI = "lib/arm64-v8a/libdppassxray.so"
 MAX_APK = 512 * 1024 * 1024
 MAX_JNI = 128 * 1024 * 1024
 BASE = re.compile(r"/data/app/[A-Za-z0-9_+=~./-]+/base\.apk")
-VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+-(?:rc|alpha)\.[0-9]+")
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:rc|alpha)\.[0-9]+)?")
 
 
 class Mismatch(Exception):
@@ -30,11 +30,10 @@ def require(condition, reason):
         raise Mismatch(reason)
 
 
-def parse_version(text, allow_stable=False):
+def parse_version(text):
     rows = text.splitlines()
     if (len(rows) != 2 or not re.fullmatch(r"[1-9][0-9]{0,9}", rows[0])
-            or int(rows[0]) > 2147483647 or not (VERSION.fullmatch(rows[1]) or
-                (allow_stable and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", rows[1])))):
+            or int(rows[0]) > 2147483647 or not VERSION.fullmatch(rows[1])):
         raise ValueError("invalid update version file")
     return int(rows[0]), rows[1]
 
@@ -122,7 +121,7 @@ def verify_bundle(directory, expected_commit, apksigner="apksigner", aapt="aapt"
     manifest = read_text(entries["NATIVE_CANDIDATE.txt"])
     m = manifest_fields(manifest)
     require(m["commit"] == expected_commit, "candidate_commit_mismatch")
-    code, name = parse_version(read_text(entries["UPDATE_VERSION.txt"]), allow_stable=True)
+    code, name = parse_version(read_text(entries["UPDATE_VERSION.txt"]))
     filename = f'DPpass-update-{code}-{m["apk_sha256"]}-arm64-v8a.apk'
     require(entries.keys() == metadata | {filename}, "bundle_members_mismatch")
     require(read_text(entries["SHA256SUMS.txt"]).splitlines() ==

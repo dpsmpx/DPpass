@@ -31,11 +31,11 @@ def fixture():
 class FakeDevice:
     path = "/data/app/~~aB9_=/com.dpsmpx.dppass-XyZ/base.apk"
 
-    def __init__(self, raw):
+    def __init__(self, raw, code=165, version="0.8.3-rc.9"):
         self.raw = raw
         self.paths = [self.path] * 3
         self.signer = "Signer #1 certificate SHA-256 digest: " + v.PIN
-        self.badging = "package: name='com.dpsmpx.dppass' versionCode='165' versionName='0.8.3-rc.9'"
+        self.badging = f"package: name='{v.PACKAGE}' versionCode='{code}' versionName='{version}'"
         self.size = len(raw)
         self.calls = []
         self.local = None
@@ -155,7 +155,8 @@ class VerifyInstalledTest(unittest.TestCase):
 
     def test_invalid_metadata_before_adb(self):
         raw, manifest = fixture()
-        for text in ("0\n0.8.3-rc.9", "165\nwrong", "165\n0.8.3-rc.9\nextra", "2147483648\n0.8.3-rc.9"):
+        for text in ("0\n0.8.3-rc.9", "165\nwrong", "169\n0.8.3-dev",
+                     "165\n0.8.3-rc.9\nextra", "2147483648\n0.8.3-rc.9", "2147483648\n0.8.3"):
             device = FakeDevice(raw)
             with self.assertRaises(ValueError):
                 v.verify(manifest, text, command=device)
@@ -172,14 +173,14 @@ class VerifyInstalledTest(unittest.TestCase):
 
 
 class VerifyBundleTest(unittest.TestCase):
-    def make_bundle(self, directory):
+    def make_bundle(self, directory, code=165, version="0.8.3-rc.9"):
         raw, manifest = fixture()
         digest = hashlib.sha256(raw).hexdigest()
-        name = f"DPpass-update-165-{digest}-arm64-v8a.apk"
+        name = f"DPpass-update-{code}-{digest}-arm64-v8a.apk"
         (directory / name).write_bytes(raw)
         for file, value in {
             "NATIVE_CANDIDATE.txt": manifest,
-            "UPDATE_VERSION.txt": "165\n0.8.3-rc.9\n",
+            "UPDATE_VERSION.txt": f"{code}\n{version}\n",
             "SHA256SUMS.txt": f"{digest}  {name}\n",
             "BUILD_SOURCE.txt": "Commit: " + "a" * 40 + "\nActions run: https://github.com/dpsmpx/DPpass/actions/runs/123\n",
             "CERTIFICATE.txt": "# pinned\nalias: dev\ncertificate-sha256: " + v.PIN +
@@ -196,6 +197,20 @@ class VerifyBundleTest(unittest.TestCase):
             self.assertEqual(v.verify_bundle(directory, "a" * 40, command=device),
                              (165, "0.8.3-rc.9"))
             self.assertEqual([call[0] for call in device.calls], ["apksigner", "aapt"])
+
+    def test_stable_bundle_metadata_verifies_the_same_installed_apk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            code, version = 169, "0.8.3"
+            raw, _ = self.make_bundle(directory, code, version)
+            manifest = v.read_text(directory / "NATIVE_CANDIDATE.txt")
+            update_version = v.read_text(directory / "UPDATE_VERSION.txt")
+            self.assertEqual(v.verify_bundle(directory, "a" * 40, command=FakeDevice(raw, code, version)),
+                             (code, version))
+            self.assertEqual(v.verify(manifest, update_version, command=FakeDevice(raw, code, version)),
+                             (code, version))
+            with self.assertRaisesRegex(v.Mismatch, "package_or_version_mismatch"):
+                v.verify(manifest, update_version, command=FakeDevice(raw, code, "0.8.3-rc.13"))
 
     def test_bundle_metadata_and_bytes_fail_closed(self):
         for case, reason in [
