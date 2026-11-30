@@ -21,8 +21,11 @@ internal class ByeDpiRuntime private constructor(
     private val bound: LocalSocket,
     private val server: LocalServerSocket,
     private val path: File,
+    private val quality: ByeDpiQuality,
 ) : AutoCloseable {
     val isAlive: Boolean get() = process.isAlive && path.exists()
+
+    fun passiveQuality(): LongArray? = if (isAlive) quality.latest(android.os.SystemClock.elapsedRealtime()) else null
 
     override fun close() {
         process.destroy()
@@ -53,6 +56,7 @@ internal class ByeDpiRuntime private constructor(
             var server: LocalServerSocket? = null
             var process: java.lang.Process? = null
             val startupStatus = java.util.concurrent.atomic.AtomicReference("no_output")
+            val quality = ByeDpiQuality()
             var lastStage = "spawn"
             try {
                 bound.bind(LocalSocketAddress(path.absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
@@ -88,13 +92,14 @@ internal class ByeDpiRuntime private constructor(
                 val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
                 val child = ProcessBuilder(listOf(binary.absolutePath, "--ip", "127.0.0.1",
                     "--port", port.toString(), "--protect-path", path.absolutePath, "--no-domain") + strategy)
-                    .redirectErrorStream(true).apply { environment()["DPPASS_SOCKS_TOKEN"] = token }.start()
+                    .redirectErrorStream(true).apply { environment()["DPPASS_SOCKS_TOKEN"] = token; environment()["DPPASS_TCP_QUALITY"] = "1" }.start()
                 process = child
                 Thread({ runCatching { child.inputStream.use { input ->
                     val buffer = ByteArray(1024)
                     while (true) {
                         val n = input.read(buffer)
                         if (n < 0) break
+                        quality.accept(buffer, n, android.os.SystemClock.elapsedRealtime())
                         val line = String(buffer, 0, n, Charsets.UTF_8).lowercase()
                         when {
                             "invalid value" in line || "unknown option" in line || "unrecognized option" in line -> startupStatus.set("invalid_arguments")
@@ -128,7 +133,7 @@ internal class ByeDpiRuntime private constructor(
                             input.readUnsignedByte() == 1 && input.readUnsignedByte() == 0
                         }
                     }.getOrDefault(false)
-                    if (ready) return ByeDpiRuntime(port, token, child, bound, listener, path)
+                    if (ready) return ByeDpiRuntime(port, token, child, bound, listener, path, quality)
                     Thread.sleep(40)
                 }
                 val exit = if (child.isAlive) "running" else child.exitValue().toString()
