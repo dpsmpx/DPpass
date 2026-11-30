@@ -74,6 +74,67 @@ class ExecutorModelStorageTest {
         }
     }
 
+
+    @Test fun staleEditCannotReplaceOrDeleteNewGeneration() = withDirectory { directory ->
+        val kind = Kind.ROOT_SOCKET
+        val first = Zapret2NeuralModel.build(kind, 32)
+        val second = Zapret2NeuralModel.build(kind, 128)
+        assertTrue(Zapret2NeuralModel.store(directory, kind, first))
+        val token = requireNotNull(Zapret2NeuralModel.editToken(directory, kind))
+        assertTrue(token.present)
+        assertTrue(Zapret2NeuralModel.replaceForEdit(directory, token, second))
+        assertFalse(Zapret2NeuralModel.replaceForEdit(directory, token, first))
+        assertFalse(Zapret2NeuralModel.deleteForEdit(directory, token))
+        assertContentEquals(second, Zapret2NeuralModel.readVerified(directory, kind))
+    }
+
+    @Test fun confirmedEditCanReplaceLearnedWeightsOfSameGenerationOnly() = withDirectory { directory ->
+        val kind = Kind.STRATEGY
+        val first = Zapret2NeuralModel.build(kind, 32)
+        assertTrue(Zapret2NeuralModel.store(directory, kind, first))
+        val token = requireNotNull(Zapret2NeuralModel.editToken(directory, kind))
+        val learned = JSONObject(first.decodeToString()).apply {
+            put("observations", 1)
+            getJSONArray("context_observations").put(0, 1)
+        }.toString().encodeToByteArray()
+        assertTrue(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, learned, first))
+        assertEquals(token, Zapret2NeuralModel.editToken(directory, kind))
+        val replacement = Zapret2NeuralModel.build(kind, 32)
+        assertTrue(Zapret2NeuralModel.replaceForEdit(directory, token, replacement))
+        assertFalse(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, learned, first))
+    }
+
+    @Test fun absentTokenCannotOverwriteAnInterveningGenerationOrOtherModelKind() = withDirectory { directory ->
+        val kind = Kind.SERVER
+        val token = requireNotNull(Zapret2NeuralModel.editToken(directory, kind))
+        assertFalse(token.present)
+        assertFalse(Zapret2NeuralModel.replaceForEdit(directory, token, Zapret2NeuralModel.build(Kind.STRATEGY, 32)))
+        val first = Zapret2NeuralModel.build(kind, 32)
+        assertTrue(Zapret2NeuralModel.replaceForEdit(directory, token, first))
+        assertFalse(Zapret2NeuralModel.replaceForEdit(directory, token, Zapret2NeuralModel.build(kind, 32)))
+        assertFalse(Zapret2NeuralModel.deleteForEdit(directory, token))
+        assertTrue(Zapret2NeuralModel.deleteForEdit(directory, requireNotNull(Zapret2NeuralModel.editToken(directory, kind))))
+        assertNull(Zapret2NeuralModel.readVerified(directory, kind))
+    }
+
+    @Test fun corruptBoundedFileRequiresMatchingIdentityAndLinksAreRefused() = withDirectory { directory ->
+        val kind = Kind.SERVER
+        val path = File(directory, kind.filename)
+        path.writeBytes(byteArrayOf(1))
+        val token = requireNotNull(Zapret2NeuralModel.editToken(directory, kind))
+        assertTrue(token.present)
+        assertNull(token.hidden)
+        path.writeBytes(byteArrayOf(2))
+        assertFalse(Zapret2NeuralModel.deleteForEdit(directory, token))
+        assertFalse(Zapret2NeuralModel.replaceForEdit(directory, token, Zapret2NeuralModel.build(kind, 32)))
+        val current = requireNotNull(Zapret2NeuralModel.editToken(directory, kind))
+        assertTrue(Zapret2NeuralModel.deleteForEdit(directory, current))
+        val foreign = File(directory, "other").apply { writeText("keep") }
+        Files.createSymbolicLink(path.toPath(), foreign.toPath())
+        assertNull(Zapret2NeuralModel.editToken(directory, kind))
+        assertEquals("keep", foreign.readText())
+    }
+
     private fun withDirectory(block: (File) -> Unit) {
         val directory = Files.createTempDirectory("executor-models").toFile()
         try {

@@ -1085,6 +1085,9 @@
     <string name="root_socket_status_reserved">Reserved context (not used by ROOT Socket)</string>
     <string name="root_socket_status_note">ROOT Socket learns TCP transport observations only. A saved observation does not prove application content delivery.</string>
     <string name="server_model_status_note">Server selection uses separate TCP and QUIC heads. Observations are not a count of successful connections.</string>
+    <string name="model_replace_confirm">Replace this model? Its accumulated training will be lost. Other models and subscriptions will not change.</string>
+    <string name="model_delete_confirm">Delete this model and its accumulated training? Other models and subscriptions will not change.</string>
+    <string name="model_edit_unavailable">Model operation failed or the selected generation changed. Reopen the model settings and try again.</string>
     <string name="strategy_status_title">Strategy model status</string>
     <string name="strategy_status_summary">Saved observations, architecture and sparse storage per context</string>
     <string name="strategy_status_counts">Logical parameters: %1$d\nDense parameters: %2$d\nFile size: %3$d bytes\nTotal observations: %4$d</string>
