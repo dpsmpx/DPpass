@@ -39,6 +39,31 @@ internal object DptsSavedScripts {
     fun validDraft(name: String, source: String): Boolean =
         validName(name) && source.isNotBlank() && source.length <= DptsScript.MAX_SOURCE_LENGTH
 
+    enum class Edit { READY, CHANGED, OCCUPIED, LIMIT, INVALID }
+
+    /** Compare against actual preferences, including entries hidden by restore's limit. */
+    fun saveAdmission(values: Map<String, *>, name: String, source: String, expected: String?): Edit {
+        if (!validDraft(name, source)) return Edit.INVALID
+        val key = PREFIX + name
+        if (values.containsKey(key)) {
+            val current = values[key] as? String ?: return Edit.OCCUPIED
+            if (!validDraft(name, current)) return Edit.OCCUPIED
+            if (current != expected) return Edit.CHANGED
+        } else {
+            if (expected != null) return Edit.CHANGED
+            if (values.keys.count { it.startsWith(PREFIX) } >= MAX_SCRIPTS) return Edit.LIMIT
+        }
+        return Edit.READY
+    }
+
+    fun renameAdmission(values: Map<String, *>, entry: ScriptEntry, name: String): Edit {
+        val old = preferenceKey(entry.id) ?: return Edit.INVALID
+        if (!validDraft(name, entry.source) || name == entry.id.name) return Edit.INVALID
+        if (values[old] != entry.source) return Edit.CHANGED
+        if (values.containsKey(PREFIX + name)) return Edit.OCCUPIED
+        return Edit.READY
+    }
+
     // Ignore malformed preference values. The stable order makes the limit
     // independent of SharedPreferences iteration order. Do not delete drafts.
     fun restore(values: Map<String, *>): MutableMap<String, String> {

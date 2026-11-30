@@ -969,6 +969,11 @@
     <string name="dpts_script_loaded">Скрипт загружен в редактор.</string>
     <string name="dpts_invalid_save">Укажи название (1–80 символов) и текст сценария.</string>
     <string name="dpts_save_limit">Максимум 30 сохранённых сценариев.</string>
+    <string name="dpts_overwrite_confirm">Заменить сохранённый скрипт %1$s текущим текстом редактора?</string>
+    <string name="dpts_script_changed">Сохранённый скрипт изменился или недоступен. Список обновлён; текст редактора сохранён.</string>
+    <string name="dpts_rename_script">Переименовать выбранный сохранённый скрипт</string>
+    <string name="dpts_rename_exists">Это имя сохранённого скрипта уже занято.</string>
+    <string name="dpts_script_renamed">Сохранённый скрипт переименован.</string>
     <string name="dpts_script_saved">Сценарий сохранён локально.</string>
     <string name="dpts_suite_unsupported">Этот встроенный сценарий не поддерживается.</string>
     <string name="dpts_train_no_run">Сначала полностью выполни прямой DPTS-тест на этой сети.</string>
