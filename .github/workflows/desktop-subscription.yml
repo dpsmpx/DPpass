@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - fix/desktop-subscription-reconnect
+      - feature/dppass-0.8.3
     paths:
       - 'desktop/**'
       - '.github/workflows/desktop-subscription.yml'
@@ -25,4 +26,4 @@ jobs:
           java-version: '21'
           cache: gradle
       - name: Test desktop subscription refresh
-        run: bash tools/ci/gradle-resolution-retry.sh :desktop:test --tests com.dpsmpx.dppass.desktop.SubscriptionAutoUpdateTest
+        run: bash tools/ci/gradle-resolution-retry.sh :desktop:test --tests com.dpsmpx.dppass.desktop.SubscriptionAutoUpdateTest --tests com.dpsmpx.dppass.desktop.DesktopNetworkCheckTest --tests com.dpsmpx.dppass.desktop.NetworkWatchTest :network:test
