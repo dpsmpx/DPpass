@@ -10,6 +10,8 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileNotFoundException
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /** Каждая выдача привязана к одному проверенному APK в закрытом кэше. */
 class UpdateApkProvider : ContentProvider() {
@@ -24,6 +26,16 @@ class UpdateApkProvider : ContentProvider() {
             return File(context.cacheDir, "updates/$digest.apk")
         }
 
+        internal fun isCacheDirectory(context: Context): Boolean =
+            Files.isDirectory(File(context.cacheDir, "updates").toPath(), LinkOption.NOFOLLOW_LINKS)
+
+        internal fun isCachedFile(context: Context, digest: String): Boolean {
+            if (!validDigest(digest) || !isCacheDirectory(context)) return false
+            val apk = file(context, digest)
+            return Files.isRegularFile(apk.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                apk.length() in 1..ReleaseUpdatePolicy.MAX_APK_BYTES
+        }
+
         internal fun uri(packageName: String, digest: String): Uri {
             require(validDigest(digest))
             return Uri.parse("content://$packageName.updates/apk/$digest.apk")
@@ -34,7 +46,8 @@ class UpdateApkProvider : ContentProvider() {
     private fun checked(request: Uri): File {
         val ctx = context ?: throw FileNotFoundException()
         val digest = digestFor(ctx.packageName, request) ?: throw FileNotFoundException()
-        return file(ctx, digest).takeIf { it.isFile } ?: throw FileNotFoundException()
+        if (!isCachedFile(ctx, digest)) throw FileNotFoundException()
+        return file(ctx, digest)
     }
 
     private fun digestFor(packageName: String, request: Uri): String? {

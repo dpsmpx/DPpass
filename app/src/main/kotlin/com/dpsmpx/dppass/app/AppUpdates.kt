@@ -125,7 +125,6 @@ internal class AppUpdates(private val activity: MainActivity) {
                 }
                 readyApk = update.sha256
                 status = R.string.app_update_ready
-                handOff()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -135,14 +134,42 @@ internal class AppUpdates(private val activity: MainActivity) {
                 working = false
                 activity.changed()
             }
+            handOff()
         }
     }
 
     private fun handOff() {
-        if (!foreground || awaitingPermission) return
+        if (!foreground || awaitingPermission || working) return
         val digest = readyApk ?: return
+        working = true
+        status = R.string.app_update_verifying
+        activity.changed()
+        activity.scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val job = currentCoroutineContext()
+                    val deadline = ReleaseUpdatePolicy.Deadline(SystemClock::elapsedRealtime, ReleaseUpdatePolicy.CHECK_MILLIS)
+                    verifyCached(digest, null) { job.ensureActive(); deadline.check() }
+                }
+                status = R.string.app_update_ready
+                if (foreground) launchInstaller(digest)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                readyApk = null
+                awaitingPermission = false
+                status = R.string.app_update_failed
+                activity.toast(statusText)
+            } finally {
+                working = false
+                activity.changed()
+            }
+        }
+    }
+
+    private fun launchInstaller(digest: String) {
         try {
-            require(UpdateApkProvider.file(activity, digest).isFile)
+            require(supported() && UpdateApkProvider.isCachedFile(activity, digest))
             if (!pm.canRequestPackageInstalls()) {
                 awaitingPermission = true
                 status = R.string.app_update_permission
@@ -237,6 +264,18 @@ internal class AppUpdates(private val activity: MainActivity) {
     private fun downloadAndVerify(update: ReleaseUpdate, checkActive: () -> Unit) {
         val target = UpdateApkProvider.file(activity, update.sha256)
         require(target.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
+        require(UpdateApkProvider.isCacheDirectory(activity))
+        if (UpdateApkProvider.isCachedFile(activity, update.sha256)) {
+            try {
+                verifyCached(update.sha256, update, checkActive)
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Invalid or unreadable cache is not an update. Retry the verified network path.
+                checkActive()
+            }
+        }
         val temp = File.createTempFile("download-", ".apk", target.parentFile)
         try {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -261,19 +300,39 @@ internal class AppUpdates(private val activity: MainActivity) {
                 require(total == update.size && hex(digest.digest()) == update.sha256)
             }
             checkActive()
-            val candidate = pm.getPackageArchiveInfo(temp.absolutePath,
-                if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES)
-                ?: error("invalid APK")
-            val current = installed()
-            require(candidate.packageName == activity.packageName && candidate.versionName == update.tag.removePrefix("v"))
-            require(code(candidate) == update.code && code(candidate) > code(current))
-            val signer = signers(candidate)
-            require(signer.isNotEmpty() && signer == signers(current))
+            verifyArchive(temp, update)
             checkActive()
             require(temp.renameTo(target))
         } finally {
             temp.delete()
         }
+    }
+
+    /** Re-check cached bytes and APK identity off-main, including after recreation or permission UI. */
+    private fun verifyCached(digest: String, expected: ReleaseUpdate?, checkActive: () -> Unit) {
+        checkActive()
+        require(supported() && UpdateApkProvider.isCachedFile(activity, digest))
+        val file = UpdateApkProvider.file(activity, digest)
+        file.inputStream().use { input ->
+            ReleaseUpdatePolicy.verifyApkBytes(input, digest, expected?.size, checkActive)
+        }
+        checkActive()
+        verifyArchive(file, expected)
+        checkActive()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyArchive(file: File, expected: ReleaseUpdate?) {
+        val candidate = pm.getPackageArchiveInfo(file.absolutePath,
+            if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES)
+            ?: error("invalid APK")
+        val current = installed()
+        require(candidate.packageName == activity.packageName && code(candidate) > code(current))
+        if (expected != null) {
+            require(candidate.versionName == expected.tag.removePrefix("v") && code(candidate) == expected.code)
+        }
+        val signer = signers(candidate)
+        require(signer.isNotEmpty() && signer == signers(current))
     }
 
     /** Explicit HTTPS-only redirect allowlist; no credentials, cookies or subscription metadata. */
