@@ -41,14 +41,22 @@ class NetworkWatch(
     /** Взглянуть на сеть: ключ новой сети, если это смена; иначе null. */
     fun observe(): Long? {
         val n = current()
+        check.observeNetwork()
         val key = n?.key
-        if (registered && key == known) return null
+        val nextType = n?.type ?: NetworkType.NONE
+        if (registered && key == known && nextType == type) return null
+        val wasRegistered = registered
         registered = true
         val from = type
         known = key
-        type = n?.type ?: NetworkType.NONE
+        type = nextType
         log.info("underlying_network", "state" to Safe(if (key == null) "lost" else "available"), "type" to type)
-        if (key == null || !changes.onNetwork(key)) return null
+        if (key == null) {
+            changes.onNetworkLost()
+            if (wasRegistered) retaken(null)
+            return null
+        }
+        if (!changes.onNetwork(key)) return null
         log.info("network_changed", "from" to from, "to" to type)
         retake("network_changed")
         return key
@@ -59,7 +67,10 @@ class NetworkWatch(
      * с причиной в журнале: выключено, сеть уже другая, предел за час.
      */
     suspend fun afterChange(network: Long, sleep: suspend (Long) -> Unit) {
+        val snapshot = check.observeNetwork()
+        if (snapshot.key != network) return
         while (true) {
+            if (!check.stillCurrent(snapshot)) return
             // null — сеть уже другая: её проверит своя смена.
             val wait = changes.waitMillis(network) ?: return
             if (wait == 0L) break
@@ -72,7 +83,7 @@ class NetworkWatch(
         // Проверка по кнопке только что потратила бюджет (D-14): подождать, а не идти с пропусками.
         sleep(check.readyInMillis())
         val skipped = when {
-            changes.waitMillis(network) == null -> "network_gone"
+            !check.stillCurrent(snapshot) || changes.waitMillis(network) == null -> "network_gone"
             !changes.tryStart(network) -> "limit"
             else -> null
         }
@@ -80,18 +91,24 @@ class NetworkWatch(
             log.info("network_check_skipped", "reason" to Safe(skipped))
             return
         }
-        if (check.run(DesktopNetworkCheck.Trigger.NETWORK_CHANGE) == null) {
-            // Идёт проверка по кнопке — её итог и будет итогом новой сети.
-            while (check.busy()) sleep(BUSY_POLL_MILLIS)
+        val result = check.run(DesktopNetworkCheck.Trigger.NETWORK_CHANGE)
+        if (result == null) {
+            // Идёт проверка по кнопке — дождаться только в том же поколении.
+            while (check.busy() && check.stillCurrent(snapshot)) sleep(BUSY_POLL_MILLIS)
         }
-        retake("network_checked")
+        if (check.stillCurrent(snapshot) && result !is Outcome.Failure)
+            retake("network_checked")
     }
 
     /** До отмены (остановка сеанса): опрос сети и проверка после каждой смены; новая смена отменяет прежнюю проверку. */
     suspend fun run(sleep: suspend (Long) -> Unit): Unit = coroutineScope {
         var pending: Job? = null
         while (true) {
-            observe()?.let { network ->
+            val network = observe()
+            if (known == null) {
+                pending?.cancel()
+                pending = null
+            } else if (network != null) {
                 pending?.cancel()
                 pending = launch { afterChange(network, sleep) }
             }

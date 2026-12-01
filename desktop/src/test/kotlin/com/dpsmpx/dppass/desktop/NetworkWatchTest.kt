@@ -65,8 +65,8 @@ class NetworkWatchTest {
         now = null
         assertNull(watch.observe(), "сеть пропала — не смена")
         now = home
-        assertNull(watch.observe(), "та же сеть снова — не смена")
-        assertTrue(retaken.isEmpty())
+        assertNotNull(watch.observe(), "восстановление после потери — новое поколение")
+        assertEquals(listOf<NetworkAssessment?>(null, null), retaken)
         assertEquals(listOf("available", "lost", "available"), events("underlying_network").map { it.fields["state"] })
     }
 
@@ -108,6 +108,23 @@ class NetworkWatchTest {
         // Проверка первой смены: сеть уже другая — её проверит своя смена.
         watch.afterChange(first, sleep)
         assertTrue(events("network_check").isEmpty())
+    }
+
+    @Test
+    fun lostNetworkCancelsPendingCheckAndRestoredRouteGetsNewPause() = runBlocking {
+        watch.observe()
+        now = phone
+        val first = assertNotNull(watch.observe())
+        now = null
+        watch.observe()
+        watch.afterChange(first, sleep)
+        assertTrue(events("network_check").isEmpty())
+        now = phone
+        val restored = assertNotNull(watch.observe())
+        val before = clock.nowMillis()
+        watch.afterChange(restored, sleep)
+        assertTrue(clock.nowMillis() - before >= NetworkChangeChecks.SETTLE_MILLIS)
+        assertEquals(1, events("network_check").size)
     }
 
     @Test

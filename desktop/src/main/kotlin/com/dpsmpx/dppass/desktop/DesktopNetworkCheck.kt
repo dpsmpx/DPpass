@@ -3,6 +3,8 @@ package com.dpsmpx.dppass.desktop
 import com.dpsmpx.dppass.connection.RegimeMemory
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.Logger
+import com.dpsmpx.dppass.diagnostics.Diagnostic
+import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe
 import com.dpsmpx.dppass.network.NetworkAssessment
@@ -49,6 +51,32 @@ class DesktopNetworkCheck(
     private val budget = ProbeBudget(clock)
     private val quiet = QuietWindow(clock, QUIET_AFTER_MILLIS)
     private val regime = RegimeMemory(clock)
+    private val networkLock = Any()
+    internal data class NetworkSnapshot(val key: Long?, val type: NetworkType, val generation: Long)
+    private var observed: NetworkSnapshot? = null
+    private class ChangedNetwork : RuntimeException()
+
+    // All reads and publications of regime evidence use the same observation
+    // lock. A route may change between OS polls; only observed changes are known.
+    private fun snapshotLocked(): NetworkSnapshot {
+        val n = network()
+        val previous = observed
+        val key = n?.key
+        val type = n?.type ?: NetworkType.NONE
+        if (previous != null && previous.key == key && previous.type == type) return previous
+        regime.forget()
+        return NetworkSnapshot(key, type, (previous?.generation ?: 0L) + 1L)
+            .also { observed = it }
+    }
+
+    internal fun observeNetwork(): NetworkSnapshot = synchronized(networkLock) { snapshotLocked() }
+
+    internal fun stillCurrent(snapshot: NetworkSnapshot): Boolean =
+        synchronized(networkLock) { snapshotLocked() == snapshot }
+
+    private fun requireCurrent(snapshot: NetworkSnapshot) {
+        if (!stillCurrent(snapshot)) throw ChangedNetwork()
+    }
 
     fun busy(): Boolean = checking.get()
 
@@ -59,10 +87,10 @@ class DesktopNetworkCheck(
     fun probesQuiet(): Boolean = quiet.active()
 
     /** Белый список по свежей проверке в нынешней сети; null — режим неизвестен. */
-    fun regime(): NetworkAssessment? = regime.allowlist(network()?.key)
+    fun regime(): NetworkAssessment? = synchronized(networkLock) { regime.allowlist(snapshotLocked().key) }
 
     /** Опровергнут (подключился сервер, который под списком отказывал): режим снова неизвестен. */
-    fun forgetRegime() = regime.forget()
+    fun forgetRegime() = synchronized(networkLock) { regime.forget() }
 
     /**
      * Проверить сеть. Отказ — проверке не пустить пробы мимо туннеля
@@ -73,6 +101,12 @@ class DesktopNetworkCheck(
         quiet.begin()
         try {
             assess(trigger, onResult)
+        } catch (_: ChangedNetwork) {
+            val diagnostic = Diagnostic.error(DiagCode.NETWORK_CHECK_UNAVAILABLE,
+                "Сеть изменилась во время проверки; результат не применён.")
+            log.info("network_check_skipped", "reason" to Safe("network_changed"))
+            log.diagnostic(diagnostic)
+            Outcome.failure(diagnostic)
         } finally {
             quiet.end()
             checking.set(false)
@@ -84,17 +118,25 @@ class DesktopNetworkCheck(
             log.diagnostic(it)
             return Outcome.failure(it)
         }
-        val net = network()
-        val type = net?.type ?: NetworkType.NONE
-        val probes = if (net == null) Prober { ProbeResult(it, ProbeOutcome.UNREACHABLE) } else prober(probeNetwork)
+        val snapshot = observeNetwork()
+        val type = snapshot.type
+        val underlying = if (snapshot.key == null) Prober { ProbeResult(it, ProbeOutcome.UNREACHABLE) }
+            else prober(probeNetwork)
+        val probes = Prober { request ->
+            requireCurrent(snapshot)
+            underlying.probe(request).also { requireCurrent(snapshot) }
+        }
         log.info("network_check", "type" to type, "trigger" to trigger)
         val assessment = NetworkAssessor(probes, budget, pause).assess(type) { r ->
+            requireCurrent(snapshot)
             log.info("network_probe", "kind" to r.request.kind, "target" to r.request.target, "outcome" to r.outcome, "ms" to r.latencyMillis)
             onResult(r)
         }
-        log.info("network_assessed", "type" to assessment.type, "class" to assessment.restriction, "confidence" to assessment.confidence)
-        // Итог — в память режима этой сети (D-64), любой: «не белый список» тоже сведение. Сеть в журнал не идёт.
-        net?.let { regime.remember(assessment, it.key) }
+        synchronized(networkLock) {
+            if (snapshotLocked() != snapshot) throw ChangedNetwork()
+            snapshot.key?.let { regime.remember(assessment, it) }
+            log.info("network_assessed", "type" to assessment.type, "class" to assessment.restriction, "confidence" to assessment.confidence)
+        }
         assessment.evidence.forEach { log.info("network_evidence", "text" to Safe(it)) }
         return Outcome.Success(assessment)
     }

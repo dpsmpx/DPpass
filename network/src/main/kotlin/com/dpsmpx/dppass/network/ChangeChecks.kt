@@ -27,6 +27,7 @@ class NetworkChangeChecks(
 ) {
     private var network: Long? = null
     private var changedAt: Long? = null
+    private var lost = false
     private val started = ArrayDeque<Long>()
 
     init {
@@ -38,9 +39,18 @@ class NetworkChangeChecks(
     fun onNetwork(network: Long): Boolean {
         val previous = this.network
         this.network = network
-        if (previous == null || previous == network) return false
+        val restored = lost
+        lost = false
+        if (previous == null || (previous == network && !restored)) return false
         changedAt = clock.nowMillis()
         return true
+    }
+
+    /** Invalidate an outstanding check on explicit loss; a restored route is a new change. */
+    @Synchronized
+    fun onNetworkLost() {
+        lost = network != null
+        changedAt = null
     }
 
     /**

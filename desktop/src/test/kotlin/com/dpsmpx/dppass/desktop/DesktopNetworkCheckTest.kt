@@ -74,6 +74,53 @@ class DesktopNetworkCheckTest {
     }
 
     @Test
+    fun changedRouteRejectsProbeAndDoesNotRememberAssessment() = runBlocking {
+        var count = 0
+        val c = check { kind, target ->
+            count++
+            if (count == 2) network = LinuxNetwork("wlan0", "0102A8C0", NetworkType.WIFI)
+            allowlist(kind, target)
+        }
+        val failure = assertIs<Outcome.Failure>(c.run())
+        assertEquals(DiagCode.NETWORK_CHECK_UNAVAILABLE, failure.errors.first().code)
+        assertEquals(2, count)
+        assertNull(c.regime())
+        assertTrue(sink.snapshot().none { it.event == "network_assessed" })
+        assertTrue(!c.busy())
+    }
+
+    @Test
+    fun observedLossAndReturnInvalidatesSameKeyAndOldEvidence() = runBlocking {
+        val original = network
+        val c = check(answer = allowlist)
+        assertIs<Outcome.Success<*>>(c.run())
+        assertNotNull(c.regime())
+        val old = c.observeNetwork()
+        network = null
+        c.observeNetwork()
+        network = original
+        c.observeNetwork()
+        assertTrue(!c.stillCurrent(old))
+        assertNull(c.regime())
+    }
+
+    @Test
+    fun lossAndReturnDuringProbeRejectsMixedGeneration() = runBlocking {
+        val original = network
+        lateinit var c: DesktopNetworkCheck
+        c = check { kind, target ->
+            network = null
+            c.observeNetwork()
+            network = original
+            c.observeNetwork()
+            allowlist(kind, target)
+        }
+        assertIs<Outcome.Failure>(c.run())
+        assertNull(c.regime())
+        assertTrue(sink.snapshot().none { it.event == "network_assessed" })
+    }
+
+    @Test
     fun normalNetworkIsNotAnAllowlist() = runBlocking {
         val c = check { kind, _ -> if (kind == ProbeKind.CAPTIVE) ProbeOutcome.INCONCLUSIVE else ProbeOutcome.SUCCESS }
         assertIs<Outcome.Success<*>>(c.run())
