@@ -44,6 +44,27 @@ class SummaryTests(unittest.TestCase):
         data["samples"][1]["cpu_percent"] = 0
         self.assertEqual(0, v.summarize(v.validate(data))["cpu_median"])
 
+    def test_weighted_cpu_uses_observed_intervals_and_reports_coverage(self):
+        data = modern_series()
+        data["samples"][1]["cpu_percent"] = 100
+        extra = dict(data["samples"][1], elapsed_ms=901000, cpu_percent=10)
+        data["samples"].append(extra)
+        result = v.summarize(v.validate(data))
+        self.assertEqual(55, result["cpu_median"])
+        self.assertEqual(40, result["cpu_weighted"])
+        self.assertEqual(2, result["cpu_available"])
+        self.assertEqual(2, result["cpu_expected"])
+        self.assertEqual(600, result["cadence_max_s"])
+        self.assertIn("40.00 | 2 / 2 | 600.0", v.render([data]))
+        self.assertIn("-110.25 |", v.render([modern_series(), data], True))
+        extra["cpu_percent"] = None
+        result = v.summarize(v.validate(data))
+        self.assertIsNone(result["cpu_weighted"])
+        self.assertEqual(1, result["cpu_available"])
+        self.assertEqual(2, result["cpu_expected"])
+        self.assertIn("— | 1 / 2", v.render([data]))
+        self.assertIn("CPU weighted Δ", v.render([series(), data], True))
+
     def test_invalid_cpu_contract(self):
         for value in (True, -1, 100001, float("nan"), float("inf"), "50"):
             data = modern_series()

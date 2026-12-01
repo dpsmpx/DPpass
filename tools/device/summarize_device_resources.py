@@ -111,9 +111,18 @@ def summarize(data):
             charge_change = (charges[-1] - charges[0]) / 1000
     cpu = [row.get("cpu_percent") for row in rows[1:]]
     complete_cpu = bool(cpu) and all(value is not None for value in cpu)
+    intervals = [b["elapsed_ms"] - a["elapsed_ms"] for a, b in zip(rows, rows[1:])]
+    # Samples carry interval-average utilization rounded to two decimals.
+    # Weight by observed elapsed time, not the configured sampling cadence.
+    weighted_cpu = (sum(value * duration for value, duration in zip(cpu, intervals)) / elapsed
+                    if complete_cpu and elapsed > 0 else None)
     return {"scenario": data["scenario_user_label"], "sdk": data["android_sdk"],
             "cpu_median": statistics.median(cpu) if complete_cpu else None,
             "cpu_max": max(cpu) if complete_cpu else None,
+            "cpu_weighted": weighted_cpu,
+            "cpu_available": sum(value is not None for value in cpu),
+            "cpu_expected": len(cpu),
+            "cadence_max_s": max(intervals) / 1000 if intervals else None,
             "samples": len(rows), "seconds": elapsed / 1000,
             "pss_min": data["pss_kib"]["min"], "pss_median": data["pss_kib"]["median"],
             "pss_max": data["pss_kib"]["max"], "rss_median": median("rss_kib"),
@@ -135,22 +144,29 @@ def render(series, compare_baseline=False):
     lines = ["# DPpass — resource measurement summary", "",
              "Scenario labels are operator supplied; device identity and workload are not verified.",
              "Memory and CPU are the main app process only. Battery changes are whole-device endpoints, not app consumption.",
-             "CPU: 100% is one logical core; median/max are observed intervals, not a weighted whole-series average.",
+             "CPU: 100% is one logical core. Time-weighted mean uses observed durations and rounded interval values; "
+             "summary CPU metrics require all intervals. Coverage is available / expected intervals.",
              "Network acceptance is not measured. External power is observed only at sample boundaries.", "",
              "| Series | Scenario | SDK | Samples | Duration s | PSS min / median / max MiB | "
-             "RSS median MiB | Swap PSS median MiB | CPU median / max % | Power | Battery Δ p.p. | Charge Δ mAh |"
-             + (" PSS median Δ vs #1 MiB |" if compare_baseline else ""),
-             "|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|"
-             + ("---:|" if compare_baseline else "")]
+             "RSS median MiB | Swap PSS median MiB | CPU median / max % | CPU weighted % | CPU coverage | "
+             "Max interval s | Power | Battery Δ p.p. | Charge Δ mAh |"
+             + (" PSS median Δ vs #1 MiB | CPU weighted Δ vs #1 p.p. |" if compare_baseline else ""),
+             "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|"
+             + ("---:|---:|" if compare_baseline else "")]
     for index, row in enumerate(summaries, 1):
         lines.append(f"| {index} | {row['scenario']} | {row['sdk']} | {row['samples']} | {row['seconds']:.1f} | "
                      f"{mib(row['pss_min'])} / {mib(row['pss_median'])} / {mib(row['pss_max'])} | "
                      f"{mib(row['rss_median'])} | {mib(row['swap_median'])} | "
                      + ("—" if row["cpu_median"] is None else f"{row['cpu_median']:.2f} / {row['cpu_max']:.2f}")
+                     + (" | —" if row["cpu_weighted"] is None else f" | {row['cpu_weighted']:.2f}")
+                     + f" | {row['cpu_available']} / {row['cpu_expected']} | "
+                     + ("—" if row["cadence_max_s"] is None else f"{row['cadence_max_s']:.1f}")
                      + f" | {row['power']} | "
                      f"{signed(row['level_change_pp'])} | {signed(row['charge_change_mah'])} |"
-                     + (f" {signed((row['pss_median'] - baseline['pss_median']) / 1024)} |"
-                        if compare_baseline else ""))
+                     + (f" {signed((row['pss_median'] - baseline['pss_median']) / 1024)} | "
+                        + signed(row["cpu_weighted"] - baseline["cpu_weighted"]
+                                 if row["cpu_weighted"] is not None and baseline["cpu_weighted"] is not None
+                                 else None) + " |" if compare_baseline else ""))
     if compare_baseline:
         lines += ["", "Baseline deltas requested by operator; identical SDK does not prove comparable hardware or workload."]
     lines += ["", "Battery endpoint changes require at least five minutes, consistent scale, and all sampled power states unplugged. "
