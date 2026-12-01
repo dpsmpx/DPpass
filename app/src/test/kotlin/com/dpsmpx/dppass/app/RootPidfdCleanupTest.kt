@@ -17,7 +17,7 @@ class RootPidfdCleanupTest {
         val marker = File(dir, "pidfd.required")
         val helper = File(dir, "root-pidfd")
         val calls = File(dir, "calls")
-        val boot = "11111111-1111-1111-1111-111111111111"
+        val boot = "00000000-0000-0000-0000-000000000101"
         val record = "v1 owner 123 456 $boot\n"
         val stop = RootPidfdCleanup.stopExecutable(dir.path, "pid", "/fixture/daemon")
         fun run() = RootCommandRunner.run(listOf("/bin/sh", "-c",
@@ -111,7 +111,7 @@ class RootPidfdCleanupTest {
         val strict = File(dir, "pidfd.required")
         val helper = File(dir, "root-pidfd")
         val call = File(dir, "call")
-        val boot = "11111111-1111-1111-1111-111111111111"
+        val boot = "00000000-0000-0000-0000-000000000101"
         val saved = "v1 owner 123 456 $boot\n"
         val stop = RootPidfdCleanup.stopExecutable(dir.path, "pid", "/fixture/daemon")
         fun run() = RootCommandRunner.run(listOf("/bin/sh", "-c",
@@ -208,7 +208,7 @@ class RootPidfdCleanupTest {
         val pid = File(dir, "pid")
         val identity = File(dir, "pid.identity")
         val generation = File(dir, "generation")
-        val boot = "11111111-1111-1111-1111-111111111111"
+        val boot = "00000000-0000-0000-0000-000000000101"
         val record = "v1 owner 2147483647 456 $boot\n"
         val stop = RootPidfdCleanup.stopExecutable(dir.path, "pid", "/fixture/daemon")
         try {

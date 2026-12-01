@@ -120,13 +120,13 @@ static void test_script(const char *boot) {
 }
 
 static void test_argument_validation(void) {
-    const char *boot = "01234567-89ab-cdef-0123-456789abcdef";
+    const char *boot = "00000000-0000-0000-0000-00000000a100";
     assert(dppass_pidfd_valid_boot_id(boot));
     assert(!dppass_pidfd_valid_boot_id(NULL));
     assert(!dppass_pidfd_valid_boot_id(""));
-    assert(!dppass_pidfd_valid_boot_id("01234567-89ab-Cdef-0123-456789abcdef"));
-    assert(!dppass_pidfd_valid_boot_id("01234567_89ab-cdef-0123-456789abcdef"));
-    assert(!dppass_pidfd_valid_boot_id("01234567-89ab-cdef-0123-456789abcdef\n"));
+    assert(!dppass_pidfd_valid_boot_id("00000000-0000-0000-0000-00000000A100"));
+    assert(!dppass_pidfd_valid_boot_id("00000000_0000-0000-0000-00000000a100"));
+    assert(!dppass_pidfd_valid_boot_id("00000000-0000-0000-0000-00000000a100\n"));
     assert(dppass_pidfd_valid_path("/data/adb/dppass/helper"));
     assert(!dppass_pidfd_valid_path(NULL));
     assert(!dppass_pidfd_valid_path(""));

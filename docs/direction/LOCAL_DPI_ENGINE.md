@@ -146,7 +146,7 @@ LICENSE из ByeDPI 0.17.3 (commit 7efde1b1296eaaa187b70e951894dde17527489c) в
 ## A4.1 — безопасный узкий интерфейс C
 
 Первый импорт прошёл [Go/native regression CI #45433743257](https://github.com/dpsmpx/DPpass/actions/runs/45433743257).
-Добавлен `tools/localdpi/packet_inspect.h/.c`: ABI v1, максимум 16 KiB,
+Добавлен `tools/localdpi/packet_inspect.h` и `tools/localdpi/packet_inspect.c`: ABI v1, максимум 16 KiB,
 фиксированные поля результата, только подсказка распознавания HTTP/TLS
 без адресов, содержимого и указателей за пределами вызова. Оригинальные
 файлы сохранены неизменными. Небезопасные/непроверенные функции разбора
@@ -592,7 +592,7 @@ CI f117d93: Go/Linux/Windows #45617459224 and Android #45617444393 succeeded. Ro
 
 ## A3/A5 — experimental native pidfd executable stop
 
-CI c3a35c9: Go/Linux/Windows #45618873872 and Android #45618865279 succeeded. Added standalone Linux C primitive in tools/localdpi/root_pidfd.{c,h}: open pidfd first, verify boot ID, PID start ticks and exact executable, check pinned task has not exited during verification, signal through pidfd and poll that same descriptor for confirmed exit. Unsupported syscall, ambiguous identity, errors and timeouts do not authorize fallback numeric PID signals. The primitive does not modify metadata; caller must validate generation under lifecycle lock. Linux CI exercises real isolated child processes with wrong ticks/path/boot, successful TERM and timeout on TERM-resistant child; Android CI cross-compiles for all three supported ABIs at API 26. No APK packaging or production invocation yet; script identity, runtime availability on Android kernels, generation handover, CLI integration and firewall cleanup remain open. No changes to ordinary VPN, signing, package, models or subscriptions. New CI pending.
+CI c3a35c9: Go/Linux/Windows #45618873872 and Android #45618865279 succeeded. Added standalone Linux C primitive in `tools/localdpi/root_pidfd.c` and `tools/localdpi/root_pidfd.h`: open pidfd first, verify boot ID, PID start ticks and exact executable, check pinned task has not exited during verification, signal through pidfd and poll that same descriptor for confirmed exit. Unsupported syscall, ambiguous identity, errors and timeouts do not authorize fallback numeric PID signals. The primitive does not modify metadata; caller must validate generation under lifecycle lock. Linux CI exercises real isolated child processes with wrong ticks/path/boot, successful TERM and timeout on TERM-resistant child; Android CI cross-compiles for all three supported ABIs at API 26. No APK packaging or production invocation yet; script identity, runtime availability on Android kernels, generation handover, CLI integration and firewall cleanup remain open. No changes to ordinary VPN, signing, package, models or subscriptions. New CI pending.
 
 ## A3/A5 — native pidfd watchdog identity
 

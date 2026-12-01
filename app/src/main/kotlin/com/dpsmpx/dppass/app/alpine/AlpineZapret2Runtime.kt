@@ -4,7 +4,10 @@ import android.content.Context
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.Process
+import com.dpsmpx.dppass.core.Clock
+import kotlinx.coroutines.delay
 import java.io.File
+import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 /**
@@ -38,7 +41,7 @@ internal class AlpineZapret2Runtime private constructor(
     companion object {
         private const val MAX_WAIT_MS = 8_000L
 
-        fun start(context: Context): AlpineZapret2Runtime {
+        suspend fun start(context: Context): AlpineZapret2Runtime {
             val app = context.applicationContext
             check(AlpineFiles.supported(app)) { "Alpine PRoot is not bundled for this ABI" }
             AlpineFiles.install(app)
@@ -46,7 +49,7 @@ internal class AlpineZapret2Runtime private constructor(
             val guestDir = File(layout.rootfs, "root")
             check(guestDir.isDirectory) { "Alpine rootfs missing /root" }
             val name = ".z2-" + Process.myPid() + "-" +
-                (System.nanoTime() and 0xffff).toString(16) + ".sock"
+                SecureRandom().nextInt(0x10000).toString(16) + ".sock"
             val socket = File(guestDir, name)
             check(AlpinePlannerReadiness.validSocketPath(socket.path)) { "invalid private Unix socket path" }
             check(!socket.exists()) { "Alpine socket already exists" }
@@ -66,12 +69,12 @@ internal class AlpineZapret2Runtime private constructor(
                 AlpineProcessOutput.drain(spawned.inputStream)
             }, "dppass-zapret2-alpine-io").apply { isDaemon = true }.start()
             try {
-                val deadline = android.os.SystemClock.elapsedRealtime() + MAX_WAIT_MS
-                while (android.os.SystemClock.elapsedRealtime() < deadline && spawned.isAlive) {
+                val deadline = Clock.MONOTONIC.nowMillis() + MAX_WAIT_MS
+                while (Clock.MONOTONIC.nowMillis() < deadline && spawned.isAlive) {
                     if (socket.exists() && probe(socket.path) && spawned.isAlive) {
                         return AlpineZapret2Runtime(socket.path, spawned, socket)
                     }
-                    Thread.sleep(40)
+                    delay(40)
                 }
                 error("Alpine Zapret2 strategy daemon did not become ready")
             } catch (e: Exception) {

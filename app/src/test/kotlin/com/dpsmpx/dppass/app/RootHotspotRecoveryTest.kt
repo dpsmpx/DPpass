@@ -11,9 +11,9 @@ import org.junit.jupiter.api.Test
 
 class RootHotspotRecoveryTest {
     private val session = RootHotspotAdmission.Session(7, 12, RootHotspotAdmission.Mode.VPN)
-    private val boot = UUID.fromString("11111111-2222-3333-4444-555555555555")
-    private val otherBoot = UUID.fromString("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
-    private val token = UUID.fromString("12345678-1234-1234-1234-123456789abc")
+    private val boot = UUID.fromString("00000000-0000-0000-0000-000000000102")
+    private val otherBoot = UUID.fromString("00000000-0000-0000-0000-000000000106")
+    private val token = UUID.fromString("00000000-0000-0000-0000-000000000103")
     private val owner = RootHotspotOwner(RootOwnerIdentity(123, "456"), boot)
     private val record = RootHotspotOwnerRecord(session, token, owner, RootHotspotNetworkFixture.slot)
     private fun run(script: String) = RootCommandRunner.run(listOf("/bin/sh", "-c", RootHotspotNetworkFixture.clean + script), 10_000).exitCode

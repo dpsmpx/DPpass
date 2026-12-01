@@ -1,35 +1,57 @@
 #!/usr/bin/env python3
-"""D-118: reject unreviewed GitHub Actions workflows rather than disabling CI.
-
-The signed Zapret2 alpha workflow is the sole explicit exception to D-23.
-Adding another workflow requires a new architectural decision and review.
-"""
+"""Проверка согласованных GitHub Actions и границы публикации (D-118, D-122)."""
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
-APPROVED = {"zapret2-signed-preflight.yml"}
+READ_ONLY = {
+    "byedpi-quality.yml": ("tools/byedpi/build_android.py", "--quality-smoke"),
+    "desktop-subscription.yml": (":desktop:test",),
+    "device-resources.yml": ("unittest discover -s tools/device", "test_summarize_"),
+    "storage-recovery.yml": (":storage:test",),
+    "storage-regression.yml": (":storage:test", ":connection:test"),
+    "zapret2-auto-regression.yml": ("tools/device/test_verify_installed_candidate.py", "go test"),
+}
+SIGNING_INPUTS = ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")
+PUBLISHERS = {
+    "zapret2-signed-preflight.yml": SIGNING_INPUTS + (
+        "tools/zapret2/vendor.py", "go test ./bridge", ":connection:test",
+        ":app:testDebugUnitTest", ":app:lint", "tools/zapret2/check_apk_assets.py",
+        "sign_apks.py", "--pinned-fingerprint", "--prerelease", "github.ref_name",
+    ),
+    "alpine-android.yml": SIGNING_INPUTS + (
+        ":app:testDebugUnitTest", "tools/release/check_upgrade_code.py",
+        "tools/release/sign_apks.py", "--pinned-fingerprint", "apksigner",
+        "tools/release/prepare_update_asset.py", "tools/device/verify_installed_candidate.py",
+        "inputs.publication == 'prerelease'", "--prerelease",
+    ),
+}
+WRITE_PERMISSION = re.compile(r"^\s*[a-z-]+:\s*write(?:-all)?\s*(?:#.*)?$", re.MULTILINE)
+RELEASE_COMMAND = re.compile(r"\bgh\s+release\s+(?:create|edit|upload|delete)\b")
 
 
 def main():
     found = {p.name for p in WORKFLOWS.iterdir()} if WORKFLOWS.is_dir() else set()
-    if found != APPROVED:
-        raise SystemExit(f"D-118: unexpected workflows: {sorted(found ^ APPROVED)}")
-    workflow = WORKFLOWS / next(iter(APPROVED))
-    if workflow.is_symlink() or not workflow.is_file():
-        raise SystemExit("D-118: workflow must be a regular file")
-    text = workflow.read_text(encoding="utf-8")
-    required = (
-        "KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD",
-        "tools/zapret2/vendor.py", "go test ./bridge",
-        ":connection:test", ":app:testDebugUnitTest", ":app:lint",
-        "tools/zapret2/check_apk_assets.py", "sign_apks.py",
-        "--pinned-fingerprint", "--prerelease", "github.ref_name",
-    )
-    missing = [item for item in required if item not in text]
-    if missing:
-        raise SystemExit(f"D-118: missing signed alpha safeguards: {missing}")
-    print("D-118: approved signed Android alpha workflow and safeguards verified")
+    approved = READ_ONLY | PUBLISHERS
+    if found != approved.keys():
+        raise SystemExit(f"D-122: unexpected workflows: {sorted(found ^ approved.keys())}")
+    for name, required in approved.items():
+        workflow = WORKFLOWS / name
+        if workflow.is_symlink() or not workflow.is_file():
+            raise SystemExit(f"D-122: {name} must be a regular file")
+        text = workflow.read_text(encoding="utf-8")
+        missing = [item for item in required if item not in text]
+        if missing:
+            raise SystemExit(f"D-122: {name} missing required checks: {missing}")
+        if name in READ_ONLY and (
+            "contents: read" not in text
+            or WRITE_PERMISSION.search(text)
+            or RELEASE_COMMAND.search(text)
+            or any(item in text for item in SIGNING_INPUTS)
+        ):
+            raise SystemExit(f"D-122: {name} must remain a read-only test workflow")
+    print("D-122: проверены согласованные сценарии CI и правила публикации Android")
 
 
 if __name__ == "__main__":

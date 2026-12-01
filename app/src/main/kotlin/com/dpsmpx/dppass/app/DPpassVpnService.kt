@@ -822,8 +822,10 @@ class DPpassVpnService : VpnService() {
                     val started = runCatching { AlpineZapret2Runtime.start(this) }
                     val daemon = started.getOrNull()
                     if (daemon == null) {
+                        val failure = checkNotNull(started.exceptionOrNull())
+                        if (failure is CancellationException) throw failure
                         fail(Diagnostic.fromThrowable(DiagCode.BACKEND_NOT_AVAILABLE,
-                            "Zapret2 Alpine: стратегия не запустилась", started.exceptionOrNull()!!))
+                            "Zapret2 Alpine: стратегия не запустилась", failure))
                         return
                     }
                     alpineStrategy = daemon

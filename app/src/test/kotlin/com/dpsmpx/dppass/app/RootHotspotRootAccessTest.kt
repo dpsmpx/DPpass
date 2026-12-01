@@ -9,10 +9,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class RootHotspotRootAccessTest {
-    private val boot = UUID.fromString("11111111-2222-3333-4444-555555555555")
+    private val boot = UUID.fromString("00000000-0000-0000-0000-000000000102")
     private val identity = RootOwnerIdentity(123, "456")
     private val record = RootHotspotOwnerRecord(9, RootHotspotAdmission.Mode.VPN, null,
-        UUID.fromString("12345678-1234-1234-1234-123456789abc"),
+        UUID.fromString("00000000-0000-0000-0000-000000000103"),
         RootHotspotOwner(identity, boot), RootHotspotNetworkFixture.slot)
 
     private fun access(code: Int, output: String) = RootHotspotRootAccess({ _, _ ->

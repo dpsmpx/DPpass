@@ -33,6 +33,7 @@ import com.dpsmpx.dppass.app.NetworkCheck
 import com.dpsmpx.dppass.app.TunnelState
 import com.dpsmpx.dppass.app.TunnelStatus
 import com.dpsmpx.dppass.connection.Zapret2Backend
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.engine.ServerlessPlan
 import com.dpsmpx.dppass.engine.Zapret2ProbeCatalog
 import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
@@ -823,7 +824,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         // Training is a separate explicit user action after the completed
         // report. Keep its outcome in the same automatically copied log.
         val previous = resultText.text.toString().take(64_000)
-        val updated = previous.trimEnd() + "\n\n" + statusText.text.toString() + 
+        val updated = previous.trimEnd() + "\n\n" + statusText.text.toString() +
             "\nTRAINING: " + event + "\n"
         resultText.text = updated
         resultText.visibility = View.VISIBLE
@@ -934,7 +935,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         val strategies = if (dnsComparison) Zapret2ProbeCatalog.dnsStrategies else Zapret2ProbeCatalog.strategies
         val timeout = if (dnsComparison) DNS_TIMEOUT_MILLIS else TIMEOUT_MILLIS
         val total = targets.size * strategies.size * REPEATS
-        val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.ROOT).format(Date())
+        val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.ROOT).format(Date(Clock.SYSTEM.nowMillis()))
         val rows = mutableListOf<Zapret2GoogleAttempt>()
         progress.max = total
         progress.progress = 0
@@ -998,7 +999,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             host.toast(statusText.text)
             return
         }
-        val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.ROOT).format(Date())
+        val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.ROOT).format(Date(Clock.SYSTEM.nowMillis()))
         progress.visibility = View.VISIBLE
         progress.max = Zapret2ProbeCatalog.matrixProviders.size
         progress.progress = 0
@@ -1090,7 +1091,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             host.toast(statusText.text)
             return
         }
-        val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.ROOT).format(Date())
+        val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.ROOT).format(Date(Clock.SYSTEM.nowMillis()))
         progress.max = 1
         progress.progress = 0
         progress.visibility = View.VISIBLE

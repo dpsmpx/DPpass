@@ -6,11 +6,14 @@ import android.net.LocalSocketAddress
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.system.Os
+import com.dpsmpx.dppass.core.Clock
+import kotlinx.coroutines.delay
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 /** Original ciadpi with a same-UID, private SCM_RIGHTS socket protection service. */
@@ -45,12 +48,13 @@ internal class ByeDpiRuntime private constructor(
         // documented timeout/reset/TLS-error events. Never invent success.
         val strategy = listOf("--auto=torst", "--timeout", "3", "--split", "1", "--tlsrec", "1+s")
 
-        fun start(vpn: VpnService): ByeDpiRuntime {
+        suspend fun start(vpn: VpnService): ByeDpiRuntime {
             val binary = executable(vpn)
-            val token = ByteArray(24).also { java.security.SecureRandom().nextBytes(it) }
+            val random = SecureRandom()
+            val token = ByteArray(24).also(random::nextBytes)
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
             val dir = File(vpn.noBackupFilesDir, "bd").apply { mkdirs() }
-            val path = File(dir, "p-" + android.os.Process.myPid() + "-" + (System.nanoTime() and 0xffff).toString(16))
+            val path = File(dir, "p-" + android.os.Process.myPid() + "-" + random.nextInt(0x10000).toString(16))
             check(path.absolutePath.toByteArray().size < 100 && !path.exists())
             val bound = LocalSocket()
             var server: LocalServerSocket? = null
@@ -89,7 +93,8 @@ internal class ByeDpiRuntime private constructor(
                         }
                     }
                 }, "dppass-bd-protect").apply { isDaemon = true }.start()
-                val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+                val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+                val port = ServerSocket(0, 1, loopback).use { it.localPort }
                 val child = ProcessBuilder(listOf(binary.absolutePath, "--ip", "127.0.0.1",
                     "--port", port.toString(), "--protect-path", path.absolutePath, "--no-domain") + strategy)
                     .redirectErrorStream(true).apply { environment()["DPPASS_SOCKS_TOKEN"] = token; environment()["DPPASS_TCP_QUALITY"] = "1" }.start()
@@ -111,14 +116,14 @@ internal class ByeDpiRuntime private constructor(
                         }
                     }
                 } } }, "dppass-bd-io").apply { isDaemon = true }.start()
-                val until = android.os.SystemClock.elapsedRealtime() + 5_000
-                while (child.isAlive && android.os.SystemClock.elapsedRealtime() < until) {
+                val until = Clock.MONOTONIC.nowMillis() + 5_000
+                while (child.isAlive && Clock.MONOTONIC.nowMillis() < until) {
                     val ready = runCatching {
                         Socket().use { s ->
                             // Loopback readiness is not an Internet egress socket.
                             lastStage = "loopback_connect"
-                            s.bind(InetSocketAddress("127.0.0.1", 0))
-                            s.connect(InetSocketAddress("127.0.0.1", port), 200)
+                            s.bind(InetSocketAddress(loopback, 0))
+                            s.connect(InetSocketAddress(loopback, port), 200)
                             s.soTimeout = 300
                             lastStage = "socks_method"
                             s.getOutputStream().write(byteArrayOf(5, 1, 2))
@@ -134,7 +139,7 @@ internal class ByeDpiRuntime private constructor(
                         }
                     }.getOrDefault(false)
                     if (ready) return ByeDpiRuntime(port, token, child, bound, listener, path, quality)
-                    Thread.sleep(40)
+                    delay(40)
                 }
                 val exit = if (child.isAlive) "running" else child.exitValue().toString()
                 error("ByeDPI startup: stage=$lastStage process=$exit native=${startupStatus.get()}")

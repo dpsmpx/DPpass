@@ -65,6 +65,8 @@ RECEIVERS = {
     ".app.ExpiryBootReceiver": (frozenset({
         "android.intent.action.BOOT_COMPLETED",
         "android.intent.action.MY_PACKAGE_REPLACED",
+        "android.intent.action.TIMEZONE_CHANGED",
+        "android.intent.action.TIME_SET",
         "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
     }), True),
 }

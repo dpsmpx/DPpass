@@ -13,7 +13,7 @@ class RootHotspotBoundEgressTest {
     private val session = RootHotspotAdmission.Session(9, 12, request.mode)
     private val identity = RootHotspotInterfaceEvidence.Identity(session, "wlan1", "192.168.43.1")
     private val owner = RootHotspotOwner(RootOwnerIdentity(123, "456"), UUID.randomUUID())
-    private val token = UUID.fromString("12345678-1234-4234-9234-123456789abc")
+    private val token = UUID.fromString("00000000-0000-0000-0000-000000000104")
     private val slot = RootHotspotNetworkFixture.slot
     private fun pending(token: UUID = this.token) =
         RootHotspotClaim.pending(request.generation, request.mode, owner, slot, token = token)

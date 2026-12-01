@@ -14,7 +14,7 @@ class RootHotspotServiceRuntimeTest {
         var initialized = true
         var baseline = true
         var inspection = "absent\n"
-        var boot = "11111111-2222-3333-4444-555555555555\n"
+        var boot = "00000000-0000-0000-0000-000000000102\n"
         var mutate = true
         var calls = mutableListOf<String>()
         val root = RootHotspotRootAccess({ args, _ ->

@@ -265,7 +265,7 @@ Xray (`infra/conf`), а не DPpass, и отсечь их без правки up
 
 | Компонент | Закреплённый источник лицензии | Лицензия | Статус |
 |---|---|---|---|
-| Zapret2 | [v1.0.7, docs/LICENSE.txt](https://github.com/bol-van/zapret2/blob/v1.0.7/docs/LICENSE.txt) | MIT, Copyright (c) 2016–2026 bol-van | действующая бинарная интеграция; перенос исходных модулей запланирован |
+| Zapret2 | [лицензия Zapret2 v1.0.7](https://github.com/bol-van/zapret2/blob/v1.0.7/docs/LICENSE.txt) | MIT, Copyright (c) 2016–2026 bol-van | действующая бинарная интеграция; перенос исходных модулей запланирован |
 | ByeDPI | [7efde1b1296eaaa187b70e951894dde17527489c, LICENSE](https://github.com/hufrea/byedpi/blob/7efde1b1296eaaa187b70e951894dde17527489c/LICENSE) | MIT, Copyright (c) 2024 hufrea | действующая сборка из исходников; перенос исходных модулей запланирован |
 
 Оба текста лицензий проверены на указанных версиях. До переноса каждого

@@ -14,8 +14,8 @@ class RootPeerRecoveryTest {
         val dir = Files.createTempDirectory("dppass-peer-legacy-lock").toFile()
         val peer = File(dir, "peer").apply { mkdir() }
         val proc = File(dir, "proc")
-        val oldBoot = "11111111-1111-1111-1111-111111111111"
-        val newBoot = "22222222-2222-2222-2222-222222222222"
+        val oldBoot = "00000000-0000-0000-0000-000000000101"
+        val newBoot = "00000000-0000-0000-0000-000000000105"
         File(proc, "sys/kernel/random/boot_id").apply { parentFile?.mkdirs(); writeText(newBoot) }
         val record = File(peer, "generation").apply { writeText("v2 old 123 456 $oldBoot\n") }
         val pid = File(peer, "pid").apply { writeText("234\n") }
@@ -59,8 +59,8 @@ class RootPeerRecoveryTest {
         if (RootCommandRunner.run(listOf("/bin/sh", "-c", "command -v flock")).exitCode != 0) return
         val dir = Files.createTempDirectory("dppass-strict-handover").toFile()
         val proc = File(dir, "proc")
-        val boot = "11111111-1111-1111-1111-111111111111"
-        val otherBoot = "22222222-2222-2222-2222-222222222222"
+        val boot = "00000000-0000-0000-0000-000000000101"
+        val otherBoot = "00000000-0000-0000-0000-000000000105"
         val bootFile = File(proc, "sys/kernel/random/boot_id").apply { parentFile?.mkdirs(); writeText(boot) }
         val adapter = File(dir, "adapter").apply { mkdir() }
         val gen = File(adapter, "generation")
@@ -113,7 +113,7 @@ class RootPeerRecoveryTest {
         val old = File(dir, "old").apply { mkdirs() }
         val next = File(dir, "next")
         val proc = File(dir, "proc")
-        val boot = "11111111-1111-1111-1111-111111111111"
+        val boot = "00000000-0000-0000-0000-000000000101"
         val bootFile = File(proc, "sys/kernel/random/boot_id").apply {
             parentFile?.mkdirs()
             writeText("$boot\n")

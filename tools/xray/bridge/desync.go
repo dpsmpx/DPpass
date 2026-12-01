@@ -719,7 +719,7 @@ func (c *desyncConn) desyncFirst(b []byte) (written int, writeErr error) {
     if plan.Cut == 1 {
         return c.splitFirstTLS(b)
     }
-    if plan.Cut <= 0 || plan.Cut >= len(b) { 
+    if plan.Cut <= 0 || plan.Cut >= len(b) {
         c.plannerErr = errors.New("Alpine planner returned invalid TCP split")
         return 0, c.plannerErr
     }

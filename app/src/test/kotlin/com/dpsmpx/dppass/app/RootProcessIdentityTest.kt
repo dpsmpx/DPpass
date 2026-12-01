@@ -715,8 +715,8 @@ class RootProcessIdentityTest {
         val stat = File(proc, "123/stat").apply { parentFile?.mkdirs() }
         val generation = File(adapter, "generation").apply { writeText("owner") }
         val record = File(adapter, "owner.identity")
-        val firstBoot = "11111111-1111-1111-1111-111111111111"
-        val secondBoot = "22222222-2222-2222-2222-222222222222"
+        val firstBoot = "00000000-0000-0000-0000-000000000101"
+        val secondBoot = "00000000-0000-0000-0000-000000000105"
         fun writeStat(ticks: String, state: String = "S") {
             stat.writeText("123 (name with ) delimiter) $state " + List(18) { "0" }.joinToString(" ") + " $ticks 0")
         }
@@ -788,8 +788,8 @@ class RootProcessIdentityTest {
         val identity = File(peer, "owner.identity")
         val pid = File(peer, "pid")
         val marker = dir.resolve("launched").toFile()
-        val firstBoot = "11111111-1111-1111-1111-111111111111"
-        val secondBoot = "22222222-2222-2222-2222-222222222222"
+        val firstBoot = "00000000-0000-0000-0000-000000000101"
+        val secondBoot = "00000000-0000-0000-0000-000000000105"
         val lifecycle = RootLifecycleTransaction(
             adapter, "next", dir.resolve("shared").toString(), peer.path, proc.path,
         )
@@ -1050,8 +1050,8 @@ class RootProcessIdentityTest {
         val identity = File(adapter, "owner.identity")
         val pid = File(adapter, "pid")
         val marker = File(adapter, "action")
-        val firstBoot = "11111111-1111-1111-1111-111111111111"
-        val secondBoot = "22222222-2222-2222-2222-222222222222"
+        val firstBoot = "00000000-0000-0000-0000-000000000101"
+        val secondBoot = "00000000-0000-0000-0000-000000000105"
         val lifecycle = RootLifecycleTransaction(adapter.path, "next", procRoot = proc.path)
         fun run(script: String) = RootCommandRunner.run(
             listOf("/bin/sh", "-c", script), timeoutMillis = 10_000,
@@ -1143,8 +1143,8 @@ class RootProcessIdentityTest {
         val identity = File(a, "pid.identity")
         val generation = File(a, "generation")
         val owner = RootOwnerIdentity(234, "567")
-        val firstBoot = "11111111-1111-1111-1111-111111111111"
-        val secondBoot = "22222222-2222-2222-2222-222222222222"
+        val firstBoot = "00000000-0000-0000-0000-000000000101"
+        val secondBoot = "00000000-0000-0000-0000-000000000105"
         fun run(script: String) = RootCommandRunner.run(
             listOf("/bin/sh", "-c", script), timeoutMillis = 10_000,
         )
@@ -1198,7 +1198,7 @@ class RootProcessIdentityTest {
         val watchdog = File(dir, "watch.pid.identity")
         val pid6 = File(dir, "pid6")
         val watchPid = File(dir, "watch.pid")
-        val boot = "11111111-1111-1111-1111-111111111111"
+        val boot = "00000000-0000-0000-0000-000000000101"
         val records = listOf(primary, ipv6, watchdog)
         val values = records.mapIndexed { i, _ -> "v1 owner " + (123 + i) + " 456 $boot\n" }
         fun run(script: String) = RootCommandRunner.run(

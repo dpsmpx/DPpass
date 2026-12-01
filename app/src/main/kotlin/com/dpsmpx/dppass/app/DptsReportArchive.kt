@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.app
 
+import com.dpsmpx.dppass.core.Clock
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -126,7 +127,7 @@ internal class DptsReportArchive(private val directory: File) {
         }.getOrNull()
     }
 
-    fun save(report: String, csv: String?, time: Long = System.currentTimeMillis()): Boolean = synchronized(lock) {
+    fun save(report: String, csv: String?, time: Long = Clock.SYSTEM.nowMillis()): Boolean = synchronized(lock) {
         runCatching {
             if (report.isBlank() || time <= 0 || report.length > MAX_FIELD_BYTES ||
                 (csv != null && (csv.isBlank() || csv.length > MAX_FIELD_BYTES))) return@synchronized false

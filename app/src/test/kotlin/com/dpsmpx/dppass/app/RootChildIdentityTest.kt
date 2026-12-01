@@ -12,7 +12,7 @@ class RootChildIdentityTest {
         if (!File("/bin/sh").canExecute()) return
         val dir = Files.createTempDirectory("dppass-strict-health").toFile()
         val proc = File(dir, "proc")
-        val bootId = "11111111-1111-1111-1111-111111111111"
+        val bootId = "00000000-0000-0000-0000-000000000101"
         File(proc, "sys/kernel/random/boot_id").apply { parentFile?.mkdirs(); writeText(bootId) }
         val task = File(proc, "123").apply { mkdirs() }
         val stat = File(task, "stat")
@@ -83,8 +83,8 @@ class RootChildIdentityTest {
         val record = File(dir, "pid.identity")
         val temporary = File(dir, "pid.identity.launch.tmp")
         val executable = File(dir, "daemon").apply { writeText("fixture") }
-        val firstBoot = "11111111-1111-1111-1111-111111111111"
-        val secondBoot = "22222222-2222-2222-2222-222222222222"
+        val firstBoot = "00000000-0000-0000-0000-000000000101"
+        val secondBoot = "00000000-0000-0000-0000-000000000105"
         fun writeStat(ticks: String, state: String = "S", taskPid: Int = 123) {
             stat.writeText("$taskPid (name ) with spaces) $state " + List(18) { "0" }.joinToString(" ") + " $ticks 0")
         }
@@ -179,7 +179,7 @@ class RootChildIdentityTest {
         val record = File(dir, "pid.identity")
         val signal = File(dir, "signal")
         val daemon = File(dir, "daemon").apply { writeText("fixture") }
-        val bootId = "11111111-1111-1111-1111-111111111111"
+        val bootId = "00000000-0000-0000-0000-000000000101"
         fun statLine(ticks: String, state: String = "S") =
             "123 (daemon) $state " + List(18) { "0" }.joinToString(" ") + " $ticks 0"
         val saved = "v1 owner 123 456 $bootId\n"
@@ -216,7 +216,7 @@ class RootChildIdentityTest {
             reset("456", "?")
             denied()
             reset()
-            boot.writeText("22222222-2222-2222-2222-222222222222")
+            boot.writeText("00000000-0000-0000-0000-000000000105")
             denied()
             boot.writeText(bootId)
 
@@ -280,7 +280,7 @@ class RootChildIdentityTest {
         val capture = RootChildIdentity.captureScript(pid.path, "launch", script, proc.path)
         val matches = RootChildIdentity.matchesScript(pid.path, "launch", script, proc.path)
         try {
-            boot.writeText("11111111-1111-1111-1111-111111111111")
+            boot.writeText("00000000-0000-0000-0000-000000000101")
             pid.writeText("123")
             stat.writeText("123 (sh) S " + List(18) { "0" }.joinToString(" ") + " 456 0")
             cmdline.writeText("sh\u0000$script-unrelated\u0000")
