@@ -53,7 +53,7 @@ class NetworkWatchTest {
         pause = { clock.advance(it) },
     )
 
-    private val watch = NetworkWatch(log, check, NetworkChangeChecks(clock), { enabled }, { retaken += it }, { now })
+    private val watch = NetworkWatch(log, check, NetworkChangeChecks(clock), { enabled }, { retaken += it })
     private val sleep: suspend (Long) -> Unit = { clock.advance(it) }
 
     private fun events(name: String) = sink.snapshot().filter { it.event == name }
@@ -125,6 +125,48 @@ class NetworkWatchTest {
         watch.afterChange(restored, sleep)
         assertTrue(clock.nowMillis() - before >= NetworkChangeChecks.SETTLE_MILLIS)
         assertEquals(1, events("network_check").size)
+    }
+
+    @Test
+    fun typeChangeWithSameRouteKeyStartsNewGeneration() = runBlocking {
+        watch.observe()
+        now = home.copy(type = NetworkType.WIFI)
+        val changed = assertNotNull(watch.observe())
+        assertEquals(home.key, changed.key)
+        assertEquals(NetworkType.WIFI, changed.type)
+        watch.afterChange(changed, sleep)
+        assertEquals(1, events("network_check").size)
+    }
+
+    @Test
+    fun queuedOldGenerationCannotConsumeRestoredRouteCheck() = runBlocking {
+        watch.observe()
+        now = phone
+        val old = assertNotNull(watch.observe())
+        now = null
+        check.observeNetwork()
+        now = phone
+        val restored = assertNotNull(watch.observe())
+        assertEquals(old.key, restored.key)
+        assertTrue(old.generation != restored.generation)
+        watch.afterChange(old, sleep)
+        assertTrue(events("network_check").isEmpty())
+        watch.afterChange(restored, sleep)
+        assertEquals(1, events("network_check").size)
+    }
+
+    @Test
+    fun disablingDuringBudgetWaitDoesNotStartCheck() = runBlocking {
+        watch.observe()
+        now = phone
+        val changed = assertNotNull(watch.observe())
+        var calls = 0
+        watch.afterChange(changed) {
+            clock.advance(it)
+            if (++calls == 2) enabled = false
+        }
+        assertTrue(events("network_check").isEmpty())
+        assertEquals("disabled", events("network_check_skipped").single().fields["reason"])
     }
 
     @Test

@@ -89,6 +89,13 @@ class DesktopNetworkCheck(
     /** Белый список по свежей проверке в нынешней сети; null — режим неизвестен. */
     fun regime(): NetworkAssessment? = synchronized(networkLock) { regime.allowlist(snapshotLocked().key) }
 
+    /** Publish only while the same observed generation is current. Callback must not block. */
+    internal fun withCurrentRegime(snapshot: NetworkSnapshot, publish: (NetworkAssessment?) -> Unit) {
+        synchronized(networkLock) {
+            if (snapshotLocked() == snapshot) publish(regime.allowlist(snapshot.key))
+        }
+    }
+
     /** Опровергнут (подключился сервер, который под списком отказывал): режим снова неизвестен. */
     fun forgetRegime() = synchronized(networkLock) { regime.forget() }
 
@@ -96,11 +103,18 @@ class DesktopNetworkCheck(
      * Проверить сеть. Отказ — проверке не пустить пробы мимо туннеля
      * (`NETWORK_CHECK_UNAVAILABLE`); null — уже идёт другая проверка.
      */
-    suspend fun run(trigger: Trigger = Trigger.BUTTON, onResult: (ProbeResult) -> Unit = {}): Outcome<NetworkAssessment>? = withContext(Dispatchers.IO) {
+    suspend fun run(trigger: Trigger = Trigger.BUTTON, onResult: (ProbeResult) -> Unit = {}): Outcome<NetworkAssessment>? =
+        runInternal(trigger, onResult, null)
+
+    internal suspend fun runForNetwork(snapshot: NetworkSnapshot): Outcome<NetworkAssessment>? =
+        runInternal(Trigger.NETWORK_CHANGE, {}, snapshot)
+
+    private suspend fun runInternal(trigger: Trigger, onResult: (ProbeResult) -> Unit,
+                                    expected: NetworkSnapshot?): Outcome<NetworkAssessment>? = withContext(Dispatchers.IO) {
         if (!checking.compareAndSet(false, true)) return@withContext null
         quiet.begin()
         try {
-            assess(trigger, onResult)
+            assess(trigger, onResult, expected)
         } catch (_: ChangedNetwork) {
             val diagnostic = Diagnostic.error(DiagCode.NETWORK_CHECK_UNAVAILABLE,
                 "Сеть изменилась во время проверки; результат не применён.")
@@ -113,12 +127,15 @@ class DesktopNetworkCheck(
         }
     }
 
-    private suspend fun assess(trigger: Trigger, onResult: (ProbeResult) -> Unit): Outcome<NetworkAssessment> {
+    private suspend fun assess(trigger: Trigger, onResult: (ProbeResult) -> Unit,
+                               expected: NetworkSnapshot?): Outcome<NetworkAssessment> {
+        val snapshot = expected ?: observeNetwork()
+        requireCurrent(snapshot)
         probeNetwork.ready()?.let {
             log.diagnostic(it)
             return Outcome.failure(it)
         }
-        val snapshot = observeNetwork()
+        requireCurrent(snapshot)
         val type = snapshot.type
         val underlying = if (snapshot.key == null) Prober { ProbeResult(it, ProbeOutcome.UNREACHABLE) }
             else prober(probeNetwork)

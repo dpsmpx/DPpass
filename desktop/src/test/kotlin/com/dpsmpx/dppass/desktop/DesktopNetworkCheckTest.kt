@@ -121,6 +121,27 @@ class DesktopNetworkCheckTest {
     }
 
     @Test
+    fun scheduledAssessmentRejectsOldGenerationBeforeFirstProbe() = runBlocking {
+        var count = 0
+        val c = check { kind, target ->
+            count++
+            allowlist(kind, target)
+        }
+        val original = network
+        val old = c.observeNetwork()
+        network = null
+        c.observeNetwork()
+        network = original
+        c.observeNetwork()
+        assertIs<Outcome.Failure>(c.runForNetwork(old))
+        assertEquals(0, count)
+        var published = false
+        c.withCurrentRegime(old) { published = true }
+        assertTrue(!published)
+        assertTrue(!c.busy())
+    }
+
+    @Test
     fun normalNetworkIsNotAnAllowlist() = runBlocking {
         val c = check { kind, _ -> if (kind == ProbeKind.CAPTIVE) ProbeOutcome.INCONCLUSIVE else ProbeOutcome.SUCCESS }
         assertIs<Outcome.Success<*>>(c.run())

@@ -541,7 +541,6 @@ class DesktopSession(
                             changes ?: NetworkChangeChecks(Clock.MONOTONIC).also { changes = it },
                             { checkOnNetworkChange() },
                             { sessionRegime = it },
-                            graph.host::network,
                         )
                         networkWatch = scope.launch(Dispatchers.IO) { net.run { delay(it) } }
                     }
@@ -622,7 +621,6 @@ class DesktopSession(
                         changes ?: NetworkChangeChecks(Clock.MONOTONIC).also { changes = it },
                         { checkOnNetworkChange() },
                         { sessionRegime = it },
-                        graph.host::network,
                     )
                     networkWatch = scope.launch(Dispatchers.IO) { net.run { delay(it) } }
                 }
