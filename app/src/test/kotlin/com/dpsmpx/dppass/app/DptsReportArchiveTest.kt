@@ -25,6 +25,33 @@ class DptsReportArchiveTest {
         assertEquals(listOf(records[0]), reopened.list())
     }
 
+    @Test fun exportPreservesIndependentTextCsvAndUtf8Lengths() = withArchive { dir, archive ->
+        assertTrue(archive.save("Отчёт\n=== END RECORD ===", "a,b\r\n1,2\r\n", 1))
+        assertTrue(archive.save("second", null, 2))
+        assertTrue(archive.save("damaged", null, 3))
+        val bad = requireNotNull(archive.list()).first()
+        File(dir, bad.id + ".report").writeBytes(byteArrayOf(1))
+        val inventory = requireNotNull(archive.inventory())
+        val exported = requireNotNull(archive.exportSnapshot(inventory))
+        assertTrue(exported.contains("records=2 damaged=1 blocked=0"))
+        assertTrue(exported.contains("report_utf8_bytes=6\nsecond\ncsv_utf8_bytes=0\n"))
+        val first = inventory.records.last()
+        assertTrue(exported.contains("report_utf8_bytes=${first.report.encodeToByteArray().size}\n${first.report}\ncsv_utf8_bytes=${first.csv!!.encodeToByteArray().size}\n${first.csv}"))
+        assertTrue(!exported.contains(bad.id))
+        assertEquals(inventory, archive.inventory())
+    }
+
+    @Test fun exportRejectsChangedOrEmptyInventory() = withArchive { _, archive ->
+        assertEquals(null, archive.exportSnapshot(requireNotNull(archive.inventory())))
+        assertTrue(archive.save("one", null, 1))
+        val old = requireNotNull(archive.inventory())
+        assertTrue(archive.save("two", null, 2))
+        assertEquals(null, archive.exportSnapshot(old))
+        val latest = requireNotNull(archive.inventory())
+        assertTrue(archive.delete(latest.records.last()))
+        assertEquals(null, archive.exportSnapshot(latest))
+    }
+
     @Test fun fullArchiveNeverEvictsAndOversizedFieldsAreRefused() = withArchive { _, archive ->
         assertFalse(archive.save("", null))
         assertFalse(archive.save("я".repeat(DptsReportArchive.MAX_FIELD_BYTES), null))

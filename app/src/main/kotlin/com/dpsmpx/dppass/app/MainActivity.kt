@@ -86,7 +86,7 @@ class MainActivity : Activity(), Host {
     private var pendingImport: String? = null
 
     /** Документ экспорта до выбора файла (D-11): только в памяти, после записи — забыт. */
-    private var pendingExport: String? = null
+    private val pendingExport = PendingDocumentExport()
     private var pendingDptsImport: DptsWorkspace.ImportRequest<Zapret2AutoTestScreen>? = null
     private var backCallback: OnBackInvokedCallback? = null
     private var firstFrameObserver: StartupFrameObserver? = null
@@ -579,6 +579,10 @@ class MainActivity : Activity(), Host {
     }
 
     override fun saveDocument(name: String, text: String) {
+        if (!pendingExport.offer(text)) {
+            toast(getString(R.string.export_busy))
+            return
+        }
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType(when {
@@ -588,19 +592,20 @@ class MainActivity : Activity(), Host {
             })
             .putExtra(Intent.EXTRA_TITLE, name)
         try {
-            pendingExport = text
             @Suppress("DEPRECATION") // Activity Result API есть только в AndroidX, а его нет (D-34)
             startActivityForResult(intent, REQUEST_EXPORT)
         } catch (e: android.content.ActivityNotFoundException) {
-            pendingExport = null
+            pendingExport.clear()
             toast(getString(R.string.no_system_screen))
+        } catch (e: SecurityException) {
+            pendingExport.clear()
+            toast(getString(R.string.export_failed))
         }
     }
 
     /** Запись экспорта в выбранный файл — в фоне; документ после неё забыт. */
     private fun writeExport(uri: Uri) {
-        val text = pendingExport ?: return toast(getString(R.string.export_failed))
-        pendingExport = null
+        val text = pendingExport.take() ?: return toast(getString(R.string.export_failed))
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 try {
@@ -678,7 +683,10 @@ class MainActivity : Activity(), Host {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (AppGraph.storageRecovery.blocked()) return
+        if (AppGraph.storageRecovery.blocked()) {
+            if (requestCode == REQUEST_EXPORT) pendingExport.clear()
+            return
+        }
         when {
             requestCode == REQUEST_VPN && resultCode == RESULT_OK -> {
                 val reconnect = pendingVpnReconnect
@@ -699,8 +707,14 @@ class MainActivity : Activity(), Host {
                 }
             }
             requestCode == REQUEST_QR && resultCode == RESULT_OK -> data?.data?.let(::readQr)
-            requestCode == REQUEST_EXPORT && resultCode == RESULT_OK -> data?.data?.let(::writeExport)
-            requestCode == REQUEST_EXPORT -> pendingExport = null
+            requestCode == REQUEST_EXPORT -> {
+                val uri = data?.data
+                if (resultCode == RESULT_OK && uri != null) writeExport(uri)
+                else {
+                    pendingExport.clear()
+                    if (resultCode == RESULT_OK) toast(getString(R.string.export_failed))
+                }
+            }
         }
     }
 
@@ -752,6 +766,7 @@ class MainActivity : Activity(), Host {
         firstFrameObserver = null
         recoveryDialog?.dismiss()
         recoveryDialog = null
+        pendingExport.clear()
         scope.cancel()
         super.onDestroy()
     }

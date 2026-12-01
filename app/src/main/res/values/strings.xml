@@ -548,8 +548,9 @@
     <string name="export_full_title">Save with secrets?</string>
     <string name="export_full_text">The file will contain server IDs and passwords: anyone who gets it can use your servers. Keep it like a password and do not send it to chats.</string>
     <string name="export_full_confirm">Save</string>
-    <string name="export_done">Configuration saved</string>
-    <string name="export_failed">Configuration not saved</string>
+    <string name="export_done">File saved</string>
+    <string name="export_failed">File not saved</string>
+    <string name="export_busy">Finish or cancel the current file selection first.</string>
     <string name="export_none">No active configuration — nothing to export</string>
     <!-- Срок следующего автообновления (D-39) -->
     <string name="subs_next">next %1$s</string>
@@ -1123,4 +1124,7 @@
     <string name="dpts_search_selected">Preset selected. Load it to edit.</string>
     <string name="dpts_preview_stored">View saved preset</string>
     <string name="dpts_export_stored">Export saved preset</string>
+    <string name="dpts_archive_export_all">Export archive</string>
+    <string name="dpts_archive_export_confirm">Save %1$d archived reports and their available CSV sections to one text file? Damaged: %2$d; inaccessible: %3$d. These entries are excluded. This does not train models or change the archive.</string>
+    <string name="dpts_archive_export_changed">Archive changed or diagnostics started. Open the archive again.</string>
 </resources>

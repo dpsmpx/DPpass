@@ -571,8 +571,9 @@
     <string name="export_full_title">Сохранить с секретами?</string>
     <string name="export_full_text">В файле будут идентификаторы и пароли серверов: любой, у кого он окажется, сможет пользоваться вашими серверами. Храните его как пароль и не отправляйте в чаты.</string>
     <string name="export_full_confirm">Сохранить</string>
-    <string name="export_done">Конфигурация сохранена</string>
-    <string name="export_failed">Конфигурация не сохранена</string>
+    <string name="export_done">Файл сохранён</string>
+    <string name="export_failed">Файл не сохранён</string>
+    <string name="export_busy">Сначала завершите или отмените текущий выбор файла.</string>
     <string name="export_none">Активной конфигурации нет — экспортировать нечего</string>
     <!-- Срок следующего автообновления (D-39) -->
     <string name="subs_next">следующее %1$s</string>
@@ -1152,4 +1153,7 @@
     <string name="dpts_search_selected">Пресет выбран. Загрузите его для редактирования.</string>
     <string name="dpts_preview_stored">Просмотреть сохранённый пресет</string>
     <string name="dpts_export_stored">Экспорт сохранённого пресета</string>
+    <string name="dpts_archive_export_all">Экспорт архива</string>
+    <string name="dpts_archive_export_confirm">Сохранить %1$d архивных отчётов и доступные CSV-секции в один текстовый файл? Повреждено: %2$d; недоступно: %3$d. Эти записи исключаются. Архив и модели не изменятся.</string>
+    <string name="dpts_archive_export_changed">Архив изменился или началась диагностика. Откройте архив заново.</string>
 </resources>
