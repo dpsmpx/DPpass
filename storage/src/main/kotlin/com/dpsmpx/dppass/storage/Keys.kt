@@ -27,6 +27,11 @@ interface KeyWrapper {
 
     fun unwrap(sealed: ByteArray): ByteArray
 
+    /** Explicit recovery only, after all active encrypted records have been archived.
+     * Implementations may replace a provably permanently invalid wrapper, never a usable one.
+     * Missing wrappers can be created on the next ordinary access. */
+    fun prepareAfterReset() = Unit
+
     /** Ключ-обёртка утрачен или обёрнутый ключ необратимо испорчен — само не пройдёт. */
     class KeyLost(message: String, cause: Throwable? = null) : Exception(message, cause)
 }
@@ -113,6 +118,15 @@ class WrappedKeyProvider(
                 is Outcome.Success -> r.value
             }
             if (archived == null || !archived.contentEquals(expected)) return recoveryConflict()
+        }
+        // Verify archive and absence of active records before asking the platform to
+        // recover its wrapper. Keep the original envelope if recovery itself fails.
+        try {
+            wrapper.prepareAfterReset()
+        } catch (e: Exception) {
+            return unavailable("ключ-обёртка не подготовлен после сброса", cause = e)
+        }
+        if (expected != null) {
             store.delete(KEY).let { if (it is Outcome.Failure) return it }
         }
         cached?.fill(0)
@@ -150,16 +164,23 @@ class WrappedKeyProvider(
         val sealed = try {
             wrapper.create()
             wrapper.wrap(dek)
+        } catch (e: KeyWrapper.KeyLost) {
+            dek.fill(0)
+            return lost("ключ данных не создан: ключ-обёртка утрачен", e)
         } catch (e: Exception) {
+            dek.fill(0)
             return unavailable("ключ данных не создан", cause = e)
         }
         return when (val w = store.write(KEY, sealed)) {
-            is Outcome.Failure -> unavailable("новый ключ данных не сохранён — не используется", w.diagnostics)
+            is Outcome.Failure -> {
+                dek.fill(0)
+                unavailable("новый ключ данных не сохранён — не используется", w.diagnostics)
+            }
             is Outcome.Success -> Outcome.Success(dek)
         }
     }
 
-    private fun unavailable(message: String, causes: List<Diagnostic> = emptyList(), cause: Throwable? = null): Outcome<ByteArray> {
+    private fun unavailable(message: String, causes: List<Diagnostic> = emptyList(), cause: Throwable? = null): Outcome.Failure {
         val d = cause?.let { Diagnostic.fromThrowable(DiagCode.STORAGE_DATA_KEY_UNAVAILABLE, message, it) }
             ?: Diagnostic.error(DiagCode.STORAGE_DATA_KEY_UNAVAILABLE, message)
         return Outcome.failure(d.copy(causes = d.causes + causes))
