@@ -1107,4 +1107,7 @@
     <string name="strategy_status_head">%1$s: %2$d observations; sparse %3$d / %4$d</string>
     <string name="strategy_status_html">Verified HTML calibration observations: %1$d</string>
     <string name="strategy_status_note">This shows the last saved snapshot, not live counters or proof of content availability. Sparse quotas can replace inactive weights when full.</string>
+    <string name="dpts_copy_script">Copy preset as personal</string>
+    <string name="dpts_copy_name">New personal preset name</string>
+    <string name="dpts_script_copied">Preset copied. Load it to edit.</string>
 </resources>

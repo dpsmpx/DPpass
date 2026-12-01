@@ -96,6 +96,38 @@ class DptsSavedScriptsTest {
         assertEquals(DptsSavedScripts.Edit.READY, DptsSavedScripts.saveAdmission(values, "0", "updated", "draft"))
     }
 
+    @Test fun copyUsesExactCatalogIdentityAndNeverOverwrites() {
+        val builtIn = mapOf("same" to "builtin")
+        val values = mapOf("script.same" to "personal", "script.hidden" to 42)
+        val personal = DptsSavedScripts.ScriptEntry(DptsSavedScripts.ScriptId("same", true), "personal")
+        val standard = DptsSavedScripts.ScriptEntry(DptsSavedScripts.ScriptId("same", false), "builtin")
+        val ready = DptsSavedScripts.Edit.READY
+        assertEquals(ready, DptsSavedScripts.copyAdmission(values, builtIn, personal, "copy"))
+        assertEquals(ready, DptsSavedScripts.copyAdmission(values, builtIn, standard, "copy"))
+        assertEquals(DptsSavedScripts.Edit.OCCUPIED,
+            DptsSavedScripts.copyAdmission(values, builtIn, personal, "same"))
+        assertEquals(DptsSavedScripts.Edit.OCCUPIED,
+            DptsSavedScripts.copyAdmission(values, builtIn, standard, "hidden"))
+        assertEquals(DptsSavedScripts.Edit.CHANGED,
+            DptsSavedScripts.copyAdmission(values, builtIn, personal.copy(source = "old"), "copy"))
+        assertEquals(DptsSavedScripts.Edit.CHANGED,
+            DptsSavedScripts.copyAdmission(values, builtIn, standard.copy(source = "old"), "copy"))
+        assertEquals(DptsSavedScripts.Edit.CHANGED,
+            DptsSavedScripts.copyAdmission(emptyMap<String, String>(), builtIn, personal, "copy"))
+        assertEquals(DptsSavedScripts.Edit.INVALID,
+            DptsSavedScripts.copyAdmission(values, builtIn, standard, ""))
+        val full = (0 until DptsSavedScripts.MAX_SCRIPTS).associate { "script.$it" to 42 }
+        assertEquals(DptsSavedScripts.Edit.LIMIT,
+            DptsSavedScripts.copyAdmission(full, builtIn, standard, "copy"))
+    }
+
+    @Test fun delayedImportSnapshotIncludesNameAsWellAsSource() {
+        val snapshot = DptsSavedScripts.EditorSnapshot("name", "script")
+        assertEquals(snapshot, DptsSavedScripts.EditorSnapshot("name", "script"))
+        assertFalse(snapshot == snapshot.copy(name = "new name"))
+        assertFalse(snapshot == snapshot.copy(source = "new script"))
+    }
+
     @Test fun renameCannotOverwriteOtherDraftOrUseBuiltInIdentity() {
         val entry = DptsSavedScripts.ScriptEntry(DptsSavedScripts.ScriptId("old", true), "draft")
         val values = mapOf("script.old" to "draft", "script.used" to 42)

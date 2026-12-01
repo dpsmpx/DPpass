@@ -64,6 +64,23 @@ internal object DptsSavedScripts {
         return Edit.READY
     }
 
+    /** Copy an exact catalog entry into a new personal slot, never replacing an existing entry. */
+    fun copyAdmission(values: Map<String, *>, builtIn: Map<String, String>,
+        entry: ScriptEntry, name: String): Edit {
+        if (!validDraft(name, entry.source)) return Edit.INVALID
+        val current = if (entry.id.personal) {
+            val key = preferenceKey(entry.id) ?: return Edit.INVALID
+            values[key]
+        } else builtIn[entry.id.name]
+        if (current != entry.source) return Edit.CHANGED
+        if (values.containsKey(PREFIX + name)) return Edit.OCCUPIED
+        if (values.keys.count { it.startsWith(PREFIX) } >= MAX_SCRIPTS) return Edit.LIMIT
+        return Edit.READY
+    }
+
+    /** Delayed dialog decisions must still refer to the same editable draft. */
+    data class EditorSnapshot(val name: String, val source: String)
+
     // Ignore malformed preference values. The stable order makes the limit
     // independent of SharedPreferences iteration order. Do not delete drafts.
     fun restore(values: Map<String, *>): MutableMap<String, String> {

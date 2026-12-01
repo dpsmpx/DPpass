@@ -231,3 +231,8 @@ python tools/localdpi/verify_acceptance_report.py NATIVE_CANDIDATE.txt device-re
 ```
 
 Exit 0 means the report's base APK and packaged ARM64 JNI hashes match the manifest, the single-APK installation is declared, and all twelve ordered local cases, counters and totals are consistent with a completed PASS. A legacy nine-row report is no longer sufficient for current candidate acceptance. Exit 1 means no verified match; exit 2 means invalid input or I/O failure. The tool does not authenticate a text report, prove actual device execution or certify remote network access. Obtain the manifest directly from trusted CI and retain the original device report. No uploaded data, network calls, subprocesses, or private device paths are required.
+
+
+### Copy a preset (Android workspace)
+
+Files and sharing offers an explicit copy of the selected built-in or personal preset into a new personal name. The stored source is copied, not unsaved editor text. The destination must be unoccupied (including malformed entries), the source must still match the catalog, and the 30-preset limit applies. The editor and its diagnostic evidence are untouched; load the copy separately to edit it. A delayed import confirmation cannot replace a changed draft; importing identical text retains its name. No script is executed or used for learning by these actions. Android UI acceptance remains pending.
