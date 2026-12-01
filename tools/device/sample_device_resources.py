@@ -11,6 +11,9 @@ import time
 PACKAGE = "com.dpsmpx.dppass"
 SCENARIOS = ("idle", "subscription", "local-vpn", "root-socket", "root-packet")
 MAX_OUTPUT = 1024 * 1024
+# BatteryService temperature is in tenths of a degree Celsius.
+TEMPERATURE_MIN = -400
+TEMPERATURE_MAX = 1000
 SERIAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:\[\]%-]{0,255}")
 
 
@@ -82,7 +85,7 @@ def meminfo(text, expected_pid):
 def battery(text):
     values = {}
     keys = {"level", "scale", "Charge counter", "AC powered", "USB powered",
-            "Wireless powered", "Dock powered"}
+            "Wireless powered", "Dock powered", "temperature"}
     for line in text.splitlines():
         key, sep, value = line.strip().partition(":")
         if not sep or key not in keys:
@@ -103,8 +106,24 @@ def battery(text):
     charge = values.get("Charge counter")
     # HAL may omit this measurement or expose a negative sentinel.
     charge_uah = integer(charge, 0, 2147483647) if charge and re.fullmatch(r"[0-9]{1,10}", charge) else None
+    raw_temp = values.get("temperature", "")
+    temp = int(raw_temp) if re.fullmatch(r"-?[0-9]{1,4}", raw_temp) else None
+    if temp is not None and not TEMPERATURE_MIN <= temp <= TEMPERATURE_MAX:
+        temp = None
     return {"battery_level": level, "battery_scale": scale,
-            "external_power": powered, "device_charge_uah": charge_uah}
+            "external_power": powered, "device_charge_uah": charge_uah,
+            "battery_temperature_deci_c": temp}
+
+
+def thermal_status(text):
+    """Read only the global Android thermal severity; ignore named sensors."""
+    if text is None:
+        return None
+    matches = re.findall(r"(?m)^[ \t]*Thermal Status:[ \t]*([^\r\n]*)$", text)
+    if len(matches) != 1:
+        return None
+    value = matches[0].strip()
+    return int(value) if re.fullmatch(r"[0-6]", value) else None
 
 
 def bounds(samples, interval):
@@ -168,6 +187,7 @@ def collect(scenario, samples, interval, serial=None, adb="adb",
         before = stat(current)
         memory = meminfo(shell("dumpsys", "meminfo", str(current)), current)
         power = battery(shell("dumpsys", "battery"))
+        thermal = thermal_status(optional_shell("dumpsys", "thermalservice")) if sdk >= 29 else None
         after = stat(current)
         now = round((clock() - started) * 1000)
         if pid(shell("pidof", PACKAGE)) != current:
@@ -191,11 +211,12 @@ def collect(scenario, samples, interval, serial=None, adb="adb",
                 if cpu_percent > 100000:
                     raise ValueError("implausible CPU utilization")
             previous_cpu, previous_cpu_time = after[1], now
-        records.append({"elapsed_ms": now, **memory, **power, "cpu_percent": cpu_percent})
+        records.append({"elapsed_ms": now, **memory, **power, "cpu_percent": cpu_percent,
+                        "thermal_status": thermal})
     # Do not export serial, PID, device model, addresses or other raw dumps.
     pss = [row["pss_kib"] for row in records]
     return {
-        "format": "dppass_device_resources_v2",
+        "format": "dppass_device_resources_v3",
         "scenario_user_label": scenario,
         "scenario_verified": False,
         "android_sdk": sdk,
@@ -207,6 +228,7 @@ def collect(scenario, samples, interval, serial=None, adb="adb",
         "process_restart": ("pid_and_start_time_checked" if identity_complete
                             else "not_observed_at_sample_boundaries"),
         "cpu_attribution": "main_process_interval_one_core_100_percent",
+        "thermal_attribution": "whole_device_sampled_only",
     }
 
 

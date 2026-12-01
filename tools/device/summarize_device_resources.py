@@ -6,7 +6,7 @@ from pathlib import Path
 import statistics
 import sys
 
-from sample_device_resources import SCENARIOS, bounds
+from sample_device_resources import SCENARIOS, TEMPERATURE_MIN, TEMPERATURE_MAX, bounds
 
 MAX_BYTES = 256 * 1024
 MAX_SERIES = 20
@@ -43,10 +43,15 @@ def read_series(path):
 def validate(data):
     if not isinstance(data, dict):
         raise ValueError("invalid resource series")
-    modern = data.get("format") == "dppass_device_resources_v2"
+    thermal = data.get("format") == "dppass_device_resources_v3"
+    modern = thermal or data.get("format") == "dppass_device_resources_v2"
     expected_keys = KEYS | {"cpu_attribution"} if modern else KEYS
+    expected_rows = ROW_KEYS | {"cpu_percent"} if modern else ROW_KEYS
+    if thermal:
+        expected_keys |= {"thermal_attribution"}
+        expected_rows |= {"battery_temperature_deci_c", "thermal_status"}
     if (set(data) != expected_keys
-            or data["format"] not in ("dppass_device_resources_v1", "dppass_device_resources_v2")
+            or data["format"] not in ("dppass_device_resources_v1", "dppass_device_resources_v2", "dppass_device_resources_v3")
             or data["scenario_user_label"] not in SCENARIOS
             or data["scenario_verified"] is not False
             or data["battery_attribution"] != "whole_device_only"
@@ -54,7 +59,8 @@ def validate(data):
             or data["process_restart"] not in (
                 ("not_observed_at_sample_boundaries", "pid_and_start_time_checked") if modern
                 else ("not_observed_at_sample_boundaries",))
-            or (modern and data["cpu_attribution"] != "main_process_interval_one_core_100_percent")):
+            or (modern and data["cpu_attribution"] != "main_process_interval_one_core_100_percent")
+            or (thermal and data["thermal_attribution"] != "whole_device_sampled_only")):
         raise ValueError("invalid resource series contract")
     checked_int(data["android_sdk"], 26, 1000)
     interval = checked_int(data["interval_seconds"], 5, 300)
@@ -64,7 +70,7 @@ def validate(data):
     bounds(len(rows), interval)
     previous = -1
     for index, row in enumerate(rows):
-        if not isinstance(row, dict) or set(row) != (ROW_KEYS | {"cpu_percent"} if modern else ROW_KEYS):
+        if not isinstance(row, dict) or set(row) != expected_rows:
             raise ValueError("invalid sample fields")
         elapsed = checked_int(row["elapsed_ms"], 0, 12_000_000)
         if elapsed <= previous:
@@ -82,6 +88,13 @@ def validate(data):
             value = row["cpu_percent"]
             if index == 0 or type(value) not in (int, float) or not 0 <= value <= 100000:
                 raise ValueError("invalid CPU interval")
+        if thermal:
+            if row["battery_temperature_deci_c"] is not None:
+                checked_int(row["battery_temperature_deci_c"], TEMPERATURE_MIN, TEMPERATURE_MAX)
+            if row["thermal_status"] is not None:
+                if data["android_sdk"] < 29:
+                    raise ValueError("thermal status unsupported on this SDK")
+                checked_int(row["thermal_status"], 0, 6)
     pss = [row["pss_kib"] for row in rows]
     expected = {"min": min(pss), "median": statistics.median(pss), "max": max(pss)}
     saved = data["pss_kib"]
@@ -116,7 +129,17 @@ def summarize(data):
     # Weight by observed elapsed time, not the configured sampling cadence.
     weighted_cpu = (sum(value * duration for value, duration in zip(cpu, intervals)) / elapsed
                     if complete_cpu and elapsed > 0 else None)
+    temperatures = [row["battery_temperature_deci_c"] for row in rows
+                    if row.get("battery_temperature_deci_c") is not None]
+    thermal_states = [row["thermal_status"] for row in rows if row.get("thermal_status") is not None]
     return {"scenario": data["scenario_user_label"], "sdk": data["android_sdk"],
+            "temperature_min": min(temperatures) / 10 if temperatures else None,
+            "temperature_median": statistics.median(temperatures) / 10 if temperatures else None,
+            "temperature_max": max(temperatures) / 10 if temperatures else None,
+            "temperature_available": len(temperatures),
+            "thermal_max": max(thermal_states) if thermal_states else None,
+            "thermal_available": len(thermal_states),
+            "thermal_elevated": sum(value >= 3 for value in thermal_states),
             "cpu_median": statistics.median(cpu) if complete_cpu else None,
             "cpu_max": max(cpu) if complete_cpu else None,
             "cpu_weighted": weighted_cpu,
@@ -166,6 +189,23 @@ def render_groups(summaries):
     return lines
 
 
+def render_thermal(summaries):
+    lines = ["", "## Device thermal context", "",
+             "Battery temperature is not CPU temperature. Thermal status is Android's device-wide severity (0–6); "
+             "3+ means severe or higher. These are sampled observations, not proof of throttling or its cause.",
+             "Ranges and counts describe available observations only; missing samples are not normal readings.", "",
+             "| Series | Battery temperature min / median / max °C | Temperature coverage | Maximum thermal status | Status coverage | Severe or higher samples |",
+             "|---:|---:|---:|---:|---:|---:|"]
+    for index, row in enumerate(summaries, 1):
+        temps = "—" if row["temperature_min"] is None else " / ".join(
+            f"{row[key]:.1f}" for key in ("temperature_min", "temperature_median", "temperature_max"))
+        status = "—" if row["thermal_max"] is None else str(row["thermal_max"])
+        severe = "—" if not row["thermal_available"] else f"{row['thermal_elevated']} / {row['thermal_available']}"
+        lines.append(f"| {index} | {temps} | {row['temperature_available']} / {row['samples']} | "
+                     f"{status} | {row['thermal_available']} / {row['samples']} | {severe} |")
+    return lines
+
+
 def render(series, compare_baseline=False, group_scenarios=False):
     if not 1 <= len(series) <= MAX_SERIES:
         raise ValueError("invalid number of series")
@@ -207,6 +247,8 @@ def render(series, compare_baseline=False, group_scenarios=False):
         lines += ["", "Baseline deltas requested by operator; identical SDK does not prove comparable hardware or workload."]
     lines += ["", "Battery endpoint changes require at least five minutes, consistent scale, and all sampled power states unplugged. "
               "Unavailable measurements remain blank (—). No rates are extrapolated."]
+    if any(data["format"] == "dppass_device_resources_v3" for data in series):
+        lines.extend(render_thermal(summaries))
     if group_scenarios:
         lines.extend(render_groups(summaries))
     return "\n".join(lines)

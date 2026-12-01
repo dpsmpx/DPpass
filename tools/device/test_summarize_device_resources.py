@@ -31,7 +31,49 @@ def modern_series():
     return data
 
 
+def thermal_series():
+    data = modern_series()
+    data["format"] = "dppass_device_resources_v3"
+    data["thermal_attribution"] = "whole_device_sampled_only"
+    data["samples"][0].update(battery_temperature_deci_c=320, thermal_status=0)
+    data["samples"][1].update(battery_temperature_deci_c=380, thermal_status=3)
+    return data
+
+
 class SummaryTests(unittest.TestCase):
+    def test_thermal_context_and_missing_coverage(self):
+        data = thermal_series()
+        row = v.summarize(v.validate(data))
+        self.assertEqual(32, row["temperature_min"])
+        self.assertEqual(35, row["temperature_median"])
+        self.assertEqual(38, row["temperature_max"])
+        self.assertEqual(3, row["thermal_max"])
+        self.assertEqual(1, row["thermal_elevated"])
+        self.assertIn("32.0 / 35.0 / 38.0 | 2 / 2 | 3 | 2 / 2 | 1 / 2", v.render([data]))
+        data["samples"][1].update(battery_temperature_deci_c=None, thermal_status=None)
+        self.assertIn("32.0 / 32.0 / 32.0 | 1 / 2 | 0 | 1 / 2 | 0 / 1", v.render([data]))
+        self.assertIn("— | 0 / 2 | — | 0 / 2 | —", v.render([data, modern_series(), series()]))
+        self.assertNotIn("Device thermal context", v.render([modern_series()]))
+
+    def test_invalid_thermal_fields_and_schema(self):
+        for key, value in (("battery_temperature_deci_c", True), ("battery_temperature_deci_c", 1001),
+                           ("battery_temperature_deci_c", -401), ("thermal_status", 7),
+                           ("thermal_status", -1), ("thermal_status", 1.0)):
+            data = thermal_series()
+            data["samples"][0][key] = value
+            with self.assertRaises(ValueError):
+                v.validate(data)
+        data = thermal_series()
+        data["android_sdk"] = 28
+        with self.assertRaises(ValueError):
+            v.validate(data)
+        for row in data["samples"]:
+            row["thermal_status"] = None
+        v.validate(data)
+        del data["thermal_attribution"]
+        with self.assertRaises(ValueError):
+            v.validate(data)
+
     def test_cpu_summary_and_legacy_series(self):
         data = modern_series()
         result = v.summarize(v.validate(data))
