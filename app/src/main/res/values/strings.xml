@@ -1123,4 +1123,7 @@
     <string name="dpts_search_selected">Preset selected. Load it to edit.</string>
     <string name="dpts_preview_stored">View saved preset</string>
     <string name="dpts_export_stored">Export saved preset</string>
+    <string name="dpts_archive_export_all">Export archive</string>
+    <string name="dpts_archive_export_confirm">Save %1$d archived reports and their available CSV sections to one text file? Damaged: %2$d; inaccessible: %3$d. These entries are excluded. This does not train models or change the archive.</string>
+    <string name="dpts_archive_export_changed">Archive changed or diagnostics started. Open the archive again.</string>
 </resources>

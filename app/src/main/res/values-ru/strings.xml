@@ -1152,4 +1152,7 @@
     <string name="dpts_search_selected">Пресет выбран. Загрузите его для редактирования.</string>
     <string name="dpts_preview_stored">Просмотреть сохранённый пресет</string>
     <string name="dpts_export_stored">Экспорт сохранённого пресета</string>
+    <string name="dpts_archive_export_all">Экспорт архива</string>
+    <string name="dpts_archive_export_confirm">Сохранить %1$d архивных отчётов и доступные CSV-секции в один текстовый файл? Повреждено: %2$d; недоступно: %3$d. Эти записи исключаются. Архив и модели не изменятся.</string>
+    <string name="dpts_archive_export_changed">Архив изменился или началась диагностика. Откройте архив заново.</string>
 </resources>

@@ -848,6 +848,9 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                     DptsReportArchive.MAX_RECORDS, inventory.blocked)
                 val dialog = AlertDialog.Builder(context).setTitle(title)
                     .setNegativeButton(android.R.string.cancel, null)
+                if (records.isNotEmpty()) dialog.setNeutralButton(R.string.dpts_archive_export_all) { _, _ ->
+                    confirmArchiveExport(inventory)
+                }
                 if (labels.isEmpty()) dialog.setMessage(R.string.dpts_archive_blocked_only)
                 else dialog.setItems(labels.toTypedArray()) { _, index ->
                     if (!diagnostic.busy) {
@@ -858,6 +861,29 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 dialog.show()
             } finally { archiveBusy = false }
         }
+    }
+
+    private fun confirmArchiveExport(inventory: DptsReportArchive.Inventory) {
+        if (archiveBusy || diagnostic.busy || inventory.records.isEmpty()) return
+        AlertDialog.Builder(context).setTitle(R.string.dpts_archive_export_all)
+            .setMessage(context.getString(R.string.dpts_archive_export_confirm,
+                inventory.records.size, inventory.damaged.size, inventory.blocked))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.dpts_archive_export_all) { _, _ ->
+                if (!archiveBusy && !diagnostic.busy) {
+                    archiveBusy = true
+                    host.scope.launch {
+                        try {
+                            val bundle = withContext(Dispatchers.IO) { archive.exportSnapshot(inventory) }
+                            if (bundle == null || diagnostic.busy) {
+                                host.toast(context.getString(R.string.dpts_archive_export_changed))
+                            } else {
+                                host.saveDocument("DPpass-DPTS-archive.txt", bundle)
+                            }
+                        } finally { archiveBusy = false }
+                    }
+                }
+            }.show()
     }
 
     private fun confirmDamagedReport(entry: DptsReportArchive.Damaged) {

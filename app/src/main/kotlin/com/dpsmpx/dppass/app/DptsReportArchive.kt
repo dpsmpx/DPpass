@@ -108,6 +108,28 @@ internal class DptsReportArchive(private val directory: File) {
         }.getOrNull()
     }
 
+    /** Export an exact, explicitly reviewed inventory as independent records, never live evidence. */
+    fun exportSnapshot(expected: Inventory): String? = synchronized(lock) {
+        if (expected.records.isEmpty()) return@synchronized null
+        val current = inventory() ?: return@synchronized null
+        if (current != expected) return@synchronized null
+        buildString {
+            append("DPpass DPTS archive export v1\n")
+            append("records=${current.records.size} damaged=${current.damaged.size} blocked=${current.blocked}\n")
+            append("Archived snapshots only; not a diagnostic result or training input.\n")
+            for (record in current.records) {
+                val reportBytes = record.report.encodeToByteArray().size
+                val csvBytes = record.csv?.encodeToByteArray()?.size ?: 0
+                append("\n=== RECORD ${record.id} saved_epoch_ms=${record.time} ===\n")
+                append("report_utf8_bytes=$reportBytes\n")
+                append(record.report)
+                append("\ncsv_utf8_bytes=$csvBytes\n")
+                record.csv?.let { append(it) }
+                append("\n=== END RECORD ===\n")
+            }
+        }
+    }
+
     fun deleteDamaged(expected: Damaged): Boolean = synchronized(lock) {
         runCatching {
             val name = expected.id + ".report"
