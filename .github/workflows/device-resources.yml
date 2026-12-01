@@ -6,6 +6,7 @@ on:
       - 'tools/device/*summarize_root_socket.py'
       - 'tools/device/*summarize_performance_timing.py'
       - 'tools/device/*summarize_server_auto.py'
+      - 'tools/device/*summarize_dpts_csv.py'
       - '.github/workflows/device-resources.yml'
   pull_request:
     paths:
@@ -13,6 +14,7 @@ on:
       - 'tools/device/*summarize_root_socket.py'
       - 'tools/device/*summarize_performance_timing.py'
       - 'tools/device/*summarize_server_auto.py'
+      - 'tools/device/*summarize_dpts_csv.py'
       - '.github/workflows/device-resources.yml'
 permissions:
   contents: read
