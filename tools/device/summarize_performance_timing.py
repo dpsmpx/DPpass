@@ -18,6 +18,7 @@ EVENTS = ("startup_phase", "connection_ready_timing", "connection_downstream_tim
 ACTIVATION_PHASES = ("WAIT_LOCK", "READ_STATE", "VALIDATION", "CAPABILITY", "COMPILE",
                      "BACKEND_VALIDATION", "HEALTH_CHECK", "COMMIT", "REJECTION_HISTORY", "TOTAL")
 MAX_MS = 3_600_000
+MAX_LOGS = 12
 
 
 def fields_of(tokens, expected):
@@ -136,26 +137,83 @@ def render(samples, notes=()):
     return "\n".join(rows)
 
 
+def read_log(path):
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_INPUT + 1)
+    if len(raw) > MAX_INPUT:
+        raise ValueError("журнал превышает 4 МиБ")
+    return parse_log(raw.decode("utf-8-sig"))
+
+
+def metric_order():
+    for phase in PHASES:
+        for state in (("true", "false") if phase == "ACTIVITY_RESTORE" else ("null",)):
+            yield "startup", phase, state
+    for mode in MODES:
+        for metric in (("ready",) if mode.startswith("ROOT_") else ("ready", "downstream", "after_ready")):
+            yield "connection", mode, metric
+    for phase in ACTIVATION_PHASES:
+        for state in (("ACTIVATED", "REJECTED") if phase == "TOTAL" else ("RETURNED",)):
+            yield "activation", phase, state
+
+
+def render_comparison(series):
+    """Compare each selected fragment independently against series #1."""
+    if not 2 <= len(series) <= MAX_LOGS:
+        raise ValueError("сравнение требует от 2 до 12 журналов")
+    baseline = series[0][0]
+    rows = ["# DPpass — сравнение измерений времени", "",
+            "Серия #1 — базовая. Порядок серий соответствует аргументам команды.",
+            "Условия, устройство и независимость экспортов определяет оператор; "
+            "одинаковые или пересекающиеся измерения не подтверждают повторный эксперимент.", "",
+            "| Серия | Категория | Этап / режим | Метрика / состояние | Отсчётов | "
+            "Мин., мс | Медиана, мс | Макс., мс | Δ медианы, мс |",
+            "|---:|---|---|---|---:|---:|---:|---:|---:|"]
+    for key in metric_order():
+        if not any(samples.get(key) for samples, _ in series):
+            continue
+        base = baseline.get(key)
+        for index, (samples, _) in enumerate(series, 1):
+            values = samples.get(key)
+            delta = f"{median(values) - median(base):+g}" if base and values and index > 1 else "—"
+            rows.append(f"| {index} | {key[0]} | {key[1]} | {key[2]} | "
+                        f"{describe(values)} | {delta} |")
+    rows += ["", "Δ — медиана данной серии минус медиана базовой для точно той же метрики. "
+             "Отсутствующие измерения не заменяются нулём. Серии не объединяются.",
+             "ready и downstream не доказывают доступность контента; вложенные этапы не суммируются. "
+             "Из сравнения не выводятся процент успеха, причинность или физическая приёмка."]
+    for index, (samples, notes) in enumerate(series, 1):
+        if not samples:
+            rows.append(f"\nСерия #{index}: нет записанных измерений.")
+        if notes:
+            rows.append(f"\nСерия #{index}: ограничения экспорта:")
+            rows.extend("- " + note + "." for note in notes)
+    return "\n".join(rows)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("log", type=Path)
+    parser.add_argument("log", type=Path, nargs="+")
+    parser.add_argument("--compare-baseline", action="store_true",
+                        help="сравнить медианы отдельных журналов с первым")
     args = parser.parse_args(argv)
+    if (args.compare_baseline and not 2 <= len(args.log) <= MAX_LOGS
+            or not args.compare_baseline and len(args.log) != 1):
+        parser.error("один журнал или --compare-baseline с 2–12 журналами")
     try:
-        with args.log.open("rb") as stream:
-            raw = stream.read(MAX_INPUT + 1)
-        if len(raw) > MAX_INPUT:
-            raise ValueError("журнал превышает 4 МиБ")
-        samples, notes = parse_log(raw.decode("utf-8-sig"))
+        if len({path.resolve() for path in args.log}) != len(args.log):
+            raise ValueError("один файл указан несколько раз")
+        series = [read_log(path) for path in args.log]
     except (OSError, UnicodeError):
         print("Не удалось прочитать журнал UTF-8.", file=sys.stderr)
         return 2
     except ValueError as error:
         print(str(error), file=sys.stderr)
         return 2
-    if not samples:
-        print("В выбранном фрагменте нет измерений времени.", file=sys.stderr)
+    if not any(samples for samples, _ in series):
+        print("В выбранных фрагментах нет измерений времени.", file=sys.stderr)
         return 1
-    print(render(samples, notes))
+    print(render_comparison(series) if args.compare_baseline else render(*series[0]))
     return 0
 
 

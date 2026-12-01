@@ -101,6 +101,40 @@ class TimingTests(unittest.TestCase):
         self.assertIn("| PROCESS_FIRST_ACTIVITY_FRAME_CALLBACK | — | 1 | 140 | 140 | 140 |", report)
         self.assertIn("не доказывает холодный запуск", report)
 
+    def test_comparison_exact_metrics_and_missing_baseline(self):
+        base = v.parse_log("\n".join([ready(elapsed=100), ready(elapsed=200),
+                                     startup("ACTIVITY_RESTORE", 20, "true")]))
+        candidate = v.parse_log("\n".join([ready(elapsed=120), ready("LOCAL_VPN", 40),
+                                          startup("ACTIVITY_RESTORE", 0, "false")]))
+        report = v.render_comparison([base, candidate, ({}, ("fixture limitation",))])
+        self.assertIn("| 2 | connection | SUBSCRIPTION | ready | 1 | 120 | 120 | 120 | -30 |", report)
+        self.assertIn("| 2 | connection | LOCAL_VPN | ready | 1 | 40 | 40 | 40 | — |", report)
+        self.assertIn("| 1 | connection | LOCAL_VPN | ready | — | — | — | — | — |", report)
+        self.assertIn("| 2 | startup | ACTIVITY_RESTORE | false | 1 | 0 | 0 | 0 | — |", report)
+        self.assertIn("Серия #3: нет записанных измерений", report)
+        self.assertIn("fixture limitation", report)
+        self.assertNotIn("ROOT_PACKET | downstream", report)
+        for invalid in ([], [base], [base] * (v.MAX_LOGS + 1)):
+            with self.assertRaises(ValueError):
+                v.render_comparison(invalid)
+
+    def test_comparison_cli_and_distinct_paths(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first = Path(folder) / "baseline.txt"
+            second = Path(folder) / "candidate.txt"
+            first.write_text(ready(elapsed=100), encoding="utf-8")
+            second.write_text(ready(elapsed=130), encoding="utf-8")
+            for paths, code in (([first, second], 0), ([first, first], 2)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(code, v.main(["--compare-baseline", *map(str, paths)]))
+                if code == 0:
+                    self.assertIn("| +30 |", out.getvalue())
+                    self.assertNotIn(str(first), out.getvalue())
+            second.write_text("no events", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(0, v.main(["--compare-baseline", str(first), str(second)]))
+
     def test_bounds_and_cli(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "log.txt"
