@@ -39,6 +39,29 @@ class DptsSavedScriptsTest {
         assertEquals("personal", entries.single { it.id == personalId }.source)
     }
 
+    @Test fun catalogSearchPreservesIdentityOrderAndScope() {
+        val entries = DptsSavedScripts.catalog(
+            linkedMapOf("Google TLS" to "body", "YouTube API" to "tls only in source"),
+            linkedMapOf("Google TLS" to "private draft", "Мой ТЕСТ" to "private"))
+        val all = DptsSavedScripts.CatalogScope.ALL
+        val builtin = DptsSavedScripts.CatalogScope.BUILT_IN
+        val personal = DptsSavedScripts.CatalogScope.PERSONAL
+        fun search(query: String, scope: DptsSavedScripts.CatalogScope = all) =
+            DptsSavedScripts.filterCatalog(entries, query, scope)
+        assertEquals(entries, search(" "))
+        assertEquals(listOf(entries[0], entries[2]), search("tLs GOOGLE"))
+        assertEquals(listOf(entries[0]), search("google", builtin))
+        assertEquals(listOf(entries[2]), search("google", personal))
+        assertEquals(listOf(entries[3]), search("мой тест"))
+        assertEquals(listOf(entries[2], entries[3]), search("", personal))
+        assertEquals(listOf(entries[0], entries[1]), search("", builtin))
+        assertTrue(search("private").isEmpty())
+        assertTrue(search("only in source").isEmpty())
+        assertTrue(search("google API").isEmpty())
+        assertTrue(search("missing").isEmpty())
+        assertTrue(DptsSavedScripts.filterCatalog(emptyList(), "", all).isEmpty())
+    }
+
     @Test fun editorRestorePreservesEmptyAndIncompleteDraftsWithoutTruncation() {
         val fallback = "default"
         assertEquals("", DptsSavedScripts.restoreEditor("", fallback))

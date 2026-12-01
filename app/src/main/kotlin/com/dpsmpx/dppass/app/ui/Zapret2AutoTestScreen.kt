@@ -16,6 +16,8 @@ import android.widget.Spinner
 import android.widget.ArrayAdapter
 import android.widget.AdapterView
 import android.widget.ProgressBar
+import android.widget.ListView
+import android.widget.LinearLayout
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.AppGraph
 import com.dpsmpx.dppass.app.DptsBuildIdentity
@@ -440,13 +442,13 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
     private fun selectedScript(): DptsSavedScripts.ScriptEntry? =
         dptsPresets.getOrNull(dptsPresetSpinner.selectedItemPosition)
 
+    private fun scriptLabel(entry: DptsSavedScripts.ScriptEntry): String =
+        if (entry.id.personal) context.getString(R.string.dpts_personal_label, entry.id.name)
+        else entry.id.name
+
     private fun refreshScriptCatalog(chosen: DptsSavedScripts.ScriptId? = selectedScript()?.id) {
         dptsPresets = DptsSavedScripts.catalog(DptsPresets.scripts, personalScripts)
-        val labels = dptsPresets.map { entry ->
-            if (entry.id.personal)
-                context.getString(R.string.dpts_personal_label, entry.id.name)
-            else entry.id.name
-        }
+        val labels = dptsPresets.map(::scriptLabel)
         dptsPresetSpinner.adapter = ArrayAdapter(context,
             android.R.layout.simple_spinner_item, labels).apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
@@ -660,10 +662,94 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         dialog.show()
     }
 
+    private fun selectedEntryAvailable(entry: DptsSavedScripts.ScriptEntry): Boolean =
+        DptsSavedScripts.entryAvailable(savedPreferences().all, DptsPresets.scripts, entry)
+
+    private fun findScript() {
+        if (diagnostic.busy) return
+        reloadPersonalScripts()
+        refreshScriptCatalog()
+        val entries = dptsPresets.toList()
+        val query = EditText(context).apply {
+            isSingleLine = true
+            filters = arrayOf(InputFilter.LengthFilter(DptsSavedScripts.MAX_NAME_LENGTH))
+            setHint(R.string.dpts_search_hint)
+            contentDescription = context.getString(R.string.dpts_search_hint)
+        }
+        val scope = Spinner(context).apply {
+            contentDescription = context.getString(R.string.dpts_search_scope)
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item,
+                listOf(R.string.dpts_search_all, R.string.dpts_search_builtin,
+                    R.string.dpts_search_personal).map { context.getString(it) }).apply {
+                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+        }
+        val count = Ui.text(context, R.style.Text_DPpass_Secondary)
+        val list = ListView(context)
+        var matches: List<DptsSavedScripts.ScriptEntry> = emptyList()
+        val dialog = AlertDialog.Builder(context).setTitle(R.string.dpts_find_script)
+            .setView(Ui.column(context, 8).apply {
+                val pad = Ui.dp(context, 16)
+                setPadding(pad, pad, pad, 0)
+                addView(query, Ui.matchWidth())
+                addView(scope, Ui.matchWidth())
+                addView(count, Ui.matchWidth())
+                addView(list, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(context, 240)))
+            }).setNegativeButton(android.R.string.cancel, null).create()
+        fun refreshMatches() {
+            val filter = when (scope.selectedItemPosition) {
+                1 -> DptsSavedScripts.CatalogScope.BUILT_IN
+                2 -> DptsSavedScripts.CatalogScope.PERSONAL
+                else -> DptsSavedScripts.CatalogScope.ALL
+            }
+            matches = DptsSavedScripts.filterCatalog(entries, query.text.toString(), filter)
+            list.adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1,
+                matches.map(::scriptLabel))
+            count.text = context.getString(R.string.dpts_search_count, matches.size, entries.size)
+        }
+        query.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = refreshMatches()
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+        scope.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) =
+                refreshMatches()
+            override fun onNothingSelected(parent: AdapterView<*>?) = refreshMatches()
+        }
+        list.setOnItemClickListener { _, _, position, _ ->
+            val entry = matches.getOrNull(position) ?: return@setOnItemClickListener
+            dialog.dismiss()
+            if (diagnostic.busy) return@setOnItemClickListener
+            if (!selectedEntryAvailable(entry)) { scriptEditRejected(); return@setOnItemClickListener }
+            reloadPersonalScripts()
+            refreshScriptCatalog(entry.id)
+            statusText.text = context.getString(R.string.dpts_search_selected)
+        }
+        refreshMatches()
+        dialog.show()
+    }
+
+    private fun previewStoredScript(entry: DptsSavedScripts.ScriptEntry) {
+        if (diagnostic.busy) return
+        if (!selectedEntryAvailable(entry)) { scriptEditRejected(); return }
+        AlertDialog.Builder(context).setTitle(scriptLabel(entry))
+            .setMessage(entry.source)
+            .setPositiveButton(android.R.string.ok, null).show()
+    }
+
+    private fun exportStoredScript(entry: DptsSavedScripts.ScriptEntry) {
+        if (diagnostic.busy) return
+        if (!selectedEntryAvailable(entry)) { scriptEditRejected(); return }
+        host.saveDocument("DPpass-preset.dpts.txt", entry.source)
+    }
+
     private fun showFileActions() {
         if (diagnostic.busy) return
         val actions = mutableListOf<Pair<Int, () -> Unit>>(
             R.string.dpts_new_script to { newScript() },
+            R.string.dpts_find_script to { findScript() },
             R.string.dpts_builder_title to {
                 DptsBuilderDialog.show(context) { source ->
                     offerImportedScript(source, R.string.dpts_builder_title)
@@ -694,6 +780,8 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             R.string.dpts_archive_title to { openArchive() },
         )
         selectedScript()?.let { entry ->
+            actions += R.string.dpts_preview_stored to { previewStoredScript(entry) }
+            actions += R.string.dpts_export_stored to { exportStoredScript(entry) }
             actions += R.string.dpts_copy_script to { copySelectedScript(entry) }
             if (entry.id.personal) actions += R.string.dpts_rename_script to { renameSelectedScript(entry) }
         }
@@ -839,6 +927,9 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         }
     }
 
+    internal fun importSnapshot(): DptsSavedScripts.EditorSnapshot? =
+        if (diagnostic.busy) null else editorSnapshot()
+
     internal fun offerImportedScript(source: String, title: Int = R.string.dpts_import_file) {
         if (diagnostic.busy) return
         val expected = editorSnapshot()
@@ -857,7 +948,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             }
             statusText.text = context.getString(R.string.dpts_script_loaded)
         }
-        if (expected.source.isBlank() || expected.source == source) replaceDraft()
+        if ((expected.name.isEmpty() && expected.source.isEmpty()) || expected.source == source) replaceDraft()
         else AlertDialog.Builder(context)
             .setTitle(title)
             .setMessage(R.string.dpts_replace_editor)

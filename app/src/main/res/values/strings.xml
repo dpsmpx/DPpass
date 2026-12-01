@@ -1113,4 +1113,14 @@
     <string name="dpts_new_script">New script</string>
     <string name="dpts_new_script_ready">New empty draft. Saved presets are unchanged.</string>
     <string name="dpts_editor_changed">The editor changed. Your current draft was retained.</string>
+    <string name="dpts_find_script">Find preset</string>
+    <string name="dpts_search_hint">Search preset names</string>
+    <string name="dpts_search_scope">Preset category</string>
+    <string name="dpts_search_all">All presets</string>
+    <string name="dpts_search_builtin">Built-in</string>
+    <string name="dpts_search_personal">Personal</string>
+    <string name="dpts_search_count">Matches: %1$d / %2$d</string>
+    <string name="dpts_search_selected">Preset selected. Load it to edit.</string>
+    <string name="dpts_preview_stored">View saved preset</string>
+    <string name="dpts_export_stored">Export saved preset</string>
 </resources>
