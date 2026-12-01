@@ -188,7 +188,16 @@ internal class AppUpdates(private val activity: MainActivity) {
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
 
     private fun latest(installed: Long, checkActive: () -> Unit): ReleaseUpdate? {
-        val data = request("https://api.github.com/repos/dpsmpx/DPpass/releases?per_page=100", api = true, checkActive = checkActive) { connection ->
+        val budget = ReleaseUpdatePolicy.ListingBudget()
+        return ReleaseUpdatePolicy.scanPages(checkActive) { page ->
+            releasePage(installed, page, budget, checkActive)
+        }
+    }
+
+    private fun releasePage(installed: Long, page: Int, budget: ReleaseUpdatePolicy.ListingBudget,
+        checkActive: () -> Unit): ReleaseUpdatePolicy.ReleasePage {
+        val url = "https://api.github.com/repos/dpsmpx/DPpass/releases?per_page=${ReleaseUpdatePolicy.RELEASE_PAGE_SIZE}&page=$page"
+        val data = request(url, api = true, checkActive = checkActive) { connection ->
             val out = ByteArrayOutputStream()
             connection.inputStream.use { input ->
                 val buffer = ByteArray(8192)
@@ -197,7 +206,7 @@ internal class AppUpdates(private val activity: MainActivity) {
                     val n = input.read(buffer)
                     checkActive()
                     if (n < 0) break
-                    require(n > 0 && out.size() + n <= 8 * 1024 * 1024)
+                    budget.consume(n)
                     out.write(buffer, 0, n)
                 }
             }
@@ -205,6 +214,7 @@ internal class AppUpdates(private val activity: MainActivity) {
         }
         checkActive()
         val releases = JSONArray(data)
+        require(releases.length() <= ReleaseUpdatePolicy.RELEASE_PAGE_SIZE)
         val candidates = mutableListOf<ReleaseUpdate>()
         for (i in 0 until releases.length()) {
             checkActive()
@@ -220,7 +230,7 @@ internal class AppUpdates(private val activity: MainActivity) {
             }
         }
         checkActive()
-        return ReleaseUpdatePolicy.best(candidates)
+        return ReleaseUpdatePolicy.ReleasePage(releases.length(), candidates)
     }
 
     @Suppress("DEPRECATION")
