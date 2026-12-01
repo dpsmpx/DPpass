@@ -128,6 +128,43 @@ class DptsSavedScriptsTest {
         assertFalse(snapshot == snapshot.copy(source = "new script"))
     }
 
+    @Test fun loadRevalidatesExactBuiltInAndPersonalEntries() {
+        val builtin = mapOf("same" to "builtin")
+        val values = mapOf("script.same" to "personal", "script.bad" to 42)
+        val personal = DptsSavedScripts.ScriptEntry(DptsSavedScripts.ScriptId("same", true), "personal")
+        val standard = DptsSavedScripts.ScriptEntry(DptsSavedScripts.ScriptId("same", false), "builtin")
+        assertTrue(DptsSavedScripts.entryAvailable(values, builtin, personal))
+        assertTrue(DptsSavedScripts.entryAvailable(values, builtin, standard))
+        assertFalse(DptsSavedScripts.entryAvailable(values, builtin, personal.copy(source = "builtin")))
+        assertFalse(DptsSavedScripts.entryAvailable(values, builtin, standard.copy(source = "personal")))
+        assertFalse(DptsSavedScripts.entryAvailable(emptyMap<String, String>(), builtin, personal))
+        assertFalse(DptsSavedScripts.entryAvailable(values + ("script.same" to 42), builtin, personal))
+        assertFalse(DptsSavedScripts.entryAvailable(values, emptyMap(), standard))
+    }
+
+    @Test fun replacementProtectsUnsavedNamesAndSourcesButNotExactCatalogCopies() {
+        val builtin = mapOf("same" to "builtin")
+        val values = mapOf("script.same" to "personal", "script.hidden" to 42)
+        val blank = DptsSavedScripts.EditorSnapshot("", "")
+        val personal = DptsSavedScripts.EditorSnapshot("same", "personal")
+        val standard = DptsSavedScripts.EditorSnapshot("same", "builtin")
+        fun confirm(current: DptsSavedScripts.EditorSnapshot, target: DptsSavedScripts.EditorSnapshot = blank) =
+            DptsSavedScripts.replacementNeedsConfirmation(values, builtin, current, target)
+        assertFalse(confirm(blank, personal))
+        assertFalse(confirm(personal))
+        assertFalse(confirm(standard, personal))
+        assertFalse(confirm(personal, personal))
+        assertTrue(confirm(personal.copy(name = "unsaved")))
+        assertTrue(confirm(personal.copy(source = "changed")))
+        assertTrue(confirm(blank.copy(name = "name only")))
+        assertTrue(confirm(blank.copy(source = "unfinished")))
+        assertTrue(confirm(blank.copy(source = " ")))
+        assertTrue(confirm(DptsSavedScripts.EditorSnapshot("hidden", "text")))
+        assertFalse(confirm(personal.copy(source = "changed"), personal.copy(source = "changed")))
+        assertTrue(DptsSavedScripts.replacementNeedsConfirmation(emptyMap<String, String>(),
+            builtin, personal, blank))
+    }
+
     @Test fun renameCannotOverwriteOtherDraftOrUseBuiltInIdentity() {
         val entry = DptsSavedScripts.ScriptEntry(DptsSavedScripts.ScriptId("old", true), "draft")
         val values = mapOf("script.old" to "draft", "script.used" to 42)

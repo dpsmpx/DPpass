@@ -236,3 +236,7 @@ Exit 0 means the report's base APK and packaged ARM64 JNI hashes match the manif
 ### Copy a preset (Android workspace)
 
 Files and sharing offers an explicit copy of the selected built-in or personal preset into a new personal name. The stored source is copied, not unsaved editor text. The destination must be unoccupied (including malformed entries), the source must still match the catalog, and the 30-preset limit applies. The editor and its diagnostic evidence are untouched; load the copy separately to edit it. A delayed import confirmation cannot replace a changed draft; importing identical text retains its name. No script is executed or used for learning by these actions. Android UI acceptance remains pending.
+
+### Start or load a draft
+
+Files and sharing includes New script, which opens an empty name and editor without deleting any saved preset. Loading a preset or creating a new draft requires confirmation if the existing name or source is not an exact stored catalog entry and is not empty. Confirming rechecks the editor snapshot and the selected preset's actual storage identity; a deleted or changed preset cannot replace the draft. Re-loading an unchanged script does not discard its report. The visual builder's delayed append also checks both name and source. No network request, model change or deletion of saved scripts is triggered. Android UI acceptance remains pending.

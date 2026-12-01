@@ -81,6 +81,27 @@ internal object DptsSavedScripts {
     /** Delayed dialog decisions must still refer to the same editable draft. */
     data class EditorSnapshot(val name: String, val source: String)
 
+    /** A catalog selection can outlive the preference entry it represented. */
+    fun entryAvailable(values: Map<String, *>, builtIn: Map<String, String>,
+        entry: ScriptEntry): Boolean {
+        if (!validDraft(entry.id.name, entry.source)) return false
+        return if (entry.id.personal) {
+            val key = preferenceKey(entry.id) ?: return false
+            values[key] == entry.source
+        } else builtIn[entry.id.name] == entry.source
+    }
+
+    /** Preserve any unsaved name or text; only exact stored drafts may be replaced silently. */
+    fun replacementNeedsConfirmation(values: Map<String, *>, builtIn: Map<String, String>,
+        current: EditorSnapshot, target: EditorSnapshot): Boolean {
+        if (current == target || (current.name.isEmpty() && current.source.isEmpty())) return false
+        if (!validDraft(current.name, current.source)) return true
+        val personal = ScriptEntry(ScriptId(current.name, true), current.source)
+        val standard = ScriptEntry(ScriptId(current.name, false), current.source)
+        return !entryAvailable(values, builtIn, personal) &&
+            !entryAvailable(values, builtIn, standard)
+    }
+
     // Ignore malformed preference values. The stable order makes the limit
     // independent of SharedPreferences iteration order. Do not delete drafts.
     fun restore(values: Map<String, *>): MutableMap<String, String> {
