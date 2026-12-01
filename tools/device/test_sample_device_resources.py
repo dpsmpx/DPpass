@@ -32,6 +32,8 @@ class Fake:
         self.power = BATTERY
         self.stat_enabled = False
         self.starts = None
+        self.sdk = 35
+        self.thermal = None
 
     def clock(self):
         return self.t
@@ -49,13 +51,17 @@ class Fake:
         if cmd == ["get-state"]:
             return "device"
         if cmd == ["shell", "getprop", "ro.build.version.sdk"]:
-            return "35"
+            return str(self.sdk)
         if cmd == ["shell", "pidof", v.PACKAGE]:
             return next(self.pids)
         if cmd == ["shell", "dumpsys", "meminfo", "42"]:
             return self.mem
         if cmd == ["shell", "dumpsys", "battery"]:
             return self.power
+        if cmd == ["shell", "dumpsys", "thermalservice"]:
+            if self.thermal is None:
+                raise OSError("not available")
+            return self.thermal
         if cmd == ["shell", "getconf", "CLK_TCK"]:
             if self.stat_enabled:
                 return "100"
@@ -79,7 +85,7 @@ class ResourceTests(unittest.TestCase):
         fake = Fake()
         fake.stat_enabled = True
         result = v.collect("idle", 3, 10, command=fake, clock=fake.clock, sleep=fake.sleep)
-        self.assertEqual("dppass_device_resources_v2", result["format"])
+        self.assertEqual("dppass_device_resources_v3", result["format"])
         self.assertEqual("pid_and_start_time_checked", result["process_restart"])
         self.assertEqual([None, 50.0, 50.0], [row["cpu_percent"] for row in result["samples"]])
         for starts in ([123, 124], [123, 123, 124, 124]):
@@ -134,6 +140,38 @@ class ResourceTests(unittest.TestCase):
                     BATTERY.replace("USB powered: false", "USB powered: unknown")):
             with self.assertRaises(ValueError):
                 v.battery(bad)
+
+    def test_temperature_and_global_thermal_status(self):
+        for raw, expected in (("325", 325), ("-30", -30), ("0", 0), ("1001", None),
+                              ("-401", None), ("bad", None), ("12.5", None)):
+            self.assertEqual(expected, v.battery(BATTERY + "temperature: " + raw + "\n")[
+                "battery_temperature_deci_c"])
+        self.assertIsNone(v.battery(BATTERY)["battery_temperature_deci_c"])
+        for status in range(7):
+            self.assertEqual(status, v.thermal_status(f"Thermal Status: {status}\n"))
+        for raw in (None, "", "Thermal Status: 7", "Thermal Status: -1",
+                    "Thermal Status: 1\nThermal Status: 1", "Sensor Status: 2",
+                    "Thermal Status: 1.5"):
+            self.assertIsNone(v.thermal_status(raw))
+
+    def test_thermal_collection_optional_and_sdk_gated(self):
+        fake = Fake()
+        fake.power += "temperature: 321\n"
+        fake.thermal = "Thermal Status: 2\nTemperature{mName=private_sensor}\n"
+        result = v.collect("idle", 2, 5, command=fake, clock=fake.clock, sleep=fake.sleep)
+        self.assertEqual("whole_device_sampled_only", result["thermal_attribution"])
+        self.assertEqual([321, 321], [r["battery_temperature_deci_c"] for r in result["samples"]])
+        self.assertEqual([2, 2], [r["thermal_status"] for r in result["samples"]])
+        self.assertNotIn("private_sensor", str(result))
+        fake = Fake()
+        fake.sdk = 28
+        result = v.collect("idle", 1, 5, command=fake, clock=fake.clock, sleep=fake.sleep)
+        self.assertIsNone(result["samples"][0]["thermal_status"])
+        self.assertFalse(any("thermalservice" in call for call in fake.calls))
+        fake = Fake()
+        result = v.collect("idle", 1, 5, command=fake, clock=fake.clock, sleep=fake.sleep)
+        self.assertIsNone(result["samples"][0]["thermal_status"])
+        self.assertIsNone(result["samples"][0]["battery_temperature_deci_c"])
 
     def test_restart_between_or_during_samples_rejected(self):
         for pids in (["42", "43"], ["42", "42", "43"]):
