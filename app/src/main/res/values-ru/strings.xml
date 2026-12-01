@@ -1139,4 +1139,7 @@
     <string name="dpts_copy_script">Копировать пресет в личные</string>
     <string name="dpts_copy_name">Имя нового личного пресета</string>
     <string name="dpts_script_copied">Пресет скопирован. Загрузите его для редактирования.</string>
+    <string name="dpts_new_script">Новый скрипт</string>
+    <string name="dpts_new_script_ready">Новый пустой черновик. Сохранённые пресеты не изменились.</string>
+    <string name="dpts_editor_changed">Редактор изменился. Текущий черновик сохранён.</string>
 </resources>

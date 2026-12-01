@@ -481,14 +481,49 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             }.show()
     }
 
+    private fun editorSnapshot() = DptsSavedScripts.EditorSnapshot(
+        dptsNameInput.text.toString(), dptsEditor.text.toString())
+
     private fun loadSelectedScript() {
         if (diagnostic.busy) return
         val entry = selectedScript() ?: return
-        dptsNameInput.setText(entry.id.name)
-        dptsEditor.setText(entry.source)
-        invalidateDptsRun()
-        persistEditor()
-        statusText.text = context.getString(R.string.dpts_script_loaded)
+        fun available() = DptsSavedScripts.entryAvailable(
+            savedPreferences().all, DptsPresets.scripts, entry)
+        if (!available()) { scriptEditRejected(); return }
+        offerEditorReplacement(DptsSavedScripts.EditorSnapshot(entry.id.name, entry.source),
+            R.string.dpts_load_preset, R.string.dpts_script_loaded, ::available)
+    }
+
+    private fun newScript() {
+        offerEditorReplacement(DptsSavedScripts.EditorSnapshot("", ""),
+            R.string.dpts_new_script, R.string.dpts_new_script_ready)
+    }
+
+    private fun offerEditorReplacement(target: DptsSavedScripts.EditorSnapshot,
+        title: Int, status: Int, available: () -> Boolean = { true }) {
+        if (diagnostic.busy) return
+        val expected = editorSnapshot()
+        fun replaceDraft() {
+            if (diagnostic.busy) return
+            if (editorSnapshot() != expected) {
+                statusText.text = context.getString(R.string.dpts_editor_changed)
+                return
+            }
+            if (!available()) { scriptEditRejected(); return }
+            if (expected.name != target.name) dptsNameInput.setText(target.name)
+            if (expected.source != target.source) dptsEditor.setText(target.source)
+            // An unchanged source retains its report; changed text is invalidated by its watcher.
+            if (expected != target) persistEditor()
+            statusText.text = context.getString(status)
+        }
+        if (DptsSavedScripts.replacementNeedsConfirmation(savedPreferences().all,
+                DptsPresets.scripts, expected, target)) {
+            AlertDialog.Builder(context).setTitle(title)
+                .setMessage(R.string.dpts_replace_editor)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ -> replaceDraft() }
+                .show()
+        } else replaceDraft()
     }
 
     private fun savedPreferences() =
@@ -628,20 +663,26 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
     private fun showFileActions() {
         if (diagnostic.busy) return
         val actions = mutableListOf<Pair<Int, () -> Unit>>(
+            R.string.dpts_new_script to { newScript() },
             R.string.dpts_builder_title to {
                 DptsBuilderDialog.show(context) { source ->
                     offerImportedScript(source, R.string.dpts_builder_title)
                 }
             },
             R.string.dpts_builder_append to {
-                val original = dptsEditor.text.toString()
-                DptsBuilderDialog.show(context, original) { combined ->
-                    if (!diagnostic.busy && dptsEditor.text.toString() == original) {
-                        // The preview's explicit Insert action confirms this append;
-                        // keep the current saved-script name and editable source.
-                        dptsEditor.setText(combined)
-                        persistEditor()
-                        statusText.text = context.getString(R.string.dpts_script_loaded)
+                val original = editorSnapshot()
+                DptsBuilderDialog.show(context, original.source) { combined ->
+                    if (!diagnostic.busy) {
+                        if (editorSnapshot() != original) {
+                            statusText.text = context.getString(R.string.dpts_editor_changed)
+                        } else {
+                            // Insert confirms the append to this exact draft, including its name.
+                            if (combined != original.source) {
+                                dptsEditor.setText(combined)
+                                persistEditor()
+                            }
+                            statusText.text = context.getString(R.string.dpts_script_loaded)
+                        }
                     }
                 }
             },
@@ -800,12 +841,12 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
 
     internal fun offerImportedScript(source: String, title: Int = R.string.dpts_import_file) {
         if (diagnostic.busy) return
-        val expected = DptsSavedScripts.EditorSnapshot(dptsNameInput.text.toString(), dptsEditor.text.toString())
+        val expected = editorSnapshot()
         fun replaceDraft() {
             if (diagnostic.busy) return
-            val current = DptsSavedScripts.EditorSnapshot(dptsNameInput.text.toString(), dptsEditor.text.toString())
+            val current = editorSnapshot()
             if (current != expected) {
-                statusText.text = context.getString(R.string.dpts_script_changed)
+                statusText.text = context.getString(R.string.dpts_editor_changed)
                 return
             }
             // An identical import is a no-op, including the saved draft name.

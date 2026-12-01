@@ -1110,4 +1110,7 @@
     <string name="dpts_copy_script">Copy preset as personal</string>
     <string name="dpts_copy_name">New personal preset name</string>
     <string name="dpts_script_copied">Preset copied. Load it to edit.</string>
+    <string name="dpts_new_script">New script</string>
+    <string name="dpts_new_script_ready">New empty draft. Saved presets are unchanged.</string>
+    <string name="dpts_editor_changed">The editor changed. Your current draft was retained.</string>
 </resources>
