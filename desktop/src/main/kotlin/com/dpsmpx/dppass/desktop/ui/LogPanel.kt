@@ -20,6 +20,7 @@ class LogPanel(private val graph: DesktopGraph) : JPanel(BorderLayout()) {
         font = Font(Font.MONOSPACED, Font.PLAIN, MONO_SIZE)
         background = Theme.palette.surface
         foreground = Theme.palette.text
+        SecretClipboard.protectSelection(this)
     }
 
     init {
@@ -35,7 +36,7 @@ class LogPanel(private val graph: DesktopGraph) : JPanel(BorderLayout()) {
                     Widgets.button("Копировать журнал") {
                         reload()
                         // Журнал — не в историю буфера Windows и не в облако (обзор 0.7.48, F-1).
-                        SecretClipboard.copy(area.text)
+                        SecretClipboard.copyForUser(this@LogPanel, area.text)
                     },
                 )
             },
