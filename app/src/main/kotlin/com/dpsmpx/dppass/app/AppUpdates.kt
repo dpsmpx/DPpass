@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import com.dpsmpx.dppass.R
 import kotlinx.coroutines.CancellationException
@@ -53,12 +54,18 @@ internal class AppUpdates(private val activity: MainActivity) {
             if (manual) activity.toast(statusText)
             return
         }
+        // A new check invalidates the previous release listing, including on failure.
+        available = null
         working = true
         status = R.string.app_update_checking
         activity.changed()
         activity.scope.launch {
             try {
-                available = withContext(Dispatchers.IO) { latest(installedCode()) }
+                available = withContext(Dispatchers.IO) {
+                    val job = currentCoroutineContext()
+                    val deadline = ReleaseUpdatePolicy.Deadline(SystemClock::elapsedRealtime, ReleaseUpdatePolicy.CHECK_MILLIS)
+                    latest(installedCode()) { job.ensureActive(); deadline.check() }
+                }
                 status = if (available == null) R.string.app_update_current else R.string.app_update_available
                 if (manual) activity.toast(statusText)
             } catch (e: CancellationException) {
@@ -90,6 +97,8 @@ internal class AppUpdates(private val activity: MainActivity) {
             awaitingPermission = false
             if (!pm.canRequestPackageInstalls()) {
                 readyApk = null
+                status = R.string.app_update_permission_denied
+                activity.toast(statusText)
                 activity.changed()
                 return
             }
@@ -111,7 +120,8 @@ internal class AppUpdates(private val activity: MainActivity) {
             try {
                 withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
-                    downloadAndVerify(update) { job.ensureActive() }
+                    val deadline = ReleaseUpdatePolicy.Deadline(SystemClock::elapsedRealtime, ReleaseUpdatePolicy.DOWNLOAD_MILLIS)
+                    downloadAndVerify(update) { job.ensureActive(); deadline.check() }
                 }
                 readyApk = update.sha256
                 status = R.string.app_update_ready
@@ -177,33 +187,39 @@ internal class AppUpdates(private val activity: MainActivity) {
     private fun sha256(bytes: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
 
-    private fun latest(installed: Long): ReleaseUpdate? {
-        val data = request("https://api.github.com/repos/dpsmpx/DPpass/releases?per_page=100", api = true) { connection ->
+    private fun latest(installed: Long, checkActive: () -> Unit): ReleaseUpdate? {
+        val data = request("https://api.github.com/repos/dpsmpx/DPpass/releases?per_page=100", api = true, checkActive = checkActive) { connection ->
             val out = ByteArrayOutputStream()
             connection.inputStream.use { input ->
                 val buffer = ByteArray(8192)
                 while (true) {
+                    checkActive()
                     val n = input.read(buffer)
+                    checkActive()
                     if (n < 0) break
-                    require(out.size() + n <= 8 * 1024 * 1024)
+                    require(n > 0 && out.size() + n <= 8 * 1024 * 1024)
                     out.write(buffer, 0, n)
                 }
             }
             out.toString("UTF-8")
         }
+        checkActive()
         val releases = JSONArray(data)
         val candidates = mutableListOf<ReleaseUpdate>()
         for (i in 0 until releases.length()) {
+            checkActive()
             val release = releases.getJSONObject(i)
             if (release.optBoolean("draft", true)) continue
             val assets = release.optJSONArray("assets") ?: continue
             for (j in 0 until assets.length()) {
+                checkActive()
                 val asset = assets.getJSONObject(j)
                 if (asset.optString("state") != "uploaded") continue
                 ReleaseUpdatePolicy.candidate(release.optString("tag_name"), asset.optString("name"),
                     asset.optLong("size", -1L), asset.optString("browser_download_url"), installed)?.let(candidates::add)
             }
         }
+        checkActive()
         return ReleaseUpdatePolicy.best(candidates)
     }
 
@@ -214,7 +230,7 @@ internal class AppUpdates(private val activity: MainActivity) {
         val temp = File.createTempFile("download-", ".apk", target.parentFile)
         try {
             val digest = MessageDigest.getInstance("SHA-256")
-            request(update.url, api = false) { connection ->
+            request(update.url, api = false, checkActive = checkActive) { connection ->
                 var total = 0L
                 connection.inputStream.use { input ->
                     temp.outputStream().use { output ->
@@ -222,7 +238,9 @@ internal class AppUpdates(private val activity: MainActivity) {
                         while (true) {
                             checkActive()
                             val n = input.read(buffer)
+                            checkActive()
                             if (n < 0) break
+                            require(n > 0)
                             total += n
                             require(total <= update.size)
                             digest.update(buffer, 0, n)
@@ -249,9 +267,10 @@ internal class AppUpdates(private val activity: MainActivity) {
     }
 
     /** Explicit HTTPS-only redirect allowlist; no credentials, cookies or subscription metadata. */
-    private fun <T> request(initial: String, api: Boolean, block: (HttpsURLConnection) -> T): T {
+    private fun <T> request(initial: String, api: Boolean, checkActive: () -> Unit, block: (HttpsURLConnection) -> T): T {
         var url = URI(initial)
         repeat(5) {
+            checkActive()
             require(url.scheme == "https" && url.userInfo == null && url.port in listOf(-1, 443))
             require(url.host in if (api) setOf("api.github.com") else setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"))
             val c = url.toURL().openConnection() as HttpsURLConnection
@@ -262,6 +281,7 @@ internal class AppUpdates(private val activity: MainActivity) {
                 c.setRequestProperty("User-Agent", "DPpass-Update")
                 c.setRequestProperty("Accept", if (api) "application/vnd.github+json" else "application/octet-stream")
                 val status = c.responseCode
+                checkActive()
                 if (status in listOf(301, 302, 303, 307, 308)) {
                     url = url.resolve(c.getHeaderField("Location") ?: error("missing redirect"))
                 } else {
