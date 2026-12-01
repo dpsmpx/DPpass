@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.app
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertFailsWith
 
 class ReleaseUpdatePolicyTest {
     private val hash = "a".repeat(64)
@@ -23,12 +24,30 @@ class ReleaseUpdatePolicyTest {
         assertNull(ReleaseUpdatePolicy.candidate("bad", name, 42, url, 163))
     }
 
+    @Test fun deadlineIsSharedAcrossStepsAndRejectsExpiryOrClockRegression() {
+        var time = 100L
+        val deadline = ReleaseUpdatePolicy.Deadline({ time }, 60)
+        deadline.check()
+        time = 159
+        deadline.check()
+        time = 160
+        assertFailsWith<IllegalArgumentException> { deadline.check() }
+        time = 99
+        assertFailsWith<IllegalArgumentException> { deadline.check() }
+        assertFailsWith<IllegalArgumentException> { ReleaseUpdatePolicy.Deadline({ 0L }, 0) }
+    }
+
     @Test fun highestCodeWinsAndAmbiguousCandidatesFailClosed() {
         val old = ReleaseUpdatePolicy.candidate(tag, name, 42, url, 163)!!
         val newer = old.copy(code = 165)
         assertEquals(newer, ReleaseUpdatePolicy.best(listOf(newer, old)))
         assertEquals(old, ReleaseUpdatePolicy.best(listOf(old, old)))
-        assertNull(ReleaseUpdatePolicy.best(listOf(old, old.copy(sha256 = "b".repeat(64)))))
+        assertFailsWith<IllegalArgumentException> {
+            ReleaseUpdatePolicy.best(listOf(old, newer, newer.copy(sha256 = "b".repeat(64))))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ReleaseUpdatePolicy.best(listOf(old, old.copy(size = 43)))
+        }
         assertNull(ReleaseUpdatePolicy.best(emptyList()))
     }
 }

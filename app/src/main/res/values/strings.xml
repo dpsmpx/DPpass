@@ -997,6 +997,7 @@
     <string name="app_update_ready">The update is downloaded and verified.</string>
     <string name="app_update_failed">Update failed. Check your connection or retry.</string>
     <string name="app_update_permission">Allow installation from this app in Android settings, then return.</string>
+    <string name="app_update_permission_denied">Installation permission was not granted. Retry the update to continue.</string>
     <string name="app_update_installer">Confirm the update in Android’s package installer.</string>
     <string name="app_update_unsupported">Updates are available for the official ARM64 package only.</string>
     <string name="dpts_file_actions">Files and sharing</string>
