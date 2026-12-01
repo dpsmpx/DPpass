@@ -4,6 +4,9 @@ internal data class ReleaseUpdate(val tag: String, val code: Long, val sha256: S
 
 internal object ReleaseUpdatePolicy {
     const val MAX_APK_BYTES = 512L * 1024 * 1024
+    const val RELEASE_PAGE_SIZE = 100
+    const val MAX_RELEASE_PAGES = 10
+    const val MAX_LISTING_BYTES = 8 * 1024 * 1024
     const val CHECK_MILLIS = 60_000L
     const val DOWNLOAD_MILLIS = 15 * 60_000L
 
@@ -16,6 +19,38 @@ internal object ReleaseUpdatePolicy {
             require(elapsed in 0 until budgetMillis) { "update deadline exceeded" }
         }
     }
+    /** Shared across all release pages, not reset for each HTTP response. */
+    class ListingBudget(private var remaining: Int = MAX_LISTING_BYTES) {
+        init { require(remaining in 1..MAX_LISTING_BYTES) }
+        fun consume(bytes: Int) {
+            require(bytes in 1..remaining) { "release listing byte budget exceeded" }
+            remaining -= bytes
+        }
+    }
+
+    data class ReleasePage(val count: Int, val candidates: List<ReleaseUpdate>)
+
+    /** GitHub returns at most per_page entries. A full page requires another request.
+     *  Never report a complete result after exhausting the bounded scan.
+     */
+    fun scanPages(checkActive: () -> Unit, load: (Int) -> ReleasePage): ReleaseUpdate? {
+        val candidates = mutableListOf<ReleaseUpdate>()
+        for (page in 1..MAX_RELEASE_PAGES) {
+            checkActive()
+            val result = load(page)
+            checkActive()
+            require(result.count in 0..RELEASE_PAGE_SIZE)
+            require(result.count != 0 || result.candidates.isEmpty())
+            candidates.addAll(result.candidates)
+            if (result.count < RELEASE_PAGE_SIZE) {
+                val best = best(candidates)
+                checkActive()
+                return best
+            }
+        }
+        error("release listing page budget exceeded")
+    }
+
     private val tagPattern = Regex("v[0-9]+\\.[0-9]+\\.[0-9]+(?:-(?:rc|alpha)\\.[0-9]+)?")
     private val assetPattern = Regex("DPpass-update-([1-9][0-9]{0,9})-([0-9a-f]{64})-arm64-v8a\\.apk")
     fun candidate(tag: String, name: String, size: Long, url: String, installed: Long): ReleaseUpdate? {
