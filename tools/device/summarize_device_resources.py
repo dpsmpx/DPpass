@@ -130,7 +130,43 @@ def summarize(data):
             "level_change_pp": level_change, "charge_change_mah": charge_change}
 
 
-def render(series, compare_baseline=False):
+def grouped_summaries(summaries):
+    """Treat each run as one observation; never pool its individual samples."""
+    groups = {}
+    for row in summaries:
+        groups.setdefault((row["scenario"], row["sdk"]), []).append(row)
+    result = []
+    for (scenario, sdk), rows in groups.items():
+        def stats(key):
+            values = [row[key] for row in rows if row[key] is not None]
+            return (len(values), min(values), statistics.median(values), max(values)) if values else (0, None, None, None)
+        result.append({"scenario": scenario, "sdk": sdk, "runs": len(rows),
+                       "seconds": stats("seconds"), "pss": stats("pss_median"),
+                       "rss": stats("rss_median"), "swap": stats("swap_median"),
+                       "cpu": stats("cpu_weighted")})
+    return result
+
+
+def render_groups(summaries):
+    def metric(stats, divisor=1):
+        count, low, middle, high = stats
+        return "—" if count == 0 else " / ".join(f"{value / divisor:.2f}" for value in (low, middle, high))
+    lines = ["", "## Repeat series by scenario and SDK", "",
+             "Each series contributes one value; ranges and medians are across series, not pooled samples.",
+             "Optional metrics show contributing runs / all runs. CPU uses only runs with complete interval coverage.",
+             "Groups do not establish comparable hardware, workload, sampling cadence or physical acceptance.", "",
+             "| Scenario | SDK | Runs | Duration min / median / max s | Run PSS median min / median / max MiB | Run RSS median min / median / max MiB (coverage) | Run swap PSS median min / median / max MiB (coverage) | Run weighted CPU min / median / max % (coverage) |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    for row in grouped_summaries(summaries):
+        def optional(key, divisor=1):
+            return f"{metric(row[key], divisor)} ({row[key][0]} / {row['runs']})"
+        lines.append(f"| {row['scenario']} | {row['sdk']} | {row['runs']} | "
+                     f"{metric(row['seconds'])} | {metric(row['pss'], 1024)} | "
+                     f"{optional('rss', 1024)} | {optional('swap', 1024)} | {optional('cpu')} |")
+    return lines
+
+
+def render(series, compare_baseline=False, group_scenarios=False):
     if not 1 <= len(series) <= MAX_SERIES:
         raise ValueError("invalid number of series")
     summaries = [summarize(validate(data)) for data in series]
@@ -171,6 +207,8 @@ def render(series, compare_baseline=False):
         lines += ["", "Baseline deltas requested by operator; identical SDK does not prove comparable hardware or workload."]
     lines += ["", "Battery endpoint changes require at least five minutes, consistent scale, and all sampled power states unplugged. "
               "Unavailable measurements remain blank (—). No rates are extrapolated."]
+    if group_scenarios:
+        lines.extend(render_groups(summaries))
     return "\n".join(lines)
 
 
@@ -178,11 +216,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("series", nargs="+", help="JSON files from sample_device_resources.py, in display order")
     parser.add_argument("--compare-baseline", action="store_true", help="show PSS median difference from first series")
+    parser.add_argument("--group-scenarios", action="store_true", help="summarize repeat series separately by scenario and SDK")
     args = parser.parse_args()
     try:
         if len(args.series) > MAX_SERIES:
             raise ValueError("too many series")
-        print(render([read_series(path) for path in args.series], args.compare_baseline))
+        if args.group_scenarios and len({Path(path).resolve() for path in args.series}) != len(args.series):
+            raise ValueError("duplicate series path")
+        print(render([read_series(path) for path in args.series], args.compare_baseline, args.group_scenarios))
     except (OSError, ValueError, RecursionError):
         print("RESOURCE_SUMMARY_ERROR: invalid, inconsistent or unreadable series", file=sys.stderr)
         return 2
