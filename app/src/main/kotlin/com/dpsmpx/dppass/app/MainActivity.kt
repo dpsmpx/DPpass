@@ -87,6 +87,7 @@ class MainActivity : Activity(), Host {
 
     /** Документ экспорта до выбора файла (D-11): только в памяти, после записи — забыт. */
     private var pendingExport: String? = null
+    private var pendingDptsImport: DptsWorkspace.ImportRequest<Zapret2AutoTestScreen>? = null
     private var backCallback: OnBackInvokedCallback? = null
     private var firstFrameObserver: StartupFrameObserver? = null
     private var recoveryDialog: AlertDialog? = null
@@ -507,6 +508,11 @@ class MainActivity : Activity(), Host {
     }
 
     override fun pickDptsFile() {
+        if (pendingDptsImport != null) return toast(getString(R.string.dpts_file_failed))
+        val editor = stack.lastOrNull() as? Zapret2AutoTestScreen
+            ?: return toast(getString(R.string.dpts_file_failed))
+        val snapshot = editor.importSnapshot() ?: return
+        pendingDptsImport = DptsWorkspace.ImportRequest(editor, snapshot)
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*")
@@ -514,26 +520,41 @@ class MainActivity : Activity(), Host {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_DPTS_FILE)
         } catch (_: android.content.ActivityNotFoundException) {
+            pendingDptsImport = null
             toast(getString(R.string.no_system_screen))
+        } catch (_: SecurityException) {
+            pendingDptsImport = null
+            toast(getString(R.string.dpts_file_failed))
         }
     }
 
     private fun readDptsFile(uri: Uri) {
-        val editor = stack.lastOrNull() as? Zapret2AutoTestScreen
+        val request = pendingDptsImport
             ?: return toast(getString(R.string.dpts_file_failed))
+        val editor = stack.lastOrNull() as? Zapret2AutoTestScreen
+        if (!request.matches(editor, editor?.importSnapshot())) {
+            pendingDptsImport = null
+            return toast(getString(R.string.dpts_file_failed))
+        }
         scope.launch {
-            val text = withContext(Dispatchers.IO) {
-                try {
-                    contentResolver.openInputStream(uri)?.use { DptsWorkspace.read(it) }
-                } catch (_: IOException) {
-                    null
-                } catch (_: SecurityException) {
-                    null
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    try {
+                        contentResolver.openInputStream(uri)?.use { DptsWorkspace.read(it) }
+                    } catch (_: IOException) {
+                        null
+                    } catch (_: SecurityException) {
+                        null
+                    }
                 }
+                if (pendingDptsImport !== request) return@launch
+                val current = stack.lastOrNull() as? Zapret2AutoTestScreen
+                if (text == null || !request.matches(current, current?.importSnapshot()))
+                    toast(getString(R.string.dpts_file_failed))
+                else request.owner.offerImportedScript(text)
+            } finally {
+                if (pendingDptsImport === request) pendingDptsImport = null
             }
-            if (text == null || stack.lastOrNull() !== editor)
-                toast(getString(R.string.dpts_file_failed))
-            else editor.offerImportedScript(text)
         }
     }
 
@@ -669,7 +690,14 @@ class MainActivity : Activity(), Host {
                 vpnConsentRefused()
             }
             requestCode == REQUEST_FILE && resultCode == RESULT_OK -> data?.data?.let(::readFile)
-            requestCode == REQUEST_DPTS_FILE && resultCode == RESULT_OK -> data?.data?.let(::readDptsFile)
+            requestCode == REQUEST_DPTS_FILE -> {
+                val uri = data?.data
+                if (resultCode == RESULT_OK && uri != null) readDptsFile(uri)
+                else {
+                    pendingDptsImport = null
+                    if (resultCode == RESULT_OK) toast(getString(R.string.dpts_file_failed))
+                }
+            }
             requestCode == REQUEST_QR && resultCode == RESULT_OK -> data?.data?.let(::readQr)
             requestCode == REQUEST_EXPORT && resultCode == RESULT_OK -> data?.data?.let(::writeExport)
             requestCode == REQUEST_EXPORT -> pendingExport = null

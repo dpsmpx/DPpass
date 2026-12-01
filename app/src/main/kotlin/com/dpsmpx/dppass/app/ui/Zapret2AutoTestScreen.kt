@@ -927,6 +927,9 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         }
     }
 
+    internal fun importSnapshot(): DptsSavedScripts.EditorSnapshot? =
+        if (diagnostic.busy) null else editorSnapshot()
+
     internal fun offerImportedScript(source: String, title: Int = R.string.dpts_import_file) {
         if (diagnostic.busy) return
         val expected = editorSnapshot()
@@ -945,7 +948,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             }
             statusText.text = context.getString(R.string.dpts_script_loaded)
         }
-        if (expected.source.isBlank() || expected.source == source) replaceDraft()
+        if ((expected.name.isEmpty() && expected.source.isEmpty()) || expected.source == source) replaceDraft()
         else AlertDialog.Builder(context)
             .setTitle(title)
             .setMessage(R.string.dpts_replace_editor)

@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.app
 import com.dpsmpx.dppass.engine.xray.DptsScript
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -17,6 +18,21 @@ class DptsWorkspaceTest {
         assertNull(DptsWorkspace.read("a".repeat(DptsScript.MAX_SOURCE_LENGTH + 1).byteInputStream()))
         val max = "я".repeat(DptsScript.MAX_SOURCE_LENGTH)
         assertEquals(max, DptsWorkspace.read(max.byteInputStream()))
+    }
+
+    @Test fun importRequestRejectsChangedDraftBusyEditorAndOtherScreen() {
+        data class Editor(val name: String)
+        val owner = Editor("screen")
+        val sameValueOtherOwner = Editor("screen")
+        val snapshot = DptsSavedScripts.EditorSnapshot("draft", "source")
+        val request = DptsWorkspace.ImportRequest(owner, snapshot)
+        assertTrue(request.matches(owner, snapshot.copy()))
+        assertFalse(request.matches(owner, snapshot.copy(name = "other")))
+        assertFalse(request.matches(owner, snapshot.copy(source = "other")))
+        assertFalse(request.matches(owner, null))
+        assertFalse(request.matches(sameValueOtherOwner, snapshot))
+        assertFalse(request.matches(null, snapshot))
+        assertFalse(request.matches(null, null))
     }
 
     @Test fun previewShowsExpandedOrderAndBudgetWithoutRunning() {

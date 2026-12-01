@@ -12,6 +12,12 @@ import java.nio.charset.CodingErrorAction
 internal object DptsWorkspace {
     private const val MAX_BYTES = DptsScript.MAX_SOURCE_LENGTH * 4 + 3
 
+    /** File-picker results belong only to the same live editor and unchanged draft. */
+    class ImportRequest<T : Any>(val owner: T, private val snapshot: DptsSavedScripts.EditorSnapshot) {
+        fun matches(currentOwner: T?, currentSnapshot: DptsSavedScripts.EditorSnapshot?): Boolean =
+            currentOwner === owner && currentSnapshot == snapshot
+    }
+
     fun read(input: InputStream): String? {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(4096)

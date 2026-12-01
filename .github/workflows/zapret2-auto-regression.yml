@@ -7,6 +7,7 @@ on:
       - 'feature/dppass-0.8.3'
       - 'integration/dppass-0.8.3'
       - 'feat/server-favorites-and-scoped-latency'
+      - 'feat/dpts-preset-catalog-search'
   pull_request:
     paths:
       - 'tools/xray/bridge/**'

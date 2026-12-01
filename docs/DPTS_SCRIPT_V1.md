@@ -244,3 +244,7 @@ Files and sharing includes New script, which opens an empty name and editor with
 ### Find, inspect or export a stored preset
 
 Files and sharing includes a searchable preset catalog with all, built-in and personal categories. Search matches every space-separated term in the preset name case-insensitively; script contents are not searched. Results retain catalog order and distinguish built-in and personal entries sharing the same name. Selecting a result changes only the preset selector; loading it into the editor remains a separate action. A saved preset can also be viewed or exported directly from the menu without replacing the editor, discarding the diagnostic report or saving unsaved text. The stored source identity is checked again before each action. Nothing is executed or used as training evidence. Android UI acceptance remains pending.
+
+### File picker lifecycle
+
+An import is bound to the exact live editor and its name/source snapshot when the file picker opens. The request is checked before reading the file and after asynchronous I/O. A changed draft, different screen, busy diagnostic, cancelled selection or recreated Activity cannot receive the stale import. Identical source still preserves its name; a different source requires confirmation even when the previous draft only has an unsaved name. No file-picker state or script text is put into an Activity instance-state bundle.
