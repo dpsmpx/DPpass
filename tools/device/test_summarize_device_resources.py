@@ -148,6 +148,40 @@ class SummaryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 v.read_series(path)
 
+    def test_group_repeats_are_not_pooled_or_mixed_by_sdk(self):
+        first = series(pss=1024)
+        second = series(pss=3072)
+        second["samples"].extend([
+            dict(second["samples"][-1], elapsed_ms=601000),
+            dict(second["samples"][-1], elapsed_ms=901000)])
+        third = series(sdk=34, pss=8192)
+        fourth = series("subscription", pss=4096)
+        rows = [v.summarize(v.validate(item)) for item in (first, second, third, fourth)]
+        groups = v.grouped_summaries(rows)
+        self.assertEqual(3, len(groups))
+        self.assertEqual((2, 1024, 2048, 3072), groups[0]["pss"])
+        self.assertEqual((2, 300, 600, 900), groups[0]["seconds"])
+        self.assertEqual(34, groups[1]["sdk"])
+        self.assertEqual("subscription", groups[2]["scenario"])
+        report = v.render([first, second, third, fourth], group_scenarios=True)
+        self.assertIn("1.00 / 2.00 / 3.00", report)
+        self.assertIn("Repeat series by scenario and SDK", report)
+        self.assertNotIn("Repeat series by scenario and SDK", v.render([first]))
+
+    def test_group_optional_metrics_show_coverage_and_real_zero(self):
+        first, second = modern_series(), modern_series()
+        first["samples"][1]["cpu_percent"] = 0
+        second["samples"][1]["cpu_percent"] = None
+        second["samples"][1]["rss_kib"] = None
+        rows = [v.summarize(v.validate(item)) for item in (first, second)]
+        group = v.grouped_summaries(rows)[0]
+        self.assertEqual((1, 0, 0, 0), group["cpu"])
+        self.assertEqual((1, 2048, 2048, 2048), group["rss"])
+        self.assertEqual((2, 0, 0, 0), group["swap"])
+        report = v.render([first, second], group_scenarios=True)
+        self.assertIn("0.00 / 0.00 / 0.00 (1 / 2)", report)
+        self.assertIn("— (0 / 1)", v.render([series()], group_scenarios=True))
+
     def test_series_limit_and_single_sample(self):
         with self.assertRaises(ValueError):
             v.render([series()] * (v.MAX_SERIES + 1))
