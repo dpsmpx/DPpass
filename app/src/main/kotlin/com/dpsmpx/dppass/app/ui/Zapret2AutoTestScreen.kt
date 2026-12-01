@@ -589,6 +589,42 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         dialog.show()
     }
 
+    private fun copySelectedScript(entry: DptsSavedScripts.ScriptEntry) {
+        if (diagnostic.busy) return
+        val input = EditText(context).apply {
+            isSingleLine = true
+            filters = arrayOf(InputFilter.LengthFilter(DptsSavedScripts.MAX_NAME_LENGTH))
+            setHint(R.string.dpts_copy_name)
+        }
+        val dialog = AlertDialog.Builder(context).setTitle(R.string.dpts_copy_script)
+            .setView(input).setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.dpts_copy_script, null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (diagnostic.busy) { dialog.dismiss(); return@setOnClickListener }
+                val name = input.text.toString().trim()
+                when (DptsSavedScripts.copyAdmission(savedPreferences().all, DptsPresets.scripts, entry, name)) {
+                    DptsSavedScripts.Edit.READY -> {
+                        val id = DptsSavedScripts.ScriptId(name, true)
+                        val key = DptsSavedScripts.preferenceKey(id) ?: return@setOnClickListener
+                        savedPreferences().edit().putString(key, entry.source).apply()
+                        // Copy the saved entry, not the current editor. Keep the editor and its
+                        // diagnostic evidence intact; Load is a separate explicit action.
+                        reloadPersonalScripts()
+                        refreshScriptCatalog(id)
+                        statusText.text = context.getString(R.string.dpts_script_copied)
+                        dialog.dismiss()
+                    }
+                    DptsSavedScripts.Edit.OCCUPIED -> input.error = context.getString(R.string.dpts_rename_exists)
+                    DptsSavedScripts.Edit.LIMIT -> input.error = context.getString(R.string.dpts_save_limit)
+                    DptsSavedScripts.Edit.INVALID -> input.error = context.getString(R.string.dpts_invalid_save)
+                    DptsSavedScripts.Edit.CHANGED -> { dialog.dismiss(); scriptEditRejected() }
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun showFileActions() {
         if (diagnostic.busy) return
         val actions = mutableListOf<Pair<Int, () -> Unit>>(
@@ -616,8 +652,9 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             R.string.dpts_share_script to { shareText(dptsEditor.text.toString()) },
             R.string.dpts_archive_title to { openArchive() },
         )
-        selectedScript()?.takeIf { it.id.personal }?.let { entry ->
-            actions += R.string.dpts_rename_script to { renameSelectedScript(entry) }
+        selectedScript()?.let { entry ->
+            actions += R.string.dpts_copy_script to { copySelectedScript(entry) }
+            if (entry.id.personal) actions += R.string.dpts_rename_script to { renameSelectedScript(entry) }
         }
         if (resultText.visibility == View.VISIBLE && resultText.text.isNotBlank()) {
             actions += R.string.dpts_export_report to {
@@ -763,14 +800,23 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
 
     internal fun offerImportedScript(source: String, title: Int = R.string.dpts_import_file) {
         if (diagnostic.busy) return
+        val expected = DptsSavedScripts.EditorSnapshot(dptsNameInput.text.toString(), dptsEditor.text.toString())
         fun replaceDraft() {
             if (diagnostic.busy) return
-            dptsNameInput.setText("")
-            dptsEditor.setText(source)
-            persistEditor()
+            val current = DptsSavedScripts.EditorSnapshot(dptsNameInput.text.toString(), dptsEditor.text.toString())
+            if (current != expected) {
+                statusText.text = context.getString(R.string.dpts_script_changed)
+                return
+            }
+            // An identical import is a no-op, including the saved draft name.
+            if (current.source != source) {
+                dptsNameInput.setText("")
+                dptsEditor.setText(source)
+                persistEditor()
+            }
             statusText.text = context.getString(R.string.dpts_script_loaded)
         }
-        if (dptsEditor.text.isBlank() || dptsEditor.text.toString() == source) replaceDraft()
+        if (expected.source.isBlank() || expected.source == source) replaceDraft()
         else AlertDialog.Builder(context)
             .setTitle(title)
             .setMessage(R.string.dpts_replace_editor)

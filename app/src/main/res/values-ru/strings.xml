@@ -1136,4 +1136,7 @@
     <string name="strategy_status_head">%1$s: наблюдений %2$d; разреженные веса %3$d / %4$d</string>
     <string name="strategy_status_html">Наблюдения калибровки проверенного HTML: %1$d</string>
     <string name="strategy_status_note">Это последний сохранённый снимок, а не текущие счётчики или подтверждение доступности контента. При заполнении квоты неиспользуемые веса могут вытесняться.</string>
+    <string name="dpts_copy_script">Копировать пресет в личные</string>
+    <string name="dpts_copy_name">Имя нового личного пресета</string>
+    <string name="dpts_script_copied">Пресет скопирован. Загрузите его для редактирования.</string>
 </resources>
