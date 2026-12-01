@@ -2,6 +2,13 @@ package com.dpsmpx.dppass.desktop.ui
 
 import java.awt.datatransfer.Clipboard
 import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.ClipboardOwner
+import java.awt.datatransfer.StringSelection
+import java.awt.datatransfer.Transferable
+import javax.swing.JTextArea
+import javax.swing.JPasswordField
+import javax.swing.SwingUtilities
+import javax.swing.TransferHandler
 import java.io.InputStream
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -36,9 +43,62 @@ class SecretClipboardTest {
     }
 
     @Test
+    fun unavailableClipboardNeverRetriesWithUnmarkedText() {
+        var attempts = 0
+        val blocked = object : Clipboard("busy") {
+            override fun setContents(contents: Transferable?, owner: ClipboardOwner?) {
+                attempts++
+                assertEquals(3, contents!!.transferDataFlavors.count { "x-dppass-clipboard" in it.mimeType })
+                throw IllegalStateException("busy")
+            }
+        }
+        assertEquals(SecretClipboard.CopyResult.UNAVAILABLE, SecretClipboard.copy("secret", blocked, true))
+        assertEquals(SecretClipboard.CopyResult.EMPTY, SecretClipboard.copy("", blocked, true))
+        assertEquals(1, attempts)
+    }
+
+    @Test
+    fun selectionCopyUsesMarkedTransferAndRejectsMove() {
+        SwingUtilities.invokeAndWait {
+            val area = JTextArea("prefix secret suffix").apply { isEditable = false }
+            SecretClipboard.protectSelection(area, windows = true)
+            area.select(7, 13)
+            val clipboard = Clipboard("selection")
+            area.transferHandler.exportToClipboard(area, clipboard, TransferHandler.COPY)
+            assertEquals("secret", clipboard.getData(DataFlavor.stringFlavor))
+            assertEquals(3, clipboard.availableDataFlavors.count { "x-dppass-clipboard" in it.mimeType })
+            clipboard.setContents(StringSelection("sentinel"), null)
+            area.transferHandler.exportToClipboard(area, clipboard, TransferHandler.MOVE)
+            assertEquals("sentinel", clipboard.getData(DataFlavor.stringFlavor))
+            assertEquals("prefix secret suffix", area.text)
+            area.select(0, 0)
+            area.transferHandler.exportToClipboard(area, clipboard, TransferHandler.COPY)
+            assertEquals("sentinel", clipboard.getData(DataFlavor.stringFlavor))
+            assertFalse(area.dragEnabled)
+        }
+    }
+
+    @Test
+    fun maskedPasswordSelectionCannotReplaceClipboard() {
+        SwingUtilities.invokeAndWait {
+            val password = JPasswordField("secret").apply {
+                isEditable = false
+                echoChar = '*'
+            }
+            SecretClipboard.protectSelection(password, windows = true)
+            password.selectAll()
+            val clipboard = Clipboard("masked")
+            clipboard.setContents(StringSelection("sentinel"), null)
+            password.transferHandler.exportToClipboard(password, clipboard, TransferHandler.COPY)
+            assertEquals("sentinel", clipboard.getData(DataFlavor.stringFlavor))
+        }
+    }
+
+    @Test
     fun copyPutsTextIntoTheGivenClipboard() {
         val clipboard = Clipboard("тест")
-        SecretClipboard.copy("synthetic-password-01", clipboard, windows = true)
+        assertEquals(SecretClipboard.CopyResult.COPIED,
+            SecretClipboard.copy("synthetic-password-01", clipboard, windows = true))
         assertEquals("synthetic-password-01", clipboard.getData(DataFlavor.stringFlavor))
         assertEquals(3, clipboard.availableDataFlavors.count { "x-dppass-clipboard" in it.mimeType }, "текст и три формата запрета")
         assertFalse(SecretClipboard.transferable("x", windows = true).isDataFlavorSupported(DataFlavor.imageFlavor))

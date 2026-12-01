@@ -41,7 +41,10 @@ class SharePanel(private val graph: DesktopGraph, private val session: DesktopSe
     private val address = field()
     private val port = field()
     private val user = field()
-    private val password = JPasswordField().apply { isEditable = false }
+    private val password = JPasswordField().apply {
+        isEditable = false
+        SecretClipboard.protectSelection(this)
+    }
     private val masked = password.echoChar
     private var last: SessionStatus = SessionStatus.Disconnected
     private var lastShare: ShareStatus? = null
@@ -178,11 +181,14 @@ class SharePanel(private val graph: DesktopGraph, private val session: DesktopSe
     private fun copy(text: String) {
         if (text.isBlank()) return
         // Пароль — не в историю буфера Windows и не в облачный буфер (обзор 0.7.48, F-1).
-        SecretClipboard.copy(text)
+        SecretClipboard.copyForUser(this, text)
     }
 
     private companion object {
-        fun field() = JTextField(FIELD_COLUMNS).apply { isEditable = false }
+        fun field() = JTextField(FIELD_COLUMNS).apply {
+            isEditable = false
+            SecretClipboard.protectSelection(this)
+        }
 
         fun cell(x: Int, y: Int) = GridBagConstraints().apply {
             gridx = x
