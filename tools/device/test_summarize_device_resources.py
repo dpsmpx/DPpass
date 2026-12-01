@@ -21,7 +21,45 @@ def series(scenario="idle", sdk=35, pss=1024):
             "process_restart": "not_observed_at_sample_boundaries"}
 
 
+def modern_series():
+    data = series()
+    data["format"] = "dppass_device_resources_v2"
+    data["cpu_attribution"] = "main_process_interval_one_core_100_percent"
+    data["process_restart"] = "pid_and_start_time_checked"
+    data["samples"][0]["cpu_percent"] = None
+    data["samples"][1]["cpu_percent"] = 150.25
+    return data
+
+
 class SummaryTests(unittest.TestCase):
+    def test_cpu_summary_and_legacy_series(self):
+        data = modern_series()
+        result = v.summarize(v.validate(data))
+        self.assertEqual(150.25, result["cpu_median"])
+        self.assertEqual(150.25, result["cpu_max"])
+        self.assertIn("150.25 / 150.25", v.render([data, series()]))
+        self.assertIsNone(v.summarize(v.validate(series()))["cpu_median"])
+        data["samples"][1]["cpu_percent"] = None
+        self.assertIsNone(v.summarize(v.validate(data))["cpu_max"])
+        data["samples"][1]["cpu_percent"] = 0
+        self.assertEqual(0, v.summarize(v.validate(data))["cpu_median"])
+
+    def test_invalid_cpu_contract(self):
+        for value in (True, -1, 100001, float("nan"), float("inf"), "50"):
+            data = modern_series()
+            data["samples"][1]["cpu_percent"] = value
+            with self.assertRaises(ValueError):
+                v.validate(data)
+        data = modern_series()
+        data["samples"][0]["cpu_percent"] = 0
+        with self.assertRaises(ValueError):
+            v.validate(data)
+        data = modern_series()
+        del data["cpu_attribution"]
+        with self.assertRaises(ValueError):
+            v.validate(data)
+
+
     def test_summary_and_baseline(self):
         data = series()
         row = v.summarize(v.validate(data))
