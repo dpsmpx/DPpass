@@ -36,6 +36,25 @@ def pid(text):
     return integer(text.strip(), 1, 2147483647)
 
 
+def process_stat(text, expected_pid):
+    # The comm field can contain spaces or parentheses. Everything after its
+    # final closing parenthesis follows the fixed Linux procfs stat layout.
+    prefix = f"{expected_pid} ("
+    if not text.startswith(prefix) or "\n" in text.strip():
+        raise ValueError("unexpected process stat identity")
+    end = text.rfind(")")
+    if end < len(prefix) or text[end + 1:end + 2] != " ":
+        raise ValueError("invalid process stat")
+    fields = text[end + 2:].split()
+    if len(fields) < 20 or not re.fullmatch(r"[A-Za-z]", fields[0]):
+        raise ValueError("invalid process stat fields")
+    # fields 14, 15, 22 in proc(5); fields[0] is field 3.
+    user = integer(fields[11], 0, 999999999999)
+    system = integer(fields[12], 0, 999999999999)
+    start = integer(fields[19], 1, 999999999999)
+    return start, user + system
+
+
 def meminfo(text, expected_pid):
     headers = re.findall(r"(?m)^\s*\*\* MEMINFO in pid ([0-9]+) \[([^\]\r\n]+)\] \*\*\s*$", text)
     if headers != [(str(expected_pid), PACKAGE)]:
@@ -108,9 +127,34 @@ def collect(scenario, samples, interval, serial=None, adb="adb",
     def shell(*args):
         return command(prefix + ["shell", *args])
     sdk = integer(shell("getprop", "ro.build.version.sdk").strip(), 26, 1000)
+    def optional_shell(*args):
+        try:
+            return shell(*args)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+
+    raw_hz = optional_shell("getconf", "CLK_TCK")
+    try:
+        hz = integer(raw_hz.strip(), 1, 100000) if raw_hz is not None else None
+    except ValueError:
+        hz = None
+
+    def stat(current):
+        raw = optional_shell("cat", f"/proc/{current}/stat")
+        if raw is None:
+            return None
+        try:
+            return process_stat(raw, current)
+        except ValueError:
+            return None
+
     records = []
     started = clock()
     first_pid = None
+    first_start = None
+    previous_cpu = None
+    previous_cpu_time = None
+    identity_complete = True
     for index in range(samples):
         if index:
             delay = started + index * interval - clock()
@@ -121,15 +165,37 @@ def collect(scenario, samples, interval, serial=None, adb="adb",
             first_pid = current
         if first_pid != current:
             raise ValueError("app process changed; start a new series")
+        before = stat(current)
         memory = meminfo(shell("dumpsys", "meminfo", str(current)), current)
         power = battery(shell("dumpsys", "battery"))
+        after = stat(current)
+        now = round((clock() - started) * 1000)
         if pid(shell("pidof", PACKAGE)) != current:
             raise ValueError("app process changed during measurement")
-        records.append({"elapsed_ms": round((clock() - started) * 1000), **memory, **power})
+        for value in (before, after):
+            if value is not None:
+                if first_start is None:
+                    first_start = value[0]
+                if value[0] != first_start:
+                    raise ValueError("app process changed (start time)")
+        cpu_percent = None
+        if before is None or after is None:
+            identity_complete = False
+            previous_cpu = previous_cpu_time = None
+        else:
+            if after[1] < before[1] or (previous_cpu is not None and before[1] < previous_cpu):
+                raise ValueError("app CPU counter regressed")
+            if hz is not None and previous_cpu is not None and now > previous_cpu_time:
+                cpu_percent = round(100000 * (after[1] - previous_cpu) /
+                                    (hz * (now - previous_cpu_time)), 2)
+                if cpu_percent > 100000:
+                    raise ValueError("implausible CPU utilization")
+            previous_cpu, previous_cpu_time = after[1], now
+        records.append({"elapsed_ms": now, **memory, **power, "cpu_percent": cpu_percent})
     # Do not export serial, PID, device model, addresses or other raw dumps.
     pss = [row["pss_kib"] for row in records]
     return {
-        "format": "dppass_device_resources_v1",
+        "format": "dppass_device_resources_v2",
         "scenario_user_label": scenario,
         "scenario_verified": False,
         "android_sdk": sdk,
@@ -138,7 +204,9 @@ def collect(scenario, samples, interval, serial=None, adb="adb",
         "pss_kib": {"min": min(pss), "median": statistics.median(pss), "max": max(pss)},
         "battery_attribution": "whole_device_only",
         "physical_network_acceptance": "not_measured",
-        "process_restart": "not_observed_at_sample_boundaries",
+        "process_restart": ("pid_and_start_time_checked" if identity_complete
+                            else "not_observed_at_sample_boundaries"),
+        "cpu_attribution": "main_process_interval_one_core_100_percent",
     }
 
 

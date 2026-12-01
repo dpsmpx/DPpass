@@ -30,6 +30,8 @@ class Fake:
         self.t = 0
         self.mem = memory()
         self.power = BATTERY
+        self.stat_enabled = False
+        self.starts = None
 
     def clock(self):
         return self.t
@@ -54,10 +56,47 @@ class Fake:
             return self.mem
         if cmd == ["shell", "dumpsys", "battery"]:
             return self.power
+        if cmd == ["shell", "getconf", "CLK_TCK"]:
+            if self.stat_enabled:
+                return "100"
+            raise OSError("not available")
+        if cmd == ["shell", "cat", "/proc/42/stat"]:
+            if self.stat_enabled:
+                return stat(start=next(self.starts) if self.starts else 123,
+                            user=int(self.t * 25), system=int(self.t * 25))
+            raise OSError("denied")
         raise AssertionError("unexpected command")
 
 
+def stat(start=123, user=0, system=0, pid=42):
+    fields = ["S"] + ["0"] * 19
+    fields[11], fields[12], fields[19] = str(user), str(system), str(start)
+    return f"{pid} (a process ) name) " + " ".join(fields) + "\n"
+
+
 class ResourceTests(unittest.TestCase):
+    def test_cpu_intervals_and_same_pid_restart(self):
+        fake = Fake()
+        fake.stat_enabled = True
+        result = v.collect("idle", 3, 10, command=fake, clock=fake.clock, sleep=fake.sleep)
+        self.assertEqual("dppass_device_resources_v2", result["format"])
+        self.assertEqual("pid_and_start_time_checked", result["process_restart"])
+        self.assertEqual([None, 50.0, 50.0], [row["cpu_percent"] for row in result["samples"]])
+        for starts in ([123, 124], [123, 123, 124, 124]):
+            fake = Fake()
+            fake.stat_enabled = True
+            fake.starts = iter(starts)
+            with self.assertRaisesRegex(ValueError, "process changed"):
+                v.collect("idle", 2, 5, command=fake, clock=fake.clock, sleep=fake.sleep)
+
+    def test_proc_stat_exact_identity_and_fields(self):
+        self.assertEqual((123, 30), v.process_stat(stat(user=10, system=20), 42))
+        for bad in (stat(pid=43), "42 (x) S 0", stat(start=0), stat(user=-1),
+                    stat() + stat()):
+            with self.assertRaises(ValueError):
+                v.process_stat(bad, 42)
+
+
     def test_complete_read_only_series(self):
         fake = Fake()
         result = v.collect("local-vpn", 3, 10, command=fake, clock=fake.clock, sleep=fake.sleep)
@@ -66,6 +105,8 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(35, result["android_sdk"])
         self.assertFalse(result["scenario_verified"])
         self.assertEqual("whole_device_only", result["battery_attribution"])
+        self.assertEqual([None, None, None], [row["cpu_percent"] for row in result["samples"]])
+        self.assertEqual("not_observed_at_sample_boundaries", result["process_restart"])
         self.assertNotIn("serial", result)
         self.assertNotIn("pid", result["samples"][0])
         self.assertEqual("not_measured", result["physical_network_acceptance"])
