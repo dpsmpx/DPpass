@@ -548,8 +548,9 @@
     <string name="export_full_title">Save with secrets?</string>
     <string name="export_full_text">The file will contain server IDs and passwords: anyone who gets it can use your servers. Keep it like a password and do not send it to chats.</string>
     <string name="export_full_confirm">Save</string>
-    <string name="export_done">Configuration saved</string>
-    <string name="export_failed">Configuration not saved</string>
+    <string name="export_done">File saved</string>
+    <string name="export_failed">File not saved</string>
+    <string name="export_busy">Finish or cancel the current file selection first.</string>
     <string name="export_none">No active configuration — nothing to export</string>
     <!-- Срок следующего автообновления (D-39) -->
     <string name="subs_next">next %1$s</string>
