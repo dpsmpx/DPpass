@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.desktop.ui
 
 import com.dpsmpx.dppass.desktop.WindowsHost
 import java.awt.Toolkit
+import java.awt.Component
 import java.awt.datatransfer.Clipboard
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
@@ -9,6 +10,11 @@ import java.awt.datatransfer.SystemFlavorMap
 import java.awt.datatransfer.Transferable
 import java.awt.datatransfer.UnsupportedFlavorException
 import java.io.ByteArrayInputStream
+import javax.swing.JComponent
+import javax.swing.JOptionPane
+import javax.swing.JPasswordField
+import javax.swing.TransferHandler
+import javax.swing.text.JTextComponent
 
 /**
  * Буфер обмена для паролей и журнала (обзор 0.7.48, F-1; как пометка
@@ -44,10 +50,52 @@ object SecretClipboard {
         }
     }
 
-    /** Положить [text] в системный буфер; на Windows — с запретом истории и облака. */
-    fun copy(text: String, clipboard: Clipboard = Toolkit.getDefaultToolkit().systemClipboard, windows: Boolean = WindowsHost.isWindows()) {
-        val content = transferable(text, windows)
-        clipboard.setContents(content, content as? StringSelection)
+    enum class CopyResult { COPIED, UNAVAILABLE, EMPTY }
+
+    /** No unmarked fallback on Windows, even if the clipboard is busy or unavailable. */
+    fun copy(text: String, clipboard: Clipboard? = null, windows: Boolean = WindowsHost.isWindows()): CopyResult {
+        if (text.isEmpty()) return CopyResult.EMPTY
+        return try {
+            val target = clipboard ?: Toolkit.getDefaultToolkit().systemClipboard
+            val content = transferable(text, windows)
+            target.setContents(content, content as? StringSelection)
+            CopyResult.COPIED
+        } catch (_: RuntimeException) {
+            // Do not leak text or exception details to the journal.
+            CopyResult.UNAVAILABLE
+        }
+    }
+
+    /** Explicit copy buttons share the same admission and failure message. */
+    fun copyForUser(parent: Component, text: String) {
+        reportFailure(parent, copy(text))
+    }
+
+    private fun reportFailure(parent: Component, result: CopyResult) {
+        if (result == CopyResult.UNAVAILABLE)
+            JOptionPane.showMessageDialog(parent, "Буфер обмена недоступен. Повторите копирование.",
+                "Копирование", JOptionPane.WARNING_MESSAGE)
+    }
+
+    /**
+     * Read-only sensitive fields also support keyboard/menu selection copy.
+     * Replace the default text TransferHandler, whose plain-text transfer
+     * would omit Windows privacy markers. No drag, cut or import path is
+     * provided. Masked password fields remain non-copyable by selection.
+     */
+    fun protectSelection(component: JTextComponent, windows: Boolean = WindowsHost.isWindows()) {
+        require(!component.isEditable)
+        component.transferHandler = object : TransferHandler() {
+            override fun getSourceActions(c: JComponent): Int = COPY
+
+            override fun exportToClipboard(comp: JComponent, clip: Clipboard, action: Int) {
+                if (comp !== component || action != COPY) return
+                if (component is JPasswordField && component.echoChar != '\u0000') return
+                val selected = component.selectedText ?: return
+                reportFailure(component, copy(selected, clip, windows))
+            }
+        }
+        component.dragEnabled = false
     }
 
     /** Что кладётся в буфер: текст и, на Windows, форматы запрета. */

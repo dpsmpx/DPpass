@@ -33,7 +33,10 @@ object LocalProxyDialog {
         }
         val port = field()
         val user = field()
-        val password = JPasswordField().apply { isEditable = false }
+        val password = JPasswordField().apply {
+            isEditable = false
+            SecretClipboard.protectSelection(this)
+        }
         val masked = password.echoChar
         var settings = current
         fun fill(s: LocalProxySettings) {
@@ -78,10 +81,12 @@ object LocalProxyDialog {
                 val (label, value, copy) = row
                 add(JLabel(label).apply { foreground = Theme.palette.textSecondary }, cell(0, i))
                 add(value, cell(1, i).apply { fill = GridBagConstraints.HORIZONTAL; weightx = 1.0 })
-                add(Widgets.button("Скопировать") { copy(copy()) }, cell(2, i))
+                add(Widgets.button("Скопировать") { SecretClipboard.copyForUser(parent, copy()) }, cell(2, i))
                 if (value === password) add(reveal, cell(3, i))
             }
-            add(Widgets.button("Скопировать ссылку socks5://") { copy(settings.link()) }, cell(1, rows.size))
+            add(Widgets.button("Скопировать ссылку socks5://") {
+                SecretClipboard.copyForUser(parent, settings.link())
+            }, cell(1, rows.size))
             add(
                 Widgets.button("Сменить порт и пароль…") {
                     val answer = JOptionPane.showConfirmDialog(
@@ -122,13 +127,10 @@ object LocalProxyDialog {
         else -> null
     }
 
-    private fun copy(text: String) {
-        if (text.isBlank()) return
-        // Пароль — не в историю буфера Windows и не в облачный буфер (обзор 0.7.48, F-1).
-        SecretClipboard.copy(text)
+    private fun field() = JTextField(FIELD_COLUMNS).apply {
+        isEditable = false
+        SecretClipboard.protectSelection(this)
     }
-
-    private fun field() = JTextField(FIELD_COLUMNS).apply { isEditable = false }
 
     private fun cell(x: Int, y: Int) = GridBagConstraints().apply {
         gridx = x
