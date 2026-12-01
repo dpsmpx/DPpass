@@ -5,13 +5,11 @@
 package main
 
 import (
-    "bufio"
     "encoding/json"
     "errors"
     "fmt"
     "net"
     "os"
-    "strings"
     "syscall"
     "time"
 
@@ -19,35 +17,32 @@ import (
 )
 
 func request(req zapret2.Request) zapret2.Response {
-    if len(req.First) > zapret2.MaxFirst { return zapret2.Response{Error:"first packet too large"} }
     plan, err := zapret2.BuildPlan(req.Tag, req.Network, req.First)
     if err != nil { return zapret2.Response{Error:err.Error()} }
     return zapret2.Response{Plan:plan}
 }
 
 func serve(path string) error {
-    if path == "" || !strings.HasPrefix(path, "/") || len(path) > 99 { return errors.New("socket requires absolute path <=99 chars") }
+    if !zapret2.ValidPlannerSocketPath(path) { return errors.New("socket requires absolute path <=99 chars") }
     if _, err := os.Lstat(path); err == nil { return errors.New("socket already exists (do not remove unknown file)") } else if !os.IsNotExist(err) { return err }
     old := syscall.Umask(0077)
     listener, err := net.Listen("unix", path)
     syscall.Umask(old)
     if err != nil { return err }
     defer listener.Close()
-    defer os.Remove(path)
+    gate := newConnectionGate(maxPlannerConnections)
     for {
         conn, err := listener.Accept()
         if err != nil { return err }
-        go func(c net.Conn) {
-            defer c.Close()
-            _ = c.SetDeadline(time.Now().Add(3*time.Second))
-            reader := bufio.NewReaderSize(c, 40*1024)
-            line, err := reader.ReadBytes('\n')
-            if err != nil || len(line) > 48*1024 { return }
-            var req zapret2.Request
-            if json.Unmarshal(line, &req) != nil { return }
-            _ = json.NewEncoder(c).Encode(request(req))
-        }(conn)
+        gate.start(conn, handleConnection)
     }
+}
+
+func handleConnection(c net.Conn) {
+    if err:=c.SetDeadline(time.Now().Add(3*time.Second));err!=nil {return}
+    req,err:=zapret2.ReadRequest(c)
+    if err!=nil {return}
+    _ = json.NewEncoder(c).Encode(request(req))
 }
 
 func main() {
@@ -60,9 +55,8 @@ func main() {
         return
     }
     if len(os.Args) == 2 && os.Args[1] == "--plan" {
-        dec := json.NewDecoder(os.Stdin)
-        var req zapret2.Request
-        if err := dec.Decode(&req); err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(2) }
+        req,err:=zapret2.ReadStandaloneRequest(os.Stdin)
+        if err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(2)}
         _ = json.NewEncoder(os.Stdout).Encode(request(req))
         return
     }

@@ -6,6 +6,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.DPpassVpnService
+import com.dpsmpx.dppass.app.MainActivity
 import com.dpsmpx.dppass.app.ServerOffer
 import com.dpsmpx.dppass.app.Traffic
 import com.dpsmpx.dppass.app.TunnelState
@@ -37,22 +38,31 @@ class ConnectScreen(host: Host) : Screen(host) {
     private val title = Ui.text(context, R.style.Text_DPpass_Headline).apply { gravity = Gravity.CENTER_HORIZONTAL }
     private val detail = Ui.text(context, R.style.Text_DPpass_Secondary).apply { gravity = Gravity.CENTER_HORIZONTAL }
 
-    private val downSpeed = Ui.text(context, R.style.Text_DPpass_Title)
+    private val downSpeed = Ui.text(context, R.style.Text_DPpass_Body)
     private val downTotal = Ui.text(context, R.style.Text_DPpass_Caption)
-    private val upSpeed = Ui.text(context, R.style.Text_DPpass_Title)
+    private val upSpeed = Ui.text(context, R.style.Text_DPpass_Body)
     private val upTotal = Ui.text(context, R.style.Text_DPpass_Caption)
-    private val stats = Ui.card(context, 0).apply {
-        val row = Ui.row(context)
-        row.addView(stat(R.drawable.ic_down, R.string.traffic_down, downSpeed, downTotal), Ui.weight())
-        row.addView(
-            View(context).apply { setBackgroundColor(context.getColor(R.color.outline)) },
-            LinearLayout.LayoutParams(maxOf(1, Ui.dp(context, 1)), Ui.dp(context, 40)).apply {
-                marginStart = Ui.dp(context, 12)
-                marginEnd = Ui.dp(context, 12)
-            },
-        )
-        row.addView(stat(R.drawable.ic_up, R.string.traffic_up, upSpeed, upTotal), Ui.weight())
-        addView(row, Ui.matchWidth())
+    private val ping = Ui.text(context, R.style.Text_DPpass_Body)
+    private val jitter = Ui.text(context, R.style.Text_DPpass_Body)
+    // Text rows only; a plain View with WRAP_CONTENT can fill the ScrollView.
+    private val stats = Ui.card(context, 4).apply {
+        setPadding(Ui.dp(context, 12), Ui.dp(context, 6), Ui.dp(context, 12), Ui.dp(context, 6))
+        addView(Ui.row(context, 8).apply {
+            addView(compactMetric(context.getString(R.string.traffic_down), downSpeed, downTotal), Ui.weight())
+            addView(compactMetric(context.getString(R.string.traffic_up), upSpeed, upTotal), Ui.weight())
+        }, Ui.matchWidth())
+        addView(Ui.row(context, 8).apply {
+            addView(compactMetric("Ping", ping), Ui.weight())
+            addView(compactMetric("Jitter", jitter), Ui.weight())
+        }, Ui.matchWidth())
+    }
+
+    private fun compactMetric(label: String, value: TextView, total: TextView? = null): LinearLayout = Ui.column(context).apply {
+        addView(Ui.row(context, 4).apply {
+            addView(Ui.text(context, R.style.Text_DPpass_Caption, label), Ui.wrap())
+            addView(value, Ui.weight())
+        }, Ui.matchWidth())
+        total?.let { addView(it, Ui.matchWidth()) }
     }
 
     private val serverAvatar = Ui.avatar(context, "•")
@@ -188,6 +198,21 @@ class ConnectScreen(host: Host) : Screen(host) {
         )
     }
 
+    private val updateText = Ui.text(context, R.style.Text_DPpass_Secondary)
+    private val updateButton = Ui.button(context, R.string.app_update_install, Ui.Style.PRIMARY).apply {
+        setOnClickListener { (context as? MainActivity)?.updates?.install() }
+    }
+    private val updateCard = Ui.card(context).apply {
+        visibility = View.GONE
+        addView(updateText, Ui.matchWidth())
+        addView(Ui.row(context, 8).apply {
+            addView(updateButton, Ui.weight())
+            addView(Ui.button(context, R.string.app_update_hide, Ui.Style.TEXT).apply {
+                setOnClickListener { (context as? MainActivity)?.updates?.hide() }
+            }, Ui.weight())
+        }, Ui.matchWidth())
+    }
+
     override val view: View = scroll(
         Ui.column(context).apply {
             gravity = Gravity.CENTER_HORIZONTAL
@@ -200,6 +225,7 @@ class ConnectScreen(host: Host) : Screen(host) {
                 ),
                 Ui.matchWidth(),
             )
+            addView(updateCard, Ui.matchWidth())
             addView(source, Ui.matchWidth())
             val size = Ui.dp(context, 184)
             addView(power, LinearLayout.LayoutParams(size, size).apply { topMargin = Ui.dp(context, 24) })
@@ -210,7 +236,7 @@ class ConnectScreen(host: Host) : Screen(host) {
             })
             addView(title, Ui.matchWidth().apply { topMargin = Ui.dp(context, 20) })
             addView(detail, Ui.matchWidth().apply { topMargin = Ui.dp(context, 4) })
-            addView(stats, Ui.matchWidth().apply { topMargin = Ui.dp(context, 24) })
+            addView(stats, Ui.matchWidth().apply { topMargin = Ui.dp(context, 8) })
             addView(offerCard, Ui.matchWidth().apply { topMargin = Ui.dp(context, 16) })
             addView(serverCard, Ui.matchWidth().apply { topMargin = Ui.dp(context, 16) })
             addView(usageCard, Ui.matchWidth().apply { topMargin = Ui.dp(context, 16) })
@@ -224,16 +250,12 @@ class ConnectScreen(host: Host) : Screen(host) {
 
     private var ticker: Job? = null
 
-    private fun stat(icon: Int, label: Int, speed: TextView, total: TextView): LinearLayout = Ui.row(context).apply {
-        addView(Ui.icon(context, icon, R.color.primary, 20))
-        val texts = Ui.column(context, 2)
-        texts.addView(Ui.text(context, R.style.Text_DPpass_Caption, context.getString(label)))
-        texts.addView(speed)
-        texts.addView(total)
-        addView(texts, Ui.weight().apply { marginStart = Ui.dp(context, 8) })
-    }
-
     override fun render(status: TunnelStatus) {
+        val updates = (context as? MainActivity)?.updates
+        val available = updates?.visibleUpdate
+        updateCard.visibility = if (available != null) View.VISIBLE else View.GONE
+        if (available != null) updateText.text = updates.statusText
+        updateButton.isEnabled = updates?.busy == false
         val graph = host.graph
         val core = graph?.core
         val ir = core?.activation?.state?.activeConfig
@@ -254,24 +276,19 @@ class ConnectScreen(host: Host) : Screen(host) {
                 context.getString(R.string.path_provider),
                 context.getString(R.string.path_local_auto),
             ), if (localMode) 1 else 0) { choice ->
-                val desired = if (choice == 0) Zapret2Backend.OFF else Zapret2Backend.VPN_SERVICE
-                if (desired != host.prefs.zapret2Backend) {
-                    host.prefs.zapret2Backend = desired
-                    if (desired == Zapret2Backend.VPN_SERVICE) {
-                        host.prefs.zapret2VpnStrategy = com.dpsmpx.dppass.connection.Zapret2VpnStrategy.AUTO
-                    }
-                    host.reconnectIfBusy()
-                    host.changed()
-                }
+                LocalBackendChoice.select(host, if (choice == 0) Zapret2Backend.OFF else host.prefs.lastLocalBackend)
             }, Ui.matchWidth(),
         )
         pathPicker.addView(
             Ui.text(context, R.style.Text_DPpass_Caption,
-                context.getString(if (localMode) R.string.path_local_explained
-                    else R.string.path_provider_explained)).apply {
+                if (localMode) context.getString(LocalBackendChoice.label(context, host.prefs.zapret2Backend))
+                else context.getString(R.string.path_provider_explained)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }, Ui.matchWidth(),
         )
+        pathPicker.addView(Ui.button(context, R.string.local_backend_choose, Ui.Style.TEXT, R.drawable.ic_shield).apply {
+            setOnClickListener { LocalBackendChoice.show(host, includeProvider = false) }
+        }, Ui.matchWidth())
         val canConnect = localMode || hasServers || serverlessReady
 
         source.text = if (localMode) context.getString(R.string.zapret2_mode_title) else when (val s = ConfigSource.of(core?.activation?.state?.active?.source)) {
@@ -289,7 +306,7 @@ class ConnectScreen(host: Host) : Screen(host) {
             when {
                 status is TunnelStatus.Connected -> PowerButton.Mode.CONNECTED
                 status is TunnelStatus.Connecting -> PowerButton.Mode.CONNECTING
-                status is TunnelStatus.Failed && status.trafficBlocked -> PowerButton.Mode.FAILED
+                status is TunnelStatus.Failed && status.busy -> PowerButton.Mode.FAILED
                 status is TunnelStatus.Failed && canConnect -> PowerButton.Mode.FAILED
                 status == TunnelStatus.Stopping || !canConnect -> PowerButton.Mode.DISABLED
                 else -> PowerButton.Mode.OFF
@@ -402,11 +419,17 @@ class ConnectScreen(host: Host) : Screen(host) {
 
     private fun renderTraffic(t: Traffic, status: TunnelStatus) {
         stats.visibility = if (status is TunnelStatus.Connected) View.VISIBLE else View.GONE
+        fun milliseconds(us: Long?): String = us?.let {
+            String.format(context.resources.configuration.locales[0], "%.1f %s", it / 1000.0, context.getString(R.string.conn_unit_ms))
+        } ?: "—"
+        ping.text = milliseconds(t.pingMicros)
+        jitter.text = milliseconds(t.jitterMicros)
         downSpeed.text = speed(t.downPerSec)
         upSpeed.text = speed(t.upPerSec)
         downTotal.text = context.getString(R.string.traffic_total, bytes(t.downBytes))
         upTotal.text = context.getString(R.string.traffic_total, bytes(t.upBytes))
-        stats.contentDescription = context.getString(R.string.a11y_traffic, speed(t.downPerSec), speed(t.upPerSec))
+        stats.contentDescription = context.getString(R.string.a11y_traffic, speed(t.downPerSec), speed(t.upPerSec)) +
+            "; Ping TCP: " + ping.text + "; Jitter TCP: " + jitter.text
     }
 
     override fun onShown() {

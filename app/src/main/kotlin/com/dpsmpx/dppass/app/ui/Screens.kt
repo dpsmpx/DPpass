@@ -1,5 +1,7 @@
 package com.dpsmpx.dppass.app.ui
 
+import com.dpsmpx.dppass.connection.Zapret2Backend
+
 import android.app.Activity
 import android.os.Build
 import android.view.Gravity
@@ -32,8 +34,8 @@ interface Host {
 
     fun disconnect()
 
-    /** Туннель есть или поднимается — переподключить с новой конфигурацией или выбором. */
-    fun reconnectIfBusy()
+    /** Переподключение ROOT разрешает только подтверждённый выбор или его собственная настройка. */
+    fun reconnectIfBusy(rootBackend: Zapret2Backend? = null)
 
     fun showTab(tab: Int)
 
@@ -55,6 +57,9 @@ interface Host {
 
     /** Выбрать файл для импорта (D-42). */
     fun pickFile()
+
+    /** Open a DPTS text file, never a subscription import. */
+    fun pickDptsFile() { toast(activity.getString(R.string.no_system_screen)) }
 
     /** Выбрать картинку с QR-кодом для импорта (D-65): без разрешения камеры. */
     fun pickQrImage()

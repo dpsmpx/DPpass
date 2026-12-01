@@ -48,13 +48,17 @@
 3 — нет Go, NDK, mingw-w64 или заголовков JNI (без них библиотеку не собрать, D-25).
 """
 import argparse
+import hashlib
 import os
+from pathlib import Path
 import re
 import shutil
 import struct
 import subprocess
 import sys
 import tomllib
+import tempfile
+from zipfile import BadZipFile, ZipFile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import goenv  # noqa: E402
@@ -82,6 +86,7 @@ WINDOWS_IMPORTS = {"kernel32.dll", "msvcrt.dll"}
 PE_AMD64 = 0x8664
 LDFLAGS_DESKTOP = "-s -w -buildid="
 PAGE_16K = 16384
+ROOT_HELPER_MAX_BYTES = 4 * 1024 * 1024
 
 # ABI Android → (GOARCH, доп. окружение Go, префикс clang из NDK, машина ELF, 64-бит)
 ABIS = {
@@ -134,16 +139,20 @@ def run(cmd, env, what):
 
 # Локальные пакеты, из которых собирается библиотека: их и только их видит
 # задача Gradle xrayNative<Вариант> (app/build.gradle.kts, входы).
-LIBRARY_PACKAGES = {"jni", "bridge", "zapret2"}
+LIBRARY_PACKAGES = {"jni", "bridge", "zapret2", "localdpi"}
 
 
-def check_library_packages(env):
+def check_library_packages(env, experimental_native=False):
     """Библиотека — только из пакетов LIBRARY_PACKAGES: иначе задача Gradle не увидит правку
     нового пакета и оставит в APK старое ядро."""
     module = run(["go", "list", "-m"], env, "go list -m").strip()
-    deps = run(["go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", "./jni"], env, "go list ./jni").split()
+    flags = ["-tags=localdpi_native"] if experimental_native else []
+    deps = run(["go", "list", *flags, "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", "./jni"], env, "go list ./jni").split()
     local = {d[len(module) + 1:] for d in deps if d.startswith(module + "/")}
-    extra = sorted(local - LIBRARY_PACKAGES)
+    allowed = LIBRARY_PACKAGES | ({"localdpi/native"} if experimental_native else set())
+    if experimental_native and "localdpi/native" not in local:
+        raise RuntimeError("experimental native build does not link localdpi/native")
+    extra = sorted(local - allowed)
     if extra:
         raise RuntimeError(f"библиотека зависит от локальных пакетов {', '.join(extra)}: добавить их во входы "
                            f"xrayNative (app/build.gradle.kts) и в LIBRARY_PACKAGES")
@@ -447,7 +456,7 @@ def ndk_dir(versions):
     return ndk, want
 
 
-def android(out_dir, abis):
+def android(out_dir, abis, experimental_native=False):
     versions = catalog_versions()
     ndk, ndk_version = ndk_dir(versions)
     api = versions.get("android-minSdk")
@@ -461,15 +470,124 @@ def android(out_dir, abis):
         if not os.path.isfile(cc):
             raise Missing(f"в NDK {ndk_version} нет {os.path.basename(cc)}")
         env = dict(env0, GOOS="android", GOARCH=goarch, CC=cc, **extra)
+        check_library_packages(env, experimental_native=experimental_native)
         target_dir = os.path.join(out_dir, abi)
         os.makedirs(target_dir, exist_ok=True)
         out = os.path.join(target_dir, LIBRARY)
-        run(["go", "build", *BUILD_FLAGS, f"-ldflags={LDFLAGS_ANDROID}", "-o", out, "./jni"], env, f"сборка {abi}")
+        # External included C sources are not tracked reliably by Go's
+        # cache. The explicit experiment always rebuilds with -a.
+        flags = ["-a", "-tags=localdpi_native"] if experimental_native else []
+        run(["go", "build", *flags, *BUILD_FLAGS, f"-ldflags={LDFLAGS_ANDROID}", "-o", out, "./jni"], env, f"сборка {abi}")
         _remove_header(out)
         size, align, n = check_library(out, machine, is64, PAGE_16K, linux=False)
         built.append(f"{abi} {mib(size)}")
     print(f"✓ libdppassxray (NDK {ndk_version}, API {api}): {', '.join(built)}; "
           f"сегменты ELF выровнены по 16 КБ, экспорт JNI совпадает с XrayJni")
+    return 0
+
+
+def check_root_helper_elf(data, abi, kind):
+    _, _, _, machine, is64 = ABIS[abi]
+    header_size = 64 if is64 else 52
+    if (not header_size <= len(data) <= ROOT_HELPER_MAX_BYTES
+            or data[:6] != b"\x7fELF" + bytes([2 if is64 else 1, 1])
+            or struct.unpack_from("<HH", data, 16) != (3, machine)):
+        raise RuntimeError(f"{abi}: invalid ROOT {kind} PIE header")
+    if is64:
+        phoff = struct.unpack_from("<Q", data, 32)[0]
+        size, count = struct.unpack_from("<HH", data, 54)
+        layout = "<IIQQQQQQ"
+    else:
+        phoff = struct.unpack_from("<I", data, 28)[0]
+        size, count = struct.unpack_from("<HH", data, 42)
+        layout = "<IIIIIIII"
+    if not count or size != struct.calcsize(layout) or phoff < header_size or phoff + size * count > len(data):
+        raise RuntimeError(f"{abi}: invalid ROOT {kind} program headers")
+    interpreters = []
+    loads = 0
+    for i in range(count):
+        segment = struct.unpack_from(layout, data, phoff + size * i)
+        kind = segment[0]
+        offset, vaddr, file_size = (segment[2], segment[3], segment[5]) if is64 else (segment[1], segment[2], segment[4])
+        if kind in (1, 3) and offset + file_size > len(data):
+            raise RuntimeError(f"{abi}: truncated ROOT {kind} segment")
+        if kind == 1:
+            alignment = segment[-1]
+            if alignment < PAGE_16K or alignment & (alignment - 1) or offset % alignment != vaddr % alignment:
+                raise RuntimeError(f"{abi}: invalid ROOT {kind} PT_LOAD alignment")
+            loads += 1
+        if kind == 3:
+            interpreters.append(data[offset:offset + file_size])
+    want = b"/system/bin/linker64\0" if is64 else b"/system/bin/linker\0"
+    if not loads or interpreters != [want]:
+        raise RuntimeError(f"{abi}: invalid ROOT {kind} Android interpreter")
+
+
+def root_helper_assets(out_dir, abis, kind):
+    versions = catalog_versions()
+    ndk, ndk_version = ndk_dir(versions)
+    api = versions["android-minSdk"]
+    env0 = base_env()
+    bin_dir = Path(ndk) / "toolchains/llvm/prebuilt/linux-x86_64/bin"
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    abis = list(dict.fromkeys(abis))
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        staging = Path(tmp)
+        for abi in abis:
+            goarch, extra, triple, _, _ = ABIS[abi]
+            cc = bin_dir / f"{triple}{api}-clang"
+            if not cc.is_file():
+                raise Missing(f"в NDK {ndk_version} нет {cc.name}")
+            target = staging / abi
+            target.mkdir()
+            binary = target / "helper.bin"
+            env = dict(env0, GOOS="android", GOARCH=goarch, CC=str(cc), **extra)
+            flags = f"-s -w -buildid= -linkmode external -extldflags=-Wl,-z,max-page-size={PAGE_16K}"
+            run(["go", "build", "-buildmode=pie", "-trimpath", "-buildvcs=false", f"-ldflags={flags}",
+                 "-o", str(binary), f"./cmd/dppass-root-{kind}"], env, f"ROOT {kind} {abi}")
+            if binary.stat().st_size > ROOT_HELPER_MAX_BYTES:
+                raise RuntimeError(f"{abi}: oversized ROOT {kind} helper")
+            data = binary.read_bytes()
+            check_root_helper_elf(data, abi, kind)
+            (target / "helper.sha256").write_text(hashlib.sha256(data).hexdigest() + "\n", encoding="ascii")
+        for abi in ABIS:
+            dest = out / abi
+            names = ("helper.bin", "helper.sha256")
+            if abi in abis:
+                dest.mkdir(exist_ok=True)
+                for name in names:
+                    (staging / abi / name).replace(dest / name)
+            elif dest.is_dir():
+                for name in names:
+                    (dest / name).unlink(missing_ok=True)
+                dest.rmdir()
+    print(f"✓ ROOT {kind} helper built for " + ", ".join(abis))
+    return 0
+
+
+def check_root_helper_apk(path, kind):
+    with ZipFile(path) as apk:
+        names = apk.namelist()
+        abis = [abi for abi in ABIS if f"lib/{abi}/{LIBRARY}" in names]
+        prefix = f"assets/root-{kind}/"
+        expected = {f"{prefix}{abi}/{name}" for abi in abis for name in ("helper.bin", "helper.sha256")}
+        actual = [name for name in names if name.startswith(prefix) and not name.endswith("/")]
+        if not abis or len(actual) != len(expected) or set(actual) != expected:
+            raise RuntimeError(f"ROOT {kind} assets do not match APK ABIs")
+        compressed = 0
+        for abi in abis:
+            base = f"{prefix}{abi}/"
+            info = apk.getinfo(base + "helper.bin")
+            digest = apk.getinfo(base + "helper.sha256")
+            if not 0 < info.file_size <= ROOT_HELPER_MAX_BYTES or digest.file_size != 65:
+                raise RuntimeError(f"{abi}: invalid ROOT {kind} asset size")
+            data = apk.read(info)
+            check_root_helper_elf(data, abi, kind)
+            if apk.read(digest) != (hashlib.sha256(data).hexdigest() + "\n").encode("ascii"):
+                raise RuntimeError(f"{abi}: ROOT {kind} asset digest mismatch")
+            compressed += info.compress_size
+    print(f"✓ ROOT {kind} APK assets: {', '.join(abis)}; {compressed} compressed bytes")
     return 0
 
 
@@ -483,6 +601,7 @@ def _remove_header(lib):
 def main(argv):
     ap = argparse.ArgumentParser(prog="native.py", description="Сборка libdppassxray (D-25)")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("check-packages", help="проверить локальные зависимости JNI до сборки")
     h = sub.add_parser("host", help="go vet, go test и библиотека для JVM хоста")
     h.add_argument("--race", action="store_true", help="go test ещё и с -race")
     d = sub.add_parser("desktop", help="библиотека для оболочки Linux (D-74)")
@@ -493,19 +612,37 @@ def main(argv):
     a = sub.add_parser("android", help="библиотеки для APK")
     a.add_argument("--out", required=True, help="каталог: <ABI>/libdppassxray.so")
     a.add_argument("--abi", action="append", choices=sorted(ABIS), help="ABI (по умолчанию — все три)")
+    a.add_argument("--experimental-localdpi-native", action="store_true",
+                   help="экспериментальная JNI с C-модулем для opt-in APK")
+    for kind in ("socket", "packet"):
+        r = sub.add_parser(f"root-{kind}-assets", help=f"сборка помощника ROOT {kind} для Android")
+        r.add_argument("--out", required=True)
+        r.add_argument("--abi", action="append", choices=sorted(ABIS))
+        r.set_defaults(root_helper=kind)
+        c = sub.add_parser(f"check-root-{kind}-apk", help=f"проверка ROOT {kind} в APK")
+        c.add_argument("apk")
+        c.set_defaults(root_helper=kind)
     args = ap.parse_args(argv)
     try:
+        if args.cmd == "check-packages":
+            check_library_packages(base_env())
+            print("✓ локальные зависимости JNI соответствуют LIBRARY_PACKAGES")
+            return 0
         if args.cmd == "host":
             return host(args.race)
         if args.cmd == "desktop":
             return desktop(os.path.abspath(args.out))
         if args.cmd == "windows":
             return windows(os.path.abspath(args.out), args.require_tests)
-        return android(os.path.abspath(args.out), args.abi or list(ABIS))
+        if args.cmd in ("root-socket-assets", "root-packet-assets"):
+            return root_helper_assets(os.path.abspath(args.out), args.abi or list(ABIS), args.root_helper)
+        if args.cmd in ("check-root-socket-apk", "check-root-packet-apk"):
+            return check_root_helper_apk(args.apk, args.root_helper)
+        return android(os.path.abspath(args.out), args.abi or list(ABIS), args.experimental_localdpi_native)
     except Missing as e:
         print(f"✗ {e}")
         return 3
-    except RuntimeError as e:
+    except (RuntimeError, OSError, BadZipFile) as e:
         return fail(str(e))
 
 

@@ -1,0 +1,7 @@
+scenario	start_handle	changes	end_handle	expected
+stable	101	0	101	CURRENT
+direct-handoff-before-callback	101	0	102	NETWORK_CHANGED
+wifi-to-mobile	101	1	102	NETWORK_CHANGED
+temporary-handoff-and-return	101	2	101	NETWORK_CHANGED
+network-lost	101	1	none	NETWORK_DOWN
+loss-and-return-to-same-handle	101	2	101	NETWORK_CHANGED

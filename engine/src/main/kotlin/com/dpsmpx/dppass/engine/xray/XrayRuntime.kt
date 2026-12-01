@@ -198,6 +198,9 @@ internal object XrayJni {
 
     @JvmStatic external fun nativeTraffic(): LongArray?
 
+    @JvmStatic external fun nativePassiveQuality(): LongArray?
+    @JvmStatic external fun nativeDisplayTraffic(): LongArray?
+
     @JvmStatic external fun nativeProbeDns(target: ByteArray, timeoutMillis: Int): ByteArray
 
     @JvmStatic external fun nativeSpeedTest(target: ByteArray, pings: Int, maxBytes: Long, maxTimeMillis: Int, timeoutMillis: Int): ByteArray
@@ -223,6 +226,14 @@ internal object XrayJni {
     @JvmStatic external fun nativeSetZapret2NeuralModel(model: ByteArray): ByteArray
 
     /** Coarse physical network class only: MOBILE, WIFI, OTHER. */
+    @JvmStatic external fun nativeDPTSGeneration(): Long
+    @JvmStatic external fun nativeTrainZapret2NeuralFromDPTS(
+        network: ByteArray, methods: ByteArray, generation: Long): ByteArray
+    @JvmStatic external fun nativeSnapshotZapret2NeuralModel(): ByteArray
+    @JvmStatic external fun nativeAckZapret2NeuralModel(snapshot: ByteArray): ByteArray
+    @JvmStatic external fun nativeTrainRootSocketModel(model: ByteArray, network: ByteArray, batch: ByteArray): ByteArray
+    @JvmStatic external fun nativeRankRootSocketModel(model: ByteArray): Int
+
     @JvmStatic external fun nativeSetZapret2NeuralNetwork(network: ByteArray): ByteArray
 
     /**
@@ -391,6 +402,18 @@ class JniXrayRuntime private constructor() : XrayRuntime {
     companion object {
         const val LIBRARY: String = "dppassxray"
 
+        /** Fixed public DNS + HTTPS control via the production Xray dispatcher, not Android TUN fd. */
+        fun localRouteControl(timeoutMillis: Int): DnsProbeResult =
+            XrayJni.decodeProbe(XrayJni.nativeProbeDns("local-control://google".encodeToByteArray(), timeoutMillis))
+
+        /** Separate dashboard counters; does not change provider usage accounting. */
+        fun displayTraffic(): TrafficStats? = XrayJni.nativeDisplayTraffic()?.takeIf { it.size == 2 }?.let {
+            TrafficStats(uplinkBytes = it[0], downlinkBytes = it[1])
+        }
+
+        /** Passive mean TCP RTT and RTTVAR in microseconds; negative means unavailable. */
+        fun passiveQuality(): LongArray? = XrayJni.nativePassiveQuality()?.takeIf { it.size == 2 && it[0] > 0 && it[1] >= 0 }
+
         /**
          * Select Alpine as one strategy authority after its daemon is ready.
          * Android still owns VpnService and protected sockets. No raw traffic
@@ -412,9 +435,37 @@ class JniXrayRuntime private constructor() : XrayRuntime {
         fun configureZapret2AdaptiveHosts(hostsText: String): XrayResult =
             XrayJni.decode(XrayJni.nativeSetZapret2AdaptiveHosts(hostsText.encodeToByteArray()))
 
-        /** Optional downloaded model is not included in any APK asset. */
+        /** Optional locally generated model; weights are never bundled or downloaded. */
         fun configureZapret2NeuralModel(model: ByteArray): XrayResult =
             XrayJni.decode(XrayJni.nativeSetZapret2NeuralModel(model))
+
+        /** Only changed numeric weights, no hostnames/traffic, from the local Go model. */
+        /** Update live contextual MLP only with independently validated DPTS proof. */
+        fun dptsGeneration(): Long = XrayJni.nativeDPTSGeneration()
+
+        fun trainZapret2NeuralFromDPTS(network: String, methods: List<String>, generation: Long): XrayResult =
+            XrayJni.decode(XrayJni.nativeTrainZapret2NeuralFromDPTS(
+                network.encodeToByteArray(), methods.joinToString(",").encodeToByteArray(), generation))
+
+        fun snapshotZapret2NeuralModel(): ByteArray? =
+            XrayJni.nativeSnapshotZapret2NeuralModel().takeIf { it.isNotEmpty() }
+
+        /** Commit the exported model version only after the file write succeeds. */
+        fun acknowledgeZapret2NeuralModel(snapshot: ByteArray): XrayResult =
+            XrayJni.decode(XrayJni.nativeAckZapret2NeuralModel(snapshot))
+
+        /** Stateless batch. Empty means no eligible delivery or explicit first-reply timeout evidence. */
+        fun trainRootSocketModel(model: ByteArray, network: String, batch: ByteArray): ByteArray {
+            val answer = XrayJni.nativeTrainRootSocketModel(model, network.encodeToByteArray(), batch)
+            check(answer.isNotEmpty() && answer[0] == 0.toByte()) { "ROOT Socket: пакет обучения отклонён" }
+            return answer.copyOfRange(1, answer.size)
+        }
+
+        /** Two preference bits per network, in OTHER/MOBILE/WIFI order. */
+        fun rankRootSocketModel(model: ByteArray): Int =
+            XrayJni.nativeRankRootSocketModel(model).also {
+                check(it in 0..63) { "ROOT Socket: снимок ранжирования отклонён" }
+            }
 
         fun configureZapret2NeuralNetwork(network: String): XrayResult =
             XrayJni.decode(XrayJni.nativeSetZapret2NeuralNetwork(network.encodeToByteArray()))

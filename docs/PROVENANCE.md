@@ -229,6 +229,14 @@ Xray 26.9.30 его принимает и выбирает по его кода�
 (`.gitignore`). Оттуда в DPpass ничего не копируется: опись печатает
 состав, выводы записываются своими словами в `docs/research/` с датой.
 
+По согласованному исключению для локального ядра A5 в
+`tools/localdpi/vendor/zapret2/wsize.lua` сохранены функции
+`find_tcp_option`, `wsize_rewrite` и `wsize` из Zapret2 v1.0.7
+(`038c97e5819df10f8e8c22a2f1fffe57f2f7379b`).
+Исходные пути, Git blob SHA-1, SHA-256 фрагмента и лицензия MIT
+зафиксированы рядом с кодом. Lua 5.4 из пакетов CI запускает эталон
+на этапе тестов. Планировщик Go и APK работают без интерпретатора.
+
 ## 7. Ключ подписи тестовых сборок
 
 Тестовые сборки для устройств автора (D-35) подписываются ключом
@@ -268,3 +276,7 @@ DP-Verify, поставлен копией; руками не правится, 
 | Копия | Версия | Источник | SHA-256 манифеста |
 |---|---|---|---|
 | `tools/dpv/` | 1.0.0-rc2 | `dpsmpx/DP-Verify@938f68017a970049596b76892cb4f06be8e621fe` | `a2fae9e34198a01ad50c2768eb7839194fdbd4e367c61cfbfbc4eb50fbab1fac` |
+
+### DPpass direct-distribution release identity (2026-11-24)
+
+The owner confirmed the installed 0.8.1 optimized signed APK updates in place and designated its existing signing identity as permanent for this distribution channel. Keep applicationId `com.dpsmpx.dppass` and SHA-256 `c18792812566ca4a18b518d51313515ff2d62bf8299446e99943eeb5d0630d11` unchanged. This is the existing GitHub Actions certificate, not a claim that it is the historical store certificate. Do not regenerate the signing key or fall back to a debug key. All subsequent releases must verify this fingerprint and increase versionCode; keep signing secrets out of source control. The separate `.alpine` debug package is not an update candidate.

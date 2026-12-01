@@ -201,6 +201,9 @@ class XrayCompiler(
                 build.reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "без сервера DNS-сервер «${server.id}» через туннель вести некуда", "$.dns.servers[$i]")
             }
         }
+        if (plan.byeDpiPort != null && (plan.byeDpiPort !in 1024..65535 || !plan.withTun || plan.desync != null || plan.byeDpiToken?.matches(Regex("[0-9a-f]{48}")) != true)) {
+            build.reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "invalid local ByeDPI plan", "$.serverless.byedpi")
+        }
         val ir = ConfigIr(name = null, profiles = emptyList(), routing = RoutingPolicy(defaultAction = RouteAction.DIRECT), dns = plan.dns)
         val dns = build.dns(plan.dns)
         val routing = build.routing(
@@ -210,18 +213,31 @@ class XrayCompiler(
             // hostlist: forward QUIC directly. Only fake-ttl has UDP decoys.
             splitQuicTag = when {
                 plan.forceQuicTcp -> XrayBackend.TAG_BLOCK
+                plan.byeDpiPort != null -> XrayBackend.TAG_PROXY
                 plan.desync is DesyncTrick.Fake || plan.desync == DesyncTrick.Auto -> XrayBackend.TAG_PROXY
                 plan.desync != null -> XrayBackend.TAG_DIRECT
                 else -> XrayBackend.TAG_BLOCK // retain D-73 default for regular serverless
             },
-            forceQuicTcp = plan.forceQuicTcp,
+            forceQuicTcp = plan.forceQuicTcp && (plan.desync != DesyncTrick.Auto || plan.splitSites.isEmpty),
             catchAllHttps = plan.catchAllHttps && plan.desync != null && !plan.splitRest,
             catchAllQuic = plan.catchAllHttps &&
                 (plan.desync is DesyncTrick.Fake || plan.desync == DesyncTrick.Auto) &&
                 !plan.forceQuicTcp && !plan.splitRest,
         )
         if (problems.any { it.isError }) return Outcome.Failure(problems)
-        val split = if (plan.desync != null) {
+        val split = if (plan.byeDpiPort != null) {
+            Json.obj("tag" to Json.str(XrayBackend.TAG_PROXY), "protocol" to Json.str("socks"),
+                // Resolve inside Xray via the configured DNS policy, never in ciadpi.
+                "targetStrategy" to Json.str(when (plan.dns.strategy) {
+                    DnsStrategy.DUAL -> "ForceIP"
+                    DnsStrategy.PREFER_IPV4 -> "ForceIPv4v6"
+                    DnsStrategy.PREFER_IPV6 -> "ForceIPv6v4"
+                    DnsStrategy.IPV4_ONLY -> "ForceIPv4"
+                    DnsStrategy.IPV6_ONLY -> "ForceIPv6"
+                }),
+                "settings" to Json.obj("address" to Json.str("127.0.0.1"), "port" to Json.num(plan.byeDpiPort),
+                    "user" to Json.str("dppass"), "pass" to Json.str(plan.byeDpiToken!!)))
+        } else if (plan.desync != null) {
             // Не прокси и не внешний сервер: freedom напрямую, а dialerProxy
             // выбирает обработчик первого TCP-пакета в защищённом Go-сокете.
             // DNS-стратегия сохраняется: не позволяем системный DNS fallback.
@@ -247,21 +263,20 @@ class XrayCompiler(
         // the protected experimental freedom outbound. This tests the
         // *actual* adapter instead of a different DNS path.
         val extraExperimentOutbounds = if (plan.withTun && plan.desync != null)
-            Zapret2ProbeCatalog.strategies.mapNotNull { strategy ->
-                val exp = Zapret2ProbeCatalog.experimentTag(strategy) ?: return@mapNotNull null
-                if (exp == experimentTag(plan.desync)) null
-                else Json.obj("tag" to Json.str(exp), "protocol" to Json.str("freedom"))
+            Zapret2ProbeCatalog.allProbeStrategies.mapNotNull { strategy ->
+                val exp = Zapret2ProbeCatalog.diagnosticDialerTag(strategy) ?: return@mapNotNull null
+                Json.obj("tag" to Json.str(exp), "protocol" to Json.str("freedom"))
             }
         else emptyList()
         val testOutbounds = if (plan.withTun && plan.desync != null) {
             val stream = direct.fields["streamSettings"] as JsonObject
             val sockopt = stream.fields["sockopt"] as JsonObject
-            Zapret2ProbeCatalog.strategies.map { strategy ->
+            Zapret2ProbeCatalog.allProbeStrategies.map { strategy ->
                 val tag = Zapret2ProbeCatalog.tag(strategy)!!
                 if (strategy == "plain") {
                     JsonObject(direct.fields + ("tag" to JsonString(tag)))
                 } else {
-                    val experimental = Zapret2ProbeCatalog.experimentTag(strategy)!!
+                    val experimental = Zapret2ProbeCatalog.diagnosticDialerTag(strategy)!!
                     JsonObject(direct.fields + mapOf(
                         "tag" to JsonString(tag),
                         "streamSettings" to JsonObject(stream.fields + ("sockopt" to JsonObject(
@@ -271,10 +286,30 @@ class XrayCompiler(
                 }
             }
         } else emptyList()
+        // IPv4-only CONTROL for the fixed youtubei.googleapis.com probe.
+        // The primary production and regular probe outbounds are untouched.
+        // Each private outbound differs solely in the DNS address family.
+        val ipv4TestOutbounds = if (plan.withTun && plan.desync != null) {
+            val stream = direct.fields["streamSettings"] as JsonObject
+            val sockopt = stream.fields["sockopt"] as JsonObject
+            val ipv4Sockopt = JsonObject(
+                sockopt.fields + ("domainStrategy" to JsonString("ForceIPv4")))
+            Zapret2ProbeCatalog.allProbeStrategies.map { strategy ->
+                val tag = Zapret2ProbeCatalog.tag(strategy)!! + "-ipv4"
+                val finalSockopt = if (strategy == "plain") ipv4Sockopt else JsonObject(
+                    ipv4Sockopt.fields + ("dialerProxy" to JsonString(
+                        Zapret2ProbeCatalog.diagnosticDialerTag(strategy)!!)))
+                JsonObject(direct.fields + mapOf(
+                    "tag" to JsonString(tag),
+                    "streamSettings" to JsonObject(
+                        stream.fields + ("sockopt" to finalSockopt)),
+                ))
+            }
+        } else emptyList()
         // Existing default proxy/route outbounds stay first and unchanged.
         val outbounds = (if (plan.splitRest) listOf(split, direct) else listOf(direct, split)) +
             listOfNotNull(plan.desync?.let(::experimentOutbound), blockOutbound(), dnsOutbound().takeIf { plan.withTun }) +
-            extraExperimentOutbounds + testOutbounds
+            extraExperimentOutbounds + testOutbounds + ipv4TestOutbounds
         val inbounds = listOfNotNull(tunInbound(plan.systemTun).takeIf { plan.withTun })
         return Outcome.Success(compiled(ServerlessPlan.PROFILE_ID, document(dns, routing, inbounds, outbounds)), problems)
     }

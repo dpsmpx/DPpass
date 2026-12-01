@@ -214,6 +214,50 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSetZapret2NeuralModel(env 
     return statusOf(env, bridge.ConfigureZapret2NeuralModel(bytesOf(env, model)))
 }
 
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeDPTSGeneration
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeDPTSGeneration(env *C.JNIEnv, _ C.jclass) C.jlong {
+    return C.jlong(bridge.DPTSGeneration())
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeTrainZapret2NeuralFromDPTS
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeTrainZapret2NeuralFromDPTS(env *C.JNIEnv, _ C.jclass, network C.jbyteArray, methods C.jbyteArray, generation C.jlong) C.jbyteArray {
+    return statusOf(env, bridge.TrainZapret2NeuralFromDPTS(
+        string(bytesOf(env, network)), string(bytesOf(env, methods)), int64(generation)))
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeAckZapret2NeuralModel
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeAckZapret2NeuralModel(env *C.JNIEnv, _ C.jclass, model C.jbyteArray) C.jbyteArray {
+    return statusOf(env, bridge.AcknowledgeZapret2NeuralModel(bytesOf(env, model)))
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeTrainRootSocketModel
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeTrainRootSocketModel(env *C.JNIEnv, _ C.jclass, model C.jbyteArray, network C.jbyteArray, batch C.jbyteArray) C.jbyteArray {
+    if C.dppass_length(env, model) > 1<<20 || C.dppass_length(env, network) > 6 ||
+        C.dppass_length(env, batch) > 128*11 {
+        return status(env, byte(bridge.KindContract), "ROOT socket training input exceeds budget")
+    }
+    snapshot, err := bridge.TrainRootSocketModel(bytesOf(env, model), string(bytesOf(env, network)), bytesOf(env, batch))
+    if err != nil { return statusOf(env, err) }
+    return newBytes(env, append([]byte{statusOK}, snapshot...))
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeRankRootSocketModel
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeRankRootSocketModel(env *C.JNIEnv, _ C.jclass, model C.jbyteArray) C.jint {
+    if C.dppass_length(env, model) > 1<<20 {
+        return -1
+    }
+    rank, err := bridge.RankRootSocketModel(bytesOf(env, model))
+    if err != nil {
+        return -1
+    }
+    return C.jint(rank)
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSnapshotZapret2NeuralModel
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSnapshotZapret2NeuralModel(env *C.JNIEnv, _ C.jclass) C.jbyteArray {
+    return newBytes(env, bridge.ExportZapret2NeuralModel())
+}
+
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSetZapret2NeuralNetwork
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSetZapret2NeuralNetwork(env *C.JNIEnv, _ C.jclass, network C.jbyteArray) C.jbyteArray {
     return statusOf(env, bridge.ConfigureZapret2NeuralNetwork(string(bytesOf(env, network))))
@@ -275,6 +319,19 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeTraffic(env *C.JNIEnv, _ C
 	return C.dppass_new_longs(env, C.jlong(up), C.jlong(down))
 }
 
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeDisplayTraffic
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeDisplayTraffic(env *C.JNIEnv, _ C.jclass) C.jlongArray {
+    up, down, ok := bridge.DisplayTraffic()
+    if !ok { return 0 }
+    return C.dppass_new_longs(env, C.jlong(up), C.jlong(down))
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePassiveQuality
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePassiveQuality(env *C.JNIEnv, _ C.jclass) C.jlongArray {
+	rtt, variation := bridge.PassiveQuality()
+	return C.dppass_new_longs(env, C.jlong(rtt), C.jlong(variation))
+}
+
 // Эксперимент с началом соединения (D-116): сколько соединений получили приём
 // и сколько ушли как есть, с запуска процесса.
 //
@@ -295,11 +352,11 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeProbeZapret2Google(env *C.
 
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeZapret2Stages
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeZapret2Stages(env *C.JNIEnv, _ C.jclass) C.jbyteArray {
-    // v2: original fifteen counters followed by six address-family
-    // aggregate counters. No IP addresses or hostnames are serialized.
+    // v3: v2 counters followed by two native TLS plan counters.
+    // No IP addresses or hostnames are serialized.
     values := bridge.Zapret2Stages()
     wire := make([]byte, 1, 1+8*len(values))
-    wire[0] = 2
+    wire[0] = 3
     for _, count := range values {
         wire = binary.BigEndian.AppendUint64(wire, uint64(count))
     }

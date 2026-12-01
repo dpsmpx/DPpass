@@ -1,5 +1,5 @@
 /*
- * Совместимость с musl для proot-форка Termux (D-115, tools/linux/build-proot.sh).
+ * Совместимость с musl для proot-форка Termux (D-115, tools/alpine/build-proot.sh).
  * Форк собирают NDK под bionic; под musl не хватает двух имён из glibc и bionic.
  * Код proot не меняется: файл подключается ко всем единицам ключом -include.
  */

@@ -31,7 +31,7 @@ class SubscriptionAutoUpdate(
     /** Подключённый сервер; null — туннеля нет. */
     private val connected: () -> ProfileId?,
     /** Переподключить к новым серверам. */
-    private val reconnect: () -> Unit,
+    private val reconnect: (SubscriptionRun) -> Unit,
     /** Подписка проверена: окну перерисовать списки. */
     private val changed: () -> Unit,
 ) {
@@ -49,9 +49,9 @@ class SubscriptionAutoUpdate(
         // Окно журнала — главное место причин на ПК: отказ загрузки или активации — туда же (D-22).
         run.diagnostics.filter { it.isError }.forEach(core.log::diagnostic)
         changed()
-        if (run.needsReconnect(connected())) {
+        if (subscriptionUpdateNeedsReconnect(run, connected(), viaRelay = false)) {
             core.log.info("subscription_auto_reconnect")
-            reconnect()
+            reconnect(run)
         }
         return run
     }
@@ -78,3 +78,7 @@ class SubscriptionAutoUpdate(
         fun waitMillis(nextDue: Long?): Long = (nextDue ?: MAX_WAIT_MILLIS).coerceIn(MIN_WAIT_MILLIS, MAX_WAIT_MILLIS)
     }
 }
+
+/** A foreign/relay profile cannot be affected by replacing a subscription's profiles. */
+internal fun subscriptionUpdateNeedsReconnect(run: SubscriptionRun, profile: ProfileId?, viaRelay: Boolean): Boolean =
+    !viaRelay && profile != null && run.before?.profile(profile) != null && run.needsReconnect(profile)

@@ -61,6 +61,94 @@ class StorageTest {
     }
 
     @Test
+    fun missingKeysRemainAbsentButNonRegularTargetsFail() {
+        val dir = Files.createTempDirectory("dppass-store-invalid")
+        try {
+            val store = FileBlobStore(dir.toFile())
+            assertTrue(store.read("missing/key").isSuccess)
+            assertNull(store.read("missing/key").valueOrNull())
+            assertTrue(store.delete("missing/key").isSuccess)
+            Files.createDirectory(dir.resolve("directory"))
+            assertEquals(DiagCode.STORAGE_READ_FAILED, store.read("directory").errors.single().code)
+            assertEquals(DiagCode.STORAGE_WRITE_FAILED, store.delete("directory").errors.single().code)
+            assertEquals(DiagCode.STORAGE_WRITE_FAILED, store.write("directory", byteArrayOf(1)).errors.single().code)
+            assertTrue(Files.isDirectory(dir.resolve("directory")))
+            Files.write(dir.resolve("file"), byteArrayOf(2))
+            assertFalse(store.read("file/key").isSuccess)
+            assertFalse(store.write("file/key", byteArrayOf(1)).isSuccess)
+            assertFalse(store.delete("file/key").isSuccess)
+            assertContentEquals(byteArrayOf(2), Files.readAllBytes(dir.resolve("file")))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun wrongRootTypeIsNotAnEmptyStore() {
+        val file = Files.createTempFile("dppass-root", ".bin")
+        try {
+            val store = FileBlobStore(file.toFile())
+            assertFalse(store.keys("").isSuccess)
+            assertTrue(StorageReset.hasData(store))
+            assertFalse(store.read("key").isSuccess)
+            assertFalse(store.write("key", byteArrayOf(1)).isSuccess)
+            assertFalse(store.delete("key").isSuccess)
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
+    fun linksInsideStoreCannotAccessOutsideRecords() {
+        val dir = Files.createTempDirectory("dppass-store-links")
+        val outside = Files.createTempDirectory("dppass-store-outside")
+        try {
+            val file = Files.write(outside.resolve("key"), byteArrayOf(9))
+            try {
+                Files.createSymbolicLink(dir.resolve("alias"), outside)
+                Files.createSymbolicLink(dir.resolve("leaf"), file)
+                Files.createSymbolicLink(dir.resolve("dangling"), outside.resolve("absent"))
+            } catch (_: UnsupportedOperationException) {
+                return
+            } catch (_: java.io.IOException) {
+                // Windows may disallow creation of symlinks for this user.
+                if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return
+                throw AssertionError("could not create host symlinks")
+            }
+            val store = FileBlobStore(dir.toFile())
+            for (key in listOf("alias/key", "leaf", "dangling")) {
+                assertFalse(store.read(key).isSuccess)
+                assertFalse(store.write(key, byteArrayOf(1)).isSuccess)
+                assertFalse(store.delete(key).isSuccess)
+            }
+            assertFalse(store.keys("").isSuccess)
+            assertTrue(StorageReset.hasData(store))
+            assertContentEquals(byteArrayOf(9), Files.readAllBytes(file))
+        } finally {
+            // Never recursively traverse a link in test cleanup.
+            for (name in listOf("alias", "leaf", "dangling")) Files.deleteIfExists(dir.resolve(name))
+            dir.toFile().deleteRecursively()
+            outside.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun unknownVisibleRecordBlocksInventoryRatherThanHidingData() {
+        val dir = Files.createTempDirectory("dppass-store-inventory").toFile()
+        try {
+            val store = FileBlobStore(dir)
+            assertTrue(store.write("activation/state", byteArrayOf(1)).isSuccess)
+            java.io.File(dir, ".state.tmp").writeBytes(byteArrayOf(2))
+            assertEquals(listOf("activation/state"), store.keys("").valueOrNull())
+            java.io.File(dir, "Unknown").writeBytes(byteArrayOf(3))
+            assertFalse(store.keys("").isSuccess)
+            assertTrue(StorageReset.hasData(store))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun badKeysAreRefused() {
         val s = InMemoryBlobStore()
         for (k in listOf("../etc/passwd", "/abs", "UPPER", "a//b", "")) {

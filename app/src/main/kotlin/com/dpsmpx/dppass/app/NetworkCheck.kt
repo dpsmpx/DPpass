@@ -158,7 +158,9 @@ object NetworkCheck {
     private val regime = RegimeMemory(Clock.MONOTONIC)
 
     /** Белый список по свежей проверке в нынешней сети под туннелем; null — режим неизвестен. */
-    fun regime(context: Context): NetworkAssessment? = regime.allowlist(underlying(context).network?.networkHandle)
+    fun regime(context: Context): NetworkAssessment? = regimeForNetwork(underlying(context).network?.networkHandle)
+
+    internal fun regimeForNetwork(handle: Long?): NetworkAssessment? = regime.allowlist(handle)
 
     /** Сколько мс назад была проверка, итог которой помнится; null — не помнится. */
     fun regimeAgeMillis(): Long? = regime.ageMillis()

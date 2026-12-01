@@ -3,6 +3,7 @@
 package zapret2
 
 import (
+    "github.com/dpsmpx/dppass/tools/xray/localdpi"
     "fmt"
     "strconv"
     "strings"
@@ -16,8 +17,14 @@ const (
     Disorder Kind = "disorder"
     Split Kind = "split"
     SplitFirst Kind = "split-1"
+    SplitSecond Kind = "split-2"
+    MultiSplit Kind = "multisplit" // explicit DPTS TCP probe
     Auto Kind = "auto"
     TLSRecordSplit Kind = "tlsrec-split"
+    TLSRecordChain Kind = "tlsrec-chain" // fixed loopback diagnostic only
+    HTTPHostCase Kind = "http-hostcase" // explicit diagnostic only
+    HTTPHostCombined Kind = "http-host-combined" // explicit loopback only
+    HTTPHostOWS Kind = "http-hostows" // fixed loopback diagnostic only
     Pass Kind = "pass" // intentional untouched QUIC baseline, AUTO only
 )
 type Mode struct {
@@ -37,8 +44,14 @@ func ParseTag(tag string) (Mode, bool, error) {
     case "disorder": return Mode{Kind: Disorder, TTL: 1}, true, nil
     case "split": return Mode{Kind: Split}, true, nil
     case "split-1": return Mode{Kind: SplitFirst}, true, nil
+    case "split-2": return Mode{Kind: SplitSecond}, true, nil
+    case "multisplit": return Mode{Kind: MultiSplit}, true, nil
     case "tlsrec-split": return Mode{Kind: TLSRecordSplit}, true, nil
+    case "tlsrec-chain": return Mode{Kind: TLSRecordChain}, true, nil
     case "pass": return Mode{Kind: Pass}, true, nil
+    case "http-hostcase": return Mode{Kind: HTTPHostCase}, true, nil
+    case "http-hostows": return Mode{Kind: HTTPHostOWS}, true, nil
+    case "http-host-combined": return Mode{Kind: HTTPHostCombined}, true, nil
     }
     if ttlStr, yes := strings.CutPrefix(v, "fake-"); yes {
         ttl, err := strconv.Atoi(ttlStr)
@@ -51,5 +64,5 @@ func ParseTag(tag string) (Mode, bool, error) {
 }
 
 func Profiles() []string {
-    return []string{"fake-3", "fake-5", "disorder", "split", "split-1", "tlsrec-split"}
+    return localdpi.Profiles()
 }

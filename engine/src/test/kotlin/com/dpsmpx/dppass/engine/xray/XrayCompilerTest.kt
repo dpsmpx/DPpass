@@ -1023,23 +1023,36 @@ class XrayCompilerTest {
             tags.take(5),
             "existing primary routing order must not change",
         )
-        val probeTags = Zapret2ProbeCatalog.strategies.mapNotNull(Zapret2ProbeCatalog::tag)
+        val probeTags = Zapret2ProbeCatalog.allProbeStrategies.mapNotNull(Zapret2ProbeCatalog::tag)
         assertEquals(probeTags.toSet(), tags.toSet().intersect(probeTags.toSet()))
         assertEquals(tags.size, tags.toSet().size, "duplicate Xray outbound tags")
-        assertEquals(5 + (probeTags.size - 2) + probeTags.size, tags.size,
-            "selected experiment is already registered, other six are added for probes")
-        for (strategy in Zapret2ProbeCatalog.strategies.filter { it != "plain" }) {
+        assertEquals(5 + (probeTags.size - 1) + probeTags.size * 2, tags.size,
+            "live and diagnostic adapters are distinct; regular and IPv4-only probes stay private")
+        for (strategy in Zapret2ProbeCatalog.allProbeStrategies.filter { it != "plain" }) {
             val testTag = Zapret2ProbeCatalog.tag(strategy)!!
-            val experimentTag = Zapret2ProbeCatalog.experimentTag(strategy)!!
+            val experimentTag = Zapret2ProbeCatalog.diagnosticDialerTag(strategy)!!
+            assertTrue(experimentTag in tags)
+            assertTrue(experimentTag != Zapret2ProbeCatalog.experimentTag(strategy))
             assertEquals(experimentTag,
                 outbound(doc, testTag)["streamSettings"]["sockopt"]["dialerProxy"].text,
                 "test must use the real protected strategy dialer")
             assertEquals(outbound(doc, XrayBackend.TAG_DIRECT)["streamSettings"]["sockopt"]["domainStrategy"],
                 outbound(doc, testTag)["streamSettings"]["sockopt"]["domainStrategy"],
-                "all strategies must use the same DNS policy")
+                "all regular strategies must use the same DNS policy")
+            assertEquals("ForceIPv4",
+                outbound(doc, testTag + "-ipv4")["streamSettings"]["sockopt"]["domainStrategy"].text,
+                "only the optional private test control may force IPv4")
+            if (strategy != "plain") {
+                assertEquals(experimentTag,
+                    outbound(doc, testTag + "-ipv4")["streamSettings"]["sockopt"]["dialerProxy"].text,
+                    "IPv4 control must use the same real protected strategy")
+            }
         }
-        assertTrue(rules(doc).none { it["outboundTag"].text in probeTags },
-            "private test outbounds must never become a routing default")
+        assertTrue(rules(doc).none {
+            it["outboundTag"].text in probeTags ||
+                it["outboundTag"].text in probeTags.map { tag -> tag + "-ipv4" } ||
+                it["outboundTag"].text.startsWith("dppass:diag-exp-")
+        }, "private regular/IPv4 test outbounds must never become a routing default")
         assertEquals("freedom", outbound(doc, XrayBackend.TAG_PROXY)["protocol"].text)
         assertEquals(
             "dppass:exp-fake-3",
@@ -1129,6 +1142,41 @@ class XrayCompilerTest {
             outbound(split, XrayBackend.TAG_PROXY)["streamSettings"]["sockopt"]["dialerProxy"].text)
     }
 
+
+    @Test
+    fun originalByeDpiUsesOnlyLoopbackSocksAndConfiguredDns() {
+        val dns = DnsPolicy(listOf(DnsServer("local", DnsTransport.System, DnsRoute.DIRECT)),
+            "local", leakProtection = false)
+        val sites = SplitSites.parse("youtube.com").valueOrNull()!!
+        val result = XrayCompiler().compileServerless(ServerlessPlan(dns, sites,
+            splitRest = false, byeDpiPort = 41000, byeDpiToken = "a".repeat(48)))
+        val doc = Json.parse(result.valueOrNull()!!.payloadForEngine()) as JsonObject
+        val socks = outbound(doc, XrayBackend.TAG_PROXY)
+        assertEquals("socks", socks["protocol"].text)
+        assertEquals("127.0.0.1", socks["settings"]["address"].text)
+        assertEquals(41000, socks["settings"]["port"].int)
+        assertEquals("dppass", socks["settings"]["user"].text)
+        assertEquals("a".repeat(48), socks["settings"]["pass"].text)
+        assertTrue(socks["targetStrategy"].text.startsWith("Force"))
+        assertTrue(doc["outbounds"].items.none { it["tag"].text.startsWith("dppass:exp-") })
+        assertEquals(XrayBackend.TAG_PROXY,
+            rules(doc).single { it["ruleTag"].text == XrayBackend.RULE_SPLIT_QUIC }["outboundTag"].text)
+        assertTrue(XrayCompiler().compileServerless(ServerlessPlan(dns, sites,
+            splitRest = false, byeDpiPort = 1)).diagnostics.any { it.isError })
+    }
+
+    @Test
+    fun autoForceTcpWithHostlistDoesNotBlockUnrelatedQuic() {
+        val dns = DnsPolicy(listOf(DnsServer("local", DnsTransport.System, DnsRoute.DIRECT)),
+            "local", leakProtection = false)
+        val sites = SplitSites.parse("youtube.com").valueOrNull()!!
+        val result = XrayCompiler().compileServerless(ServerlessPlan(dns, sites, splitRest = false,
+            desync = DesyncTrick.Auto, forceQuicTcp = true))
+        val doc = Json.parse(result.valueOrNull()!!.payloadForEngine()) as JsonObject
+        assertTrue(rules(doc).none { it["ruleTag"].text == "dppass:zapret2-quic-tcp" })
+        assertEquals(XrayBackend.TAG_BLOCK,
+            rules(doc).single { it["ruleTag"].text == XrayBackend.RULE_SPLIT_QUIC }["outboundTag"].text)
+    }
 
     @Test
     fun zapret2IpOnlyQuicDecoyRespectsForceTcpSwitch() {

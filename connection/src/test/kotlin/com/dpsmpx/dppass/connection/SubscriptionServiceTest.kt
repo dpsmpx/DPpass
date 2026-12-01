@@ -267,6 +267,55 @@ class SubscriptionFlowTest {
     }
 
     @Test
+    fun backgroundRefreshDoesNotReplaceAnOwnDocument() = runBlocking {
+        val clock = ManualClock(1_000_000)
+        val core = DPpassCore(MockBackendCompiler(), MockProxyEngine(), blobs, clock, "com.dpsmpx.dppass", PlatformTraits(true))
+        val id = added(core)
+        val fetcher = Fetcher(LINKS)
+        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
+        val ir = core.activation.state.activeConfig!!
+        assertIs<ActivationResult.Activated>(core.activation.activate(ir, PolicyService.OWN_DOCUMENT, "own"))
+        val chosen = core.activation.state
+        clock.advance(12 * 60 * 60_000L)
+        assertNull(core.subscriptions.nextDueMillis())
+        val calls = fetcher.requests.size
+        assertNull(core.subscriptions.refreshDue(fetcher, "test"))
+        assertEquals(calls, fetcher.requests.size)
+        assertTrue(core.activation.state === chosen)
+    }
+
+    @Test
+    fun backgroundRefreshDiscardsResponseAfterNewActivation() = runBlocking {
+        val clock = ManualClock(1_000_000)
+        val core = DPpassCore(MockBackendCompiler(), MockProxyEngine(), blobs, clock, "com.dpsmpx.dppass", PlatformTraits(true))
+        val id = added(core)
+        assertTrue(core.subscriptions.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!.applied)
+        val old = core.activation.state.activeConfig!!
+        val previous = core.subscriptions.state().valueOrNull()!!
+        clock.advance(12 * 60 * 60_000L)
+        val fetcher = SubscriptionFetcher { _, _ ->
+            assertIs<ActivationResult.Activated>(core.activation.activate(old, PolicyService.OWN_DOCUMENT, "own"))
+            Outcome.Success(FetchedPayload((LINKS + "\n").toByteArray(), emptyMap(), clock.nowMillis()))
+        }
+        assertIs<Outcome.Failure>(core.subscriptions.refreshDue(fetcher, "test"))
+        assertEquals(PolicyService.OWN_DOCUMENT, core.activation.state.active!!.source)
+        assertEquals(previous, core.subscriptions.state().valueOrNull())
+    }
+
+    @Test
+    fun guardedActivationRefusesStaleStateWithoutWritingHistory() = runBlocking {
+        val core = core()
+        val id = added(core)
+        assertTrue(core.subscriptions.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!.applied)
+        val expected = core.activation.state
+        val ir = expected.activeConfig!!
+        assertIs<ActivationResult.Activated>(core.activation.activate(ir, PolicyService.OWN_DOCUMENT, "own"))
+        val chosen = core.activation.state
+        assertIs<ActivationResult.Rejected>(core.activation.activate(ir, "background", "other", expectedState = expected))
+        assertTrue(core.activation.state === chosen)
+    }
+
+    @Test
     fun namesWithControlCharactersAreRefusedEverywhere() {
         val core = core()
         val subs = core.subscriptions

@@ -90,6 +90,10 @@ func TestUnixPlannerMatchesInProcessAndFailsClosed(t *testing.T) {
     if _, err := PlanFor(TagPrefix+"split-1", "tcp", hello); err == nil {
         t.Fatal("Alpine planner outage must not fall back to direct traffic")
     }
+    local, err := BuildValidatedPlan(TagPrefix+"split-1", "tcp", hello)
+    if err != nil || local.Cut!=1 || !local.Applied {
+        t.Fatalf("explicit local plan must remain independent of the Alpine socket: %+v %v", local, err)
+    }
     _ = SetPlannerSocket("")
     p, err = PlanFor(TagPrefix+"split-1", "tcp", hello)
     if err != nil || p.Cut != 1 { t.Fatal("non-Alpine build must use same shared planner") }
@@ -164,5 +168,31 @@ func TestQUICAutoPassPlanIsUnmodified(t *testing.T) {
     }
     if !bytes.Equal(b, func() []byte { original:=make([]byte, 1200); original[0], original[4]=0xc0,1;return original }()) {
         t.Fatal("plain QUIC planning mutated input")
+    }
+}
+
+func TestTCPAutoPassBaselinePreservesOriginalTraffic(t *testing.T) {
+    for _, original := range [][]byte{
+        []byte{22, 3, 3, 0, 4, 1, 0, 0, 0},
+        []byte("GET /feed HTTP/1.1\r\nHost: feeds.example.org\r\n\r\n"),
+    } {
+        untouched := bytes.Clone(original)
+        plan, err := BuildPlan(TagPrefix+"pass", "tcp", original)
+        if err != nil || plan.Applied || len(plan.Fake) != 0 ||
+            len(plan.Rewrite) != 0 || plan.Cut != 0 {
+            t.Fatalf("plain TCP baseline modified traffic: %+v %v", plan, err)
+        }
+        if !bytes.Equal(original, untouched) { t.Fatal("plan mutated input") }
+    }
+}
+
+func TestAdditionalDptsNativeProfiles(t *testing.T) {
+    hello := []byte{22, 3, 1, 0, 8, 1, 0, 0, 4, 3, 3, 0, 0}
+    p, err := BuildPlan(TagPrefix+"split-2", "tcp", hello)
+    if err != nil || !p.Applied || p.Cut != 2 { t.Fatalf("split-2: %+v %v", p, err) }
+    http := []byte("GET / HTTP/1.1\r\nHost: video.example.org\r\n\r\n")
+    for _, tc := range []struct{ tag string; ttl int }{{"fake-2",2},{"fake-4",4},{"fake-8",8}} {
+        p, err := BuildPlan(TagPrefix+tc.tag, "tcp", http)
+        if err != nil || !p.Applied || p.TTL != tc.ttl || len(p.Fake) != p.Cut { t.Fatalf("%s: %+v %v", tc.tag,p,err) }
     }
 }

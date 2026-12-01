@@ -47,6 +47,7 @@ object AppGraph {
         val geodata: String,
         /** Приложение у соединения для анализатора (D-106). */
         val owners: AppOwners,
+        internal val storageReset: StorageReset,
     )
 
     @Volatile
@@ -57,6 +58,7 @@ object AppGraph {
      * после `onDestroy` сервиса. Живёт столько же, сколько процесс.
      */
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val storageRecovery = StorageRecoveryGate()
 
     fun core(context: Context): DPpassCore = graph(context).core
 
@@ -65,6 +67,7 @@ object AppGraph {
     }
 
     private fun build(context: Context): Graph {
+        val buildStarted = Clock.MONOTONIC.nowMillis()
         val data = FileBlobStore(File(context.noBackupFilesDir, "state"))
         // Ключ данных — конвертом в своём каталоге (D-19); поверх существующих записей новый не создаётся.
         val keys = WrappedKeyProvider(
@@ -76,6 +79,7 @@ object AppGraph {
         // Не перенёсся — ядро работает, а правила с geoip/geosite компилятор отвергает
         // с причиной (GEODATA_UNAVAILABLE), а не молча.
         val geodataRoot = File(context.noBackupFilesDir, "geodata")
+        val geodataStarted = Clock.MONOTONIC.nowMillis()
         val (assetDir, geoCodes, geodataSummary) = when (val g = GeodataInstaller({ context.assets.open(it) }, geodataRoot).install()) {
             is Outcome.Success -> {
                 DeviceLog.log.info("geodata_ready", "set" to Safe(g.value.manifest.summary), "installed_now" to g.value.installedNow)
@@ -86,12 +90,16 @@ object AppGraph {
                 Triple(geodataRoot.apply { mkdirs() }, GeodataCodes.Missing(g.errors.first().message), "none")
             }
         }
+        StartupPerformance.record(StartupPerformance.Phase.GEODATA_PREPARE, geodataStarted)
+        val engineStarted = Clock.MONOTONIC.nowMillis()
         val runtime = JniXrayRuntime.load({ System.loadLibrary(JniXrayRuntime.LIBRARY) }, assetDir.path)
         when (runtime) {
             is Outcome.Success -> DeviceLog.log.info("engine_loaded", "backend" to Safe(XrayBackend.ID), "version" to Safe(runtime.value.version()))
             is Outcome.Failure -> runtime.errors.forEach(DeviceLog.log::diagnostic)
         }
+        StartupPerformance.record(StartupPerformance.Phase.ENGINE_LOAD, engineStarted)
         val engine = XrayProxyEngine(runtime)
+        val recovery = StorageReset(data, keys, Clock.SYSTEM, retireProvider = true)
         val core = DPpassCore(
             compiler = XrayCompiler(geodata = geoCodes),
             engine = engine,
@@ -99,7 +107,6 @@ object AppGraph {
             clock = Clock.SYSTEM,
             selfPackage = context.packageName,
             platform = PlatformTraits(supportsExcludeRoute = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU),
-            storageRecovery = StorageReset(data, keys, Clock.SYSTEM),
             // Журнал устройства (D-26): кольцо для отчёта и файл в фоне.
             logSink = DeviceLog.sink,
             engineDetails = listOf("geodata" to geodataSummary),
@@ -107,7 +114,9 @@ object AppGraph {
         // Учёт соединений — у ядра процесса: после запуска процесса включается по сохранённой настройке (D-106).
         core.analyzer.applyToEngine()
         core.analyzer.loadNotes.forEach(DeviceLog.log::diagnostic)
-        return Graph(core, engine, HttpsSubscriptionFetcher(Clock.SYSTEM), appVersion(context), geodataSummary, AppOwners(context.applicationContext))
+        return Graph(core, engine, HttpsSubscriptionFetcher(Clock.SYSTEM), appVersion(context), geodataSummary, AppOwners(context.applicationContext), recovery).also {
+            StartupPerformance.record(StartupPerformance.Phase.GRAPH_BUILD, buildStarted)
+        }
     }
 
     /** `versionName` из манифеста: в журнале и в `User-Agent` подписки (D-33). */

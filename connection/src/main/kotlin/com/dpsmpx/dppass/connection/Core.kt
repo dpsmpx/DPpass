@@ -119,7 +119,7 @@ class DPpassCore(
 ) {
     val log: Logger = Logger("core", logSink, clock::nowMillis)
     private val quarantine = Quarantine(store, clock)
-    val activation: ActivationService = ActivationService(compiler, engine, ActivationStore(store, quarantine), clock)
+    val activation: ActivationService = ActivationService(compiler, engine, ActivationStore(store, quarantine), clock, performanceLog = log)
     val health: HealthBook = HealthBook(policy)
 
     /** Задержка до серверов по последнему замеру (D-41). */
@@ -214,13 +214,15 @@ class DPpassCore(
      * поставщика явно. Подписка получает новую удачную ревизию только
      * после успешной активации.
      */
-    suspend fun activateSubscription(base: ConfigIr, candidate: SubscriptionCandidate): Pair<Subscription, ActivationResult> {
+    suspend fun activateSubscription(base: ConfigIr, candidate: SubscriptionCandidate,
+        expectedState: ActivationState? = null): Pair<Subscription, ActivationResult> {
         val ir = base.copy(
             profiles = candidate.profiles,
             routing = candidate.providerRouting ?: base.routing,
             dns = candidate.providerDns ?: base.dns,
         )
-        val r = activation.activate(ir, "subscription:${candidate.subscription.id}#${candidate.revision.number}", candidate.revision.checksum)
+        val r = activation.activate(ir, "subscription:${candidate.subscription.id}#${candidate.revision.number}", candidate.revision.checksum,
+            expectedState = expectedState)
         logActivation(r)
         val sub = when (r) {
             is ActivationResult.Activated -> candidate.subscription.recordSuccess(candidate.revision, candidate.metadata)
@@ -287,14 +289,14 @@ class DPpassCore(
         val ir = activation.state.activeConfig ?: return null
         val full = plan(assessment, preferred, regime) ?: return null
         val plan = if (pinned && preferred != null) pinTo(full, preferred) else {
-            val candidate = rerank?.invoke(full) ?: full
-            // Untrusted ordering must preserve the exact eligible sequence
-            // membership, exclusions, verdict and size.
-            if (candidate.attempts.map { it.profile.id }.toSet() ==
-                full.attempts.map { it.profile.id }.toSet() &&
-                candidate.attempts.size == full.attempts.size &&
-                candidate.excluded == full.excluded &&
-                candidate.verdict == full.verdict) candidate else full
+            // Explicit user choice and allowlist-specific evidence retain
+            // the original planner order. The optional model can only
+            // permute equivalent adjacent slots, not replace profiles.
+            val candidate = if (preferred == null &&
+                (assessment ?: regime)?.restriction != com.dpsmpx.dppass.network.RestrictionClass.ALLOWLIST_LIKE)
+                rerank?.invoke(full) ?: full else full
+            if (ServerAutoOrdering.accepts(full, candidate, health::of, health.lastGood()))
+                candidate else full
         }
         val orchestrator = ConnectionOrchestrator(compiler, engine, checker, health, clock, log, policy, stability, assessment ?: regime, splitMemory, pause)
         return orchestrator.connect(ir, plan, tun, share, splitClientHello, splitSites, local, systemTun)
@@ -516,7 +518,8 @@ class DPpassCore(
         activation.state.activeConfig == null && !relaySelected && ServerlessMode.useful(sites, settings)
 
     /** Конфигурация режима без сервера — для TUN и «Проверить маршрут». */
-    fun serverlessConfig(settings: ServerlessSettings): ConfigIr = ServerlessMode.config(settings, userPolicy.currentOrDefault())
+    fun serverlessConfig(settings: ServerlessSettings, ipv4Only: Boolean = false): ConfigIr =
+        ServerlessMode.config(settings, userPolicy.currentOrDefault(), ipv4Only)
 
     /**
      * Подключение без сервера (D-73): компиляция, проверка ядром, запуск и
@@ -533,9 +536,12 @@ class DPpassCore(
         desync: DesyncTrick? = null,
         forceQuicTcp: Boolean = false,
         catchAllHttps: Boolean = false,
+        byeDpiPort: Int? = null,
+        byeDpiToken: String? = null,
+        ipv4Only: Boolean = false,
         check: suspend (EngineSession, DnsPolicy) -> Outcome<Unit>,
     ): Outcome<EngineSession> {
-        val plan = ServerlessMode.plan(settings, sites, userPolicy.currentOrDefault(), desync, forceQuicTcp, catchAllHttps)
+        val plan = ServerlessMode.plan(settings, sites, userPolicy.currentOrDefault(), desync, forceQuicTcp, catchAllHttps, byeDpiPort, byeDpiToken, ipv4Only)
         log.info(
             "serverless",
             "rest" to Safe(settings.rest.wire),
@@ -543,6 +549,8 @@ class DPpassCore(
             "apps" to Safe(settings.apps.wire),
             "n" to sites.size,
             "local_desync" to Safe(desync?.label ?: "off"),
+            "local_backend" to Safe(if (byeDpiPort != null) "byedpi" else if (desync != null) "zapret2" else "serverless"),
+            "dns_ipv4_only" to ipv4Only,
             "quic_force_tcp" to forceQuicTcp,
             "https_unmatched" to catchAllHttps,
         )

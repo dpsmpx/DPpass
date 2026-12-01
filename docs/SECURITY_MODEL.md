@@ -695,3 +695,9 @@ T7: выбор приложений и split_sites в SharedPreferences не ш�
 ограничены, журнал экранирует управляющие знаки и переводы строк.
 Подписи отклоняют опасные Bidi overrides, сохраняя ZWJ/ZWNJ для языков
 и emoji. Ссылки ss полностью скрываются даже в нестандартной base64-форме.
+
+### Direct-distribution updates
+
+DPpass reads the public GitHub Releases catalog over HTTPS on launch and when the user checks for updates (D-121). New signed ARM64 assets use a versionCode and SHA-256 in their names. The app checks the hash, package ID, version name, increasing version code and matching signing certificate before handing off the APK. Download requires an explicit Update action. Android requires source authorization and installation confirmation. DPpass grants a system installer temporary read-only access to a URI bound to the verified APK's digest. The catalog request carries no subscription or user data. The direct-distribution build uses `REQUEST_INSTALL_PACKAGES` for this flow.
+
+Release CI derives the versionCode and versionName from the signed APK, publishes the hash-named asset as part of a draft, then exposes the prerelease only after upload. Subsequent feature-branch publications require a higher versionCode and a valid rc/alpha versionName. A CI-only feature build may retain the published versionCode; it never publishes. Use the explicit commit marker `[publish prerelease]` or a manual dispatch to request publication. Published updater assets are immutable through this workflow.

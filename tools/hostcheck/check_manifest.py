@@ -21,8 +21,8 @@
   * приёмники (`<receiver>`) — только утверждённые, не экспортированные,
     с утверждёнными событиями; приёмник загрузки выключен по умолчанию и
     включается только с напоминанием о конце подписки (D-76, D-40);
-  * видимость пакетов (`<queries>`) — только приложения с ярлыком
-    запуска (D-38), без `QUERY_ALL_PACKAGES`;
+  * видимость пакетов (`<queries>`) — ярлыки запуска (D-38) и обработчики
+    APK для системного установщика (D-121), без `QUERY_ALL_PACKAGES`;
   * один процесс (D-30): ни у приложения, ни у компонентов нет
     `android:process` — ядро, хранилище и журнал рассчитаны на один
     процесс.
@@ -41,6 +41,7 @@ A = "{http://schemas.android.com/apk/res/android}"
 
 # Утверждённые разрешения — с причиной каждого.
 PERMISSIONS = {
+    "android.permission.REQUEST_INSTALL_PACKAGES": "явное обновление подписанного APK через системный установщик Android",
     "android.permission.INTERNET": "сокеты ядра к серверу и загрузка подписок",
     "android.permission.FOREGROUND_SERVICE": "сервис туннеля работает в foreground",
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE": "тип foreground-сервиса specialUse (Android 14+)",
@@ -49,6 +50,13 @@ PERMISSIONS = {
     "android.permission.CAMERA": "QR камерой (D-71): запрос при первом нажатии, камера — только пока открыт экран сканирования",
     "android.permission.SCHEDULE_EXACT_ALARM": "будильник о конце подписки в точное время (D-76): с Android 14 его включает пользователь; без него — окно в час",
     "android.permission.RECEIVE_BOOT_COMPLETED": "будильник о конце подписки заново после загрузки (D-76): приёмник включён, только пока напоминание включено",
+    # D-120: локальная точка доступа ROOT-роутера (startLocalOnlyHotspot). Запрос —
+    # только при явном включении режима; геолокация — лишь до Android 12L включительно.
+    "android.permission.ACCESS_WIFI_STATE": "состояние Wi-Fi для локальной точки доступа ROOT-роутера (D-120)",
+    "android.permission.CHANGE_WIFI_STATE": "запуск локальной точки доступа ROOT-роутера (D-120)",
+    "android.permission.ACCESS_FINE_LOCATION": "startLocalOnlyHotspot до Android 13 требует точную геолокацию (D-120); maxSdkVersion 32",
+    "android.permission.ACCESS_COARSE_LOCATION": "вместе с точной геолокацией на Android 12 (D-120); maxSdkVersion 32",
+    "android.permission.NEARBY_WIFI_DEVICES": "startLocalOnlyHotspot с Android 13 (D-120); neverForLocation",
 }
 # Приёмники → (события фильтра, выключен ли по умолчанию). Все — не экспортированы:
 # события загрузки шлёт система, остальное — свои PendingIntent.
@@ -57,6 +65,8 @@ RECEIVERS = {
     ".app.ExpiryBootReceiver": (frozenset({
         "android.intent.action.BOOT_COMPLETED",
         "android.intent.action.MY_PACKAGE_REPLACED",
+        "android.intent.action.TIMEZONE_CHANGED",
+        "android.intent.action.TIME_SET",
         "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
     }), True),
 }
@@ -160,6 +170,17 @@ def main():
             if n.find("debug-overrides") is not None:
                 problems.append(f"{rel}: debug-overrides запрещены")
 
+        providers = app.findall("provider")
+        expected_provider = {
+            A + "name": ".app.UpdateApkProvider",
+            A + "authorities": "${applicationId}.updates",
+            A + "exported": "false",
+        }
+        if len(providers) != 1 or providers[0].attrib != expected_provider or [
+            (el.tag, el.attrib) for el in providers[0]
+        ] != [("grant-uri-permission", {A + "pathPrefix": "/apk/"})]:
+            problems.append("Провайдер обновлений должен быть закрытым, с выдачей доступа только к URI /apk/ (D-121)")
+
         for kind in ("activity", "activity-alias", "service", "receiver", "provider"):
             for el in app.findall(kind):
                 name = el.get(A + "name")
@@ -211,19 +232,27 @@ def main():
         problems.append(f"нет <receiver {name}> (D-76)")
 
     queries = root.find("queries")
-    if queries is not None:
-        for child in queries:
-            ok = child.tag == "intent" and {a.get(A + "name") for a in child.findall("action")} == {"android.intent.action.MAIN"} \
-                and {c.get(A + "name") for c in child.findall("category")} == {"android.intent.category.LAUNCHER"}
-            if not ok:
-                problems.append(f"<queries>: <{child.tag}> — видимость пакетов только по ярлыку запуска (D-38)")
+    expected_queries = {
+        frozenset({("action", A + "name", "android.intent.action.MAIN"),
+                   ("category", A + "name", "android.intent.category.LAUNCHER")}),
+        frozenset({("action", A + "name", "android.intent.action.VIEW"),
+                   ("data", A + "mimeType", "application/vnd.android.package-archive")}),
+    }
+    actual_queries = []
+    for child in list(queries) if queries is not None else []:
+        if child.tag != "intent" or child.attrib or len(child) != 2 or any(len(el.attrib) != 1 or len(el) for el in child):
+            problems.append(f"<queries>: неподдерживаемый элемент <{child.tag}>")
+            continue
+        actual_queries.append(frozenset((el.tag, key, value) for el in child for key, value in el.attrib.items()))
+    if len(actual_queries) != len(expected_queries) or set(actual_queries) != expected_queries:
+        problems.append("<queries>: ожидаются ярлыки запуска (D-38) и обработчики APK (D-121)")
 
     if problems:
         print("✗ Манифест:")
         for p in problems:
             print("    " + p)
         return 1
-    print(f"✓ Манифест: {len(PERMISSIONS)} утверждённых разрешений, оборудование — только необязательное ({len(FEATURES)}), без резервных копий и открытого HTTP, один процесс, экспорт — только {', '.join(EXPORTED_OK)} (сервисы — под системными разрешениями), приёмники — {len(RECEIVERS)} без экспорта, загрузка — выключена по умолчанию, видимость пакетов — только ярлыки запуска")
+    print(f"✓ Манифест: {len(PERMISSIONS)} утверждённых разрешений, оборудование — только необязательное ({len(FEATURES)}), без резервных копий и открытого HTTP, один процесс, экспорт — только {', '.join(EXPORTED_OK)} (сервисы — под системными разрешениями), приёмники — {len(RECEIVERS)} без экспорта, загрузка — выключена по умолчанию, видимость пакетов — ярлыки запуска и обработчики APK")
     return 0
 
 

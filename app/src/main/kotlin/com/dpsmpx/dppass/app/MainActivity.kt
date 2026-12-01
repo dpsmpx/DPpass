@@ -11,6 +11,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -35,7 +36,9 @@ import com.dpsmpx.dppass.app.ui.SettingsScreen
 import com.dpsmpx.dppass.app.ui.StorageLost
 import com.dpsmpx.dppass.app.ui.SubscriptionsScreen
 import com.dpsmpx.dppass.app.ui.Ui
+import com.dpsmpx.dppass.app.ui.Zapret2AutoTestScreen
 import com.dpsmpx.dppass.connection.LocalProxyOffer
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
@@ -66,6 +69,7 @@ class MainActivity : Activity(), Host {
     override val activity: Activity get() = this
     override val scope: CoroutineScope = CoroutineScope(SupervisorJob() + MainThread)
     override val prefs: AppPrefs by lazy { AppPrefs(this) }
+    internal val updates by lazy { AppUpdates(this) }
 
     @Volatile
     override var graph: AppGraph.Graph? = null
@@ -84,9 +88,15 @@ class MainActivity : Activity(), Host {
     /** Документ экспорта до выбора файла (D-11): только в памяти, после записи — забыт. */
     private var pendingExport: String? = null
     private var backCallback: OnBackInvokedCallback? = null
+    private var firstFrameObserver: StartupFrameObserver? = null
+    private var recoveryDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val activityStarted = Clock.MONOTONIC.nowMillis()
+        val frameStarted = SystemClock.elapsedRealtime()
+        val firstActivity = StartupFrameObserver.claimFirstActivity()
         super.onCreate(savedInstanceState)
+        updates.restore(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         tabs = listOf(ConnectScreen(this), ServersScreen(this), SubscriptionsScreen(this), SettingsScreen(this))
         content = FrameLayout(this)
@@ -104,18 +114,32 @@ class MainActivity : Activity(), Host {
             addView(this@MainActivity.overlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
         edgeToEdge(root)
+        firstFrameObserver = StartupFrameObserver.attach(window, frameStarted, firstActivity)
         setContentView(root)
         DeviceLog.log.info("activity_create")
         showTab(requestedTab(intent) ?: prefs.tab.coerceIn(0, tabs.lastIndex))
+        StartupPerformance.record(StartupPerformance.Phase.ACTIVITY_SHELL, activityStarted)
+        updates.check(manual = false)
+        scope.launch { AppGraph.storageRecovery.state.collect(::showStorageRecovery) }
+        if (AppGraph.storageRecovery.blocked()) return
         pendingImport = sharedText(intent)
         sharedImage(intent)?.let(::readQr)
         scope.launch {
             val (g, restored) = withContext(Dispatchers.IO) {
+                val graphStarted = Clock.MONOTONIC.nowMillis()
                 val g = AppGraph.graph(this@MainActivity)
-                g to if (g.core.activation.state.activeConfig == null) g.core.restoreAwaitingActivation() else emptyList()
+                StartupPerformance.record(StartupPerformance.Phase.ACTIVITY_GRAPH_WAIT, graphStarted)
+                val restoreRequested = g.core.activation.state.activeConfig == null
+                val restoreStarted = Clock.MONOTONIC.nowMillis()
+                val restored = if (restoreRequested) g.core.restoreAwaitingActivation() else emptyList()
+                StartupPerformance.record(StartupPerformance.Phase.ACTIVITY_RESTORE, restoreStarted,
+                    restored = restoreRequested)
+                g to restored
             }
+            val renderStarted = Clock.MONOTONIC.nowMillis()
             graph = g
             changed()
+            StartupPerformance.record(StartupPerformance.Phase.ACTIVITY_GRAPH_RENDER, renderStarted)
             // Сохранённое не прочитать — ключ утрачен (D-19): сказать сразу и с выходом, а не пустым экраном.
             StorageLost.find(restored)?.let { problem(getString(R.string.storage_lost_title), it) }
             pendingImport?.let {
@@ -131,6 +155,7 @@ class MainActivity : Activity(), Host {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (AppGraph.storageRecovery.blocked()) return
         requestedTab(intent)?.let(::showTab)
         sharedText(intent)?.let(::deliver)
         sharedImage(intent)?.let(::readQr)
@@ -374,16 +399,20 @@ class MainActivity : Activity(), Host {
                 .setTitle(R.string.storage_reset_title)
                 .setMessage(R.string.storage_reset_text)
                 .setPositiveButton(R.string.storage_reset_confirm) { _, _ ->
-                    val core = graph?.core ?: return@setPositiveButton
-                    if (TunnelState.status.value.busy) disconnect()
-                    scope.launch {
-                        when (val r = withContext(Dispatchers.IO) { core.resetStorage() }) {
-                            is Outcome.Success -> {
-                                toast(getString(R.string.storage_reset_done))
-                                changed()
-                            }
-                            is Outcome.Failure -> problem(getString(R.string.storage_reset_failed), r.errors.first())
+                    val g = graph ?: return@setPositiveButton
+                    if (!AppGraph.storageRecovery.begin(TunnelState.status.value)) {
+                        toast(getString(R.string.storage_reset_stop_first))
+                        return@setPositiveButton
+                    }
+                    // Process scope: rotation or Activity destruction cannot cancel the archive.
+                    AppGraph.scope.launch(Dispatchers.IO) {
+                        val result = try {
+                            g.storageReset.reset()
+                        } catch (e: Exception) {
+                            Outcome.failure(Diagnostic.fromThrowable(DiagCode.STORAGE_WRITE_FAILED,
+                                "сброс хранилища прерван", e))
                         }
+                        AppGraph.storageRecovery.complete(result)
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
@@ -391,15 +420,43 @@ class MainActivity : Activity(), Host {
         )
     }
 
+    private fun showStorageRecovery(state: StorageRecoveryGate.State) {
+        recoveryDialog?.dismiss()
+        recoveryDialog = null
+        if (state == StorageRecoveryGate.State.Open || isFinishing || isDestroyed) return
+        val builder = AlertDialog.Builder(this).setCancelable(false)
+        when (state) {
+            StorageRecoveryGate.State.Open -> return
+            StorageRecoveryGate.State.Resetting -> builder.setTitle(R.string.storage_reset_title)
+                .setMessage(R.string.storage_reset_running)
+            is StorageRecoveryGate.State.Finished -> {
+                val message = when (val result = state.result) {
+                    is Outcome.Success -> getString(R.string.storage_reset_done)
+                    is Outcome.Failure -> getString(R.string.storage_reset_failed) + "\n" + result.errors.first().render()
+                }
+                builder.setTitle(R.string.storage_reset_title)
+                    .setMessage(message + "\n\n" + getString(R.string.storage_reset_restart))
+                    .setPositiveButton(R.string.storage_reset_exit) { _, _ ->
+                        // Explicit exit after the storage operation completed; no active tunnel owner.
+                        finishAndRemoveTask()
+                        android.os.Process.killProcess(android.os.Process.myPid())
+                    }
+            }
+        }
+        recoveryDialog = builder.show().also(Ui::secure)
+    }
+
     override fun connect() {
+        if (AppGraph.storageRecovery.blocked()) return
         askNotifications()
-        // Root NFQUEUE не использует Android VpnService.Builder.
-        if (prefs.zapret2Backend == Zapret2Backend.ROOT) {
-            DPpassVpnService.start(this)
+        val backend = prefs.zapret2Backend
+        // ROOT-исполнители запускаются без разрешения на Android TUN.
+        if (backend.rooted) {
+            DPpassVpnService.start(this, rootBackend = backend)
             return
         }
         // Без VPN (D-95): локальный прокси — согласие на VPN не нужно.
-        if (prefs.zapret2Backend == Zapret2Backend.OFF && graph?.core?.localProxy?.enabled() == true) {
+        if (backend == Zapret2Backend.OFF && graph?.core?.localProxy?.enabled() == true) {
             DPpassVpnService.start(this)
             return
         }
@@ -416,10 +473,11 @@ class MainActivity : Activity(), Host {
         DPpassVpnService.stop(this)
     }
 
-    override fun reconnectIfBusy() {
+    override fun reconnectIfBusy(rootBackend: Zapret2Backend?) {
         if (!TunnelState.status.value.busy) return
-        val needsVpnConsent = prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE ||
-            (prefs.zapret2Backend == Zapret2Backend.OFF && graph?.core?.localProxy?.enabled() != true)
+        val backend = prefs.zapret2Backend
+        if (!RootDpiPreflight.matchesStartRequest(backend, rootBackend?.wire)) return
+        val needsVpnConsent = backend.vpn || (backend == Zapret2Backend.OFF && graph?.core?.localProxy?.enabled() != true)
         if (needsVpnConsent) {
             val consent = VpnService.prepare(this)
             if (consent != null) {
@@ -429,7 +487,7 @@ class MainActivity : Activity(), Host {
                 return
             }
         }
-        DPpassVpnService.reconnect(this, byUser = true)
+        DPpassVpnService.reconnect(this, byUser = true, rootBackend = rootBackend)
         toast(getString(R.string.reconnecting))
     }
 
@@ -445,6 +503,37 @@ class MainActivity : Activity(), Host {
             startActivityForResult(intent, REQUEST_FILE)
         } catch (e: android.content.ActivityNotFoundException) {
             toast(getString(R.string.no_system_screen))
+        }
+    }
+
+    override fun pickDptsFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_DPTS_FILE)
+        } catch (_: android.content.ActivityNotFoundException) {
+            toast(getString(R.string.no_system_screen))
+        }
+    }
+
+    private fun readDptsFile(uri: Uri) {
+        val editor = stack.lastOrNull() as? Zapret2AutoTestScreen
+            ?: return toast(getString(R.string.dpts_file_failed))
+        scope.launch {
+            val text = withContext(Dispatchers.IO) {
+                try {
+                    contentResolver.openInputStream(uri)?.use { DptsWorkspace.read(it) }
+                } catch (_: IOException) {
+                    null
+                } catch (_: SecurityException) {
+                    null
+                }
+            }
+            if (text == null || stack.lastOrNull() !== editor)
+                toast(getString(R.string.dpts_file_failed))
+            else editor.offerImportedScript(text)
         }
     }
 
@@ -471,7 +560,11 @@ class MainActivity : Activity(), Host {
     override fun saveDocument(name: String, text: String) {
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("application/json")
+            .setType(when {
+                name.endsWith(".txt") -> "text/plain"
+                name.endsWith(".csv") -> "text/csv"
+                else -> "application/json"
+            })
             .putExtra(Intent.EXTRA_TITLE, name)
         try {
             pendingExport = text
@@ -564,6 +657,7 @@ class MainActivity : Activity(), Host {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (AppGraph.storageRecovery.blocked()) return
         when {
             requestCode == REQUEST_VPN && resultCode == RESULT_OK -> {
                 val reconnect = pendingVpnReconnect
@@ -575,6 +669,7 @@ class MainActivity : Activity(), Host {
                 vpnConsentRefused()
             }
             requestCode == REQUEST_FILE && resultCode == RESULT_OK -> data?.data?.let(::readFile)
+            requestCode == REQUEST_DPTS_FILE && resultCode == RESULT_OK -> data?.data?.let(::readDptsFile)
             requestCode == REQUEST_QR && resultCode == RESULT_OK -> data?.data?.let(::readQr)
             requestCode == REQUEST_EXPORT && resultCode == RESULT_OK -> data?.data?.let(::writeExport)
             requestCode == REQUEST_EXPORT -> pendingExport = null
@@ -601,14 +696,23 @@ class MainActivity : Activity(), Host {
         super.onResume()
         (stack.lastOrNull() ?: tabs[tab]).onShown()
         changed()
+        updates.resume()
     }
 
     override fun onPause() {
+        updates.pause()
         (stack.lastOrNull() ?: tabs[tab]).onHidden()
         super.onPause()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        updates.save(outState)
+    }
+
     override fun onStop() {
+        firstFrameObserver?.close()
+        firstFrameObserver = null
         super.onStop()
         // Интерфейс ушёл с экрана — отмечаем в журнале; наружу ничего не копируется (D-47).
         // Поворот экрана — не уход.
@@ -616,6 +720,10 @@ class MainActivity : Activity(), Host {
     }
 
     override fun onDestroy() {
+        firstFrameObserver?.close()
+        firstFrameObserver = null
+        recoveryDialog?.dismiss()
+        recoveryDialog = null
         scope.cancel()
         super.onDestroy()
     }
@@ -627,6 +735,7 @@ class MainActivity : Activity(), Host {
         const val REQUEST_QR = 4
         const val REQUEST_EXPORT = 5
         const val REQUEST_CAMERA = 6
+        const val REQUEST_DPTS_FILE = 7
         const val TRANSITION_MILLIS = 180L
     }
 }

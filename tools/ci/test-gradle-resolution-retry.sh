@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+cat > gradlew <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+n=0
+if [[ -f count ]]; then read -r n < count; fi
+n=$((n+1))
+echo "$n" > count
+if (( n > 1 )) && [[ "$MODE" != *429* ]]; then
+  [[ " $* " == *" --refresh-dependencies "* ]] || exit 99
+else
+  [[ " $* " != *" --refresh-dependencies "* ]] || exit 99
+fi
+[[ " $* " == *" :test "* ]] || exit 99
+case "$MODE" in
+  transient)
+    if (( n == 1 )); then
+      echo 'could not resolve plugin artifact'
+      exit 7
+    fi
+    ;;
+  late)
+    if (( n < 4 )); then
+      echo 'could not resolve plugin artifact'
+      exit 7
+    fi
+    ;;
+  persistent)
+    echo 'could not resolve plugin artifact'
+    exit 7
+    ;;
+  task)
+    echo '> Task :app:test FAILED'
+    echo 'Could not download'
+    exit 9
+    ;;
+  classpath429|classpath403|classpath429_with_test)
+    if (( n == 1 )); then
+      echo '> Task :app:testDebugUnitTest FAILED'
+      echo "Execution failed for task ':app:testDebugUnitTest' (registered by plugin 'com.android.internal.application')."
+      echo "> Could not resolve all files for configuration ':app:debugUnitTestRuntimeClasspath'."
+      echo '   > Could not download nativeruntime-dist-compat-1.0.19.jar'
+      if [[ "$MODE" == classpath403 ]]; then
+        echo 'Received status code 403 from server: Forbidden'
+      else
+        echo 'Received status code 429 from server: Too Many Requests'
+      fi
+      if [[ "$MODE" == classpath429_with_test ]]; then
+        echo 'RootSocketModelLearningTest > fails FAILED'
+        echo '2 tests completed, 1 failed'
+      fi
+      exit 9
+    fi
+    ;;
+  config429|persistent429)
+    if (( n == 1 )) || [[ "$MODE" == persistent429 ]]; then
+      echo "Configuration cache state could not be cached"
+      echo "> Could not resolve all files for configuration ':app:robolectricAndroid29'."
+      echo "   > Could not download android-all-instrumented.jar"
+      echo "Received status code 429 from server: Too Many Requests"
+      exit 7
+    fi
+    ;;
+  other)
+    echo 'compilation error'
+    exit 6
+    ;;
+esac
+EOF
+chmod +x gradlew
+# Suppress delay in isolated fixture only.
+mkdir bin
+printf '#!/usr/bin/env bash\nexit 0\n' > bin/sleep
+chmod +x bin/sleep
+export PATH="$tmp/bin:$PATH"
+check() {
+  rm -f count
+  local mode="$1" expected_status="$2" expected_attempts="$3" status=0
+  MODE="$mode" bash "$root/tools/ci/gradle-resolution-retry.sh" :test || status=$?
+  [[ "$status" == "$expected_status" && "$(cat count)" == "$expected_attempts" ]]
+}
+check transient 0 2
+check late 0 4
+check persistent 7 4
+check task 9 1
+check classpath429 0 2
+check classpath403 9 1
+check classpath429_with_test 9 1
+check config429 0 2
+check persistent429 7 4
+check other 6 1
+echo 'Gradle resolution retry fixtures passed'

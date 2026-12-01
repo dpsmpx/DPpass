@@ -26,7 +26,16 @@ class AppPrefs(context: Context) {
     /** Отдельный локальный режим. При неизвестном значении root не включается. */
     var zapret2Backend: Zapret2Backend
         get() = Zapret2Backend.of(prefs.getString(ZAPRET2_BACKEND, null))
-        set(value) { prefs.edit().putString(ZAPRET2_BACKEND, value.wire).apply() }
+        set(value) {
+            prefs.edit().apply {
+                putString(ZAPRET2_BACKEND, value.wire)
+                if (value != Zapret2Backend.OFF) putString(LAST_LOCAL_BACKEND, value.wire)
+            }.apply()
+        }
+
+    /** Remember the explicit local choice separately from the active path. */
+    val lastLocalBackend: Zapret2Backend
+        get() = Zapret2Backend.preferredLocal(zapret2Backend, prefs.getString(LAST_LOCAL_BACKEND, null))
 
     /**
      * Root only. The UI validates and canonicalizes this text before persisting.
@@ -65,7 +74,7 @@ class AppPrefs(context: Context) {
 
     /** Локальный VPN: включать TCP/443 без распознанного домена (ECH/IP-only CDN). */
     var zapret2VpnCatchAllHttps: Boolean
-        get() = prefs.getBoolean(ZAPRET2_VPN_CATCH_ALL_HTTPS, true)
+        get() = prefs.getBoolean(ZAPRET2_VPN_CATCH_ALL_HTTPS, false)
         set(value) { prefs.edit().putBoolean(ZAPRET2_VPN_CATCH_ALL_HTTPS, value).apply() }
 
     /** Сервер, выбранный пользователем (D-34); null — «автоматически» (D-15). */
@@ -74,6 +83,21 @@ class AppPrefs(context: Context) {
         set(value) {
             prefs.edit().apply { if (value == null) remove(SELECTED) else putString(SELECTED, value.value) }.apply()
         }
+
+    /** Local presentation preference; never restricts connection planning. */
+    var favoriteServers: Set<ProfileId>
+        get() = prefs.getStringSet(FAVORITE_SERVERS, null).orEmpty()
+            .filter(Ids::isValid).map(::ProfileId).toSet()
+        set(value) { prefs.edit().putStringSet(FAVORITE_SERVERS, value.map { it.value }.toSet()).apply() }
+
+    var showFavoriteServers: Boolean
+        get() = prefs.getBoolean(SHOW_FAVORITE_SERVERS, false)
+        set(value) { prefs.edit().putBoolean(SHOW_FAVORITE_SERVERS, value).apply() }
+
+    /** Применяется к очередному плану автоматического подключения. */
+    internal var serverAutoMode: ServerAutoMode
+        get() = ServerAutoMode.fromPreference(prefs.getString(SERVER_AUTO_MODE, null))
+        set(value) { prefs.edit().putString(SERVER_AUTO_MODE, value.preferenceValue).apply() }
 
     /**
      * Устройство раздачи, выбранное пользователем (D-55): id из списка
@@ -199,7 +223,11 @@ class AppPrefs(context: Context) {
     private companion object {
         const val FILE = "ui"
         const val SELECTED = "selected_server"
+        const val FAVORITE_SERVERS = "favorite_servers"
+        const val SHOW_FAVORITE_SERVERS = "show_favorite_servers"
+        const val SERVER_AUTO_MODE = "server_auto_mode"
         const val ZAPRET2_BACKEND = "zapret2_backend"
+        const val LAST_LOCAL_BACKEND = "last_local_backend"
         const val ZAPRET2_HOSTLIST = "zapret2_hostlist"
         const val ZAPRET2_ROOT_QUIC = "zapret2_root_quic"
         const val ZAPRET2_VPN_STRATEGY = "zapret2_vpn_strategy"

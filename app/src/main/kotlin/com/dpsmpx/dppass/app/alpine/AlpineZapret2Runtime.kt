@@ -4,7 +4,10 @@ import android.content.Context
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.Process
+import com.dpsmpx.dppass.core.Clock
+import kotlinx.coroutines.delay
 import java.io.File
+import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 /**
@@ -27,8 +30,10 @@ internal class AlpineZapret2Runtime private constructor(
             process.destroyForcibly()
             process.waitFor(500, TimeUnit.MILLISECONDS)
         }
-        // This file is always in a private rootfs location; never follow it.
-        if (java.nio.file.Files.isSymbolicLink(socket.toPath()) || !socket.isDirectory) {
+        // Do not unlink a live daemon's listening pathname after a
+        // timed-out termination. A subsequent session uses a fresh name.
+        if (!process.isAlive &&
+            (java.nio.file.Files.isSymbolicLink(socket.toPath()) || !socket.isDirectory)) {
             socket.delete()
         }
     }
@@ -36,7 +41,7 @@ internal class AlpineZapret2Runtime private constructor(
     companion object {
         private const val MAX_WAIT_MS = 8_000L
 
-        fun start(context: Context): AlpineZapret2Runtime {
+        suspend fun start(context: Context): AlpineZapret2Runtime {
             val app = context.applicationContext
             check(AlpineFiles.supported(app)) { "Alpine PRoot is not bundled for this ABI" }
             AlpineFiles.install(app)
@@ -44,9 +49,9 @@ internal class AlpineZapret2Runtime private constructor(
             val guestDir = File(layout.rootfs, "root")
             check(guestDir.isDirectory) { "Alpine rootfs missing /root" }
             val name = ".z2-" + Process.myPid() + "-" +
-                (System.nanoTime() and 0xffff).toString(16) + ".sock"
+                SecureRandom().nextInt(0x10000).toString(16) + ".sock"
             val socket = File(guestDir, name)
-            check(socket.path.toByteArray(Charsets.UTF_8).size < 106) { "private Unix socket path too long" }
+            check(AlpinePlannerReadiness.validSocketPath(socket.path)) { "invalid private Unix socket path" }
             check(!socket.exists()) { "Alpine socket already exists" }
             val argv = AlpineArgs.command(layout,
                 listOf("/usr/local/bin/dppass-zapret2", "--serve", "/root/" + name))
@@ -64,17 +69,28 @@ internal class AlpineZapret2Runtime private constructor(
                 AlpineProcessOutput.drain(spawned.inputStream)
             }, "dppass-zapret2-alpine-io").apply { isDaemon = true }.start()
             try {
-                val deadline = android.os.SystemClock.elapsedRealtime() + MAX_WAIT_MS
-                while (android.os.SystemClock.elapsedRealtime() < deadline && spawned.isAlive) {
-                    if (socket.exists() && probe(socket.path)) {
+                val deadline = Clock.MONOTONIC.nowMillis() + MAX_WAIT_MS
+                while (Clock.MONOTONIC.nowMillis() < deadline && spawned.isAlive) {
+                    if (socket.exists() && probe(socket.path) && spawned.isAlive) {
                         return AlpineZapret2Runtime(socket.path, spawned, socket)
                     }
-                    Thread.sleep(40)
+                    delay(40)
                 }
                 error("Alpine Zapret2 strategy daemon did not become ready")
             } catch (e: Exception) {
                 spawned.destroyForcibly()
-                socket.delete()
+                // Preserve interruption and never unlink while the process
+                // could still own a listening socket.
+                if (e !is InterruptedException) {
+                    try {
+                        spawned.waitFor(500, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                } else {
+                    Thread.currentThread().interrupt()
+                }
+                if (!spawned.isAlive && !socket.isDirectory) socket.delete()
                 throw e
             }
         }
@@ -83,12 +99,9 @@ internal class AlpineZapret2Runtime private constructor(
             LocalSocket().use { connection ->
                 connection.connect(LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM))
                 connection.soTimeout = 500
-                // Fixed TLS ClientHello prefix, no user data or network access.
-                val request = """{"tag":"dppass:exp-split-1","network":"tcp","first":"FgMBAAQBAAAA"}""" + "\n"
-                connection.outputStream.write(request.toByteArray(Charsets.UTF_8))
+                connection.outputStream.write(AlpinePlannerReadiness.request())
                 connection.outputStream.flush()
-                val reply = connection.inputStream.bufferedReader().readLine().orEmpty()
-                reply.contains("\"plan\"") && reply.contains("\"strategy\":\"dppass:exp-split-1\"")
+                AlpinePlannerReadiness.matches(connection.inputStream)
             }
         }.getOrDefault(false)
     }

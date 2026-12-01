@@ -1,0 +1,41 @@
+package com.dpsmpx.dppass.app
+
+import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Diagnostic
+import com.dpsmpx.dppass.diagnostics.Outcome
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class StorageRecoveryGateTest {
+    @Test fun ownersIncludeCleanupAndBlockResetEvenAtIdle() {
+        val gate = StorageRecoveryGate()
+        assertTrue(gate.acquireTunnel())
+        assertTrue(gate.acquireTunnel())
+        assertFalse(gate.begin(TunnelStatus.Idle))
+        gate.releaseTunnel()
+        assertFalse(gate.begin(TunnelStatus.Idle))
+        gate.releaseTunnel()
+        assertTrue(gate.begin(TunnelStatus.Idle))
+        assertFalse(gate.acquireTunnel())
+        assertFalse(gate.begin(TunnelStatus.Idle))
+        gate.complete(Outcome.Success("lost/1"))
+        assertTrue(gate.blocked())
+        assertFalse(gate.acquireTunnel())
+    }
+
+    @Test fun stoppingAndBlockedFailureCannotReset() {
+        val gate = StorageRecoveryGate()
+        val diagnostic = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test")
+        assertFalse(gate.begin(TunnelStatus.Stopping))
+        assertFalse(gate.begin(TunnelStatus.Connecting(null)))
+        assertFalse(gate.begin(TunnelStatus.Failed(diagnostic, rootCleanupPending = true)))
+        assertFalse(gate.begin(TunnelStatus.Failed(diagnostic, trafficBlocked = true)))
+        assertTrue(gate.begin(TunnelStatus.Failed(diagnostic)))
+        val failure = Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "test")
+        gate.complete(failure)
+        assertEquals(StorageRecoveryGate.State.Finished(failure), gate.state.value)
+        assertTrue(gate.blocked())
+    }
+}

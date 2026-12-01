@@ -2,9 +2,9 @@
 # proot Linux-среды приложения (D-115): форк Termux (termux/proot) из закреплённого коммита,
 # статически под musl — так же, как Alpine собирает proot-static, но код — форка Termux: вызов,
 # запрещённый фильтром seccomp Android, он превращает в ответ ENOSYS, а не в смерть процесса
-# сигналом SIGSYS (docs/research/LINUX_IN_APP.md, §10).
+# сигналом SIGSYS (исследование Linux-среды в проекте DPAI, §10).
 #
-#   NDK=<каталог NDK> tools/linux/build-proot.sh aarch64|x86_64 <каталог итога> [<каталог загрузок>]
+#   NDK=<каталог NDK> tools/alpine/build-proot.sh aarch64|x86_64 <каталог итога> [<каталог загрузок>]
 #   → <итог>/proot, <итог>/loader (загрузчик — отдельным файлом, путь — PROOT_LOADER)
 #
 # aarch64 — для APK (задача linuxFiles модуля android), x86_64 — для проверок на машине сборки
@@ -109,7 +109,7 @@ EOF
 # Загрузчик — отдельным файлом (PROOT_UNBUNDLE_LOADER): его путь даёт PROOT_LOADER (ProotHost).
 # Пути каталогов — без машины сборки (строки __FILE__ в assert): итог не зависит от того, где собирали.
 CPPFLAGS="-D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -D_LARGEFILE64_SOURCE -I$B -I$S -include $HERE/proot-musl-compat.h"
-CPPFLAGS="$CPPFLAGS -ffile-prefix-map=$S/=proot/ -ffile-prefix-map=$B/=build/ -ffile-prefix-map=$HERE/=tools/linux/"
+CPPFLAGS="$CPPFLAGS -ffile-prefix-map=$S/=proot/ -ffile-prefix-map=$B/=build/ -ffile-prefix-map=$HERE/=tools/alpine/"
 compile() { # исходник объект флаги…
     src=$1; obj=$2; shift 2
     mkdir -p "$(dirname "$obj")"

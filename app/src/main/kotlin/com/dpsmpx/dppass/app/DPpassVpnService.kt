@@ -52,6 +52,7 @@ import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
 import com.dpsmpx.dppass.engine.xray.XrayResult
 import com.dpsmpx.dppass.network.NetworkAssessment
 import com.dpsmpx.dppass.network.NetworkChangeChecks
+import com.dpsmpx.dppass.network.NetworkProbeEpoch
 import com.dpsmpx.dppass.network.NetworkType
 import com.dpsmpx.dppass.network.RestrictionClass
 import com.dpsmpx.dppass.routing.SplitSites
@@ -64,8 +65,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -141,7 +144,9 @@ class DPpassVpnService : VpnService() {
 
     private var connecting: Job? = null
     private var session: EngineSession? = null
-    private var rootZapret2: RootZapret2? = null
+    private var rootRuntime: RootRuntimeHandle? = null
+    private var byeDpi: ByeDpiRuntime? = null
+    private var byeDpiWatch: Job? = null
     private var rootWatch: Job? = null
     /** Alpine's sole strategy planner for local VpnService mode. */
     private var alpineStrategy: AlpineZapret2Runtime? = null
@@ -157,6 +162,9 @@ class DPpassVpnService : VpnService() {
         val initialStages: Zapret2Stages?,
     )
     @Volatile private var zapret2FinalState: Zapret2FinalState? = null
+    private data class LocalPathState(val session: EngineSession, val backend: String,
+        val startedMillis: Long, val baseline: LocalPathSample)
+    @Volatile private var localPathState: LocalPathState? = null
     private var supervisor: Job? = null
     private var shareWatch: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -183,7 +191,10 @@ class DPpassVpnService : VpnService() {
      * читает наблюдатель сессии.
      */
     @Volatile
-    private var sessionRegime: NetworkAssessment? = null
+    private var sessionRegime: SessionNetworkRegime? = null
+
+    private data class SessionNetworkRegime(val handle: Long?, val assessment: NetworkAssessment?)
+    private val probeEpoch = NetworkProbeEpoch()
 
     /**
      * Сервер, который держит сессия при выключенном автопереключении (D-113),
@@ -204,10 +215,25 @@ class DPpassVpnService : VpnService() {
     /** Серверы, о которых пользователь ответил «Остаться» (D-58): до остановки туннеля, то есть этого сервиса. */
     private val declined: MutableSet<ProfileId> = Collections.synchronizedSet(HashSet())
 
+    private var recoveryPermit = false
+
+    override fun onCreate() {
+        super.onCreate()
+        recoveryPermit = AppGraph.storageRecovery.acquireTunnel()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!recoveryPermit) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        val backend = AppPrefs(this).zapret2Backend
+        val restartPolicy = if (backend.rooted) START_NOT_STICKY else START_STICKY
+        val freshRequest = (flags and (START_FLAG_REDELIVERY or START_FLAG_RETRY)) == 0
         when (intent?.action) {
             ACTION_SWITCH -> {
                 ServerSwitch.clear(this)
+                if (!admitStart(backend, requestedRoot = null)) return restartPolicy
                 // Выбор пользователя — новый сервер: прежнее восстановление и закрепление ни к чему (D-113).
                 cancelRecovery()
                 pinned = null
@@ -225,7 +251,7 @@ class DPpassVpnService : VpnService() {
                     } else {
                         core.log.info("server_switch_stale")
                     }
-                    restart()
+                    restart(backend)
                 }
                 return START_STICKY
             }
@@ -235,7 +261,7 @@ class DPpassVpnService : VpnService() {
                     declined += ProfileId(id)
                     DeviceLog.log.info("server_switch_declined", "profile" to Safe(id))
                 }
-                if (TunnelState.status.value.busy) return START_STICKY
+                if (TunnelState.status.value.busy) return restartPolicy
                 // Ответ пришёл, когда туннеля уже нет: сервису нечего делать.
                 stopSelf()
                 return START_NOT_STICKY
@@ -246,16 +272,35 @@ class DPpassVpnService : VpnService() {
                 TunnelState.set(TunnelStatus.Stopping)
                 announce()
                 scope.launch {
-                    lifecycle.withLock { shutdown() }
-                    TunnelState.set(TunnelStatus.Idle)
-                    announce()
-                    stopSelf()
+                    lifecycle.withLock {
+                        if (shutdown()) {
+                            TunnelState.set(TunnelStatus.Idle)
+                            announce()
+                            stopSelf()
+                        } else reportRootCleanupFailure()
+                    }
                 }
                 return START_NOT_STICKY
             }
             ACTION_RECONNECT -> {
                 // Переподключение по выбору пользователя (сервер, «Автоматически») — прежнее закрепление не действует (D-113).
                 val byUser = intent.getBooleanExtra(EXTRA_BY_USER, false)
+                if (intent.hasExtra(EXTRA_SUBSCRIPTION_REVISION)) {
+                    val snapshot = TunnelState.snapshot()
+                    if (!freshRequest || byUser || !SubscriptionReconnectGuard.current(
+                            intent.getLongExtra(EXTRA_SUBSCRIPTION_REVISION, -1L), snapshot, backend,
+                            AppPrefs(this).selectedRelay != null)) {
+                        DeviceLog.log.info("subscription_reconnect_stale")
+                        // A delayed update must not start a new stopped session.
+                        if (!snapshot.status.busy && snapshot.status != TunnelStatus.Stopping) {
+                            stopSelf(startId)
+                            return START_NOT_STICKY
+                        }
+                        return restartPolicy
+                    }
+                }
+                val requestedRoot = if (byUser && freshRequest) intent.getStringExtra(EXTRA_ROOT_BACKEND) else null
+                if (!admitStart(backend, requestedRoot)) return restartPolicy
                 if (byUser) {
                     cancelRecovery()
                     pinned = null
@@ -263,36 +308,57 @@ class DPpassVpnService : VpnService() {
                 DeviceLog.log.info("service_reconnect", "by" to Safe(if (byUser) "user" else "service"))
                 if (!startInForeground(TunnelStatus.Connecting(null))) return START_NOT_STICKY
                 restarts.incrementAndGet()
-                scope.launch { restart() }
-                return START_STICKY
+                scope.launch { restart(backend) }
+                return restartPolicy
             }
         }
         // Свой запуск, always-on (действие VpnService) или перезапуск после гибели процесса (интента нет).
+        val requestedRoot = intent?.takeIf { freshRequest && it.action == ACTION_START }?.getStringExtra(EXTRA_ROOT_BACKEND)
+        if (!admitStart(backend, requestedRoot)) return restartPolicy
         DeviceLog.log.info("service_start", "by" to Safe(if (intent == null) "restart" else intent.action ?: "app"))
         if (!startInForeground(TunnelStatus.Connecting(null))) return START_NOT_STICKY
-        scope.launch { lifecycle.withLock { start() } }
-        return START_STICKY
+        scope.launch { lifecycle.withLock { start(backend) } }
+        return restartPolicy
+    }
+
+    /** Фоновый или устаревший запрос не должен останавливать текущую сессию. */
+    private fun admitStart(backend: Zapret2Backend, requestedRoot: String?): Boolean {
+        val unavailable = when {
+            !RootDpiPreflight.matchesStartRequest(backend, requestedRoot) -> R.string.local_backend_root_start_required
+            backend.rooted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                (isAlwaysOn || isLockdownEnabled) -> R.string.local_backend_root_always_on
+            else -> RootDpiExecutor.of(backend)?.unavailable(this)
+        } ?: return true
+        val status = TunnelState.status.value
+        if (!status.busy && status != TunnelStatus.Stopping && startInForeground(TunnelStatus.Connecting(null))) {
+            fail(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, getString(unavailable)))
+        }
+        return false
     }
 
     /** Остановить прежнее и подключиться заново — если за этим запросом не ждёт ещё один. */
-    private suspend fun restart() {
+    private suspend fun restart(backend: Zapret2Backend) {
         lifecycle.withLock {
             // Switching from VpnService to root must release the old TUN;
             // otherwise packets stay trapped in an inactive Android VPN.
-            shutdown(keepTunnel = AppPrefs(this@DPpassVpnService).zapret2Backend != Zapret2Backend.ROOT)
-            if (restarts.decrementAndGet() == 0) start() else DeviceLog.log.info("service_reconnect_superseded")
+            val cleaned = shutdown(keepTunnel = !backend.rooted)
+            val remaining = restarts.decrementAndGet()
+            if (!cleaned) {
+                if (remaining == 0) reportRootCleanupFailure()
+            } else if (remaining == 0) start(backend) else DeviceLog.log.info("service_reconnect_superseded")
         }
     }
 
-    private suspend fun start() {
+    private suspend fun start(backend: Zapret2Backend) {
         state.withLock {
-            if (connecting?.isActive == true || session != null || rootZapret2 != null) {
+            if (connecting?.isActive == true || session != null || rootRuntime != null) {
                 DeviceLog.log.info("service_already_running")
                 return
             }
             TunnelState.set(TunnelStatus.Connecting(null))
             announce()
-            connecting = scope.launch { connectOrFail() }
+            val performance = ConnectionPerformance(Clock.MONOTONIC.nowMillis())
+            connecting = scope.launch { connectOrFail(backend, performance) }
         }
     }
 
@@ -302,9 +368,21 @@ class DPpassVpnService : VpnService() {
      * молча, и экран ждал (путь подключения на API 26, 31.10.2026). Отмена —
      * не отказ; нехватка памяти и прочие сбои машины — дальше, как были.
      */
-    private suspend fun connectOrFail() {
+    private suspend fun connectOrFail(backend: Zapret2Backend, performance: ConnectionPerformance) {
         try {
-            connect()
+            // Do not begin another connection while a previous service
+            // still owns ROOT resources. Only abandoned owners may be retried.
+            if (processRootRuntimeCoordinator.prepareForConnection().onFailure {
+                    DeviceLog.log.diagnostic(Diagnostic.fromThrowable(
+                        DiagCode.BACKEND_NOT_AVAILABLE, "не удалось снять оставшиеся ROOT-правила", it,
+                    ))
+                }.isFailure) {
+                currentCoroutineContext().ensureActive()
+                reportRootCleanupFailure()
+                return
+            }
+            currentCoroutineContext().ensureActive()
+            connect(backend, performance)
         } catch (e: CancellationException) {
             throw e
         } catch (e: VirtualMachineError) {
@@ -314,19 +392,19 @@ class DPpassVpnService : VpnService() {
         }
     }
 
-    private suspend fun connect() {
+    private suspend fun connect(backend: Zapret2Backend, performance: ConnectionPerformance) {
         val graph = AppGraph.graph(this)
         val core = graph.core
         if (core.activation.state.activeConfig == null) core.restoreAwaitingActivation()
         // Zapret2 не использует профили Xray или внешние серверы; никогда не
         // подменяем обычную подписку без явного выбора в настройках.
-        when (AppPrefs(this).zapret2Backend) {
+        when (backend) {
             Zapret2Backend.OFF -> Unit
-            Zapret2Backend.ROOT -> {
-                connectRootZapret2(core)
+            Zapret2Backend.ROOT, Zapret2Backend.BYEDPI_ROOT, Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_SOCKET_AUTO, Zapret2Backend.ROOT_PACKET -> {
+                connectRoot(core, checkNotNull(RootDpiExecutor.of(backend)), performance)
                 return
             }
-            Zapret2Backend.VPN_SERVICE -> {
+            Zapret2Backend.VPN_SERVICE, Zapret2Backend.BYEDPI_VPN -> {
                 // Отдельный локальный TUN: Xray выполняет только перенос пакетов,
                 // DPI-приём делает собственный Go dialer, без внешнего сервера.
                 val p = AppPrefs(this)
@@ -354,9 +432,12 @@ class DPpassVpnService : VpnService() {
                 // ignored to avoid silently retaining an outdated fixed
                 // strategy after updating from an earlier debug build.
                 // Other candidates remain available to private diagnostics.
-                val trick = DesyncTrick.Auto
-                connectServerless(graph, sites, settings, trick, "Zapret2 VPN local",
-                    p.zapret2VpnForceTcp, p.zapret2VpnCatchAllHttps)
+                val useByeDpi = backend == Zapret2Backend.BYEDPI_VPN
+                val trick = if (useByeDpi) null else DesyncTrick.Auto
+                connectServerless(graph, sites, settings, performance, trick,
+                    if (useByeDpi) "ByeDPI VPN local" else "Zapret2 VPN local",
+                    !useByeDpi && p.zapret2VpnForceTcp, !useByeDpi && p.zapret2VpnCatchAllHttps,
+                    useByeDpi = useByeDpi)
                 return
             }
         }
@@ -390,7 +471,7 @@ class DPpassVpnService : VpnService() {
                 fail(Diagnostic.error(DiagCode.PROFILES_EMPTY, why))
                 return
             }
-            connectServerless(graph, sites, serverless)
+            connectServerless(graph, sites, serverless, performance)
             return
         }
         val ir = if (relay != null && target != null) core.relayConfig(relay, target.address) else core.activation.state.activeConfig
@@ -434,21 +515,24 @@ class DPpassVpnService : VpnService() {
         }
         // Автопереключение выключено (D-113): сервер, который сессия держит, не меняется сам — только он и пробуется.
         val strictId = if (relay == null) pinTarget(core) else null
-        val preferred = strictId ?: AppPrefs(this).selectedServer
-        // Only the actual "Automatically" server selection may use the
-        // optional model; explicit pins/relays are never overridden.
-        val autoProviderModel = relay == null && preferred == null
-        val networkForServerAuto = NetworkCheck.underlying(this).type
+        val preferred = strictId ?: prefs.selectedServer
+        val autoProviderSelection = relay == null && preferred == null
+        val serverAutoNetwork = NetworkCheck.underlying(this)
+        val serverAutoHandle = serverAutoNetwork.network?.networkHandle
+        val networkForServerAuto = serverAutoNetwork.type
         if (strictId != null) core.log.info("server_pinned", "profile" to Safe(strictId.value))
         // Белый список по свежей проверке в этой сети (D-64): порядок плана и опыт попыток — его.
         // Через устройство раздачи (D-55) путь идёт по своей сети — режим оператора ни при чём.
-        val regime = if (relay == null) NetworkCheck.regime(this) else null
+        val regime = if (relay == null) NetworkCheck.regimeForNetwork(serverAutoHandle) else null
         regime?.let { core.log.info("network_regime", "class" to it.restriction, "age_s" to (NetworkCheck.regimeAgeMillis() ?: 0) / 1000) }
         val failingUnderRegime = regime?.let(core::failingUnder).orEmpty()
         // Раздача (D-51): входы — на адресах интерфейсов раздачи, если пользователь её включил.
         val shareSettings = core.share.current().also { r -> r.diagnostics.forEach(core.log::diagnostic) }.valueOrNull()
         val share = if (shareSettings?.enabled == true) shareSettings.spec(tetherForConnect()) else null
         val job = currentCoroutineContext().job
+        val serverAutoMode = prefs.serverAutoMode
+        val serverLearningToken = if (autoProviderSelection && serverAutoHandle != null)
+            ServerAutoModel.beginLearning() else null
         val report = try {
             val tun = handle?.toTunInput()?.let { base ->
                 // Сокеты ядра — в сеть устройства раздачи: с Bluetooth- и USB-модема путь к нему не по умолчанию.
@@ -468,21 +552,37 @@ class DPpassVpnService : VpnService() {
                 core.log.info("split_sites", "n" to sites.size)
                 core.connect(null, checker, tun, preferred, share, regime, split, sites, local,
                     pinned = strictId != null,
-                    rerank = if (autoProviderModel) ({ plan ->
-                        ServerAutoModel.rerank(this, plan, core, networkForServerAuto, core.clock.nowMillis())
-                    }) else null
+                    rerank = serverLearningToken?.let { token ->
+                        { plan ->
+                            val current = NetworkCheck.underlying(this)
+                            if (current.network?.networkHandle == serverAutoHandle &&
+                                current.type == networkForServerAuto) {
+                                ServerAutoModel.rerank(this, plan, core, networkForServerAuto,
+                                    core.clock.nowMillis(), token, serverAutoMode)
+                            } else plan
+                        }
+                    }
                 ) { delay(it) }
             }
-        } catch (e: CancellationException) {
-            // Остановка во время подключения: сеанс, запущенный посреди проверки
-            // здоровья, оркестратор уже остановил (ConnectionOrchestrator.tryOne);
-            // остаётся TUN.
+        } catch (e: Throwable) {
+            // The orchestrator stops a session cancelled during health checks.
+            // Never retain this connection's pre-outcome training batch.
+            serverLearningToken?.let(ServerAutoModel::finishLearning)
             throw e
         }
         // План и исходы попыток — для «Почему этот сервер» (D-15), и при отказе тоже.
-        report?.let {
-            TunnelState.plan(PlanSnapshot(core.clock.nowMillis(), it.attempts, it.plan.excluded, viaRelay = relay != null))
-            if (autoProviderModel) ServerAutoModel.observe(this, it)
+        try {
+            report?.let {
+                TunnelState.plan(PlanSnapshot(core.clock.nowMillis(), it.attempts, it.plan.excluded, viaRelay = relay != null))
+                if (serverLearningToken != null && job.isActive) {
+                    val current = NetworkCheck.underlying(this)
+                    if (current.network?.networkHandle == serverAutoHandle &&
+                        current.type == networkForServerAuto)
+                        ServerAutoModel.observe(this, it, core, serverLearningToken)
+                }
+            }
+        } finally {
+            serverLearningToken?.let(ServerAutoModel::finishLearning)
         }
         when (report) {
             is ConnectionReport.Connected -> withContext(NonCancellable) {
@@ -524,12 +624,21 @@ class DPpassVpnService : VpnService() {
                     TunnelState.localProxy(local)
                     progress(TunnelStatus.Connected(report.profileId, name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis()))
                     // Режим сессии — до того, как колбэк сети может взять его заново (D-67).
-                    sessionRegime = if (contradicted) null else regime
+                    sessionRegime = SessionNetworkRegime(serverAutoHandle, if (contradicted) null else regime)
                     watchNetwork(target?.network)
-                    startTicker(report.session)
+                    val mode = when {
+                        local != null -> ConnectionPerformance.Mode.LOCAL_PROXY
+                        relay != null -> ConnectionPerformance.Mode.RELAY
+                        else -> ConnectionPerformance.Mode.SUBSCRIPTION
+                    }
+                    startTicker(report.session, timing = performance.ready(mode))
                     // IPv6 через сервер (D-66): только когда TUN его берёт и путь — свой сервер, а не устройство раздачи.
                     val checkIpv6 = relay == null && tunSpec?.ipv6Mode == Ipv6Mode.TUNNELED
-                    startSupervisor(core, graph.engine, ir, report.profileId, checkIpv6)
+                    startSupervisor(
+                        core, graph.engine, ir, report.profileId, report.session,
+                        relayHandle = target?.network?.networkHandle,
+                        checkIpv6 = checkIpv6,
+                    )
                     if (shareSettings?.enabled == true) {
                         // Ядро с входами раздачи не запустилось — туннель без неё (D-51).
                         // Опрос сравнивает с предложенными адресами: тот же набор — без
@@ -555,72 +664,116 @@ class DPpassVpnService : VpnService() {
         }
     }
 
-    /**
-     * Без сервера (D-73): TUN по выбору приложений режима, ядро только с
-     * прямыми выходами, проба DoH напрямую. Наблюдатель сессии (D-44),
-     * вопрос о смене сервера (D-58) и проба IPv6 через сервер (D-66) не
-     * запускаются: сервера нет.
-     */
-    /** Root NFQUEUE, только отдельный экспериментальный режим. */
-    private suspend fun connectRootZapret2(core: DPpassCore) {
-        progress(TunnelStatus.Connecting("Zapret2 root"))
-        val root = RootZapret2(this)
-        // Root-команда завершается или откатывается, даже если пользователь нажал «Стоп».
-        val result = withContext(NonCancellable) { root.start() }
-        if (result.isFailure) {
-            fail(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE,
-                "Zapret2 root: " + (result.exceptionOrNull()?.message ?: "nfqws2 недоступен")))
-            return
-        }
+    /** Запуск заранее выбранного ROOT-исполнителя без Android TUN. */
+    private suspend fun connectRoot(core: DPpassCore, executor: RootDpiExecutor, performance: ConnectionPerformance) {
+        val name = getString(executor.label)
+        progress(TunnelStatus.Connecting(name))
+        val root = processRootRuntimeCoordinator.bind(executor.create(applicationContext))
+        // Capture the original job before entering NonCancellable.
+        // Startup and registration/rollback form one ownership transaction.
         val job = currentCoroutineContext().job
-        val accepted = state.withLock {
-            if (job.isCancelled) false else {
-                rootZapret2 = root
-                true
+        val result = root.startAndAccept(
+            accept = {
+                state.withLock {
+                    if (job.isCancelled) false else {
+                        rootRuntime = root
+                        true
+                    }
+                }
+            },
+            onRollbackFailure = { error ->
+                // Even a declined/cancelled start can leave ROOT state behind.
+                // Shutdown joins the connecting job before retrying cleanup.
+                state.withLock { rootRuntime = root }
+                DeviceLog.log.diagnostic(Diagnostic.fromThrowable(
+                    DiagCode.BACKEND_NOT_AVAILABLE, "не удалось снять ROOT-правила после запуска", error,
+                ))
+            },
+        ) ?: return
+        job.ensureActive()
+        if (result.isFailure) {
+            if (result.exceptionOrNull() is RootCleanupRequired) {
+                reportRootCleanupFailure()
+                return
             }
-        }
-        if (!accepted) {
-            root.stop()
+            fail(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE,
+                name + ": " + (result.exceptionOrNull()?.message?.let { message ->
+                    if (message.contains("Permission denied") && message.contains("su"))
+                        "root-доступ недоступен: Android отказал в запуске su" else message
+                } ?: "движок недоступен")))
             return
         }
-        progress(TunnelStatus.Connected(ProfileId("zapret2-root"), "Zapret2 root",
+        progress(TunnelStatus.Connected(ProfileId(executor.profileId), name,
             core.clock.nowMillis(), Clock.MONOTONIC.nowMillis()))
+        performance.ready(when (executor) {
+            RootDpiExecutor.SOCKET -> ConnectionPerformance.Mode.ROOT_SOCKET
+            RootDpiExecutor.SOCKET_AUTO -> ConnectionPerformance.Mode.ROOT_SOCKET_AUTO
+            RootDpiExecutor.PACKET -> ConnectionPerformance.Mode.ROOT_PACKET
+            RootDpiExecutor.ZAPRET2 -> ConnectionPerformance.Mode.ROOT_ZAPRET2
+            RootDpiExecutor.BYEDPI -> ConnectionPerformance.Mode.ROOT_BYEDPI
+        })
         rootWatch = scope.launch {
             while (isActive) {
                 delay(5_000L)
                 if (!root.alive()) {
-                    root.stop().onFailure { error ->
+                    val stopped = root.stopForCleanup().onFailure { error ->
                         DeviceLog.log.diagnostic(Diagnostic.fromThrowable(
-                            DiagCode.BACKEND_NOT_AVAILABLE, "не удалось снять правила Zapret2 после сбоя", error,
+                            DiagCode.BACKEND_NOT_AVAILABLE, "не удалось снять ROOT-правила после сбоя", error,
                         ))
                     }
-                    rootZapret2 = null
-                    fail(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "Процесс nfqws2 больше не работает"))
+                    // A cancelled observer must not publish a stale failure
+                    // after shutdown has begun.
+                    currentCoroutineContext().ensureActive()
+                    state.withLock {
+                        currentCoroutineContext().ensureActive()
+                        if (rootRuntime === root) {
+                            if (stopped.isSuccess) rootRuntime = null
+                            if (stopped.isSuccess) {
+                                fail(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, name + ": процесс больше не работает"))
+                            } else reportRootCleanupFailure()
+                        }
+                    }
                     break
                 }
             }
         }
     }
 
+    /** Локальный TUN без профиля сервера (D-73). */
     private suspend fun connectServerless(
         graph: AppGraph.Graph,
         sites: SplitSites,
         settings: ServerlessSettings,
+        performance: ConnectionPerformance,
         desync: DesyncTrick? = null,
         label: String? = null,
         forceQuicTcp: Boolean = false,
         catchAllHttps: Boolean = false,
+        useByeDpi: Boolean = false,
     ) {
         val core = graph.core
         val name = label ?: getString(R.string.serverless_name)
-        val tunSpec = when (val spec = core.tunnelSpecFor(core.serverlessConfig(settings))) {
+        // RC3 field evidence: the local mobile adapter repeatedly dials
+        // unreachable IPv6 peers while IPv4 controls work. Do not advertise
+        // AAAA to applications in this experimental mobile mode. Keep IPv6
+        // TUN routes to avoid silently bypassing the VPN.
+        val localEngine = desync != null || useByeDpi
+        val initialUnderlying = if (localEngine) NetworkCheck.underlying(this) else null
+        val ipv4Only = initialUnderlying?.type == NetworkType.MOBILE
+        val tunSpec = when (val spec = core.tunnelSpecFor(core.serverlessConfig(settings, ipv4Only))) {
             is Outcome.Failure -> {
                 fail(spec.errors.first())
                 return
             }
             is Outcome.Success -> spec.value
         }
-        val handle = when (val t = AndroidTunnelProvider(this).establish(tunSpec)) {
+        // Both local modes start with the same physical network used for the
+        // DNS family decision; watchNetwork still handles subsequent handoffs.
+        if (initialUnderlying != null) core.log.info("local_initial_network",
+            "type" to initialUnderlying.type,
+            "available" to (initialUnderlying.network != null),
+            "validated" to (initialUnderlying.caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true))
+        val handle = when (val t = AndroidTunnelProvider(this, initialUnderlying?.network).establish(tunSpec)) {
             is Outcome.Failure -> {
                 t.errors.drop(1).forEach(core.log::diagnostic)
                 fail(t.errors.first())
@@ -629,13 +782,25 @@ class DPpassVpnService : VpnService() {
             is Outcome.Success -> t.value
         }
         tunnel.replace(handle)
+        if (useByeDpi) {
+            val started = withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { ByeDpiRuntime.start(this@DPpassVpnService) }.also { result ->
+                    byeDpi = result.getOrNull()
+                }
+            }
+            if (started.isFailure) {
+                fail(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE,
+                    "ByeDPI: " + (started.exceptionOrNull()?.message ?: "startup failed")))
+                return
+            }
+        }
         // Only create a PRoot process after Android has granted VPN consent
         // and established its TUN. Otherwise a rejected permission request
         // starts a daemon that must immediately be destroyed.
         // Android retains TUN/protected sockets; the Alpine-enabled APK
         // must select its bundled planner or fail, never silently switch to
         // an in-process decision maker when PRoot binaries are unavailable.
-        if (desync != null && AppPrefs(this).zapret2Backend == Zapret2Backend.VPN_SERVICE) {
+        if (desync != null) {
             val bundled = AlpineFiles.bundled(this)
             val selection = AlpinePlannerSelection.choose(
                 bundled = bundled,
@@ -657,8 +822,10 @@ class DPpassVpnService : VpnService() {
                     val started = runCatching { AlpineZapret2Runtime.start(this) }
                     val daemon = started.getOrNull()
                     if (daemon == null) {
+                        val failure = checkNotNull(started.exceptionOrNull())
+                        if (failure is CancellationException) throw failure
                         fail(Diagnostic.fromThrowable(DiagCode.BACKEND_NOT_AVAILABLE,
-                            "Zapret2 Alpine: стратегия не запустилась", started.exceptionOrNull()!!))
+                            "Zapret2 Alpine: стратегия не запустилась", failure))
                         return
                     }
                     alpineStrategy = daemon
@@ -679,7 +846,7 @@ class DPpassVpnService : VpnService() {
                 }
             }
         }
-        if (desync != null && AppPrefs(this).zapret2Backend == Zapret2Backend.VPN_SERVICE) {
+        if (desync != null) {
             // Go stores only user-selected destinations, not traffic logs;
             // changing the selection never interrupts an existing TLS flow.
             val targets = AppPrefs(this).zapret2AdaptiveTargetsText
@@ -704,8 +871,8 @@ class DPpassVpnService : VpnService() {
                     }
                 }
             }
-            // The MLP is strictly optional; download is a user action.
-            // A corrupt or absent cache must never prevent serverless VPN.
+            // Locally generated MLP is optional. Reuse learned scenario
+            // weights from private storage rather than a downloaded seed.
             val networkClass = when (NetworkCheck.underlying(this).type) {
                 NetworkType.MOBILE -> "MOBILE"
                 NetworkType.WIFI -> "WIFI"
@@ -716,8 +883,19 @@ class DPpassVpnService : VpnService() {
             when (val configured = JniXrayRuntime.configureZapret2NeuralModel(modelBytes ?: ByteArray(0))) {
                 is XrayResult.Failed -> core.log.warning("zapret2_neural_model_rejected",
                     "reason" to Safe("invalid_model"))
-                else -> core.log.info("zapret2_neural_model",
-                    "installed" to (modelBytes != null), "mode" to Safe("local_only"))
+                else -> {
+                    core.log.info("zapret2_neural_model",
+                        "installed" to (modelBytes != null), "mode" to Safe("local_only"))
+                    // Distinguish a persisted empty model from a lost or rejected one.
+                    if (modelBytes != null) runCatching {
+                        val loaded = org.json.JSONObject(modelBytes.decodeToString())
+                        core.log.info("zapret2_neural_loaded",
+                            "observations" to loaded.optInt("observations", 0),
+                            "sparse" to (loaded.optJSONObject("sparse")?.length() ?: 0),
+                            "parameters" to loaded.optLong("parameters", 0),
+                            "bytes" to modelBytes.size)
+                    }
+                }
             }
         }
         core.log.info("tunnel_up", "routes" to tunSpec.routes.size, "apps" to Safe(tunSpec.apps::class.simpleName ?: "?"))
@@ -726,8 +904,25 @@ class DPpassVpnService : VpnService() {
         val job = currentCoroutineContext().job
         val result = try {
             core.connectServerless(handle.toTunInput(), sites, settings,
-                desync = desync, forceQuicTcp = forceQuicTcp, catchAllHttps = catchAllHttps) { _, dns ->
-                withContext(Dispatchers.IO) { graph.engine.probeServerless(dns, probeTimeout) }
+                desync = desync, forceQuicTcp = forceQuicTcp, catchAllHttps = catchAllHttps,
+                byeDpiPort = byeDpi?.port, byeDpiToken = byeDpi?.token, ipv4Only = ipv4Only) { _, dns ->
+                withContext(Dispatchers.IO) {
+                    val health = graph.engine.probeServerless(dns, probeTimeout)
+                    if (health is Outcome.Success && localEngine) {
+                        // One bounded, public Google control, using the virtual DNS
+                        // route and regular dispatcher. No user URLs or IPs logged.
+                        runCatching { JniXrayRuntime.localRouteControl(6_000) }
+                            .onSuccess { r ->
+                                core.log.info("local_route_control",
+                                    "scope" to Safe("dispatcher_not_android_tun"),
+                                    "outcome" to r.outcome,
+                                    "stage" to Safe(if (r.outcome == com.dpsmpx.dppass.engine.xray.DnsProbeOutcome.OK) "http_200" else
+                                        r.text.takeIf { it.matches(Regex("[a-z_]{1,40}")) } ?: "unknown"),
+                                    "ms" to r.elapsedMillis, "body_bytes" to r.receivedBytes)
+                            }
+                    }
+                    health
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -749,11 +944,32 @@ class DPpassVpnService : VpnService() {
                 if (accepted) {
                     core.log.info("connected", "profile" to Safe(ServerlessPlan.PROFILE_ID.value),
                         "attempts" to 1, "local_desync" to (desync != null),
+                        "local_backend" to Safe(if (useByeDpi) "byedpi" else if (desync != null) "zapret2" else "serverless"),
                         "content_verified" to false,
                         "zapret2_planner" to Safe(if (desync == null) "off" else if (alpineStrategy != null) "alpine" else "in_process"))
                     progress(TunnelStatus.Connected(ServerlessPlan.PROFILE_ID, name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis()))
-                    watchNetwork()
-                    startTicker(session)
+                    val backend = if (useByeDpi) Zapret2Backend.BYEDPI_VPN else
+                        if (desync != null) Zapret2Backend.VPN_SERVICE else null
+                    watchNetwork(strategySession = backend == Zapret2Backend.VPN_SERVICE)
+                    val mode = when (backend) {
+                        Zapret2Backend.VPN_SERVICE -> ConnectionPerformance.Mode.LOCAL_VPN
+                        Zapret2Backend.BYEDPI_VPN -> ConnectionPerformance.Mode.BYEDPI_VPN
+                        else -> ConnectionPerformance.Mode.SERVERLESS
+                    }
+                    startTicker(session, backend, performance.ready(mode))
+                    byeDpi?.let { daemon ->
+                        byeDpiWatch?.cancel()
+                        byeDpiWatch = scope.launch {
+                            while (isActive) {
+                                delay(2_000L)
+                                if (!daemon.isAlive) {
+                                    session.stop()
+                                    fail(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "ByeDPI process stopped"))
+                                    break
+                                }
+                            }
+                        }
+                    }
                     alpineStrategy?.let { daemon ->
                         alpineWatch?.cancel()
                         alpineWatch = scope.launch {
@@ -803,28 +1019,66 @@ class DPpassVpnService : VpnService() {
             "quic_initial_sent" to s.udpInitialSent,
             "quic_initial_failed" to s.udpInitialFailed,
             "udp_first_reply" to s.udpFirstReply,
-            "udp_closed_no_reply" to s.udpClosedNoReply)
+            "udp_closed_no_reply" to s.udpClosedNoReply,
+            "native_tls_encoded" to s.nativeTlsEncoded,
+            "native_tls_reference_fallback" to s.nativeTlsReferenceFallback)
     }
 
-    private fun startTicker(session: EngineSession) {
+    private fun localPathSample(session: EngineSession): LocalPathSample? = runCatching {
+        val proxy = session.stats()
+        JniXrayRuntime.displayTraffic()?.let { LocalPathSample(proxy, it) }
+    }.getOrNull()
+
+    private fun logLocalPath(event: String, backend: String, before: LocalPathSample,
+        after: LocalPathSample, durationMillis: Long) {
+        val d = after.deltaFrom(before)
+        if (d == null) {
+            DeviceLog.log.warning("local_path_counter_reset", "backend" to Safe(backend))
+            return
+        }
+        DeviceLog.log.info(event, "backend" to Safe(backend),
+            "scope" to Safe("terminal_outbounds_after_control"),
+            "duration_ms" to durationMillis.coerceAtLeast(0L),
+            "proxy_up" to d.proxyUp, "proxy_down" to d.proxyDown,
+            "other_up" to d.otherUp, "other_down" to d.otherDown)
+    }
+
+    private fun startTicker(session: EngineSession, localBackend: Zapret2Backend? = null,
+        timing: ConnectionPerformance.Ready? = null) {
         ticker?.cancel()
-        val diagnosticEnabled = AppPrefs(this).zapret2Backend == Zapret2Backend.VPN_SERVICE
+        val diagnosticEnabled = localBackend == Zapret2Backend.VPN_SERVICE
+        val backendName = when (localBackend) {
+            Zapret2Backend.VPN_SERVICE -> "zapret2"
+            Zapret2Backend.BYEDPI_VPN -> "byedpi"
+            else -> null
+        }
+        // Establish the baseline after the startup dispatcher control. Keep
+        // the actual session backend, not the mutable selection preference.
+        localPathState = backendName?.let { name ->
+            localPathSample(session)?.let { LocalPathState(session, name, Clock.MONOTONIC.nowMillis(), it) }
+        }
+        val pathState = localPathState
         val initialCounters = if (diagnosticEnabled) AppGraph.graph(this).engine.desyncCounters() else null
         val initialStages = if (diagnosticEnabled) AppGraph.graph(this).engine.zapret2Stages() else null
         val diagnostic = if (diagnosticEnabled) Zapret2FinalCounter(
             initialCounters?.applied ?: 0L, initialCounters?.skipped ?: 0L) else null
         zapret2FinalState = diagnostic?.let { Zapret2FinalState(session, it, Clock.MONOTONIC.nowMillis(), initialStages) }
         ticker = scope.launch {
-            val meter = TrafficMeter()
+            val meter = TrafficMeter(averageMillis = 5_000)
+            var quality: LongArray? = null
+            var qualityTick = 0
             val pace = NotificationPace()
             val power = getSystemService(PowerManager::class.java)
             val core = AppGraph.core(this@DPpassVpnService)
             // Учёт трафика (D-92) — и с выключенным экраном: приращения сеанса, сеть — та, что под туннелем.
             val usage = UsageMeter()
+            val firstDownstream = timing?.let { ConnectionPerformance.FirstDownstream(it.started, it.at) }
             val graph = AppGraph.graph(this@DPpassVpnService)
             val owners = graph.owners
             var diagUp = 0L
             var diagDown = 0L
+            var lastLocalPath = pathState?.baseline
+            var lastLocalAt = pathState?.startedMillis ?: 0L
             // Xray desync counters are process-wide; baselines must start at
             // this VPN session, unlike per-session traffic counters.
             var diagApplied = initialCounters?.applied ?: 0L
@@ -832,14 +1086,28 @@ class DPpassVpnService : VpnService() {
             var lastStages = initialStages
             var ticks = 0L
             while (isActive) {
-                core.usage.record(usage.delta(session.stats()), underlyingType)?.let { UsageAlerts.show(this@DPpassVpnService, core, it) }
+                val stats = session.stats()
+                firstDownstream?.observe(Clock.MONOTONIC.nowMillis(), stats.downlinkBytes)?.let { sample ->
+                    timing.reportDownstream(sample)
+                }
+                core.usage.record(usage.delta(stats), underlyingType)?.let { UsageAlerts.show(this@DPpassVpnService, core, it) }
                 // Журнал уникальных соединений (D-106) пополняется и с закрытым экраном: закрытые ядро держит
                 // 5 минут, опроса раз в 10 с хватает. Без журнала опрашивать незачем — таблицу опрашивает её экран.
                 if (ticks++ % ANALYZER_EVERY_TICKS == 0L && core.analyzer.settings().let { it.enabled && it.keepUnique }) core.analyzer.poll(owners)
                 // A successful DoH probe cannot prove that YouTube feed/CDN
                 // payloads arrived. Periodic privacy-safe transport counters
                 // make "connected but feed stalls" measurable in device logs.
-                if (ticks % 30L == 0L && AppPrefs(this@DPpassVpnService).zapret2Backend == Zapret2Backend.VPN_SERVICE) {
+                if (pathState != null && (ticks == 5L || ticks == 15L || ticks % 30L == 0L)) {
+                    val sample = localPathSample(session)
+                    val before = lastLocalPath
+                    if (sample != null && before != null) {
+                        val now = Clock.MONOTONIC.nowMillis()
+                        logLocalPath("local_path_window", pathState.backend, before, sample, now - lastLocalAt)
+                        lastLocalPath = sample
+                        lastLocalAt = now
+                    }
+                }
+                if (ticks % 30L == 0L && diagnosticEnabled) {
                     val stats = session.stats()
                     val probes = graph.engine.desyncCounters()
                     core.log.info("zapret2_transfer_window",
@@ -860,16 +1128,30 @@ class DPpassVpnService : VpnService() {
                         logZapret2Stages("zapret2_stage_window", nowStages.delta(lastStages))
                     }
                     lastStages = nowStages
+                    // Export only modified bounded weights. No network request
+                    // and no domain names are written to this private file.
+                    withContext(Dispatchers.IO) { persistStrategyLearning() }
                 }
                 val interactive = power.isInteractive
                 val notify = pace.tick(interactive)
                 if (interactive) {
-                    val traffic = meter.sample(session.stats(), Clock.MONOTONIC.nowMillis())
+                    val local = byeDpi
+                    if (local != null) {
+                        // Cached local result is cheap: enforce expiry on every display tick.
+                        quality = local.passiveQuality()
+                    } else if (qualityTick++ % 2 == 0) {
+                        quality = runCatching { JniXrayRuntime.passiveQuality() }.getOrNull()
+                    }
+                    val displayStats = runCatching { JniXrayRuntime.displayTraffic() }.getOrNull() ?: session.stats()
+                    val traffic = meter.sample(displayStats, Clock.MONOTONIC.nowMillis()).copy(
+                        pingMicros = quality?.get(0), jitterMicros = quality?.get(1))
                     TunnelState.traffic(traffic)
                     if (notify) (TunnelState.status.value as? TunnelStatus.Connected)?.let { startInForeground(it, traffic) }
                 } else {
                     // Экран выключен: никто не смотрит — отсчёт скорости заново после включения.
                     meter.reset()
+                    quality = null
+                    qualityTick = 0
                 }
                 delay(NotificationPace.TICK_MILLIS)
             }
@@ -896,23 +1178,27 @@ class DPpassVpnService : VpnService() {
         engine: com.dpsmpx.dppass.engine.xray.XrayProxyEngine,
         ir: com.dpsmpx.dppass.config.ConfigIr,
         profileId: com.dpsmpx.dppass.core.ProfileId,
-        /** Проверить, выпускает ли сервер IPv6 (D-66): раз за сессию, после удачной пробы. */
+        owner: EngineSession,
+        relayHandle: Long?,
+        /** Проверить, выпускает ли сервер IPv6 (D-66): после удачной пробы в этой сети. */
         checkIpv6: Boolean,
     ) {
         supervisor?.cancel()
         TunnelState.ipv6(null)
         supervisor = scope.launch {
-            var applied = sessionRegime
+            var applied = sessionRegime?.assessment
             val sup = core.supervisor(profileId, applied)
             val profile = ir.profiles.firstOrNull { it.id == profileId }
             val probeTimeout = (core.policy.healthTimeoutMillis - PROBE_MARGIN_MILLIS).toInt()
             var samples = 0
             var lastFailure: Diagnostic? = null
             var ipv6Tries = if (checkIpv6) IPV6_TRIES else 0
+            var observedNetwork: NetworkProbeEpoch.Snapshot? = null
+            val currentNetwork = { relayHandle ?: NetworkCheck.underlying(this@DPpassVpnService).network?.networkHandle }
             while (isActive) {
                 delay(SUPERVISION_INTERVAL_MILLIS)
                 // Наша ли ещё сессия: остановка или переподключение могли её сменить.
-                if (state.withLock { session } == null) return@launch
+                if (state.withLock { session !== owner }) return@launch
                 // Идёт свой замер (D-60, D-61) или он только что кончился: проба мерила бы его, а не сервер.
                 if (NetworkCheck.probesQuiet()) {
                     core.log.info("adaptive_probe_skipped", "profile" to Safe(profileId.value), "reason" to Safe("measurement"))
@@ -920,17 +1206,22 @@ class DPpassVpnService : VpnService() {
                 }
                 // Сети нет (D-113): проба мерила бы её отсутствие, а не сервер. Туннель держим, сервер не трогаем;
                 // сеть вернётся — колбэк сети запустит восстановление.
-                if (!networkUp()) {
+                val network = probeEpoch.begin(currentNetwork)
+                if (network == null) {
                     core.log.info("adaptive_probe_skipped", "profile" to Safe(profileId.value), "reason" to Safe("network_down"))
                     continue
                 }
+                val regime = sessionRegime?.takeIf { it.handle == network.handle }?.assessment
                 val started = Clock.MONOTONIC.nowMillis()
                 val result = withContext(Dispatchers.IO) { engine.probeHealth(ir.dns, probeTimeout) }
                 val elapsed = (Clock.MONOTONIC.nowMillis() - started).coerceAtLeast(1)
                 val failed = result is Outcome.Failure
-                // Сеть пропала, пока шла проба: исход — не про сервер, в модель и в журнал здоровья не идёт (D-113).
-                if (!networkUp()) {
-                    core.log.info("adaptive_probe_discarded", "profile" to Safe(profileId.value), "ok" to !failed, "reason" to Safe("network_down"))
+                if (state.withLock { session !== owner }) return@launch
+                // Исход пробы сохраняется только в том поколении сети, где она началась.
+                val networkStatus = probeEpoch.status(network, currentNetwork)
+                if (networkStatus != NetworkProbeEpoch.Status.CURRENT) {
+                    core.log.info("adaptive_probe_discarded", "profile" to Safe(profileId.value), "ok" to !failed,
+                        "reason" to Safe(if (networkStatus == NetworkProbeEpoch.Status.NETWORK_DOWN) "network_down" else "network_changed"))
                     continue
                 }
                 // Замер начался, пока шла проба: её исход — не про сервер, в модель не идёт (T14).
@@ -938,8 +1229,13 @@ class DPpassVpnService : VpnService() {
                     core.log.info("adaptive_probe_discarded", "profile" to Safe(profileId.value), "ok" to !failed, "elapsed_ms" to elapsed)
                     continue
                 }
+                if (observedNetwork != network) {
+                    observedNetwork = network
+                    lastFailure = null
+                    ipv6Tries = if (checkIpv6) IPV6_TRIES else 0
+                    TunnelState.ipv6(null)
+                }
                 val stalled = failed && result.errors.any { it.code == DiagCode.PAYLOAD_STALLED }
-                val regime = sessionRegime
                 if (regime !== applied) {
                     sup.changeContext(regime)
                     applied = regime
@@ -968,6 +1264,8 @@ class DPpassVpnService : VpnService() {
                     withContext(NonCancellable) { core.persistStability() }
                 }
                 if (decision == SessionSupervisor.Decision.RECONNECT) {
+                    currentCoroutineContext().ensureActive()
+                    if (probeEpoch.status(network, currentNetwork) != NetworkProbeEpoch.Status.CURRENT) continue
                     core.log.warning("adaptive_reconnect", "profile" to Safe(profileId.value))
                     // Деградация подтверждена и скачком задержки, без проваленной пробы — общая причина.
                     val reason = lastFailure ?: Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "пробы через сервер раз за разом отвечают с перебоями")
@@ -978,8 +1276,10 @@ class DPpassVpnService : VpnService() {
                 // Выпускает ли сервер IPv6 (D-66): после удачной пробы — сервер сейчас работает.
                 // Итог «не понять» — ещё попытка в следующий раз; замер начался — тоже.
                 if (!failed && ipv6Tries > 0) {
+                    if (probeEpoch.status(network, currentNetwork) != NetworkProbeEpoch.Status.CURRENT) continue
                     val check = withContext(Dispatchers.IO) { engine.probeIpv6() }
-                    if (NetworkCheck.probesQuiet()) continue
+                    if (state.withLock { session !== owner }) return@launch
+                    if (NetworkCheck.probesQuiet() || probeEpoch.status(network, currentNetwork) != NetworkProbeEpoch.Status.CURRENT) continue
                     ipv6Tries = if (check.egress == Ipv6Egress.UNKNOWN) ipv6Tries - 1 else 0
                     core.log.info(
                         "ipv6_egress",
@@ -1070,7 +1370,7 @@ class DPpassVpnService : VpnService() {
      * каждом событии нынешняя сеть выбирается заново ([NetworkCheck.underlying]),
      * и только её смена что-то меняет.
      */
-    private fun watchNetwork(fixed: Network? = null) {
+    private fun watchNetwork(fixed: Network? = null, strategySession: Boolean = false) {
         if (fixed != null) {
             // Через устройство раздачи режим оператора ни при чём (D-64): проверка после смены не нужна.
             changeCheck?.cancel()
@@ -1101,33 +1401,29 @@ class DPpassVpnService : VpnService() {
                 // A strategy learned on LTE must not silently be reused on
                 // another carrier/Wi-Fi or after a network outage. Keep the
                 // explicit selections, but clear ephemeral per-host evidence.
-                if (networkChanged) ServerAutoModel.resetTransient()
-                if (networkChanged && AppPrefs(this@DPpassVpnService).zapret2Backend == Zapret2Backend.VPN_SERVICE) {
-                    val result = runCatching {
-                        JniXrayRuntime.configureZapret2AdaptiveHosts(
-                            AppPrefs(this@DPpassVpnService).zapret2AdaptiveTargetsText)
-                    }.getOrNull()
-                    if (result == null || result is XrayResult.Failed) {
-                        DeviceLog.log.warning("zapret2_adaptive_reset_failed", "reason" to Safe("network_change"))
-                    } else {
-                        DeviceLog.log.info("zapret2_adaptive_reset", "reason" to Safe("network_change"))
-                    }
-                    // Restart optional local MLP from the downloaded seed
-                    // on each physical network change. Do not carry learned
-                    // priors between unrelated mobile/Wi-Fi conditions.
+                if (networkChanged) {
+                    sessionRegime = null
+                    probeEpoch.changed()
+                    TunnelState.ipv6(null)
+                    ServerAutoModel.resetTransient()
+                }
+                if (networkChanged && strategySession) {
+                    // Atomically clear transient evidence and set the active
+                    // network head, even for MOBILE->MOBILE. Keep the active
+                    // target selection and all learned weights.
                     val networkClass = when (u.type) {
                         NetworkType.MOBILE -> "MOBILE"
                         NetworkType.WIFI -> "WIFI"
                         else -> "OTHER"
                     }
-                    runCatching { JniXrayRuntime.configureZapret2NeuralNetwork(networkClass) }
-                    val model = Zapret2NeuralModel.readVerified(this@DPpassVpnService)
-                    val reloaded = runCatching {
-                        JniXrayRuntime.configureZapret2NeuralModel(model ?: ByteArray(0))
+                    val updated = runCatching {
+                        JniXrayRuntime.configureZapret2NeuralNetwork(networkClass)
                     }.getOrNull()
-                    if (reloaded == null || reloaded is XrayResult.Failed) {
-                        DeviceLog.log.warning("zapret2_neural_reset_failed",
+                    if (updated == null || updated is XrayResult.Failed) {
+                        DeviceLog.log.warning("zapret2_neural_context_failed",
                             "reason" to Safe("network_change"))
+                    } else {
+                        DeviceLog.log.info("zapret2_adaptive_reset", "reason" to Safe("network_change"))
                     }
                 }
                 val from = underlyingType
@@ -1217,9 +1513,11 @@ class DPpassVpnService : VpnService() {
                 settle = false
                 // Сеть успела пропасть за паузу — снова ждать её, а не пробовать вхолостую.
                 if (!networkUp()) continue
+                val backend = AppPrefs(this@DPpassVpnService).zapret2Backend
+                if (backend.rooted) return@launch
                 core.log.info("recovery_attempt", "n" to failedAttempts + 1)
                 restarts.incrementAndGet()
-                restart()
+                restart(backend)
                 while (isActive && TunnelState.status.value is TunnelStatus.Connecting) delay(Recovery.STATUS_POLL_MILLIS)
                 val status = TunnelState.status.value
                 val outcome = Recovery.afterAttempt(
@@ -1257,7 +1555,7 @@ class DPpassVpnService : VpnService() {
     private fun offerChange(core: DPpassCore, reason: Diagnostic) {
         val ir = core.activation.state.activeConfig
         val from = pinTarget(core)?.let { id -> ir?.profiles?.firstOrNull { it.id == id } }
-        val to = from?.let { core.alternativeTo(it.id, sessionRegime) }
+        val to = from?.let { core.alternativeTo(it.id, sessionRegime?.assessment) }
         val shown = if (from != null && to != null && from.id !in synchronized(declined) { declined.toSet() }) {
             ServerSwitch.ask(this, Degradation.Ask(from, to, reason), unreachable = true)
         } else {
@@ -1276,6 +1574,14 @@ class DPpassVpnService : VpnService() {
     private fun onNetworkChanged(changes: NetworkChangeChecks, network: Long, from: NetworkType, to: NetworkType) {
         val core = AppGraph.core(this)
         core.log.info("network_changed", "from" to from, "to" to to)
+        val backend = AppPrefs(this).zapret2Backend
+        if ((backend == Zapret2Backend.VPN_SERVICE || backend == Zapret2Backend.BYEDPI_VPN) &&
+            from != NetworkType.NONE && to != NetworkType.NONE &&
+            (from == NetworkType.MOBILE) != (to == NetworkType.MOBILE)) {
+            // Recompile the local DNS address-family policy for the new network.
+            reconnect(this)
+            return
+        }
         retakeRegime(core, "network_changed")
         changeCheck?.cancel()
         changeCheck = scope.launch {
@@ -1310,8 +1616,9 @@ class DPpassVpnService : VpnService() {
 
     /** Режим сессии — по памяти режима для нынешней сети (D-64, D-67): белый список или неизвестен. */
     private fun retakeRegime(core: DPpassCore, reason: String) {
-        val regime = NetworkCheck.regime(this)
-        sessionRegime = regime
+        val handle = NetworkCheck.underlying(this).network?.networkHandle
+        val regime = NetworkCheck.regimeForNetwork(handle)
+        sessionRegime = SessionNetworkRegime(handle, regime)
         core.log.info("network_regime_retaken", "reason" to Safe(reason), "class" to (regime?.restriction ?: RestrictionClass.UNKNOWN))
     }
 
@@ -1347,6 +1654,52 @@ class DPpassVpnService : VpnService() {
      * (до срока пробы), и запущенный им сеанс останавливается, только когда
      * она вернётся. Вызывается под [lifecycle].
      */
+    /**
+     * Only a successful atomic write may clear native "dirty". New traffic
+     * can train concurrently with disk I/O; the native acknowledgement
+     * compares the exact snapshot and preserves newer learning if it differs.
+     */
+    private fun persistStrategyLearning() {
+        val kind = Zapret2NeuralModel.Kind.STRATEGY
+        val current = Zapret2NeuralModel.readVerified(this, kind) ?: return
+        val snapshot = runCatching { JniXrayRuntime.snapshotZapret2NeuralModel() }
+            .getOrElse {
+                DeviceLog.log.warning("zapret2_neural_persist_failed",
+                    "reason" to Safe("native_snapshot_failed"))
+                return
+            }
+        if (snapshot == null) {
+            // No qualifying >=12-KiB per-flow outcome may mean zero updates.
+            // Log durable counters to make the absence of training visible.
+            runCatching {
+                val model = org.json.JSONObject(current.decodeToString())
+                DeviceLog.log.info("zapret2_neural_progress",
+                    "observations" to model.optInt("observations", 0),
+                    "sparse" to (model.optJSONObject("sparse")?.length() ?: 0),
+                    "updated" to false)
+            }
+            return
+        }
+        if (!Zapret2NeuralModel.storeLearnedSnapshot(this, kind, snapshot, current)) {
+            DeviceLog.log.warning("zapret2_neural_persist_failed",
+                "reason" to Safe("stale_or_disk_write_failed"))
+            return
+        }
+        val ack = runCatching { JniXrayRuntime.acknowledgeZapret2NeuralModel(snapshot) }.getOrNull()
+        if (ack == null || ack is XrayResult.Failed) {
+            // A newer native update may have happened since the snapshot.
+            // It remains dirty for retry at the next window/shutdown.
+            DeviceLog.log.info("zapret2_neural_newer_update_pending")
+        }
+        runCatching {
+            val model = org.json.JSONObject(snapshot.decodeToString())
+            DeviceLog.log.info("zapret2_neural_saved",
+                "observations" to model.optInt("observations", 0),
+                "sparse" to (model.optJSONObject("sparse")?.length() ?: 0),
+                "bytes" to snapshot.size)
+        }
+    }
+
     private fun stopObservers() {
         supervisor?.cancel()
         supervisor = null
@@ -1354,6 +1707,17 @@ class DPpassVpnService : VpnService() {
         shareWatch = null
         ticker?.cancel()
         ticker = null
+        // Capture both local backends even on a switch before the first window.
+        val path = localPathState
+        localPathState = null
+        if (path != null) {
+            val sample = localPathSample(path.session)
+            if (sample != null) logLocalPath("local_path_final", path.backend, path.baseline, sample,
+                Clock.MONOTONIC.nowMillis() - path.startedMillis)
+            else DeviceLog.log.warning("local_path_final_unavailable", "backend" to Safe(path.backend))
+        }
+        // Save before Xray stops, including fast reconnects under 30 seconds.
+        if (zapret2FinalState != null) runCatching { persistStrategyLearning() }
         // A reconnect may happen before the first 30-second transfer window.
         // Emit the whole-session snapshot while the old engine is still alive,
         // and at most once even when shutdown invokes stopObservers twice.
@@ -1388,11 +1752,24 @@ class DPpassVpnService : VpnService() {
         TunnelState.share(emptyList())
     }
 
-    private suspend fun shutdown(keepTunnel: Boolean = false) {
+    private fun reportRootCleanupFailure() {
+        val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE,
+            "Не удалось завершить очистку ROOT; повторите остановку")
+        AppGraph.core(this).log.diagnostic(reason)
+        // Keep the existing foreground service and its ROOT owner available
+        // for a retry via the power button, quick settings or notification.
+        progress(TunnelStatus.Failed(reason, trafficBlocked = tunnel.present, rootCleanupPending = true))
+    }
+
+    private suspend fun shutdown(keepTunnel: Boolean = false, retryAbandonedRoot: Boolean = true): Boolean {
         alpineWatch?.cancel()
         alpineWatch = null
-        rootWatch?.cancel()
+        byeDpiWatch?.cancel()
+        byeDpiWatch = null
+        val pendingRootWatch = rootWatch
+        pendingRootWatch?.cancel()
         rootWatch = null
+        val hadStrategySession = zapret2FinalState != null
         stopObservers()
         state.withLock {
             sessionRegime = null
@@ -1403,6 +1780,14 @@ class DPpassVpnService : VpnService() {
             session = null
             pending
         }?.join()
+        // A successful ROOT start could have installed its observer just
+        // before cancellation. Join both early and late observers before
+        // touching the daemon or starting another session.
+        pendingRootWatch?.join()
+        rootWatch?.cancelAndJoin()
+        rootWatch = null
+        withContext(Dispatchers.IO) { runCatching { byeDpi?.close() } }
+        byeDpi = null
         // The protected-socket engine must stop before the Alpine strategy
         // daemon. Clear the socket to avoid stale state in the next session.
         if (alpineStrategy != null) {
@@ -1411,14 +1796,33 @@ class DPpassVpnService : VpnService() {
             alpineStrategy = null
         }
         // У root нет Xray EngineSession, но есть собственный процесс и NFQUEUE.
-        rootZapret2?.stop()?.onFailure { error ->
+        val root = rootRuntime
+        val rootCleanup = when {
+            root != null -> root.stopForCleanup()
+            retryAbandonedRoot -> processRootRuntimeCoordinator.retryAbandonedCleanup()
+            else -> Result.success(Unit)
+        }
+        val rootCleaned = rootCleanup.onFailure { error ->
             DeviceLog.log.diagnostic(Diagnostic.fromThrowable(
                 DiagCode.BACKEND_NOT_AVAILABLE, "не удалось снять правила Zapret2 при остановке", error,
             ))
-        }
-        rootZapret2 = null
+        }.isSuccess
+        // Keep ownership after failure so a subsequent stop/onDestroy can retry.
+        if (rootCleaned) rootRuntime = null
         // NonCancellable acceptance мог зарегистрировать наблюдателей после первой отмены.
+        val lateStrategySession = zapret2FinalState != null
         stopObservers()
+        // The first flush precedes EngineSession.stop(). Closing active flows
+        // may produce additional observations; the Go model outlives Xray Stop.
+        // Persist again before a reconnect can reload the disk snapshot.
+        if (hadStrategySession || lateStrategySession) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { persistStrategyLearning() }.onFailure {
+                    DeviceLog.log.warning("zapret2_neural_persist_failed",
+                        "reason" to Safe("post_stop_flush_failed"))
+                }
+            }
+        }
         // establish мог завершиться после отмены: fd уже принадлежит владельцу.
         // Явная остановка закрывает его после завершения подключения; restart сохраняет блокировку.
         if (!keepTunnel) tunnel.close()
@@ -1429,33 +1833,58 @@ class DPpassVpnService : VpnService() {
             core.usage.flush().diagnostics.forEach(core.log::diagnostic)
             core.analyzer.flush().diagnostics.forEach(core.log::diagnostic)
         }
+        return rootCleaned
     }
 
     override fun onRevoke() {
         // Пользователь отозвал разрешение или включил другой VPN.
         DeviceLog.log.info("service_revoked")
         scope.launch {
-            lifecycle.withLock { shutdown() }
-            TunnelState.set(TunnelStatus.Idle)
-            announce()
-            stopSelf()
+            lifecycle.withLock {
+                if (shutdown()) {
+                    TunnelState.set(TunnelStatus.Idle)
+                    announce()
+                    stopSelf()
+                } else reportRootCleanupFailure()
+            }
         }
     }
 
     override fun onDestroy() {
+        if (!recoveryPermit) {
+            scope.cancel()
+            super.onDestroy()
+            return
+        }
         // Сервис уходит: уборка — в области процесса, она переживёт этот объект.
-        val failed = TunnelState.status.value as? TunnelStatus.Failed
+        val snapshot = TunnelState.snapshot()
         AppGraph.scope.launch {
-            lifecycle.withLock { shutdown() }
-            if (failed?.trafficBlocked == true && TunnelState.status.value === failed) {
-                TunnelState.set(failed.copy(trafficBlocked = false))
-                announce()
+            try {
+            val (cleaned, ownedRoot) = lifecycle.withLock {
+                val hadRoot = rootRuntime != null
+                try {
+                    shutdown(retryAbandonedRoot = false) to hadRoot
+                } finally {
+                    // The coordinator retains only the application-context
+                    // adapter, not this destroyed service. A later service
+                    // can retry the abandoned owner's cleanup.
+                    rootRuntime?.abandon()
+                }
+            }
+            val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE,
+                "Не удалось завершить очистку ROOT; повторите остановку")
+            if (!cleaned) DeviceLog.log.diagnostic(reason)
+            val next = statusAfterServiceDestruction(snapshot.status, cleaned, ownedRoot, reason)
+            // Never publish a destroyed instance's result over a newer status,
+            // including an equal-valued state published by another instance.
+            if (TunnelState.setIfCurrent(snapshot, next)) announce()
+            } finally {
+                AppGraph.storageRecovery.releaseTunnel()
             }
         }
         // Без туннеля вопрос о сбое сервера (D-58) ни к чему.
         ServerSwitch.clear(this)
-        // Отказ остаётся на экране; всё остальное без сервиса — «не подключено».
-        if (TunnelState.status.value !is TunnelStatus.Failed) TunnelState.set(TunnelStatus.Idle)
+        // Do not announce Idle before asynchronous cleanup has completed.
         announce()
         // Сервис остановлен — отмечаем в журнале; экспорт только по кнопке (D-47).
         DeviceLog.onWorkFinished(this, "service_stop")
@@ -1567,12 +1996,15 @@ class DPpassVpnService : VpnService() {
     }
 
     companion object {
+        private const val ACTION_START = "com.dpsmpx.dppass.action.START"
         const val ACTION_STOP: String = "com.dpsmpx.dppass.action.STOP"
         const val ACTION_RECONNECT: String = "com.dpsmpx.dppass.action.RECONNECT"
         const val ACTION_SWITCH: String = "com.dpsmpx.dppass.action.SWITCH_SERVER"
         const val ACTION_KEEP: String = "com.dpsmpx.dppass.action.KEEP_SERVER"
         private const val EXTRA_PROFILE = "profile"
         private const val EXTRA_BY_USER = "by_user"
+        private const val EXTRA_SUBSCRIPTION_REVISION = "subscription_revision"
+        private const val EXTRA_ROOT_BACKEND = "root_backend"
         private const val CHANNEL = "tunnel"
         private const val NOTIFICATION_ID = 1
         private const val PROBE_MARGIN_MILLIS = 2_000L
@@ -1596,8 +2028,10 @@ class DPpassVpnService : VpnService() {
         /** Между двумя снимками интерфейсов раздачи при подключении (D-51): короче опроса — подключение не ждёт 5 с. */
         private const val SHARE_CONFIRM_MILLIS = 1_500L
 
-        fun start(context: Context) {
-            context.startForegroundService(Intent(context, DPpassVpnService::class.java))
+        fun start(context: Context, rootBackend: Zapret2Backend? = null) {
+            if (AppGraph.storageRecovery.blocked()) return
+            context.startForegroundService(Intent(context, DPpassVpnService::class.java)
+                .setAction(ACTION_START).putExtra(EXTRA_ROOT_BACKEND, rootBackend?.wire))
         }
 
         fun stop(context: Context) {
@@ -1605,8 +2039,16 @@ class DPpassVpnService : VpnService() {
         }
 
         /** [byUser] — выбор пользователя (сервер, «Автоматически»): закрепление сервера (D-113) сбрасывается. */
-        fun reconnect(context: Context, byUser: Boolean = false) {
-            context.startForegroundService(Intent(context, DPpassVpnService::class.java).setAction(ACTION_RECONNECT).putExtra(EXTRA_BY_USER, byUser))
+        fun reconnect(context: Context, byUser: Boolean = false, rootBackend: Zapret2Backend? = null) {
+            if (AppGraph.storageRecovery.blocked()) return
+            context.startForegroundService(Intent(context, DPpassVpnService::class.java)
+                .setAction(ACTION_RECONNECT).putExtra(EXTRA_BY_USER, byUser).putExtra(EXTRA_ROOT_BACKEND, rootBackend?.wire))
+        }
+
+        internal fun reconnectAfterSubscriptionUpdate(context: Context, revision: Long) {
+            if (AppGraph.storageRecovery.blocked()) return
+            context.startService(Intent(context, DPpassVpnService::class.java)
+                .setAction(ACTION_RECONNECT).putExtra(EXTRA_SUBSCRIPTION_REVISION, revision))
         }
 
         /** Ответ «Перейти» (D-58): [to] становится выбранным сервером. */
