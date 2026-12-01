@@ -1142,4 +1142,14 @@
     <string name="dpts_new_script">Новый скрипт</string>
     <string name="dpts_new_script_ready">Новый пустой черновик. Сохранённые пресеты не изменились.</string>
     <string name="dpts_editor_changed">Редактор изменился. Текущий черновик сохранён.</string>
+    <string name="dpts_find_script">Найти пресет</string>
+    <string name="dpts_search_hint">Поиск по названию пресета</string>
+    <string name="dpts_search_scope">Категория пресетов</string>
+    <string name="dpts_search_all">Все пресеты</string>
+    <string name="dpts_search_builtin">Встроенные</string>
+    <string name="dpts_search_personal">Личные</string>
+    <string name="dpts_search_count">Найдено: %1$d / %2$d</string>
+    <string name="dpts_search_selected">Пресет выбран. Загрузите его для редактирования.</string>
+    <string name="dpts_preview_stored">Просмотреть сохранённый пресет</string>
+    <string name="dpts_export_stored">Экспорт сохранённого пресета</string>
 </resources>

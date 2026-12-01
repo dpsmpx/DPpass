@@ -18,6 +18,21 @@ internal object DptsSavedScripts {
         builtIn.map { (name, source) -> ScriptEntry(ScriptId(name, false), source) } +
             personal.toSortedMap().map { (name, source) -> ScriptEntry(ScriptId(name, true), source) }
 
+    enum class CatalogScope { ALL, BUILT_IN, PERSONAL }
+
+    /** Search only catalog names; preserve order and the full source identity. */
+    fun filterCatalog(entries: List<ScriptEntry>, query: String, scope: CatalogScope): List<ScriptEntry> {
+        val terms = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return entries.filter { entry ->
+            val inScope = when (scope) {
+                CatalogScope.ALL -> true
+                CatalogScope.BUILT_IN -> !entry.id.personal
+                CatalogScope.PERSONAL -> entry.id.personal
+            }
+            inScope && terms.all { entry.id.name.contains(it, ignoreCase = true) }
+        }
+    }
+
     // An empty editor is a legitimate draft; a wrong preference type or
     // oversized value is not. Never silently truncate a script.
     fun restoreEditor(value: Any?, defaultSource: String): String =
