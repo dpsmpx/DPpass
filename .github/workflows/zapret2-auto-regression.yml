@@ -5,6 +5,7 @@ on:
     branches:
       - 'fix/zapret2-*'
       - 'feature/dppass-0.8.3'
+      - 'integration/dppass-0.8.3'
       - 'feat/server-favorites-and-scoped-latency'
   pull_request:
     paths:
