@@ -52,6 +52,7 @@ import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
 import com.dpsmpx.dppass.engine.xray.XrayResult
 import com.dpsmpx.dppass.network.NetworkAssessment
 import com.dpsmpx.dppass.network.NetworkChangeChecks
+import com.dpsmpx.dppass.network.NetworkProbeEpoch
 import com.dpsmpx.dppass.network.NetworkType
 import com.dpsmpx.dppass.network.RestrictionClass
 import com.dpsmpx.dppass.routing.SplitSites
@@ -190,7 +191,10 @@ class DPpassVpnService : VpnService() {
      * читает наблюдатель сессии.
      */
     @Volatile
-    private var sessionRegime: NetworkAssessment? = null
+    private var sessionRegime: SessionNetworkRegime? = null
+
+    private data class SessionNetworkRegime(val handle: Long?, val assessment: NetworkAssessment?)
+    private val probeEpoch = NetworkProbeEpoch()
 
     /**
      * Сервер, который держит сессия при выключенном автопереключении (D-113),
@@ -519,7 +523,7 @@ class DPpassVpnService : VpnService() {
         if (strictId != null) core.log.info("server_pinned", "profile" to Safe(strictId.value))
         // Белый список по свежей проверке в этой сети (D-64): порядок плана и опыт попыток — его.
         // Через устройство раздачи (D-55) путь идёт по своей сети — режим оператора ни при чём.
-        val regime = if (relay == null) NetworkCheck.regime(this) else null
+        val regime = if (relay == null) NetworkCheck.regimeForNetwork(serverAutoHandle) else null
         regime?.let { core.log.info("network_regime", "class" to it.restriction, "age_s" to (NetworkCheck.regimeAgeMillis() ?: 0) / 1000) }
         val failingUnderRegime = regime?.let(core::failingUnder).orEmpty()
         // Раздача (D-51): входы — на адресах интерфейсов раздачи, если пользователь её включил.
@@ -620,7 +624,7 @@ class DPpassVpnService : VpnService() {
                     TunnelState.localProxy(local)
                     progress(TunnelStatus.Connected(report.profileId, name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis()))
                     // Режим сессии — до того, как колбэк сети может взять его заново (D-67).
-                    sessionRegime = if (contradicted) null else regime
+                    sessionRegime = SessionNetworkRegime(serverAutoHandle, if (contradicted) null else regime)
                     watchNetwork(target?.network)
                     val mode = when {
                         local != null -> ConnectionPerformance.Mode.LOCAL_PROXY
@@ -630,7 +634,11 @@ class DPpassVpnService : VpnService() {
                     startTicker(report.session, timing = performance.ready(mode))
                     // IPv6 через сервер (D-66): только когда TUN его берёт и путь — свой сервер, а не устройство раздачи.
                     val checkIpv6 = relay == null && tunSpec?.ipv6Mode == Ipv6Mode.TUNNELED
-                    startSupervisor(core, graph.engine, ir, report.profileId, checkIpv6)
+                    startSupervisor(
+                        core, graph.engine, ir, report.profileId, report.session,
+                        relayHandle = target?.network?.networkHandle,
+                        checkIpv6 = checkIpv6,
+                    )
                     if (shareSettings?.enabled == true) {
                         // Ядро с входами раздачи не запустилось — туннель без неё (D-51).
                         // Опрос сравнивает с предложенными адресами: тот же набор — без
@@ -1168,23 +1176,27 @@ class DPpassVpnService : VpnService() {
         engine: com.dpsmpx.dppass.engine.xray.XrayProxyEngine,
         ir: com.dpsmpx.dppass.config.ConfigIr,
         profileId: com.dpsmpx.dppass.core.ProfileId,
-        /** Проверить, выпускает ли сервер IPv6 (D-66): раз за сессию, после удачной пробы. */
+        owner: EngineSession,
+        relayHandle: Long?,
+        /** Проверить, выпускает ли сервер IPv6 (D-66): после удачной пробы в этой сети. */
         checkIpv6: Boolean,
     ) {
         supervisor?.cancel()
         TunnelState.ipv6(null)
         supervisor = scope.launch {
-            var applied = sessionRegime
+            var applied = sessionRegime?.assessment
             val sup = core.supervisor(profileId, applied)
             val profile = ir.profiles.firstOrNull { it.id == profileId }
             val probeTimeout = (core.policy.healthTimeoutMillis - PROBE_MARGIN_MILLIS).toInt()
             var samples = 0
             var lastFailure: Diagnostic? = null
             var ipv6Tries = if (checkIpv6) IPV6_TRIES else 0
+            var observedNetwork: NetworkProbeEpoch.Snapshot? = null
+            val currentNetwork = { relayHandle ?: NetworkCheck.underlying(this@DPpassVpnService).network?.networkHandle }
             while (isActive) {
                 delay(SUPERVISION_INTERVAL_MILLIS)
                 // Наша ли ещё сессия: остановка или переподключение могли её сменить.
-                if (state.withLock { session } == null) return@launch
+                if (state.withLock { session !== owner }) return@launch
                 // Идёт свой замер (D-60, D-61) или он только что кончился: проба мерила бы его, а не сервер.
                 if (NetworkCheck.probesQuiet()) {
                     core.log.info("adaptive_probe_skipped", "profile" to Safe(profileId.value), "reason" to Safe("measurement"))
@@ -1192,17 +1204,22 @@ class DPpassVpnService : VpnService() {
                 }
                 // Сети нет (D-113): проба мерила бы её отсутствие, а не сервер. Туннель держим, сервер не трогаем;
                 // сеть вернётся — колбэк сети запустит восстановление.
-                if (!networkUp()) {
+                val network = probeEpoch.begin(currentNetwork)
+                if (network == null) {
                     core.log.info("adaptive_probe_skipped", "profile" to Safe(profileId.value), "reason" to Safe("network_down"))
                     continue
                 }
+                val regime = sessionRegime?.takeIf { it.handle == network.handle }?.assessment
                 val started = Clock.MONOTONIC.nowMillis()
                 val result = withContext(Dispatchers.IO) { engine.probeHealth(ir.dns, probeTimeout) }
                 val elapsed = (Clock.MONOTONIC.nowMillis() - started).coerceAtLeast(1)
                 val failed = result is Outcome.Failure
-                // Сеть пропала, пока шла проба: исход — не про сервер, в модель и в журнал здоровья не идёт (D-113).
-                if (!networkUp()) {
-                    core.log.info("adaptive_probe_discarded", "profile" to Safe(profileId.value), "ok" to !failed, "reason" to Safe("network_down"))
+                if (state.withLock { session !== owner }) return@launch
+                // Исход пробы сохраняется только в том поколении сети, где она началась.
+                val networkStatus = probeEpoch.status(network, currentNetwork)
+                if (networkStatus != NetworkProbeEpoch.Status.CURRENT) {
+                    core.log.info("adaptive_probe_discarded", "profile" to Safe(profileId.value), "ok" to !failed,
+                        "reason" to Safe(if (networkStatus == NetworkProbeEpoch.Status.NETWORK_DOWN) "network_down" else "network_changed"))
                     continue
                 }
                 // Замер начался, пока шла проба: её исход — не про сервер, в модель не идёт (T14).
@@ -1210,8 +1227,13 @@ class DPpassVpnService : VpnService() {
                     core.log.info("adaptive_probe_discarded", "profile" to Safe(profileId.value), "ok" to !failed, "elapsed_ms" to elapsed)
                     continue
                 }
+                if (observedNetwork != network) {
+                    observedNetwork = network
+                    lastFailure = null
+                    ipv6Tries = if (checkIpv6) IPV6_TRIES else 0
+                    TunnelState.ipv6(null)
+                }
                 val stalled = failed && result.errors.any { it.code == DiagCode.PAYLOAD_STALLED }
-                val regime = sessionRegime
                 if (regime !== applied) {
                     sup.changeContext(regime)
                     applied = regime
@@ -1240,6 +1262,8 @@ class DPpassVpnService : VpnService() {
                     withContext(NonCancellable) { core.persistStability() }
                 }
                 if (decision == SessionSupervisor.Decision.RECONNECT) {
+                    currentCoroutineContext().ensureActive()
+                    if (probeEpoch.status(network, currentNetwork) != NetworkProbeEpoch.Status.CURRENT) continue
                     core.log.warning("adaptive_reconnect", "profile" to Safe(profileId.value))
                     // Деградация подтверждена и скачком задержки, без проваленной пробы — общая причина.
                     val reason = lastFailure ?: Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "пробы через сервер раз за разом отвечают с перебоями")
@@ -1250,8 +1274,10 @@ class DPpassVpnService : VpnService() {
                 // Выпускает ли сервер IPv6 (D-66): после удачной пробы — сервер сейчас работает.
                 // Итог «не понять» — ещё попытка в следующий раз; замер начался — тоже.
                 if (!failed && ipv6Tries > 0) {
+                    if (probeEpoch.status(network, currentNetwork) != NetworkProbeEpoch.Status.CURRENT) continue
                     val check = withContext(Dispatchers.IO) { engine.probeIpv6() }
-                    if (NetworkCheck.probesQuiet()) continue
+                    if (state.withLock { session !== owner }) return@launch
+                    if (NetworkCheck.probesQuiet() || probeEpoch.status(network, currentNetwork) != NetworkProbeEpoch.Status.CURRENT) continue
                     ipv6Tries = if (check.egress == Ipv6Egress.UNKNOWN) ipv6Tries - 1 else 0
                     core.log.info(
                         "ipv6_egress",
@@ -1373,7 +1399,12 @@ class DPpassVpnService : VpnService() {
                 // A strategy learned on LTE must not silently be reused on
                 // another carrier/Wi-Fi or after a network outage. Keep the
                 // explicit selections, but clear ephemeral per-host evidence.
-                if (networkChanged) ServerAutoModel.resetTransient()
+                if (networkChanged) {
+                    sessionRegime = null
+                    probeEpoch.changed()
+                    TunnelState.ipv6(null)
+                    ServerAutoModel.resetTransient()
+                }
                 if (networkChanged && strategySession) {
                     // Atomically clear transient evidence and set the active
                     // network head, even for MOBILE->MOBILE. Keep the active
@@ -1522,7 +1553,7 @@ class DPpassVpnService : VpnService() {
     private fun offerChange(core: DPpassCore, reason: Diagnostic) {
         val ir = core.activation.state.activeConfig
         val from = pinTarget(core)?.let { id -> ir?.profiles?.firstOrNull { it.id == id } }
-        val to = from?.let { core.alternativeTo(it.id, sessionRegime) }
+        val to = from?.let { core.alternativeTo(it.id, sessionRegime?.assessment) }
         val shown = if (from != null && to != null && from.id !in synchronized(declined) { declined.toSet() }) {
             ServerSwitch.ask(this, Degradation.Ask(from, to, reason), unreachable = true)
         } else {
@@ -1583,8 +1614,9 @@ class DPpassVpnService : VpnService() {
 
     /** Режим сессии — по памяти режима для нынешней сети (D-64, D-67): белый список или неизвестен. */
     private fun retakeRegime(core: DPpassCore, reason: String) {
-        val regime = NetworkCheck.regime(this)
-        sessionRegime = regime
+        val handle = NetworkCheck.underlying(this).network?.networkHandle
+        val regime = NetworkCheck.regimeForNetwork(handle)
+        sessionRegime = SessionNetworkRegime(handle, regime)
         core.log.info("network_regime_retaken", "reason" to Safe(reason), "class" to (regime?.restriction ?: RestrictionClass.UNKNOWN))
     }
 
