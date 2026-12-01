@@ -4,6 +4,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertFailsWith
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 
 class ReleaseUpdatePolicyTest {
     private val hash = "a".repeat(64)
@@ -121,6 +123,51 @@ class ReleaseUpdatePolicyTest {
             }
         }
         assertEquals(1, loads)
+    }
+
+    @Test fun cachedApkVerifiesDigestWithAndWithoutKnownLength() {
+        val bytes = "abc".toByteArray()
+        val sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        for (size in listOf(null, 3L)) {
+            ReleaseUpdatePolicy.verifyApkBytes(ByteArrayInputStream(bytes), sha, size) {}
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ReleaseUpdatePolicy.verifyApkBytes(ByteArrayInputStream(bytes), hash, 3L) {}
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ReleaseUpdatePolicy.verifyApkBytes(ByteArrayInputStream(bytes), sha.uppercase(), 3L) {}
+        }
+    }
+
+    @Test fun cachedApkRejectsEmptyTruncatedOversizedAndInvalidExpectedLengths() {
+        val bytes = "abc".toByteArray()
+        val sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        for (size in listOf(0L, 2L, 4L, ReleaseUpdatePolicy.MAX_APK_BYTES + 1)) {
+            assertFailsWith<IllegalArgumentException> {
+                ReleaseUpdatePolicy.verifyApkBytes(ByteArrayInputStream(bytes), sha, size) {}
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ReleaseUpdatePolicy.verifyApkBytes(ByteArrayInputStream(byteArrayOf()), sha, null) {}
+        }
+        val stalled = object : InputStream() {
+            override fun read(): Int = 0
+            override fun read(b: ByteArray, off: Int, len: Int): Int = 0
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ReleaseUpdatePolicy.verifyApkBytes(stalled, sha, null) {}
+        }
+    }
+
+    @Test fun cachedApkChecksCancellationDuringRead() {
+        val bytes = "abc".toByteArray()
+        var checks = 0
+        assertFailsWith<IllegalStateException> {
+            ReleaseUpdatePolicy.verifyApkBytes(ByteArrayInputStream(bytes), hash, 3L) {
+                if (++checks == 2) error("cancelled")
+            }
+        }
+        assertEquals(2, checks)
     }
 
     @Test fun highestCodeWinsAndAmbiguousCandidatesFailClosed() {

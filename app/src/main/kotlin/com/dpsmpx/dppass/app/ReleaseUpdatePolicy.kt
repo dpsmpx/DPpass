@@ -1,5 +1,8 @@
 package com.dpsmpx.dppass.app
 
+import java.io.InputStream
+import java.security.MessageDigest
+
 internal data class ReleaseUpdate(val tag: String, val code: Long, val sha256: String, val size: Long, val url: String)
 
 internal object ReleaseUpdatePolicy {
@@ -49,6 +52,29 @@ internal object ReleaseUpdatePolicy {
             }
         }
         error("release listing page budget exceeded")
+    }
+
+    /** Verify a bounded cached APK stream; never infer validity from its filename. */
+    fun verifyApkBytes(input: InputStream, expectedDigest: String, expectedSize: Long?, checkActive: () -> Unit) {
+        require(Regex("[0-9a-f]{64}").matches(expectedDigest))
+        require(expectedSize == null || expectedSize in 1..MAX_APK_BYTES)
+        val limit = expectedSize ?: MAX_APK_BYTES
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            checkActive()
+            val n = input.read(buffer)
+            checkActive()
+            if (n < 0) break
+            require(n > 0 && n.toLong() <= limit - total) { "invalid cached APK length" }
+            total += n
+            digest.update(buffer, 0, n)
+        }
+        require(total > 0 && (expectedSize == null || total == expectedSize))
+        val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        require(actual == expectedDigest) { "cached APK digest mismatch" }
+        checkActive()
     }
 
     private val tagPattern = Regex("v[0-9]+\\.[0-9]+\\.[0-9]+(?:-(?:rc|alpha)\\.[0-9]+)?")
