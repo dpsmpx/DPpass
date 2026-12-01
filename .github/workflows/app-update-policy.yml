@@ -5,6 +5,8 @@ on:
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/AppUpdates.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ReleaseUpdatePolicy.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/UpdateApkProvider.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/UpdateCache.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/UpdateCacheTest.kt'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/ReleaseUpdatePolicyTest.kt'
       - '.github/workflows/app-update-policy.yml'
 permissions:
@@ -20,5 +22,5 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
-      - name: Test release selection and update deadline
-        run: bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests com.dpsmpx.dppass.app.ReleaseUpdatePolicyTest
+      - name: Test release selection, update deadline and cache maintenance
+        run: bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests com.dpsmpx.dppass.app.ReleaseUpdatePolicyTest --tests com.dpsmpx.dppass.app.UpdateCacheTest
