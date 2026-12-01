@@ -33,43 +33,32 @@ class NetworkWatch(
     private val enabled: () -> Boolean,
     /** Режим сессии взят заново: наблюдателю — новый контекст опыта (D-64). */
     private val retaken: (NetworkAssessment?) -> Unit,
-    private val current: () -> DesktopNetwork? = LinuxNetwork::current,
 ) {
-    private var registered = false
-    private var known: Long? = null
-    private var type: NetworkType = NetworkType.NONE
+    private var known: DesktopNetworkCheck.NetworkSnapshot? = null
 
-    /** Взглянуть на сеть: ключ новой сети, если это смена; иначе null. */
-    fun observe(): Long? {
-        val n = current()
-        check.observeNetwork()
-        val key = n?.key
-        val nextType = n?.type ?: NetworkType.NONE
-        if (registered && key == known && nextType == type) return null
-        val wasRegistered = registered
-        registered = true
-        val from = type
-        known = key
-        type = nextType
-        log.info("underlying_network", "state" to Safe(if (key == null) "lost" else "available"), "type" to type)
-        if (key == null) {
+    /** One shared observation for the watcher and assessment. Schedule by generation, not route hash. */
+    internal fun observe(): DesktopNetworkCheck.NetworkSnapshot? {
+        val snapshot = check.observeNetwork()
+        val previous = known
+        if (previous == snapshot) return null
+        known = snapshot
+        val from = previous?.type ?: NetworkType.NONE
+        log.info("underlying_network", "state" to Safe(if (snapshot.key == null) "lost" else "available"), "type" to snapshot.type)
+        if (snapshot.key == null) {
             changes.onNetworkLost()
-            if (wasRegistered) retaken(null)
+            if (previous != null) retaken(null)
             return null
         }
-        if (!changes.onNetwork(key)) return null
-        log.info("network_changed", "from" to from, "to" to type)
-        retake("network_changed")
-        return key
+        if (!changes.onNetwork(snapshot.generation)) return null
+        log.info("network_changed", "from" to from, "to" to snapshot.type)
+        retake("network_changed", snapshot)
+        return snapshot
     }
 
-    /**
-     * После смены на [network]: пауза, затем проверка новой сети. Пропуск —
-     * с причиной в журнале: выключено, сеть уже другая, предел за час.
-     */
-    suspend fun afterChange(network: Long, sleep: suspend (Long) -> Unit) {
-        val snapshot = check.observeNetwork()
-        if (snapshot.key != network) return
+    /** A delayed job belongs to the exact observed generation, even if its route returns later. */
+    internal suspend fun afterChange(snapshot: DesktopNetworkCheck.NetworkSnapshot, sleep: suspend (Long) -> Unit) {
+        if (snapshot.key == null || !check.stillCurrent(snapshot)) return
+        val network = snapshot.generation
         while (true) {
             if (!check.stillCurrent(snapshot)) return
             // null — сеть уже другая: её проверит своя смена.
@@ -85,6 +74,7 @@ class NetworkWatch(
         sleep(check.readyInMillis())
         val skipped = when {
             !check.stillCurrent(snapshot) || changes.waitMillis(network) == null -> "network_gone"
+            !enabled() -> "disabled"
             !changes.tryStart(network) -> "limit"
             else -> null
         }
@@ -92,13 +82,13 @@ class NetworkWatch(
             log.info("network_check_skipped", "reason" to Safe(skipped))
             return
         }
-        val result = check.run(DesktopNetworkCheck.Trigger.NETWORK_CHANGE)
+        val result = check.runForNetwork(snapshot)
         if (result == null) {
             // Идёт проверка по кнопке — дождаться только в том же поколении.
             while (check.busy() && check.stillCurrent(snapshot)) sleep(BUSY_POLL_MILLIS)
         }
-        if (check.stillCurrent(snapshot) && result !is Outcome.Failure)
-            retake("network_checked")
+        if (result !is Outcome.Failure)
+            retake("network_checked", snapshot)
     }
 
     /** До отмены (остановка сеанса): опрос сети и проверка после каждой смены; новая смена отменяет прежнюю проверку. */
@@ -106,7 +96,7 @@ class NetworkWatch(
         var pending: Job? = null
         while (true) {
             val network = observe()
-            if (known == null) {
+            if (known?.key == null) {
                 pending?.cancel()
                 pending = null
             } else if (network != null) {
@@ -118,10 +108,11 @@ class NetworkWatch(
     }
 
     /** Режим сессии — по памяти режима для нынешней сети (D-64): белый список или неизвестен. */
-    private fun retake(reason: String) {
-        val regime = check.regime()
-        retaken(regime)
-        log.info("network_regime_retaken", "reason" to Safe(reason), "class" to (regime?.restriction ?: RestrictionClass.UNKNOWN))
+    private fun retake(reason: String, snapshot: DesktopNetworkCheck.NetworkSnapshot) {
+        check.withCurrentRegime(snapshot) { regime ->
+            retaken(regime)
+            log.info("network_regime_retaken", "reason" to Safe(reason), "class" to (regime?.restriction ?: RestrictionClass.UNKNOWN))
+        }
     }
 
     companion object {
