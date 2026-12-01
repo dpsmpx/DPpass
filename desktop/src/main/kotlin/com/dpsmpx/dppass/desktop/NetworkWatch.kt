@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.desktop
 
 import com.dpsmpx.dppass.diagnostics.Logger
+import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe
 import com.dpsmpx.dppass.network.NetworkAssessment
 import com.dpsmpx.dppass.network.NetworkChangeChecks
