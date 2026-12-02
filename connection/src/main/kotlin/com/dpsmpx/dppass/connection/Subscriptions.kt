@@ -62,7 +62,15 @@ class SubscriptionBook(private val blobs: BlobStore, private val quarantine: Qua
         }
     }
 
-    fun save(state: SubscriptionsState): Outcome<Unit> = blobs.write(KEY, SubscriptionCodec.write(state).toByteArray(Charsets.UTF_8))
+    fun save(state: SubscriptionsState): Outcome<Unit> {
+        val ready = SubscriptionCommitJournal(blobs).requireClear()
+        if (ready is Outcome.Failure) return ready
+        return saveRelated(encode(state))
+    }
+
+    internal fun encode(state: SubscriptionsState): ByteArray = SubscriptionCodec.write(state).toByteArray(Charsets.UTF_8)
+
+    internal fun saveRelated(bytes: ByteArray): Outcome<Unit> = blobs.write(KEY, bytes)
 
     companion object {
         const val KEY: String = "subscriptions/state"
@@ -362,16 +370,19 @@ class SubscriptionService(
                     providerRouting = c.providerRouting?.let { ProviderPolicy.routing(it, policy, lists) },
                     providerDns = c.providerDns?.let { ProviderPolicy.dns(it, policy, lists) },
                 )
-                val (s, a) = core.activateSubscription(base, layered, expectedActivation, relatedCommit = {
-                    val candidate = withProfile.recordSuccess(c.revision, c.metadata)
-                        .copy(lastCheckedMillis = clock.nowMillis(), providerPolicyOffered = c.offersPolicy)
+                val candidate = withProfile.recordSuccess(c.revision, c.metadata)
+                    .copy(lastCheckedMillis = clock.nowMillis(), providerPolicyOffered = c.offersPolicy)
+                val candidateBook = st.copy(items = st.items.map { if (it.id == id) candidate else it }, activeId = id)
+                val candidateBytes = book.encode(candidateBook)
+                val (s, a) = core.activateSubscription(base, layered, expectedActivation, relatedBookBytes = candidateBytes, relatedCommit = {
                     val written = try {
-                        commit(st.copy(items = st.items.map { if (it.id == id) candidate else it }, activeId = id))
+                        book.saveRelated(candidateBytes)
                     } catch (_: Exception) {
                         Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "книга подписок не сохранена")
                     }
                     when (written) {
                         is Outcome.Success -> {
+                            cached = candidateBook
                             accepted = candidate
                             Outcome.Success(Unit, written.diagnostics)
                         }

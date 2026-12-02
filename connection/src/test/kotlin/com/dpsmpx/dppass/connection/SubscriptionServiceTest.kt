@@ -472,10 +472,22 @@ class SubscriptionFlowTest {
         var failCompensation = false
         var bookFailed = false
         var bookWrites = 0
+        var crashBeforeBook = false
+        var crashAfterBook = false
+        var failJournalDelete = false
+
+        override fun delete(key: String): Outcome<Unit> =
+            if (key == SubscriptionCommitJournal.KEY && failJournalDelete) Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "test journal cleanup")
+            else delegate.delete(key)
 
         override fun write(key: String, bytes: ByteArray): Outcome<Unit> {
             if (key == SubscriptionBook.KEY) {
                 bookWrites++
+                if (crashBeforeBook) throw AssertionError("simulated process death")
+                if (crashAfterBook) {
+                    delegate.write(key, bytes)
+                    throw AssertionError("simulated process death")
+                }
                 if (failBook) {
                     bookFailed = true
                     return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "test book failure")
@@ -546,9 +558,64 @@ class SubscriptionFlowTest {
         assertEquals(prior.find(id), run.subscription)
         assertEquals(prior, core.subscriptions.state().valueOrNull())
         assertTrue(run.diagnostics.any { it.code == DiagCode.STORAGE_WRITE_FAILED })
+        assertTrue(core.subscriptions.rename(id, "blocked").isSuccess.not())
+        store.failCompensation = false
+        store.failBook = false
         val restarted = coreWith(store)
         restarted.restore()
-        assertEquals(core.activation.state, restarted.activation.state)
+        assertEquals(2, restarted.activation.state.activeConfig!!.profiles.size)
+        assertEquals(prior, restarted.subscriptions.state().valueOrNull())
+    }
+
+    @Test
+    fun interruptedBeforeBookRestoresPreviousActivationOnRestart() = runBlocking {
+        val store = FailingBookStore()
+        val core = coreWith(store)
+        val id = added(core)
+        val fetcher = Fetcher(LINKS)
+        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
+        val prior = core.activation.state
+        val book = core.subscriptions.state().valueOrNull()
+        store.crashBeforeBook = true
+        fetcher.body = LINKS.substringBefore('\n')
+        kotlin.test.assertFailsWith<AssertionError> { core.subscriptions.refresh(id, fetcher, "test") }
+        store.crashBeforeBook = false
+        val restarted = coreWith(store)
+        restarted.restore()
+        assertEquals(prior, restarted.activation.state)
+        assertEquals(book, restarted.subscriptions.state().valueOrNull())
+        assertNull(store.read(SubscriptionCommitJournal.KEY).valueOrNull())
+    }
+
+    @Test
+    fun interruptedAfterBookKeepsBothNewRecords() = runBlocking {
+        val store = FailingBookStore()
+        val core = coreWith(store)
+        val id = added(core)
+        store.crashAfterBook = true
+        kotlin.test.assertFailsWith<AssertionError> { core.subscriptions.refresh(id, Fetcher(LINKS), "test") }
+        store.crashAfterBook = false
+        val restarted = coreWith(store)
+        restarted.restore()
+        assertEquals(id, restarted.appliedSubscription()?.id)
+        assertEquals(2, restarted.activation.state.activeConfig!!.profiles.size)
+        assertNull(store.read(SubscriptionCommitJournal.KEY).valueOrNull())
+    }
+
+    @Test
+    fun unclearedJournalBlocksLaterMutationsUntilRestart() = runBlocking {
+        val store = FailingBookStore()
+        val core = coreWith(store)
+        val id = added(core)
+        store.failJournalDelete = true
+        val run = core.subscriptions.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!
+        assertTrue(run.applied)
+        assertIs<Outcome.Failure>(core.subscriptions.rename(id, "blocked"))
+        store.failJournalDelete = false
+        val restarted = coreWith(store)
+        restarted.restore()
+        assertEquals(id, restarted.appliedSubscription()?.id)
+        assertTrue(restarted.subscriptions.rename(id, "allowed").isSuccess)
     }
 
     @Test
