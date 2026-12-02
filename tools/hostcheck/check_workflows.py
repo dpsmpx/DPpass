@@ -6,6 +6,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 READ_ONLY = {
+    "app-update-policy.yml": ("ReleaseUpdatePolicyTest", "UpdateCacheTest"),
+    "dpts-workspace.yml": ("Dpts*Test", "PendingDocumentExportTest"),
+    "expiry-reminders.yml": ("Expiry*Test", "SubscriptionJobOwnershipTest"),
+    "subscription-fetch.yml": (":subscriptions:test", "SubscriptionAutoUpdateTest"),
     "byedpi-quality.yml": ("tools/byedpi/build_android.py", "--quality-smoke"),
     "desktop-subscription.yml": (":desktop:test",),
     "device-resources.yml": ("unittest discover -s tools/device", "test_summarize_"),

@@ -6039,7 +6039,10 @@ UDP/443, поскольку не все клиенты переходят на T
 создаёт артефакты для приёмки по D-121. Тестовые сценарии
 `byedpi-quality.yml`, `desktop-subscription.yml`, `device-resources.yml`,
 `storage-recovery.yml`, `storage-regression.yml` и
-`zapret2-auto-regression.yml` получают права чтения.
+`zapret2-auto-regression.yml` получают права чтения. Для проверок
+обновления приложения, DPTS, напоминаний и загрузки подписок действуют
+те же границы в `app-update-policy.yml`, `dpts-workspace.yml`,
+`expiry-reminders.yml` и `subscription-fetch.yml`.
 
 Выпуск стабильной версии требует полного hostcheck, физической приёмки
 по ROADMAP и отдельного указания на публикацию. Проверка

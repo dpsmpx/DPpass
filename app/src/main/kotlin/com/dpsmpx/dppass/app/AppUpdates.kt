@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
 import com.dpsmpx.dppass.R
+import com.dpsmpx.dppass.core.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -156,7 +157,7 @@ internal class AppUpdates(private val activity: MainActivity) {
                     val deadline = ReleaseUpdatePolicy.Deadline(SystemClock::elapsedRealtime, ReleaseUpdatePolicy.CHECK_MILLIS)
                     UpdateCache.exclusive {
                         verifyCached(digest, null) { job.ensureActive(); deadline.check() }
-                        UpdateCache.touch(UpdateApkProvider.file(activity, digest), System.currentTimeMillis())
+                        UpdateCache.touch(UpdateApkProvider.file(activity, digest), Clock.SYSTEM.nowMillis())
                         job.ensureActive()
                         deadline.check()
                     }
@@ -295,7 +296,7 @@ internal class AppUpdates(private val activity: MainActivity) {
         }
         UpdateCache.reserve(
             requireNotNull(target.parentFile), update.sha256, update.size,
-            System.currentTimeMillis(), checkActive,
+            Clock.SYSTEM.nowMillis(), checkActive,
         )
         val temp = File.createTempFile("download-", ".apk", target.parentFile)
         try {
