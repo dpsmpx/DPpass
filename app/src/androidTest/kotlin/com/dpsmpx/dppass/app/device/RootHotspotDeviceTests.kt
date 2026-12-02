@@ -16,38 +16,42 @@ import java.io.File
 /** D-120: отдельный запуск с внешним ROOT-помощником, не входит в обычный прогон. */
 object RootHotspotDeviceTests : DeviceSuite {
     override val name = "RootHotspotManual"
-    override val cases = listOf(DeviceCase("zenfoneOffloadVeto") { _ ->
-        expect(android.os.Build.MODEL == "Zenfone Max Pro M1") { "Тест предназначен для Zenfone" }
-        val snapshot = com.dpsmpx.dppass.app.RootHotspotRootAccess().offload().stable()
-            ?: throw AssertionError("Нет двух совпадающих снимков tethering от ROOT")
-        expect(snapshot.bpf == com.dpsmpx.dppass.app.RootHotspotOffloadEvidence.Bpf.ENABLED) {
-            "Состояние BPF изменилось: этот сценарий требует включённого BPF"
-        }
-        expect(!snapshot.explicitlyDisabled) { "Включённый BPF ошибочно признан отключённым" }
-    }, DeviceCase("localAccessPoint") { device ->
-        val activity = device.launch()
-        val wifi = device.context.getSystemService(android.net.wifi.WifiManager::class.java)
-        val pending = RootHotspotLocalAccessPoint.reservation()
-        try {
-            device.main {
-                RootHotspotLocalAccessPoint.request(
-                    wifi, android.os.Handler(android.os.Looper.getMainLooper()), pending, {},
-                )
+    override val cases = listOf(
+        DeviceCase("zenfoneOffloadVeto") { _ ->
+            expect(android.os.Build.MODEL == "Zenfone Max Pro M1") { "Тест предназначен для Zenfone" }
+            val snapshot = com.dpsmpx.dppass.app.RootHotspotRootAccess().offload().stable()
+                ?: throw AssertionError("Нет двух совпадающих снимков tethering от ROOT")
+            expect(snapshot.bpf == com.dpsmpx.dppass.app.RootHotspotOffloadEvidence.Bpf.ENABLED) {
+                "Состояние BPF изменилось: этот сценарий требует включённого BPF"
             }
-            pending.take(20_000).use {
-                expect(!activity.isFinishing) { "Экран закрыт во время запуска точки доступа" }
+            expect(!snapshot.explicitlyDisabled) { "Включённый BPF ошибочно признан отключённым" }
+        },
+        DeviceCase("localAccessPoint") { device ->
+            val activity = device.launch()
+            val wifi = device.context.getSystemService(android.net.wifi.WifiManager::class.java)
+            val pending = RootHotspotLocalAccessPoint.reservation()
+            try {
+                device.main {
+                    RootHotspotLocalAccessPoint.request(
+                        wifi, android.os.Handler(android.os.Looper.getMainLooper()), pending, {},
+                    )
+                }
+                pending.take(20_000).use {
+                    expect(!activity.isFinishing) { "Экран закрыт во время запуска точки доступа" }
+                }
+            } finally {
+                pending.close()
             }
-        } finally {
-            pending.close()
-        }
-    }, DeviceCase("activeAccessPointOffloadVeto") { device -> withAccessPoint(device, false, checkOffload = true) },
+        },
+        DeviceCase("activeAccessPointOffloadVeto") { device -> withAccessPoint(device, false, checkOffload = true) },
         DeviceCase("holdAccessPoint") { device -> withAccessPoint(device, false) },
         DeviceCase("accessPointAndTun") { device -> withAccessPoint(device, true) },
         DeviceCase("clientThroughTun") { device -> withAccessPoint(device, false, client = true) },
         DeviceCase("clientThroughLocal") { device -> withAccessPoint(device, false, client = true, egress = true) },
         DeviceCase("clientThroughAuto") { device -> withAccessPoint(device, false, client = true, egress = true, auto = true) },
         DeviceCase("clientThroughVpn") { device -> withAccessPoint(device, false, client = true, egress = true, vpn = true) },
-        DeviceCase("receiveTun", ::receiveTun))
+        DeviceCase("receiveTun", ::receiveTun),
+    )
 
     /**
      * Стенд D-120 с реальным клиентом: TUN приходит из основного namespace, выход —
@@ -117,14 +121,21 @@ object RootHotspotDeviceTests : DeviceSuite {
                             plan.value.payloadForEngine()
                         } else if (auto) {
                             val dns = com.dpsmpx.dppass.routing.DnsPolicy(
-                                listOf(com.dpsmpx.dppass.routing.DnsServer("doh",
-                                    com.dpsmpx.dppass.routing.DnsTransport.Https("https://1.1.1.1/dns-query"),
-                                    com.dpsmpx.dppass.routing.DnsRoute.DIRECT)), "doh",
+                                listOf(
+                                    com.dpsmpx.dppass.routing.DnsServer(
+                                        "doh",
+                                        com.dpsmpx.dppass.routing.DnsTransport.Https("https://1.1.1.1/dns-query"),
+                                        com.dpsmpx.dppass.routing.DnsRoute.DIRECT,
+                                    ),
+                                ),
+                                "doh",
                             )
                             val plan = com.dpsmpx.dppass.app.RootHotspotLocalPlan.compile(dns)
                             check(plan is Outcome.Success)
                             plan.value.payloadForEngine()
-                        } else config
+                        } else {
+                            config
+                        }
                         val started = runtime.start(engineConfig.encodeToByteArray(), tun.fd, 1500, protector)
                         expect(started == XrayResult.Ok) { "Ядро не приняло конфигурацию TUN" }
                         try {
@@ -155,7 +166,15 @@ object RootHotspotDeviceTests : DeviceSuite {
         }
     }
 
-    private fun withAccessPoint(device: Device, testTun: Boolean, client: Boolean = false, egress: Boolean = false, auto: Boolean = false, vpn: Boolean = false, checkOffload: Boolean = false) {
+    private fun withAccessPoint(
+        device: Device,
+        testTun: Boolean,
+        client: Boolean = false,
+        egress: Boolean = false,
+        auto: Boolean = false,
+        vpn: Boolean = false,
+        checkOffload: Boolean = false,
+    ) {
         // Ручной стенд: параметры временной AP — только в приватном каталоге приложения.
         val activity = device.launch()
         val wifi = device.context.getSystemService(android.net.wifi.WifiManager::class.java)
@@ -173,6 +192,7 @@ object RootHotspotDeviceTests : DeviceSuite {
             }
             pending.take(20_000).use { reservation ->
                 val config = checkNotNull(reservation.softApConfiguration)
+
                 // getWifiSsid() появился в API 33; Zenfone — API 32.
                 @Suppress("DEPRECATION")
                 val ssid = if (android.os.Build.VERSION.SDK_INT >= 33) config.wifiSsid.toString().trim('"') else config.ssid
@@ -181,8 +201,10 @@ object RootHotspotDeviceTests : DeviceSuite {
                     val observer = com.dpsmpx.dppass.app.RootHotspotRootAccess().offload()
                     val snapshot = checkNotNull(observer.stable())
                     expect(snapshot.tether.isolatedLocalOnly != null) { "Нет изолированной активной точки доступа" }
-                    expect(snapshot.bpf == com.dpsmpx.dppass.app.RootHotspotOffloadEvidence.Bpf.ENABLED &&
-                        !snapshot.explicitlyDisabled) { "Не подтверждён запрет по BPF" }
+                    expect(
+                        snapshot.bpf == com.dpsmpx.dppass.app.RootHotspotOffloadEvidence.Bpf.ENABLED &&
+                            !snapshot.explicitlyDisabled,
+                    ) { "Не подтверждён запрет по BPF" }
                     return
                 }
                 if (testTun) receiveTun(device)
@@ -222,13 +244,17 @@ object RootHotspotDeviceTests : DeviceSuite {
                             this.fd = tun.fileDescriptor
                             events = OsConstants.POLLIN.toShort()
                         }
-                        expect(Os.poll(arrayOf(tunPoll), 3_000) == 1 &&
-                            tunPoll.revents.toInt() and OsConstants.POLLIN != 0) { "Нет пакета в TUN" }
+                        expect(
+                            Os.poll(arrayOf(tunPoll), 3_000) == 1 &&
+                                tunPoll.revents.toInt() and OsConstants.POLLIN != 0,
+                        ) { "Нет пакета в TUN" }
                         val packet = ByteArray(1500)
                         val count = Os.read(tun.fileDescriptor, packet, 0, packet.size)
                         val payload = "dppass-tun-probe".encodeToByteArray()
-                        expect(count == 28 + payload.size && packet[0] == 0x45.toByte() && packet[9] == 17.toByte() &&
-                            packet.copyOfRange(28, count).contentEquals(payload)) { "Неожиданный пакет TUN" }
+                        expect(
+                            count == 28 + payload.size && packet[0] == 0x45.toByte() && packet[9] == 17.toByte() &&
+                                packet.copyOfRange(28, count).contentEquals(payload),
+                        ) { "Неожиданный пакет TUN" }
                         val loaded = JniXrayRuntime.load({ System.loadLibrary(JniXrayRuntime.LIBRARY) }, device.context.cacheDir.path)
                         expect(loaded is Outcome.Success) { "Не удалось загрузить ядро" }
                         val runtime = (loaded as Outcome.Success).value
@@ -248,7 +274,8 @@ object RootHotspotDeviceTests : DeviceSuite {
                             val deadline = android.os.SystemClock.elapsedRealtime() + 3_000
                             fun observed() = runtime.connections().connections.any { it.target.contains("192.0.2.2:5353") }
                             while (!observed() &&
-                                android.os.SystemClock.elapsedRealtime() < deadline) {
+                                android.os.SystemClock.elapsedRealtime() < deadline
+                            ) {
                                 android.os.SystemClock.sleep(20)
                             }
                             expect(observed()) { "Диспетчер ядра не увидел тестовый UDP-поток" }

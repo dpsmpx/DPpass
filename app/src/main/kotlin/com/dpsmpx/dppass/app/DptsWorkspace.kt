@@ -53,8 +53,10 @@ internal object DptsWorkspace {
         appendLine("Probe budget: ${plan.budgetMs} ms")
         appendLine()
         plan.probes.forEachIndexed { index, probe ->
-            appendLine("${index + 1}. ${probe.phase} / ${probe.protocol} / ${probe.method}" +
-                " · IP #${probe.ipIndex + 1} · #${probe.attempt} · ${probe.timeoutMs} ms")
+            appendLine(
+                "${index + 1}. ${probe.phase} / ${probe.protocol} / ${probe.method}" +
+                    " · IP #${probe.ipIndex + 1} · #${probe.attempt} · ${probe.timeoutMs} ms",
+            )
         }
     }
 }

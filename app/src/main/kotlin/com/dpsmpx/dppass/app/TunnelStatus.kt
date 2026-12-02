@@ -58,7 +58,14 @@ internal fun statusAfterServiceDestruction(
 }
 
 /** Трафик сессии (D-40): итоги с подключения и скорость по счётчикам ядра. */
-data class Traffic(val upBytes: Long, val downBytes: Long, val upPerSec: Long, val downPerSec: Long, val pingMicros: Long? = null, val jitterMicros: Long? = null) {
+data class Traffic(
+    val upBytes: Long,
+    val downBytes: Long,
+    val upPerSec: Long,
+    val downPerSec: Long,
+    val pingMicros: Long? = null,
+    val jitterMicros: Long? = null,
+) {
     companion object {
         val ZERO: Traffic = Traffic(0, 0, 0, 0)
     }
@@ -88,7 +95,9 @@ class TrafficMeter(private val averageMillis: Long = 0) {
             history.addLast(nowMillis to stats)
             while (history.size > 2 && (nowMillis - history.first().first > averageMillis || history.size > 16)) history.removeFirst()
             history.first()
-        } else prevAt to prev
+        } else {
+            prevAt to prev
+        }
         val dt = nowMillis - baseAt
         return Traffic(
             stats.uplinkBytes,

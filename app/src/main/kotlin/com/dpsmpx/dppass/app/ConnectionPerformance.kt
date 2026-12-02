@@ -6,22 +6,35 @@ import com.dpsmpx.dppass.diagnostics.Safe
 /** One admitted connection attempt. No profile identity or payload enters the measurements. */
 internal class ConnectionPerformance(private val started: Long) {
     enum class Mode {
-        SUBSCRIPTION, RELAY, LOCAL_PROXY, SERVERLESS, LOCAL_VPN, BYEDPI_VPN,
-        ROOT_SOCKET, ROOT_SOCKET_AUTO, ROOT_PACKET, ROOT_ZAPRET2, ROOT_BYEDPI,
+        SUBSCRIPTION,
+        RELAY,
+        LOCAL_PROXY,
+        SERVERLESS,
+        LOCAL_VPN,
+        BYEDPI_VPN,
+        ROOT_SOCKET,
+        ROOT_SOCKET_AUTO,
+        ROOT_PACKET,
+        ROOT_ZAPRET2,
+        ROOT_BYEDPI,
     }
 
     fun ready(mode: Mode, now: Long = Clock.MONOTONIC.nowMillis()): Ready? {
         val elapsed = StartupPerformance.elapsed(started, now) ?: return null
-        DeviceLog.log.info("connection_ready_timing", "mode" to Safe(mode.name),
-            "elapsed_ms" to elapsed)
+        DeviceLog.log.info(
+            "connection_ready_timing", "mode" to Safe(mode.name),
+            "elapsed_ms" to elapsed,
+        )
         return Ready(mode, started, now, elapsed)
     }
 
     data class Ready(val mode: Mode, val started: Long, val at: Long, val elapsed: Long) {
         fun reportDownstream(sample: FirstDownstream.Sample) {
-            DeviceLog.log.info("connection_downstream_timing", "mode" to Safe(mode.name),
+            DeviceLog.log.info(
+                "connection_downstream_timing", "mode" to Safe(mode.name),
                 "ready_ms" to elapsed, "elapsed_ms" to sample.fromStart,
-                "after_ready_ms" to sample.fromReady)
+                "after_ready_ms" to sample.fromReady,
+            )
         }
     }
 
@@ -42,7 +55,8 @@ internal class ConnectionPerformance(private val started: Long) {
             val fromReady = StartupPerformance.elapsed(ready, now)
             val before = baseline
             if (fromStart == null || fromReady == null || now < lastAt || downstream < 0 ||
-                (before != null && downstream < before)) {
+                (before != null && downstream < before)
+            ) {
                 finished = true
                 return null
             }

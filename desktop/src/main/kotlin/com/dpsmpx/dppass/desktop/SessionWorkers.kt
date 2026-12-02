@@ -3,8 +3,8 @@ package com.dpsmpx.dppass.desktop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The owner must not be one of the workers. Drain all before consuming final state. */
@@ -13,7 +13,6 @@ internal suspend fun drainSessionWorkers(vararg workers: Job?) = withContext(Non
     live.forEach { it.cancel() }
     live.forEach { it.join() }
 }
-
 
 /** Main/session dispatcher ownership. Install before starting, release before watcher handoff. */
 internal class RecoveryJobSlot {

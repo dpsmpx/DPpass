@@ -81,12 +81,17 @@ class ServersScreen(host: Host) : Screen(host) {
     override fun render(status: TunnelStatus) {
         lastStatus = status
         favoriteFilter.removeAllViews()
-        favoriteFilter.addView(Ui.segmented(context,
-            listOf(context.getString(R.string.servers_filter_all), context.getString(R.string.servers_filter_favorites)),
-            if (host.prefs.showFavoriteServers) 1 else 0) {
+        favoriteFilter.addView(
+            Ui.segmented(
+                context,
+                listOf(context.getString(R.string.servers_filter_all), context.getString(R.string.servers_filter_favorites)),
+                if (host.prefs.showFavoriteServers) 1 else 0,
+            ) {
                 host.prefs.showFavoriteServers = it == 1
                 render(lastStatus)
-            }, Ui.matchWidth())
+            },
+            Ui.matchWidth(),
+        )
         sortRow.removeAllViews()
         sortRow.addView(
             Ui.segmented(context, listOf(context.getString(R.string.sort_provider), context.getString(R.string.sort_latency)), if (byLatency) 1 else 0) {
@@ -124,8 +129,10 @@ class ServersScreen(host: Host) : Screen(host) {
         val rows = if (byLatency) ServerList.byLatency(filtered) else filtered
         measureButton.isEnabled = rows.isNotEmpty() && !busy
         measureButton.alpha = if (measureButton.isEnabled) 1f else 0.5f
-        scopeNote.text = context.getString(R.string.servers_measure_scope, rows.size,
-            all.count { it.id in favorites })
+        scopeNote.text = context.getString(
+            R.string.servers_measure_scope, rows.size,
+            all.count { it.id in favorites },
+        )
         if (query.isBlank()) {
             list.addView(
                 row(
@@ -137,13 +144,25 @@ class ServersScreen(host: Host) : Screen(host) {
         }
         for (r in rows) {
             list.addView(Ui.divider(context, 72))
-            list.addView(row(r.id, r.avatar, Avatar.stripFlag(r.name), r.summary, state(r), r.latency, r.selected, r.connected,
-                favorite = r.id in favorites))
+            list.addView(
+                row(
+                    r.id, r.avatar, Avatar.stripFlag(r.name), r.summary, state(r), r.latency, r.selected, r.connected,
+                    favorite = r.id in favorites,
+                ),
+            )
         }
         if (rows.isEmpty()) {
             list.addView(
-                Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(if (host.prefs.showFavoriteServers && query.isBlank())
-                    R.string.servers_no_favorites else R.string.servers_not_found)).apply {
+                Ui.text(
+                    context, R.style.Text_DPpass_Secondary,
+                    context.getString(
+                        if (host.prefs.showFavoriteServers && query.isBlank()) {
+                            R.string.servers_no_favorites
+                        } else {
+                            R.string.servers_not_found
+                        },
+                    ),
+                ).apply {
                     setPadding(Ui.dp(context, 16), Ui.dp(context, 16), Ui.dp(context, 16), Ui.dp(context, 16))
                 },
             )
@@ -197,14 +216,20 @@ class ServersScreen(host: Host) : Screen(host) {
         if (chips.childCount > 0) texts.addView(chips, Ui.wrap().apply { topMargin = Ui.dp(context, 4) })
         addView(texts, Ui.weight().apply { marginStart = Ui.dp(context, 12) })
         Ui.latencyChip(context, latency)?.let { addView(it, Ui.wrap().apply { marginStart = Ui.dp(context, 8) }) }
-        if (id != null) addView(Ui.iconButton(context,
-            if (favorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
-            context.getString(if (favorite) R.string.servers_remove_favorite else R.string.servers_add_favorite),
-            if (favorite) R.color.primary else R.color.text_secondary) {
-                val current = host.prefs.favoriteServers
-                host.prefs.favoriteServers = if (id in current) current - id else current + id
-                renderList(lastStatus)
-            })
+        if (id != null) {
+            addView(
+                Ui.iconButton(
+                    context,
+                    if (favorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
+                    context.getString(if (favorite) R.string.servers_remove_favorite else R.string.servers_add_favorite),
+                    if (favorite) R.color.primary else R.color.text_secondary,
+                ) {
+                    val current = host.prefs.favoriteServers
+                    host.prefs.favoriteServers = if (id in current) current - id else current + id
+                    renderList(lastStatus)
+                },
+            )
+        }
         addView(
             Ui.icon(context, if (selected) R.drawable.ic_radio_on else R.drawable.ic_radio_off, if (selected) R.color.primary else R.color.text_secondary),
             LinearLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24)).apply { marginStart = Ui.dp(context, 8) },
@@ -233,10 +258,14 @@ class ServersScreen(host: Host) : Screen(host) {
     private fun measure(): Boolean {
         val core = host.graph?.core ?: return false
         val all = core.activation.state.activeConfig?.profiles.orEmpty()
-        val rows = ServerList.rows(all, core.health::of, host.prefs.selectedServer,
-            null, Clock.SYSTEM.nowMillis(), core.latency::of)
-        val ids = ServerList.visible(rows, query, host.prefs.favoriteServers,
-            host.prefs.showFavoriteServers).map { it.id }.toSet()
+        val rows = ServerList.rows(
+            all, core.health::of, host.prefs.selectedServer,
+            null, Clock.SYSTEM.nowMillis(), core.latency::of,
+        )
+        val ids = ServerList.visible(
+            rows, query, host.prefs.favoriteServers,
+            host.prefs.showFavoriteServers,
+        ).map { it.id }.toSet()
         val profiles = all.filter { it.id in ids }
         if (profiles.isEmpty() || measuring?.isActive == true) return false
         measured = 0

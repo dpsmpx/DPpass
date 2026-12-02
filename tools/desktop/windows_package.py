@@ -584,7 +584,7 @@ def package(dist, require_tests):
     wine = wine_binary()
     if wine is None and require_tests:
         raise Missing("нет wine64 — запускатель и рантайм комплекта в Wine не проверить")
-    run(["./gradlew", "--console=plain", "-q", ":desktop:installDist"], ":desktop:installDist", cwd=PROJ)
+    run(["bash", "tools/ci/gradle-resolution-retry.sh", "-q", ":desktop:installDist"], ":desktop:installDist", cwd=PROJ)
     jar_paths = jars()
     if not any(os.path.basename(p) == f"desktop-{v}.jar" for p in jar_paths):
         raise RuntimeError(f"в lib/ нет desktop-{v}.jar — версия в build.gradle.kts и сборка расходятся")

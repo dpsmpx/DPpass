@@ -4,17 +4,17 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.view.KeyEvent
-import android.view.inputmethod.EditorInfo
-import android.widget.Toast
 import android.os.Bundle
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.dpsmpx.dpai.android.linux.NativeCalls
 import com.dpsmpx.dppass.R
 import kotlin.concurrent.thread
@@ -37,9 +37,13 @@ class AlpineTerminalActivity : Activity() {
     private lateinit var nextCommand: Button
     private val history = AlpineCommandHistory()
     private var followOutput = true
+
     @Volatile private var childPid: Int = -1
+
     @Volatile private var writer: Int = -1
+
     @Volatile private var reader: Int = -1
+
     @Volatile private var disposed: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,16 +61,19 @@ class AlpineTerminalActivity : Activity() {
         }
         val toolbar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         toolbar.addView(start, LinearLayout.LayoutParams(0, -2, 1f))
-        toolbar.addView(Button(this).apply {
-            text = getString(R.string.alpine_tools)
-            setOnClickListener { showTools() }
-        }, LinearLayout.LayoutParams(0, -2, 1f))
+        toolbar.addView(
+            Button(this).apply {
+                text = getString(R.string.alpine_tools)
+                setOnClickListener { showTools() }
+            },
+            LinearLayout.LayoutParams(0, -2, 1f),
+        )
         root.addView(toolbar)
         scroll = ScrollView(this)
         output = TextView(this).apply {
             typeface = android.graphics.Typeface.MONOSPACE
             setTextIsSelectable(true)
-            text = getString(R.string.alpine_note) + "\n"
+            text = getString(R.string.alpine_note)
             setTextColor(0xffe5e7eb.toInt())
             setBackgroundColor(0xff111827.toInt())
             setPadding(pad, pad, pad, pad)
@@ -81,10 +88,13 @@ class AlpineTerminalActivity : Activity() {
             imeOptions = EditorInfo.IME_ACTION_SEND
             setOnEditorActionListener { _, action, event ->
                 if (action == EditorInfo.IME_ACTION_SEND ||
-                    (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
+                    (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+                ) {
                     sendInput("\n")
                     true
-                } else false
+                } else {
+                    false
+                }
             }
         }
         bottom.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
@@ -111,10 +121,13 @@ class AlpineTerminalActivity : Activity() {
         root.addView(navigation)
         val keys = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for ((label, data) in listOf("Tab" to "\t", "Esc" to "\u001b", "Ctrl-C" to "\u0003", "Ctrl-D" to "\u0004")) {
-            keys.addView(Button(this).apply {
-                text = label
-                setOnClickListener { writePty(data) }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+            keys.addView(
+                Button(this).apply {
+                    text = label
+                    setOnClickListener { writePty(data) }
+                },
+                LinearLayout.LayoutParams(0, -2, 1f),
+            )
         }
         root.addView(keys)
         setContentView(root)
@@ -316,7 +329,10 @@ class AlpineTerminalActivity : Activity() {
     private fun append(text: String) {
         val previous = output.text.toString()
         // Bound the UI log, never persist shell output or secrets on disk.
-        output.text = (previous + text).takeLast(64 * 1024)
+        output.text = buildString {
+            append(previous)
+            append(text)
+        }.takeLast(64 * 1024)
         if (followOutput) scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
 

@@ -28,9 +28,12 @@ class NetworkProbeEpochTest {
     fun aChangeDuringTheFinalNetworkReadDiscardsTheProbe() {
         val epoch = NetworkProbeEpoch()
         val probe = assertNotNull(epoch.begin { 101L })
-        assertEquals(NetworkProbeEpoch.Status.NETWORK_CHANGED, epoch.status(probe) {
-            epoch.changed()
-            101L
-        })
+        assertEquals(
+            NetworkProbeEpoch.Status.NETWORK_CHANGED,
+            epoch.status(probe) {
+                epoch.changed()
+                101L
+            },
+        )
     }
 }

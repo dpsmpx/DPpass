@@ -19,7 +19,6 @@ import com.dpsmpx.dppass.engine.mock.MockProxyEngine
 import com.dpsmpx.dppass.network.NetworkType
 import com.dpsmpx.dppass.storage.InMemoryBlobStore
 import com.dpsmpx.dppass.tunnel.PlatformTraits
-import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,6 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -77,20 +77,27 @@ class ServerAutoModeTest {
         val configuredMode = AppPrefs(context).serverAutoMode
         assertEquals(mode, configuredMode)
         val sink = MemoryLogSink()
-        val core = DPpassCore(MockBackendCompiler(), MockProxyEngine(), InMemoryBlobStore(), ManualClock(1000),
-            "com.dpsmpx.dppass", PlatformTraits(true), sink)
+        val core = DPpassCore(
+            MockBackendCompiler(), MockProxyEngine(), InMemoryBlobStore(), ManualClock(1000),
+            "com.dpsmpx.dppass", PlatformTraits(true), sink,
+        )
         assertIs<ActivationResult.Activated>(core.importAndActivate(config()).valueOrNull())
         val initialOrder = checkNotNull(core.plan(null)).attempts.map { it.profile.id }
         val expectedOrder = if (configuredMode == ServerAutoMode.PLANNER || !modelAvailable) initialOrder else initialOrder.reversed()
         val checker = HealthChecker { _, profile ->
-            if (profile.id == expectedOrder.first()) Outcome.failure(DiagCode.ENDPOINT_UNREACHABLE, "синтетический отказ")
-            else Outcome.Success(Unit)
+            if (profile.id == expectedOrder.first()) {
+                Outcome.failure(DiagCode.ENDPOINT_UNREACHABLE, "синтетический отказ")
+            } else {
+                Outcome.Success(Unit)
+            }
         }
         val token = ServerAutoModel.beginLearning()
         try {
-            val report = assertIs<ConnectionReport.Connected>(core.connect(null, checker, null, rerank = { plan ->
-                ServerAutoModel.rerank(context, plan, core, NetworkType.WIFI, core.clock.nowMillis(), token, configuredMode)
-            }) {})
+            val report = assertIs<ConnectionReport.Connected>(
+                core.connect(null, checker, null, rerank = { plan ->
+                    ServerAutoModel.rerank(context, plan, core, NetworkType.WIFI, core.clock.nowMillis(), token, configuredMode)
+                }) {},
+            )
             try {
                 assertEquals(expectedOrder, report.attempts.map { it.profileId })
                 ServerAutoModel.observe(context, report, core, token)
@@ -98,8 +105,10 @@ class ServerAutoModeTest {
                 report.session.stop()
             }
             assertEquals(configuredMode.name, sink.snapshot().single { it.event == "server_auto_model" }.fields["mode"])
-            assertEquals((modelAvailable && mode == ServerAutoMode.ADAPTIVE).toString(),
-                sink.snapshot().single { it.event == "server_auto_learning" }.fields["persisted"])
+            assertEquals(
+                (modelAvailable && mode == ServerAutoMode.ADAPTIVE).toString(),
+                sink.snapshot().single { it.event == "server_auto_learning" }.fields["persisted"],
+            )
             return sink.snapshot().single { it.event == "server_auto_outcome" }
         } finally {
             ServerAutoModel.finishLearning(token)

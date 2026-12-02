@@ -8,11 +8,20 @@
     <string name="dpts_builder_timeout">Timeout per attempt (ms)</string>
     <string name="dpts_builder_methods">Methods</string>
     <string name="dpts_builder_observe">Collect observations for optional later learning</string>
-    <string name="dpts_builder_summary">%1$d probes · up to %2$d seconds of socket time</string>
+    <string name="dpts_builder_summary">Probes: %1$d · socket time (s): up to %2$d</string>
     <string name="dpts_builder_insert">Insert into editor</string>
     <string name="dpts_builder_append">Add stage to current script</string>
     <string name="dpts_builder_append_invalid">Open a valid matrix script first. Fixed built-in suites cannot be extended.</string>
-    <string name="dpts_builder_existing">Host: %1$s · existing: %2$d probes / %3$d seconds</string>
+    <string name="dpts_builder_existing">Host: %1$s · probes: %2$d · time (s): %3$d</string>
     <string name="dpts_builder_select_all">Select all methods</string>
     <string name="dpts_builder_baseline">Plain baseline only</string>
+    <string name="dpts_status_hash_apk">DPTS: APK SHA-256</string>
+    <string name="dpts_status_case">DPTS: %1$s</string>
+    <string name="dpts_status_doh_host">DoH · %1$s</string>
+    <string name="dpts_status_api_ipv4">API IPv4 #%1$d · %2$s / %3$s · %4$d/%5$d</string>
+    <string name="dpts_status_doh_google">DoH · API and Google TLS</string>
+    <string name="dpts_status_sni">IPv4 #%1$d · %2$s · %3$d/3</string>
+    <string name="dpts_status_tls_version">IPv4 #%1$d · TLS 1.%2$d · %3$s · %4$d/3</string>
+    <string name="dpts_status_doh_plan">DPTS: DoH · %1$s</string>
+    <string name="dpts_status_plan_progress">DPTS: %1$s · %2$d/%3$d · %4$s/%5$s IPv4 #%6$d</string>
 </resources>

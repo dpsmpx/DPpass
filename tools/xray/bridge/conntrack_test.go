@@ -39,7 +39,7 @@ func TestConnTrackerCountsAndKeepsClosedFiveMinutes(t *testing.T) {
 	tr := newConnTracker(clock.now)
 	tr.setEnabled(true)
 	ctx := session.ContextWithInbound(context.Background(), &session.Inbound{Tag: "tun-in", Source: xnet.TCPDestination(xnet.ParseAddress("172.19.0.1"), 40000)})
-	_, c := tr.open(ctx, xnet.TCPDestination(xnet.ParseAddress("198.51.100.7"), 443))
+	_, c := tr.open(ctx, xnet.TCPDestination(xnet.ParseAddress("198.51.100.7"), 443), "")
 	if c == nil {
 		t.Fatal("включённый учёт не открыл запись")
 	}
@@ -83,11 +83,11 @@ func TestConnTrackerCountsAndKeepsClosedFiveMinutes(t *testing.T) {
 func TestConnTrackerOffMeansNothingAndForgets(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1_800_000_000, 0)}
 	tr := newConnTracker(clock.now)
-	if _, c := tr.open(context.Background(), xnet.UDPDestination(xnet.ParseAddress("192.0.2.1"), 53)); c != nil {
+	if _, c := tr.open(context.Background(), xnet.UDPDestination(xnet.ParseAddress("192.0.2.1"), 53), ""); c != nil {
 		t.Fatal("выключенный учёт открыл запись")
 	}
 	tr.setEnabled(true)
-	_, c := tr.open(context.Background(), xnet.UDPDestination(xnet.ParseAddress("192.0.2.1"), 53))
+	_, c := tr.open(context.Background(), xnet.UDPDestination(xnet.ParseAddress("192.0.2.1"), 53), "")
 	c.finish(true)
 	lines, _, _ := tr.snapshot()
 	if f := fields(t, lines[0]); f[1] != "udp" || f[8] != "e" || f[12] != "-1" {
@@ -106,7 +106,7 @@ func TestConnTrackerLimitsLiveAndClosed(t *testing.T) {
 	dest := xnet.TCPDestination(xnet.ParseAddress("192.0.2.1"), 80)
 	var open []*trackedConn
 	for range connMaxLive + 3 {
-		if _, c := tr.open(context.Background(), dest); c != nil {
+		if _, c := tr.open(context.Background(), dest, ""); c != nil {
 			open = append(open, c)
 		}
 	}
@@ -166,14 +166,14 @@ func TestDispatchLinksEndTheConnection(t *testing.T) {
 		}, connFailed},
 	}
 	for _, tc := range cases {
-		_, c := tr.open(context.Background(), dest)
+		_, c := tr.open(context.Background(), dest, "")
 		tc.end(c)
 		if got := state(c); got != tc.want {
 			t.Errorf("%s: состояние %q, а не %q", tc.name, got, tc.want)
 		}
 	}
 	// Канал ответа DispatchLink закрывает исходящий: это не конец, конец — возврат DispatchLink.
-	_, c := tr.open(context.Background(), dest)
+	_, c := tr.open(context.Background(), dest, "")
 	(&countingWriter{Writer: buf.Discard, c: c, ends: true}).Close()
 	if got := state(c); got != connOpen {
 		t.Errorf("закрытие канала ответа DispatchLink закончило соединение: %q", got)
@@ -192,18 +192,53 @@ func TestDispatchFailureKeepsTheRouteOnlyWhenTheOutboundEnded(t *testing.T) {
 		defer tr.mu.Unlock()
 		return c.route
 	}
-	_, byOutbound := tr.open(context.Background(), dest)
+	_, byOutbound := tr.open(context.Background(), dest, "")
 	byOutbound.ob.Tag = "proxy"
 	(&countingReader{Reader: endReader{io.ErrClosedPipe}, c: byOutbound, ends: true}).ReadMultiBuffer()
 	if got := route(byOutbound); got != "proxy" {
 		t.Errorf("исходящий оборвал ответ — маршрут %q, а не proxy", got)
 	}
-	_, byInbound := tr.open(context.Background(), dest)
+	_, byInbound := tr.open(context.Background(), dest, "")
 	byInbound.ob.Tag = "proxy"
 	r := &countingReader{Reader: endReader{io.ErrClosedPipe}, c: byInbound, ends: true}
 	r.Interrupt()
 	r.ReadMultiBuffer()
 	if got := route(byInbound); got != "" {
 		t.Errorf("вход сам прервал ответ — маршрут прочитан (%q), хотя мог быть ещё не выбран", got)
+	}
+	_, forced := tr.open(context.Background(), dest, "proxy")
+	r = &countingReader{Reader: endReader{io.ErrClosedPipe}, c: forced, ends: true}
+	r.Interrupt()
+	r.ReadMultiBuffer()
+	if got := route(forced); got != "proxy" {
+		t.Errorf("закрытие до ответа потеряло заданный маршрут: %q", got)
+	}
+}
+
+// Closing an old connection after disabling tracking must not restore its
+// destination, including when a new tracking session has already started.
+func TestConnTrackerLateCloseCannotRestoreClearedRecords(t *testing.T) {
+	clock := &fakeClock{t: time.Unix(1_800_000_000, 0)}
+	tr := newConnTracker(clock.now)
+	dest := xnet.TCPDestination(xnet.ParseAddress("192.0.2.1"), 443)
+	tr.setEnabled(true)
+	_, old := tr.open(context.Background(), dest, "")
+	_, late := tr.open(context.Background(), dest, "")
+	tr.setEnabled(false)
+	old.finish(false)
+	if lines, on, skipped := tr.snapshot(); on || len(lines) != 0 || skipped != 0 {
+		t.Fatal("late close restored records while disabled")
+	}
+	tr.setEnabled(true)
+	_, fresh := tr.open(context.Background(), dest, "")
+	late.finish(true)
+	lines, on, _ := tr.snapshot()
+	if !on || len(lines) != 1 || fields(t, lines[0])[0] != "3" {
+		t.Fatalf("new tracking session contains stale records: %v", lines)
+	}
+	fresh.finish(false)
+	lines, _, _ = tr.snapshot()
+	if len(lines) != 1 || fields(t, lines[0])[8] != connClosed {
+		t.Fatalf("current record was not retained: %v", lines)
 	}
 }

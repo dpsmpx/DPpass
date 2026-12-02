@@ -64,16 +64,22 @@ class UpdateApkProvider : ContentProvider() {
     override fun getType(uri: Uri): String? =
         if (context?.let { digestFor(it.packageName, uri) } != null) MIME_TYPE else null
 
-    override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
-        selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
+    override fun query(
+        uri: Uri, projection: Array<out String>?, selection: String?,
+        selectionArgs: Array<out String>?, sortOrder: String?,
+    ): Cursor {
         val apk = checked(uri)
         val columns = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         return MatrixCursor(columns).apply {
-            addRow(columns.map { column -> when (column) {
-                OpenableColumns.DISPLAY_NAME -> "DPpass-update.apk"
-                OpenableColumns.SIZE -> apk.length()
-                else -> null
-            } })
+            addRow(
+                columns.map { column ->
+                    when (column) {
+                        OpenableColumns.DISPLAY_NAME -> "DPpass-update.apk"
+                        OpenableColumns.SIZE -> apk.length()
+                        else -> null
+                    }
+                },
+            )
         }
     }
 

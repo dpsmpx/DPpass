@@ -192,17 +192,23 @@ def select_lines(text):
     if any(line == MEMORY_NOTE for _, line in lines):
         notes.append("источник — кольцо событий в памяти")
     lines = lines[start:]
-    starts = 0
-    overflow = False
-    for _, line in lines:
-        event = line.split(maxsplit=4)[1:4]
-        if event == ["INFO", "app", "session_start"]:
-            starts += 1
-        elif event == ["WARNING", "log", "queue_overflow"]:
-            overflow = True
-    if starts > 1:
+    starts = []
+    for index, (number, line) in enumerate(lines):
+        parts = line.split(maxsplit=4)
+        if parts[1:4] == ["INFO", "app", "session_start"]:
+            if not TIMESTAMP.fullmatch(parts[0]):
+                raise ValueError(f"некорректное начало сеанса, строка {number}")
+            starts.append(index)
+    if len(starts) > 1:
         raise ValueError("в журнале несколько запусков приложения")
-    if overflow:
+    # A raw or clipped export may begin in the middle of an older run.
+    # An explicit session_start is the earliest defensible boundary for
+    # attributing later observations to that run.
+    if starts and starts[0]:
+        notes.append("строки до начала выбранного сеанса исключены")
+        lines = lines[starts[0]:]
+    if any(line.split(maxsplit=4)[1:4] == ["WARNING", "log", "queue_overflow"]
+           for _, line in lines):
         notes.append("в выбранном фрагменте отмечена потеря строк")
     return lines, notes
 

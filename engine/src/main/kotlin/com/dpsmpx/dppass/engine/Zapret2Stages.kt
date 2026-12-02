@@ -24,6 +24,7 @@ class Zapret2Stages private constructor(private val counters: LongArray) {
     val udpInitialFailed: Long get() = counters[12]
     val udpFirstReply: Long get() = counters[13]
     val udpClosedNoReply: Long get() = counters[14]
+
     /** v2: actual connected IP family or failure destination if known. */
     val tcpDialOkV4: Long get() = counters[15]
     val tcpDialOkV6: Long get() = counters[16]
@@ -31,6 +32,7 @@ class Zapret2Stages private constructor(private val counters: LongArray) {
     val tcpDialUnreachableV4: Long get() = counters[18]
     val tcpDialUnreachableV6: Long get() = counters[19]
     val tcpDialUnreachableUnknown: Long get() = counters[20]
+
     /** v3: generated native TLS plans, not transmitted data or content. */
     val nativeTlsEncoded: Long get() = counters[21]
     val nativeTlsReferenceFallback: Long get() = counters[22]

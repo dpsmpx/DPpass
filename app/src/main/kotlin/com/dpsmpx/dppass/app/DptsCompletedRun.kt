@@ -22,11 +22,17 @@ internal class DptsCompletedRun private constructor(
         source == currentSource && session == currentSession
 
     companion object {
-        fun capture(source: String, plan: DptsPlan, prepared: Zapret2GoogleProbe,
-            rows: List<Zapret2GoogleAttempt>, session: DptsSession?): DptsCompletedRun? =
-            if (session != null && DptsScript.completeEvidence(plan, prepared, rows))
-                DptsCompletedRun(source, plan.copy(probes = plan.probes.toList()),
-                    rows.toList(), session)
-            else null
+        fun capture(
+            source: String, plan: DptsPlan, prepared: Zapret2GoogleProbe,
+            rows: List<Zapret2GoogleAttempt>, session: DptsSession?,
+        ): DptsCompletedRun? =
+            if (session != null && DptsScript.completeEvidence(plan, prepared, rows)) {
+                DptsCompletedRun(
+                    source, plan.copy(probes = plan.probes.toList()),
+                    rows.toList(), session,
+                )
+            } else {
+                null
+            }
     }
 }

@@ -17,7 +17,7 @@ import java.util.Base64
 internal class SubscriptionCommitJournal(private val blobs: BlobStore) {
     private fun digest(bytes: ByteArray?): String = bytes?.let { Checksums.sha256(it) } ?: "-"
     private fun blocked(): Outcome.Failure = Outcome.failure(
-        DiagCode.STORAGE_WRITE_FAILED, "незавершённая запись подписки; требуется восстановление хранилища"
+        DiagCode.STORAGE_WRITE_FAILED, "незавершённая запись подписки; требуется восстановление хранилища",
     )
 
     fun requireClear(): Outcome<Unit> = when (val r = blobs.read(KEY)) {
@@ -65,7 +65,10 @@ internal class SubscriptionCommitJournal(private val blobs: BlobStore) {
         val newBook = field("new_book") ?: return blocked()
         val hash = Regex("[0-9a-f]{64}")
         if (digest(previous) != old || !hash.matches(next) || !hash.matches(newBook) ||
-            (oldBook != "-" && !hash.matches(oldBook))) return blocked()
+            (oldBook != "-" && !hash.matches(oldBook))
+        ) {
+            return blocked()
+        }
         val activation = blobs.read(ActivationStore.KEY)
         if (activation is Outcome.Failure) return activation
         val book = blobs.read(SubscriptionBook.KEY)
@@ -76,17 +79,29 @@ internal class SubscriptionCommitJournal(private val blobs: BlobStore) {
         val undone = a == old && b == oldBook
         if (!committed && !undone) {
             if (a != next || b != oldBook) return blocked()
-            val restored = if (previous == null) blobs.delete(ActivationStore.KEY)
-                else blobs.write(ActivationStore.KEY, previous)
+            val restored = if (previous == null) {
+                blobs.delete(ActivationStore.KEY)
+            } else {
+                blobs.write(ActivationStore.KEY, previous)
+            }
             if (restored is Outcome.Failure) return restored
         }
         // The records are consistent now, even if marker cleanup fails.
         // Leave the marker in place to block further writes until recovery.
         val cleanup = finish()
-        return if (cleanup is Outcome.Success) cleanup else Outcome.Success(Unit, listOf(
-            com.dpsmpx.dppass.diagnostics.Diagnostic.warning(DiagCode.STORAGE_WRITE_FAILED,
-                "записи согласованы, но журнал не удалён").copy(causes = cleanup.diagnostics)
-        ))
+        return if (cleanup is Outcome.Success) {
+            cleanup
+        } else {
+            Outcome.Success(
+                Unit,
+                listOf(
+                    com.dpsmpx.dppass.diagnostics.Diagnostic.warning(
+                        DiagCode.STORAGE_WRITE_FAILED,
+                        "записи согласованы, но журнал не удалён",
+                    ).copy(causes = cleanup.diagnostics),
+                ),
+            )
+        }
     }
 
     companion object {

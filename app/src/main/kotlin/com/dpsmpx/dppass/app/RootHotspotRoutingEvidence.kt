@@ -32,9 +32,13 @@ internal object RootHotspotRoutingEvidence {
         val p = plan.slot.priority
         val downstream = plan.identity.name
         val terminal = (p + 1).toString() + ": from all iif $downstream unreachable"
-        return if (ipv6) listOf(terminal) else listOf(
-            "$p: from all iif $downstream lookup " + plan.slot.table, terminal,
-        )
+        return if (ipv6) {
+            listOf(terminal)
+        } else {
+            listOf(
+                "$p: from all iif $downstream lookup " + plan.slot.table, terminal,
+            )
+        }
     }
 
     fun rules(plan: RootHotspotNetworkPlan, ipv6: Boolean, all: String, selected: String): Boolean {

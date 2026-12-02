@@ -18,7 +18,10 @@ internal data class ModelSnapshotStamp(
     fun canReplaceWith(next: ModelSnapshotStamp): Boolean {
         if (format != next.format || seed != next.seed ||
             parameters != next.parameters || hidden != next.hidden || deep != next.deep ||
-            next.observations < observations) return false
+            next.observations < observations
+        ) {
+            return false
+        }
         if (!nondecreasing(contextCounts, next.contextCounts)) return false
         // Optional calibration may appear for the first time; once present
         // it must not disappear or lose any recorded observations.

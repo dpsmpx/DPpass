@@ -89,14 +89,24 @@ internal class RootHotspotPlatformGate<R : Any>(
         if (before.phase == Phase.STARTED && !before.released) return@guarded false
         val first = sample() ?: return@guarded false
         if (!first.requestRetired || first.localOnlyInterfaces.isNotEmpty() || first.gateway != null) return@guarded false
-        if (first.state !in setOf(RootHotspotInterfaceEvidence.PlatformState.ABSENT,
-                RootHotspotInterfaceEvidence.PlatformState.INACTIVE)) return@guarded false
+        if (first.state !in setOf(
+                RootHotspotInterfaceEvidence.PlatformState.ABSENT,
+                RootHotspotInterfaceEvidence.PlatformState.INACTIVE,
+            )
+        ) {
+            return@guarded false
+        }
         val topology = inventory.stableInventory() ?: return@guarded false
         // Without a discovered identity, require positive absence rather
         // than an inactive interface whose ownership cannot be established.
-        val gone = if (identity == null) first.state == RootHotspotInterfaceEvidence.PlatformState.ABSENT
-        else request.matches(identity.session) && RootHotspotInterfaceEvidence.stopped(identity,
-            RootHotspotInterfaceEvidence.StopObservation(identity.session, true, first.state, topology))
+        val gone = if (identity == null) {
+            first.state == RootHotspotInterfaceEvidence.PlatformState.ABSENT
+        } else {
+            request.matches(identity.session) && RootHotspotInterfaceEvidence.stopped(
+                identity,
+                RootHotspotInterfaceEvidence.StopObservation(identity.session, true, first.state, topology),
+            )
+        }
         gone && first == sample() && before == stamp()
     }
 

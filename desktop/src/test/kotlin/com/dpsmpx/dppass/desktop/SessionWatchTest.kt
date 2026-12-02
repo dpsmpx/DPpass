@@ -218,8 +218,13 @@ class SessionWatchTest {
         assertNull(until(w, 4))
         assertEquals(4, probes())
         val events = (core.logSink as LogHistory).snapshot()
-        assertEquals(4, events.count { it.event == "adaptive_probe_discarded" &&
-            it.fields["reason"] == "network_changed" && it.fields["ok"] == "true" })
+        assertEquals(
+            4,
+            events.count {
+                it.event == "adaptive_probe_discarded" &&
+                    it.fields["reason"] == "network_changed" && it.fields["ok"] == "true"
+            },
+        )
     }
 
     @Test

@@ -17,10 +17,16 @@ object Zapret2RootProfiles {
             "--filter-tcp=443 --filter-l7=tls --payload=tls_client_hello" + hostArg +
                 " --lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000" +
                 " --lua-desync=multidisorder:pos=1,midsld",
-        ) + (if (quic) listOf(
-            "--filter-udp=443 --filter-l7=quic --payload=quic_initial" + hostArg +
-                " --lua-desync=fake:blob=fake_default_quic:repeats=6",
-        ) else emptyList())
+        ) + (
+            if (quic) {
+                listOf(
+                    "--filter-udp=443 --filter-l7=quic --payload=quic_initial" + hostArg +
+                        " --lua-desync=fake:blob=fake_default_quic:repeats=6",
+                )
+            } else {
+                emptyList()
+            }
+            )
         return " --qnum=20529 --lua-init=@zapret-lib.lua --lua-init=@zapret-antidpi.lua " +
             profiles.joinToString(" --new ")
     }

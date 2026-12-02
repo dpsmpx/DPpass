@@ -78,8 +78,11 @@ internal object ModelJsonPreflight {
                 space()
                 expect(':')
                 space()
-                if (depth == 0 && key == "format" && peek() == '"') format = string()
-                else value(depth + 1)
+                if (depth == 0 && key == "format" && peek() == '"') {
+                    format = string()
+                } else {
+                    value(depth + 1)
+                }
                 space()
                 if (take('}')) return
                 expect(',')

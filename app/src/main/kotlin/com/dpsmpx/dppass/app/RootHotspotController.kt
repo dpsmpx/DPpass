@@ -33,20 +33,25 @@ internal class RootHotspotController<R : Any>(
         var identity: RootHotspotInterfaceEvidence.Identity? = null
         var prepared = false
         return lifecycle.startPending(request, prepare = { bind ->
-            if (!lease.reserveAndRequest(reservation.pending, dispatch)) false
-            else {
+            if (!lease.reserveAndRequest(reservation.pending, dispatch)) {
+                false
+            } else {
                 val resource = reservation.take(timeoutMillis)
                 val found = discover(resource)
-                if (found == null || !request.matches(found.session)) false
-                else {
+                if (found == null || !request.matches(found.session)) {
+                    false
+                } else {
                     identity = found
-                    if (!lease.bind(found) || !bind(found.session)) false
-                    else {
+                    if (!lease.bind(found) || !bind(found.session)) {
+                        false
+                    } else {
                         // Mark before any mutation; partial preparation needs
                         // egress stop and exact guarded rollback as well.
                         prepared = true
-                        RootHotspotAdmission.refusal(found.session,
-                            prepare(resource, found, lease::owned)) == null
+                        RootHotspotAdmission.refusal(
+                            found.session,
+                            prepare(resource, found, lease::owned),
+                        ) == null
                     }
                 }
             }

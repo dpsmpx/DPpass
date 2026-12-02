@@ -288,7 +288,7 @@ requires = ["go"]
 [[command]]
 id = "project.android"
 # тестовый APK тестов на телефоне (D-75) — собирается всегда, даже пока его не запускают
-run = ["./gradlew", "--console=plain", "--warning-mode=summary", ":app:build", ":app:lint", ":app:assembleDebugAndroidTest"]
+run = ["bash", "tools/ci/gradle-resolution-retry.sh", "--warning-mode=summary", ":app:build", ":app:lint", ":app:assembleDebugAndroidTest"]
 paths = ["module:app", "**/src/main/**/*.kt", "tools/xray/**"]
 requires = ["jdk", "go", "android-sdk", "android-ndk"]
 timeout = "40m"
@@ -325,7 +325,7 @@ after = ["project.build"]
 
 [[command]]
 id = "project.apk"
-run = ["python3", "tools/hostcheck/check_apk.py"]
+run = ["python3", "tools/hostcheck/check_apk.py", "--debug-budget"]
 paths = ["module:app", "tools/xray/**"]
 requires = ["android-sdk"]
 after = ["project.android"]

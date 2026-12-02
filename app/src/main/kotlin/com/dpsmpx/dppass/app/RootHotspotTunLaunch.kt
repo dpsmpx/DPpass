@@ -20,8 +20,10 @@ internal object RootHotspotTunLaunch {
      * signed APK assets; install re-verifies its digest in private ROOT storage.
      * The listener is already bound in app-private storage before this call.
      * No child is detached and no network settings are changed. */
-    fun script(directory: String, socketPath: String, appUid: Int, appPid: Int,
-               source: String, digest: String): String {
+    fun script(
+        directory: String, socketPath: String, appUid: Int, appPid: Int,
+        source: String, digest: String,
+    ): String {
         require(socketPathValid(socketPath))
         require(appUid >= 10_000 && appPid > 1)
         require(source.startsWith("/") && source.none { it == '\u0000' || it == '\r' || it == '\n' })
@@ -43,7 +45,10 @@ internal object RootHotspotTunLaunch {
         val pid = fields[1].toIntOrNull() ?: return null
         val index = fields[2].toIntOrNull() ?: return null
         if (pid <= 1 || index <= 0 || index == session.downstreamIndex ||
-            pid.toString() != fields[1] || index.toString() != fields[2]) return null
+            pid.toString() != fields[1] || index.toString() != fields[2]
+        ) {
+            return null
+        }
         return Receipt(RootHotspotTunLifetime.Identity(session, "dpgateway", index), pid)
     }
 }

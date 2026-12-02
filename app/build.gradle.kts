@@ -6,9 +6,9 @@ import com.dpsmpx.dppass.build.RootPacketAssetsTask
 import com.dpsmpx.dppass.build.XrayGeodataTask
 import com.dpsmpx.dppass.build.XrayNativeTask
 import java.net.URI
-import java.security.MessageDigest
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 
 plugins {
     id("dppass.android-app")
@@ -28,11 +28,14 @@ require(!localDpiNativeDebug || alpineEnabled) { "localDpiNativeDebug requires d
 // Explicit signed test candidate, never enabled by default or on a stable release branch.
 val localDpiNativeCandidate = providers.gradleProperty("dppass.localDpiNativeCandidate")
     .map { it.toBooleanStrict() }.getOrElse(false)
-require(!localDpiNativeCandidate || alpineEnabled && !localDpiNativeDebug &&
-    providers.gradleProperty("dppass.nativeAbis").orNull == "arm64-v8a") {
+require(
+    !localDpiNativeCandidate || (
+        alpineEnabled && !localDpiNativeDebug &&
+            providers.gradleProperty("dppass.nativeAbis").orNull == "arm64-v8a"
+        ),
+) {
     "localDpiNativeCandidate requires Alpine, ARM64 and no separate debug experiment"
 }
-
 
 // Личность устанавливаемого приложения (D-47). Пространство имён кода —
 // всегда `com.dpsmpx.dppass` (ниже `namespace`): меняется только личность.
@@ -87,7 +90,6 @@ android {
         }
     }
 
-
     defaultConfig {
         // Личность по умолчанию — стабильная (отладка, проверки); release её
         // переопределяет (D-47). Публичный applicationId — com.dpsmpx.dppass
@@ -95,8 +97,8 @@ android {
         applicationId = AppIdentity.STABLE.applicationId
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 169
-        versionName = "0.8.3-rc.13"
+        versionCode = 170
+        versionName = "0.8.3-rc.14"
         // Ярлык приложения — через placeholder: стабильный для отладки,
         // случайный для личного release (D-47). Внутреннее имя «DPpass»
         // (экран «О программе», уведомление на своём экране) — @string/app_name.
@@ -163,7 +165,6 @@ android {
             // extract it to nativeLibraryDir so execve can run it (API 29+).
             if (alpineEnabled) useLegacyPackaging = true
             keepDebugSymbols += "**/libciadpi.so"
-
         }
     }
 
@@ -227,8 +228,10 @@ androidComponents {
                         exclude("*_test.go")
                     },
                     rootProject.fileTree("tools/localdpi") {
-                        include("packet_inspect.c", "packet_inspect.h", "vendor/byedpi/packets.c",
-                            "vendor/byedpi/packets.h", "vendor/byedpi/LICENSE")
+                        include(
+                            "packet_inspect.c", "packet_inspect.h", "vendor/byedpi/packets.c",
+                            "vendor/byedpi/packets.h", "vendor/byedpi/LICENSE",
+                        )
                     },
                 )
             }
@@ -243,7 +246,8 @@ androidComponents {
             variant.sources.assets?.addStaticSourceDirectory(rootProject.file("tools/localdpi/notice-assets").path)
         }
         if (alpineEnabled && !localDpiNativeDebug &&
-            (variant.buildType == "debug" || (variant.buildType == "release" && localDpiNativeCandidate))) {
+            (variant.buildType == "debug" || (variant.buildType == "release" && localDpiNativeCandidate))
+        ) {
             val packet = tasks.register<RootPacketAssetsTask>("rootPacketAssets" + variant.name.replaceFirstChar { it.uppercase() }) {
                 val xray = rootProject.layout.projectDirectory.dir("tools/xray")
                 sources.from(
@@ -293,7 +297,6 @@ androidComponents {
     }
 }
 
-
 // Opt-in Alpine runtime: the same pinned Termux PRoot sources and Alpine
 // minirootfs as DPmetaApp/dpai. No unverified APK binaries or npm downloads.
 if (alpineEnabled) {
@@ -311,17 +314,21 @@ if (alpineEnabled) {
         val url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/alpine-minirootfs-3.24.3-aarch64.tar.gz"
         val pin = "4d3f80afaebd447c5591a63a73bde380a149fe8b2d85488cafabb2ff97551f50"
         inputs.files(builder, compat, rootProject.file("tools/xray/go.mod"), rootProject.file("tools/xray/go.sum"))
-        inputs.files(rootPidfd.resolve("root_pidfd.c"), rootPidfd.resolve("root_pidfd.h"),
+        inputs.files(
+            rootPidfd.resolve("root_pidfd.c"), rootPidfd.resolve("root_pidfd.h"),
             rootPidfd.resolve("root_hotspot_tun.c"), rootPidfd.resolve("root_hotspot_tun.h"),
-            rootPidfd.resolve("root_pidfd_cli.c"), rootPidfd.resolve("build_root_pidfd.py"))
+            rootPidfd.resolve("root_pidfd_cli.c"), rootPidfd.resolve("build_root_pidfd.py"),
+        )
         inputs.property("rootPidfdNdkVersion", libs.versions.android.ndk.get())
         inputs.property("rootSocketAbis", rootSocketAbis)
         inputs.property("rootSocketMinSdk", libs.versions.android.minSdk.get())
         inputs.files(xrayToolDir.resolve("native.py"), xrayToolDir.resolve("goenv.py"))
-        inputs.files(rootProject.fileTree("tools/xray/cmd/dppass-root-socket") {
-            include("*.go")
-            exclude("*_test.go")
-        })
+        inputs.files(
+            rootProject.fileTree("tools/xray/cmd/dppass-root-socket") {
+                include("*.go")
+                exclude("*_test.go")
+            },
+        )
         inputs.files(rootProject.fileTree("tools/xray/zapret2") { include("**/*.go"); exclude("**/*_test.go") })
         inputs.files(rootProject.fileTree("tools/xray/localdpi") { include("*.go"); exclude("*_test.go") })
         inputs.files(rootProject.fileTree("tools/xray/cmd/zapret2-alpine") { include("**/*.go") })
@@ -343,8 +350,10 @@ if (alpineEnabled) {
             val data = archive.readBytes()
             check(sha256(data) == pin) { "Alpine minirootfs checksum mismatch" }
             val built = temporaryDir.resolve("proot-aarch64")
-            val proc = ProcessBuilder("sh", builder.absolutePath, "aarch64",
-                built.absolutePath, cache.resolve("proot").absolutePath)
+            val proc = ProcessBuilder(
+                "sh", builder.absolutePath, "aarch64",
+                built.absolutePath, cache.resolve("proot").absolutePath,
+            )
                 .redirectErrorStream(true)
                 .apply { environment()["NDK"] = ndk.get().asFile.absolutePath }
                 .start()
@@ -366,9 +375,11 @@ if (alpineEnabled) {
             // One portable strategy planner in Alpine; Android's VpnService
             // remains the protected network socket/packet transport.
             val engineOut = File(temporaryDir, "zapret2-alpine")
-            val engine = ProcessBuilder("go", "build", "-trimpath", "-buildvcs=false",
+            val engine = ProcessBuilder(
+                "go", "build", "-trimpath", "-buildvcs=false",
                 "-ldflags=-s -w -buildid=", "-o", engineOut.absolutePath,
-                "./cmd/zapret2-alpine")
+                "./cmd/zapret2-alpine",
+            )
                 .directory(xrayToolDir)
                 .redirectErrorStream(true)
                 .apply {
@@ -384,15 +395,19 @@ if (alpineEnabled) {
             File(asset, "zapret2-runtime.sha256").writeText(sha256(executable) + "\n")
             // Bundle the dormant helper as data, not an auto-loaded JNI library.
             // All three ABIs are included; runtime staging is a separate step.
-            val helper = ProcessBuilder("python3", rootPidfd.resolve("build_root_pidfd.py").absolutePath,
+            val helper = ProcessBuilder(
+                "python3", rootPidfd.resolve("build_root_pidfd.py").absolutePath,
                 "--ndk", ndk.get().asFile.absolutePath,
-                "--out", assets.get().asFile.resolve("root-pidfd").absolutePath)
+                "--out", assets.get().asFile.resolve("root-pidfd").absolutePath,
+            )
                 .redirectErrorStream(true).start()
             val helperLog = helper.inputStream.bufferedReader().use { it.readText() }
             check(helper.waitFor() == 0) { "ROOT pidfd helper build failed:\n" + helperLog.takeLast(4000) }
             val socket = ProcessBuilder(
-                listOf("python3", xrayToolDir.resolve("native.py").absolutePath, "root-socket-assets",
-                    "--out", assets.get().asFile.resolve("root-socket").absolutePath) +
+                listOf(
+                    "python3", xrayToolDir.resolve("native.py").absolutePath, "root-socket-assets",
+                    "--out", assets.get().asFile.resolve("root-socket").absolutePath,
+                ) +
                     rootSocketAbis.get().flatMap { listOf("--abi", it) },
             ).redirectErrorStream(true)
                 .apply { environment()["ANDROID_HOME"] = sdk.get().asFile.absolutePath }
@@ -408,8 +423,10 @@ if (alpineEnabled) {
         }
     }
     tasks.matching {
-        (it.name.startsWith("merge") || it.name.startsWith("package") || it.name.startsWith("copy")) &&
-            (it.name.endsWith("Assets") || it.name.contains("JniLib") || it.name.endsWith("NativeLibs")) ||
+        (
+            (it.name.startsWith("merge") || it.name.startsWith("package") || it.name.startsWith("copy")) &&
+                (it.name.endsWith("Assets") || it.name.contains("JniLib") || it.name.endsWith("NativeLibs"))
+            ) ||
             it.name.contains("lint", ignoreCase = true)
     }.configureEach { dependsOn(alpineFiles) }
 }

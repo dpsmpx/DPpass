@@ -1,6 +1,12 @@
 package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.app.Zapret2NeuralModel.Kind
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.assertContentEquals
@@ -8,12 +14,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.json.JSONArray
-import org.json.JSONObject
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26, 29, 36], manifest = Config.NONE)
@@ -73,7 +73,6 @@ class ExecutorModelStorageTest {
             assertFalse(Zapret2NeuralModel.verify(tooMany.toString().encodeToByteArray(), kind))
         }
     }
-
 
     @Test fun staleEditCannotReplaceOrDeleteNewGeneration() = withDirectory { directory ->
         val kind = Kind.ROOT_SOCKET

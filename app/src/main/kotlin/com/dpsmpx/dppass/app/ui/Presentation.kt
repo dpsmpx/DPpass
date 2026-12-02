@@ -142,8 +142,10 @@ object ServerList {
     }
 
     /** Same scope for visible rows and explicit latency measurement. */
-    fun visible(rows: List<ServerRow>, query: String, favorites: Set<ProfileId>,
-        favoritesOnly: Boolean): List<ServerRow> =
+    fun visible(
+        rows: List<ServerRow>, query: String, favorites: Set<ProfileId>,
+        favoritesOnly: Boolean,
+    ): List<ServerRow> =
         filter(if (favoritesOnly) rows.filter { it.id in favorites } else rows, query)
 
     const val ID_SEARCH_FROM: Int = 4

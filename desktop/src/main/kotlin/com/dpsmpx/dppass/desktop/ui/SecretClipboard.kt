@@ -1,8 +1,8 @@
 package com.dpsmpx.dppass.desktop.ui
 
 import com.dpsmpx.dppass.desktop.WindowsHost
-import java.awt.Toolkit
 import java.awt.Component
+import java.awt.Toolkit
 import java.awt.datatransfer.Clipboard
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
@@ -44,8 +44,8 @@ object SecretClipboard {
         val map = SystemFlavorMap.getDefaultFlavorMap() as SystemFlavorMap
         WINDOWS_FORMATS.mapIndexed { i, native ->
             DataFlavor("application/x-dppass-clipboard-$i;class=java.io.InputStream", native).also {
-                map.addUnencodedNativeForFlavor(it, native)
-                map.addFlavorForUnencodedNative(native, it)
+                map.setNativesForFlavor(it, arrayOf(native))
+                map.setFlavorsForNative(native, arrayOf(it))
             }
         }
     }
@@ -72,9 +72,12 @@ object SecretClipboard {
     }
 
     private fun reportFailure(parent: Component, result: CopyResult) {
-        if (result == CopyResult.UNAVAILABLE)
-            JOptionPane.showMessageDialog(parent, "Буфер обмена недоступен. Повторите копирование.",
-                "Копирование", JOptionPane.WARNING_MESSAGE)
+        if (result == CopyResult.UNAVAILABLE) {
+            JOptionPane.showMessageDialog(
+                parent, "Буфер обмена недоступен. Повторите копирование.",
+                "Копирование", JOptionPane.WARNING_MESSAGE,
+            )
+        }
     }
 
     /**

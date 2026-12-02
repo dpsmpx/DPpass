@@ -36,7 +36,12 @@ class DptsReportArchiveTest {
         assertTrue(exported.contains("records=2 damaged=1 blocked=0"))
         assertTrue(exported.contains("report_utf8_bytes=6\nsecond\ncsv_utf8_bytes=0\n"))
         val first = inventory.records.last()
-        assertTrue(exported.contains("report_utf8_bytes=${first.report.encodeToByteArray().size}\n${first.report}\ncsv_utf8_bytes=${first.csv!!.encodeToByteArray().size}\n${first.csv}"))
+        assertTrue(
+            exported.contains(
+                "report_utf8_bytes=${first.report.encodeToByteArray().size}\n${first.report}\n" +
+                    "csv_utf8_bytes=${first.csv!!.encodeToByteArray().size}\n${first.csv}",
+            ),
+        )
         assertTrue(!exported.contains(bad.id))
         assertEquals(inventory, archive.inventory())
     }

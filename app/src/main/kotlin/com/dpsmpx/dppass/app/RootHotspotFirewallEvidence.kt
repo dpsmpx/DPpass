@@ -11,7 +11,9 @@ internal object RootHotspotFirewallEvidence {
         FORWARD6("ip6tables", "filter", "FORWARD"),
         INPUT4("iptables", "filter", "INPUT"),
         INPUT6("ip6tables", "filter", "INPUT"),
-        DNS4("iptables", "nat", "PREROUTING");
+        DNS4("iptables", "nat", "PREROUTING"),
+        ;
+
         val command: List<String> get() = listOf(tool, "-t", table, "-S", chain)
     }
 
@@ -44,7 +46,10 @@ internal object RootHotspotFirewallEvidence {
         // validated ownership marker as an order-independent match clause.
         val m = parts.indexOf("--comment")
         if (m < 2 || parts[m - 2] != "-m" || parts[m - 1] != "comment" ||
-            parts.getOrNull(m + 1)?.matches(marker) != true) return null
+            parts.getOrNull(m + 1)?.matches(marker) != true
+        ) {
+            return null
+        }
         val tag = parts[m + 1]
         repeat(4) { parts.removeAt(m - 2) }
         val jump = parts.indexOf("-j")

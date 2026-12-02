@@ -140,7 +140,9 @@ object ExpiryReminders {
             (nowMillis + DELIVERY_RETRY_MILLIS).takeIf { at ->
                 due(planned, nowMillis, done).show.any { at < it.reminder.expireMillis }
             }
-        } else null
+        } else {
+            null
+        }
         return listOfNotNull(future, retry).minOrNull()
     }
 

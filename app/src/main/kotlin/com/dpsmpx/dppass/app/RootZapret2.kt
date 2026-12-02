@@ -39,8 +39,10 @@ internal class RootZapret2(private val context: Context) :
         val helper = RootPidfdDeployment.stage(context)
         try {
             val script = launchScript(binary, lua, hostsFile, hosts.isEmpty, owner, helper, admission.ipv6Output)
-            val startup = lifecycle.start(cleanup(), script, owner, preservePreviousOwner = true,
-                prepare = helper?.install(ROOT) ?: ":")
+            val startup = lifecycle.start(
+                cleanup(), script, owner, preservePreviousOwner = true,
+                prepare = helper?.install(ROOT) ?: ":",
+            )
             rootLaunchWithRollback(
                 launch = { execute(startup) },
                 rollback = { execute(lifecycle.stop(cleanup())) },
@@ -120,12 +122,19 @@ internal class RootZapret2(private val context: Context) :
             "iptables -t mangle -I OUTPUT " + TCP,
             "iptables -t mangle -C OUTPUT " + TCP,
             *(if (rootQuic) arrayOf("iptables -t mangle -I OUTPUT " + UDP, "iptables -t mangle -C OUTPUT " + UDP) else emptyArray()),
-            if (enableIPv6) RootFirewallCleanup.optionalIPv6(RootFirewallCleanup.Kind.PACKET, "$ROOT/ipv6.intent", listOf(
-                RootFirewallCleanup.markIntent("$ROOT/ipv6.intent"),
-                "ip6tables -t mangle -I OUTPUT " + TCP,
-                "ip6tables -t mangle -C OUTPUT " + TCP,
-                *(if (rootQuic) arrayOf("ip6tables -t mangle -I OUTPUT " + UDP, "ip6tables -t mangle -C OUTPUT " + UDP) else emptyArray()),
-            )) else ":",
+            if (enableIPv6) {
+                RootFirewallCleanup.optionalIPv6(
+                    RootFirewallCleanup.Kind.PACKET, "$ROOT/ipv6.intent",
+                    listOf(
+                        RootFirewallCleanup.markIntent("$ROOT/ipv6.intent"),
+                        "ip6tables -t mangle -I OUTPUT " + TCP,
+                        "ip6tables -t mangle -C OUTPUT " + TCP,
+                        *(if (rootQuic) arrayOf("ip6tables -t mangle -I OUTPUT " + UDP, "ip6tables -t mangle -C OUTPUT " + UDP) else emptyArray()),
+                    ),
+                )
+            } else {
+                ":"
+            },
         )
         return parts.joinToString("\n")
     }

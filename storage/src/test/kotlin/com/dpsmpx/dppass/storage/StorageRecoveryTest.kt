@@ -48,8 +48,11 @@ class StorageRecoveryTest {
         seed()
         val faulty = object : BlobStore by data {
             override fun delete(key: String): Outcome<Unit> =
-                if (key == "subscriptions/state") Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "injected")
-                else data.delete(key)
+                if (key == "subscriptions/state") {
+                    Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "injected")
+                } else {
+                    data.delete(key)
+                }
         }
         assertFalse(recovery(faulty).reset().isSuccess)
         assertNull(data.read("activation/state").valueOrNull())
@@ -77,8 +80,11 @@ class StorageRecoveryTest {
         seed()
         val faulty = object : BlobStore by keys {
             override fun write(key: String, bytes: ByteArray): Outcome<Unit> =
-                if (key.startsWith("lost/")) Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "injected")
-                else keys.write(key, bytes)
+                if (key.startsWith("lost/")) {
+                    Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "injected")
+                } else {
+                    keys.write(key, bytes)
+                }
         }
         assertFalse(recovery(keyStore = faulty).reset().isSuccess)
         assertContentEquals(byteArrayOf(5), data.read("activation/state").valueOrNull())
@@ -167,9 +173,15 @@ class StorageRecoveryTest {
             val archived = data.read("lost/42/activation/state").valueOrNull()!!
             val oldKey = keys.read("lost/42/dek.wrapped").valueOrNull()!!
             val restored = InMemoryBlobStore().apply { write("activation/state", archived) }
-            assertContentEquals(byteArrayOf(7), EncryptingBlobStore(restored, KeyProvider {
-                Outcome.Success(oldKey)
-            }).read("activation/state").valueOrNull())
+            assertContentEquals(
+                byteArrayOf(7),
+                EncryptingBlobStore(
+                    restored,
+                    KeyProvider {
+                        Outcome.Success(oldKey)
+                    },
+                ).read("activation/state").valueOrNull(),
+            )
             assertTrue(encrypted.write("activation/new", byteArrayOf(8)).isSuccess)
             assertContentEquals(byteArrayOf(8), encrypted.read("activation/new").valueOrNull())
         } finally {

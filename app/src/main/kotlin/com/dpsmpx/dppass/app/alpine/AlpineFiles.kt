@@ -129,12 +129,16 @@ internal object AlpineFiles {
                         digest.update(buf, 0, n)
                     }
                     digest.digest().joinToString("") { "%02x".format(it) } == expectedSha
-                }) return
+                }
+            ) {
+                return
+            }
             // Always write to a new regular file and rename atomically over
             // a prior file or symlink; never open an arbitrary target for write.
             val tmp = File(dir, "." + pieces.last() + ".dppass-next")
-            if (tmp.exists() || java.nio.file.Files.isSymbolicLink(tmp.toPath()))
+            if (tmp.exists() || java.nio.file.Files.isSymbolicLink(tmp.toPath())) {
                 check(tmp.delete()) { "cannot replace old staged Alpine binary" }
+            }
             context.assets.open(asset).use { input ->
                 FileOutputStream(tmp).use { out -> input.copyTo(out); out.fd.sync() }
             }
@@ -250,7 +254,8 @@ internal object AlpineFiles {
                     }
                     if (fromParts.all { it.isNotEmpty() && it != ".." && it != "." } &&
                         !from.startsWith('/') && !from.contains('\\') &&
-                        safeParents && source.isFile && !java.nio.file.Files.isSymbolicLink(source.toPath())) {
+                        safeParents && source.isFile && !java.nio.file.Files.isSymbolicLink(source.toPath())
+                    ) {
                         check(path.parentFile?.mkdirs() == true || path.parentFile?.isDirectory == true)
                         source.copyTo(path, overwrite = false)
                         Os.chmod(path.path, mode)

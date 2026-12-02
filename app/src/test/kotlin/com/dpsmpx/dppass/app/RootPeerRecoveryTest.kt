@@ -1,11 +1,11 @@
 package com.dpsmpx.dppass.app
 
-import java.io.File
-import java.nio.file.Files
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
 
 class RootPeerRecoveryTest {
     @Test fun previousBootPeerRetirementWaitsForLegacyLock() {
@@ -23,14 +23,18 @@ class RootPeerRecoveryTest {
         val ready = File(dir, "ready")
         val release = File(dir, "release")
         val action = File(dir, "launched")
-        val tx = RootLifecycleTransaction(File(dir, "next").path, "next",
-            File(dir, "shared").path, peer.path, proc.path)
+        val tx = RootLifecycleTransaction(
+            File(dir, "next").path, "next",
+            File(dir, "shared").path, peer.path, proc.path,
+        )
         val startup = tx.start(":", "touch '" + action.path + "'")
         fun run() = RootCommandRunner.run(listOf("/bin/sh", "-c", startup), timeoutMillis = 10000).exitCode
         val hold = "touch '" + ready.path + "'; i=0; while ! test -e '" + release.path +
             "' && test \"\$i\" -lt 200; do sleep 0.05; i=\$((i+1)); done"
-        val holder = ProcessBuilder("/bin/sh", "-c",
-            RootProcessIdentity.lockedTransaction(lock.path, hold)).start()
+        val holder = ProcessBuilder(
+            "/bin/sh", "-c",
+            RootProcessIdentity.lockedTransaction(lock.path, hold),
+        ).start()
         try {
             val deadline = System.nanoTime() + 3_000_000_000L
             while (!ready.exists() && System.nanoTime() < deadline) Thread.sleep(10)
@@ -127,12 +131,16 @@ class RootPeerRecoveryTest {
         val launch = File(dir, "launched")
         val expected = "v2 prior 234 567 $boot\n"
         fun helperStatus(status: Int) {
-            helper.writeText("#!/bin/sh\ncase \"\$1\" in --version) echo dppass-root-pidfd/1;; " +
-                "gone) test \"\$2 \$3 \$4\" = '234 567 $boot' || exit 2; exit $status;; *) exit 2;; esac\n")
+            helper.writeText(
+                "#!/bin/sh\ncase \"\$1\" in --version) echo dppass-root-pidfd/1;; " +
+                    "gone) test \"\$2 \$3 \$4\" = '234 567 $boot' || exit 2; exit $status;; *) exit 2;; esac\n",
+            )
             assertTrue(helper.setExecutable(true))
         }
-        fun transaction(cleanup: String) = RootLifecycleTransaction(next.path, "next", shared.path,
-            old.path, proc.path, peerCleanup = cleanup)
+        fun transaction(cleanup: String) = RootLifecycleTransaction(
+            next.path, "next", shared.path,
+            old.path, proc.path, peerCleanup = cleanup,
+        )
         fun run(script: String) = RootCommandRunner.run(listOf("/bin/sh", "-c", script), timeoutMillis = 10000)
         val cleanup = "touch '${cleaned.path}'; rm -f '${pid.path}'"
         val start = "touch '${launch.path}'"

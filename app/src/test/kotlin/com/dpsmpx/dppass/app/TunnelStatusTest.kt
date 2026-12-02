@@ -39,8 +39,10 @@ class TunnelStatusTest {
         assertEquals(TunnelStatus.Idle, statusAfterServiceDestruction(pending, true, true, reason))
         assertEquals(TunnelStatus.Idle, statusAfterServiceDestruction(connected, true, true, reason))
         val blocked = TunnelStatus.Failed(reason, trafficBlocked = true)
-        assertEquals(blocked.copy(trafficBlocked = false),
-            statusAfterServiceDestruction(blocked, true, false, reason))
+        assertEquals(
+            blocked.copy(trafficBlocked = false),
+            statusAfterServiceDestruction(blocked, true, false, reason),
+        )
     }
 
     @Test

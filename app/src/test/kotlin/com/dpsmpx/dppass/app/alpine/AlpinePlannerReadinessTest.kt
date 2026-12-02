@@ -1,18 +1,20 @@
 package com.dpsmpx.dppass.app.alpine
 
-import java.io.ByteArrayInputStream
-import java.io.InputStream
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 
 class AlpinePlannerReadinessTest {
     private val response = "{\"plan\":{\"strategy\":\"dppass:exp-split-1\",\"network\":\"tcp\",\"applied\":true,\"cut\":1}}\n"
 
     @Test fun fixedRequestAndCanonicalReply() {
-        assertEquals("{\"tag\":\"dppass:exp-split-1\",\"network\":\"tcp\",\"first\":\"FgMBAAQBAAAA\"}\n",
-            AlpinePlannerReadiness.request().decodeToString())
+        assertEquals(
+            "{\"tag\":\"dppass:exp-split-1\",\"network\":\"tcp\",\"first\":\"FgMBAAQBAAAA\"}\n",
+            AlpinePlannerReadiness.request().decodeToString(),
+        )
         assertTrue(AlpinePlannerReadiness.matches(response.byteInputStream()))
         val request = AlpinePlannerReadiness.request()
         request[0] = 0
@@ -29,7 +31,9 @@ class AlpinePlannerReadinessTest {
             response.replace("\"cut\":1", "\"cut\":1,\"cut\":1"),
             response.dropLast(1), response.take(20), "",
             "junk" + response, response.replace("\n", "\r\n"),
-        )) assertFalse(AlpinePlannerReadiness.matches(bad.byteInputStream()), bad)
+        )) {
+            assertFalse(AlpinePlannerReadiness.matches(bad.byteInputStream()), bad)
+        }
     }
 
     @Test fun boundedReaderNeverConsumesArbitraryLength() {

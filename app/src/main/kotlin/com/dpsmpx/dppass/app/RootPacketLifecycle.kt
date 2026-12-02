@@ -31,14 +31,18 @@ internal class RootPacketLifecycle(
             "set -eu",
             packet.install(directory),
             RootPidfdCleanup.requireForLaunch(directory),
-            lifecycle.launchWatchdog(watchdog, shell,
+            lifecycle.launchWatchdog(
+                watchdog, shell,
                 RootProcessIdentity.appAlive(owner.pid, owner.startTime) + " && " + healthy(ipv6),
-                cleanup(stopWatch = false)),
+                cleanup(stopWatch = false),
+            ),
             launchQueue("pid", ready, receipt, "serve ${RootPacketRules.QUEUE} ${quote(outputMetrics)}"),
             // The existing second-child identity slot also covers a second
             // queue, independent of the IP family.
-            launchQueue("pid6", inputReady, inputReceipt,
-                "serve-wsize ${RootPacketRules.WINDOW_QUEUE} ${RootPacketRules.WINDOW} - ${quote(inputMetrics)}"),
+            launchQueue(
+                "pid6", inputReady, inputReceipt,
+                "serve-wsize ${RootPacketRules.WINDOW_QUEUE} ${RootPacketRules.WINDOW} - ${quote(inputMetrics)}",
+            ),
             rules.install(ipv6),
         ).joinToString("\n")
         return lifecycle.start(cleanup(), launch, owner, preservePreviousOwner = true, prepare = pidfd.install(directory))
@@ -59,10 +63,12 @@ internal class RootPacketLifecycle(
 
     fun alive(ipv6: Boolean): String = lifecycle.alive(lifecycle.watchdogHealthy(watchdog) + " && " + healthy(ipv6))
 
-    fun readMetrics(): String = lifecycle.alive(buildString {
-        appendLine(readMetricsFile(outputMetrics, "output"))
-        appendLine(readMetricsFile(inputMetrics, "input"))
-    })
+    fun readMetrics(): String = lifecycle.alive(
+        buildString {
+            appendLine(readMetricsFile(outputMetrics, "output"))
+            appendLine(readMetricsFile(inputMetrics, "input"))
+        },
+    )
 
     private fun readMetricsFile(file: String, label: String): String {
         val path = quote(file)

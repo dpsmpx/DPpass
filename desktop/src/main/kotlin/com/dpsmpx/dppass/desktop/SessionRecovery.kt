@@ -74,12 +74,16 @@ class SessionRecovery(
         var last: Diagnostic? = degraded
         var generation = networkGeneration()
 
-        fun resetForGeneration(next: Long) {
-            generation = next
+        fun resetEvidence() {
             failed = 0
             last = null
             settle = true
             skipProbe = false
+        }
+
+        fun resetForGeneration(next: Long) {
+            generation = next
+            resetEvidence()
             log.info("recovery_network_changed")
             events.evidenceReset()
         }
@@ -102,13 +106,16 @@ class SessionRecovery(
 
         while (true) {
             if (!networkUp()) {
+                // A definite outage invalidates failure evidence even if the
+                // route returns with the same key/generation. Observe the
+                // missing route too, rather than only sampling live routes.
+                generation = networkGeneration()
                 if (!down) {
+                    resetEvidence()
                     log.info("recovery_waiting_network")
                     events.waitingNetwork()
                 }
                 down = true
-                settle = true
-                skipProbe = false
                 sleep(NETWORK_POLL_MILLIS)
                 continue
             }

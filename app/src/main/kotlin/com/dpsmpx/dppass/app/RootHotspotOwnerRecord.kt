@@ -29,16 +29,22 @@ internal data class RootHotspotOwnerRecord(
         require(generation > 0 && (downstreamIndex == null || downstreamIndex > 0))
     }
 
-    constructor(session: RootHotspotAdmission.Session, token: UUID, owner: RootHotspotOwner,
-        networkSlot: RootHotspotNetworkSlot) : this(session.generation, session.mode,
-        session.downstreamIndex, token, owner, networkSlot)
+    constructor(
+        session: RootHotspotAdmission.Session, token: UUID, owner: RootHotspotOwner,
+        networkSlot: RootHotspotNetworkSlot,
+    ) : this(
+        session.generation, session.mode,
+        session.downstreamIndex, token, owner, networkSlot,
+    )
 
     val session: RootHotspotAdmission.Session?
         get() = downstreamIndex?.let { RootHotspotAdmission.Session(generation, it, mode) }
 
-    fun line(): String = listOf("v3", token, generation, downstreamIndex ?: 0,
+    fun line(): String = listOf(
+        "v3", token, generation, downstreamIndex ?: 0,
         mode.name, owner.identity.pid, owner.identity.startTime, owner.bootId,
-        networkSlot.table, networkSlot.priority).joinToString(" ")
+        networkSlot.table, networkSlot.priority,
+    ).joinToString(" ")
 
     companion object {
         fun parse(raw: String): RootHotspotOwnerRecord? {

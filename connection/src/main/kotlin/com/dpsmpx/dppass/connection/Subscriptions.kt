@@ -305,8 +305,11 @@ class SubscriptionService(
         // document, rolling back, or a failed book write after activation.
         // An identical body is only a metadata update if that exact accepted
         // source revision is actually active, not merely recorded in the book.
-        val fetched = if (!force && acceptedRevisionActive(st, sub, core.activation.state)) sub
-            else sub.copy(lastSuccessful = null)
+        val fetched = if (!force && acceptedRevisionActive(st, sub, core.activation.state)) {
+            sub
+        } else {
+            sub.copy(lastSuccessful = null)
+        }
         val forUpdate = binding?.let { fetched.copy(binding = it) } ?: fetched
         val source = SourceFetcher(network = fetcher, inline = InlineSubscriptionFetcher(clock))
         val update = SubscriptionUpdater(source, clock, appVersion).update(forUpdate, core.profileFilter())
@@ -324,12 +327,16 @@ class SubscriptionService(
                 )
             }
             if (expectedActivation != null && core.activation.state !== expectedActivation) {
-                return@withLock Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED,
-                    "активная конфигурация изменилась во время фонового обновления; результат не применён")
+                return@withLock Outcome.failure(
+                    DiagCode.SUBSCRIPTION_FETCH_FAILED,
+                    "активная конфигурация изменилась во время фонового обновления; результат не применён",
+                )
             }
             if (update is UpdateResult.Unchanged && !acceptedRevisionActive(latest, sub, core.activation.state)) {
-                return@withLock Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED,
-                    "активная ревизия изменилась во время загрузки; повторите применение подписки")
+                return@withLock Outcome.failure(
+                    DiagCode.SUBSCRIPTION_FETCH_FAILED,
+                    "активная ревизия изменилась во время загрузки; повторите применение подписки",
+                )
             }
             currentCoroutineContext().ensureActive()
             applyRefresh(latest, sub, update, binding, expectedActivation)

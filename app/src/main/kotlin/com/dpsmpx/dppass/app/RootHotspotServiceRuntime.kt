@@ -26,8 +26,10 @@ internal class RootHotspotServiceRuntime<R : Any>(
     interface Egress<R : Any> {
         /** Side-effect-free injection of the exact request claim. */
         fun bindPendingClaim(claim: RootHotspotClaim) = Unit
-        fun prepare(resource: R, identity: RootHotspotInterfaceEvidence.Identity,
-                    owned: (String) -> Boolean): RootHotspotAdmission.Evidence
+        fun prepare(
+            resource: R, identity: RootHotspotInterfaceEvidence.Identity,
+            owned: (String) -> Boolean,
+        ): RootHotspotAdmission.Evidence
         fun attach(identity: RootHotspotInterfaceEvidence.Identity, owned: (String) -> Boolean): Boolean
         fun stop(identity: RootHotspotInterfaceEvidence.Identity?, owned: (String) -> Boolean): Boolean
         fun cleanup(identity: RootHotspotInterfaceEvidence.Identity): String
@@ -37,6 +39,7 @@ internal class RootHotspotServiceRuntime<R : Any>(
     private val controller = RootHotspotController<R>(accessPoint::release, root::execute)
     private var attempted = false
     private var pendingClaim: RootHotspotClaim? = null
+
     // ServiceOwner serializes calls to start/stop. No live callbacks may call
     // these directly. Controller retains its own exact cleanup closure.
     init { require(timeoutMillis in 1..60_000) }
@@ -47,14 +50,16 @@ internal class RootHotspotServiceRuntime<R : Any>(
         check(!attempted) { "ROOT hotspot runtime is one-shot" }
         attempted = true
         if (!root.initialize() || !root.baseline() ||
-            root.inspect() != RootHotspotRootAccess.ClaimState.Absent) {
+            root.inspect() != RootHotspotRootAccess.ClaimState.Absent
+        ) {
             return RootHotspotLifecycle.StartResult.REFUSED
         }
         val owner = root.owner(processIdentity()) ?: return RootHotspotLifecycle.StartResult.REFUSED
         val claim = RootHotspotClaim.pending(request.generation, request.mode, owner, slot)
         pendingClaim = claim
         egress.bindPendingClaim(claim)
-        return controller.start(request, claim, timeoutMillis,
+        return controller.start(
+            request, claim, timeoutMillis,
             dispatch = accessPoint::dispatch,
             discover = accessPoint::discover,
             prepare = egress::prepare,
@@ -69,7 +74,10 @@ internal class RootHotspotServiceRuntime<R : Any>(
         val before = controller.snapshot()
         val session = before.session ?: return false
         if (before.state != RootHotspotLifecycle.State.READY || before.request != request ||
-            !request.matches(session)) return false
+            !request.matches(session)
+        ) {
+            return false
+        }
         // Construct the exact bound handle without running its bind script.
         val bound = pendingClaim?.bind(session)?.claim ?: return false
         return root.execute(bound.confirm()) && egress.verifyReady(session) &&
@@ -81,9 +89,11 @@ internal class RootHotspotServiceRuntime<R : Any>(
         if (state.state == RootHotspotLifecycle.State.IDLE) {
             // A thrown preflight or a confirmed rollback can leave no
             // controller owner. Do not clear uncertain persistent metadata.
-            return if (root.inspect() == RootHotspotRootAccess.ClaimState.Absent)
+            return if (root.inspect() == RootHotspotRootAccess.ClaimState.Absent) {
                 RootHotspotLifecycle.StopResult.STOPPED
-            else RootHotspotLifecycle.StopResult.CLEANUP_PENDING
+            } else {
+                RootHotspotLifecycle.StopResult.CLEANUP_PENDING
+            }
         }
         return controller.stop(request)
     }

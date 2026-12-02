@@ -38,11 +38,21 @@ class ServerAutoOutcomesTest {
             record(quicB, true, null, ServerLearningEvidence.VERIFIED_SUCCESS),
         )
         val (tcp, quic) = serverAutoOutcomes(original, executed, attempts, NetworkType.WIFI)
-        assertEquals(ServerAutoContextOutcome(ServerAutoContext.WIFI_TCP, 2, 2, 2, 2,
-            0, 1, ServerLearningEvidence.MEASURED_FAILURE, true), tcp)
+        assertEquals(
+            ServerAutoContextOutcome(
+                ServerAutoContext.WIFI_TCP, 2, 2, 2, 2,
+                0, 1, ServerLearningEvidence.MEASURED_FAILURE, true,
+            ),
+            tcp,
+        )
         assertEquals(1, tcp.unmeasured)
-        assertEquals(ServerAutoContextOutcome(ServerAutoContext.WIFI_QUIC, 2, 2, 1, 1,
-            1, 0, null, false), quic)
+        assertEquals(
+            ServerAutoContextOutcome(
+                ServerAutoContext.WIFI_QUIC, 2, 2, 1, 1,
+                1, 0, null, false,
+            ),
+            quic,
+        )
     }
 
     @Test fun firstRecordAndFirstAdmittedEvidenceHaveSeparateMeanings() {
@@ -55,11 +65,21 @@ class ServerAutoOutcomesTest {
             record(quicB, true, null, ServerLearningEvidence.VERIFIED_SUCCESS),
         )
         val (tcp, quic) = serverAutoOutcomes(original, original, attempts, NetworkType.MOBILE)
-        assertEquals(ServerAutoContextOutcome(ServerAutoContext.MOBILE_TCP, 2, 0, 2, 0,
-            0, 1, ServerLearningEvidence.NONE, false), tcp)
+        assertEquals(
+            ServerAutoContextOutcome(
+                ServerAutoContext.MOBILE_TCP, 2, 0, 2, 0,
+                0, 1, ServerLearningEvidence.NONE, false,
+            ),
+            tcp,
+        )
         assertEquals(1, tcp.unmeasured)
-        assertEquals(ServerAutoContextOutcome(ServerAutoContext.MOBILE_QUIC, 1, 0, 0, 0,
-            0, 0, null, false), quic)
+        assertEquals(
+            ServerAutoContextOutcome(
+                ServerAutoContext.MOBILE_QUIC, 1, 0, 0, 0,
+                0, 0, null, false,
+            ),
+            quic,
+        )
     }
 
     @Test fun logsOnlyCountsAndCategoriesForPlannerAndScoredRuns() {
@@ -72,12 +92,15 @@ class ServerAutoOutcomesTest {
         outcome.log(log, 8)
         val (planner, scored) = sink.snapshot()
         assertEquals("server_auto_outcome", planner.event)
-        assertEquals(mapOf(
-            "context" to "OTHER_TCP", "model_scored" to "false", "observations_before" to "null",
-            "candidates" to "1", "planned_moved" to "0", "attempted" to "1", "attempted_moved" to "0",
-            "verified_successes" to "1", "measured_failures" to "0", "unmeasured" to "0",
-            "first_attempt" to "VERIFIED_SUCCESS", "first_moved" to "false",
-        ), planner.fields)
+        assertEquals(
+            mapOf(
+                "context" to "OTHER_TCP", "model_scored" to "false", "observations_before" to "null",
+                "candidates" to "1", "planned_moved" to "0", "attempted" to "1", "attempted_moved" to "0",
+                "verified_successes" to "1", "measured_failures" to "0", "unmeasured" to "0",
+                "first_attempt" to "VERIFIED_SUCCESS", "first_moved" to "false",
+            ),
+            planner.fields,
+        )
         assertEquals(planner.fields + mapOf("model_scored" to "true", "observations_before" to "8"), scored.fields)
         assertFalse(planner.render().contains(tcpA.id.value))
         assertFalse(scored.render().contains("example.net"))

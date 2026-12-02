@@ -95,27 +95,37 @@ internal class ByeDpiRuntime private constructor(
                 }, "dppass-bd-protect").apply { isDaemon = true }.start()
                 val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
                 val port = ServerSocket(0, 1, loopback).use { it.localPort }
-                val child = ProcessBuilder(listOf(binary.absolutePath, "--ip", "127.0.0.1",
-                    "--port", port.toString(), "--protect-path", path.absolutePath, "--no-domain") + strategy)
+                val child = ProcessBuilder(
+                    listOf(
+                        binary.absolutePath, "--ip", "127.0.0.1",
+                        "--port", port.toString(), "--protect-path", path.absolutePath, "--no-domain",
+                    ) + strategy,
+                )
                     .redirectErrorStream(true).apply { environment()["DPPASS_SOCKS_TOKEN"] = token; environment()["DPPASS_TCP_QUALITY"] = "1" }.start()
                 process = child
-                Thread({ runCatching { child.inputStream.use { input ->
-                    val buffer = ByteArray(1024)
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        quality.accept(buffer, n, android.os.SystemClock.elapsedRealtime())
-                        val line = String(buffer, 0, n, Charsets.UTF_8).lowercase()
-                        when {
-                            "invalid value" in line || "unknown option" in line || "unrecognized option" in line -> startupStatus.set("invalid_arguments")
-                            "address already in use" in line -> startupStatus.set("port_in_use")
-                            "permission denied" in line -> startupStatus.set("permission_denied")
-                            "bind" in line -> startupStatus.set("bind_error")
-                            "listen" in line -> startupStatus.set("listen_error")
-                            else -> startupStatus.compareAndSet("no_output", "output_present")
+                Thread({
+                    runCatching {
+                        child.inputStream.use { input ->
+                            val buffer = ByteArray(1024)
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                quality.accept(buffer, n, android.os.SystemClock.elapsedRealtime())
+                                val line = String(buffer, 0, n, Charsets.UTF_8).lowercase()
+                                when {
+                                    "invalid value" in line || "unknown option" in line || "unrecognized option" in line -> {
+                                        startupStatus.set("invalid_arguments")
+                                    }
+                                    "address already in use" in line -> startupStatus.set("port_in_use")
+                                    "permission denied" in line -> startupStatus.set("permission_denied")
+                                    "bind" in line -> startupStatus.set("bind_error")
+                                    "listen" in line -> startupStatus.set("listen_error")
+                                    else -> startupStatus.compareAndSet("no_output", "output_present")
+                                }
+                            }
                         }
                     }
-                } } }, "dppass-bd-io").apply { isDaemon = true }.start()
+                }, "dppass-bd-io").apply { isDaemon = true }.start()
                 val until = Clock.MONOTONIC.nowMillis() + 5_000
                 while (child.isAlive && Clock.MONOTONIC.nowMillis() < until) {
                     val ready = runCatching {

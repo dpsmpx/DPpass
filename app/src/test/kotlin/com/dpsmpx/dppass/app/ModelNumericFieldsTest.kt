@@ -2,8 +2,8 @@ package com.dpsmpx.dppass.app
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -35,6 +35,7 @@ class ModelNumericFieldsTest {
         }
         assertNull(ModelNumericFields.sparseIndex("0", 0))
     }
+
     @Test
     fun observationAdditionPreservesHistoryAndSaturates() {
         assertEquals(0L, ModelNumericFields.addObservations(0L, 0))
@@ -47,5 +48,4 @@ class ModelNumericFieldsTest {
         assertFailsWith<IllegalArgumentException> { ModelNumericFields.addObservations(1L, -1) }
         assertFailsWith<IllegalArgumentException> { ModelNumericFields.addObservations(1_000_000_001L, 0) }
     }
-
 }

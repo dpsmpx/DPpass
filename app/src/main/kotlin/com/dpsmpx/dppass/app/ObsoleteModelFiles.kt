@@ -43,20 +43,29 @@ internal object ObsoleteModelFiles {
         val after = attrs(path)
         if (!after.isRegularFile || before.fileKey() != after.fileKey() ||
             before.lastModifiedTime() != after.lastModifiedTime() ||
-            before.size() != after.size() || raw.size.toLong() != after.size()) return null
+            before.size() != after.size() || raw.size.toLong() != after.size()
+        ) {
+            return null
+        }
         val reason = when {
             name == "strategy-v2.json" -> {
                 // This exact filename is retired; do not delete a current
                 // or unknown-format model that happens to use that name.
                 val format = ModelJsonPreflight.format(raw, MAX_BYTES) ?: return null
                 if (!Regex("dppass-strategy-mlp-v[1-4](:[A-Za-z0-9=,;_-]+)?").matches(format) &&
-                    format !in setOf("dppass-zapret2-mlp-v2", "dppass-zapret2-mlp-v3")) return null
+                    format !in setOf("dppass-zapret2-mlp-v2", "dppass-zapret2-mlp-v3")
+                ) {
+                    return null
+                }
                 Reason.RETIRED_STRATEGY
             }
             name == "strategy-root-socket-v5.json" -> {
                 // Only the exact retired ROOT model marker is removable.
                 if (ModelJsonPreflight.format(raw, MAX_BYTES) !=
-                    "dppass-strategy-mlp-v5:tcp=split-1,split,fake-3,fake-5,disorder,tlsrec-split;quic=fake-3,fake-5,pass;executor=root-socket") return null
+                    "dppass-strategy-mlp-v5:tcp=split-1,split,fake-3,fake-5,disorder,tlsrec-split;quic=fake-3,fake-5,pass;executor=root-socket"
+                ) {
+                    return null
+                }
                 Reason.RETIRED_STRATEGY
             }
             name == "server-v1.json" -> {
@@ -73,17 +82,21 @@ internal object ObsoleteModelFiles {
     fun scan(directory: File): List<Entry>? {
         return try {
             val root = directory.toPath()
-            if (Files.notExists(root, LinkOption.NOFOLLOW_LINKS)) emptyList()
-            else if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) null
-            else Files.newDirectoryStream(root).use { paths ->
-                val result = mutableListOf<Entry>()
-                var candidates = 0
-                for (path in paths) {
-                    if (!candidate(path.fileName.toString())) continue
-                    if (++candidates > MAX_FILES) return null
-                    entry(path)?.let(result::add)
+            if (Files.notExists(root, LinkOption.NOFOLLOW_LINKS)) {
+                emptyList()
+            } else if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+                null
+            } else {
+                Files.newDirectoryStream(root).use { paths ->
+                    val result = mutableListOf<Entry>()
+                    var candidates = 0
+                    for (path in paths) {
+                        if (!candidate(path.fileName.toString())) continue
+                        if (++candidates > MAX_FILES) return null
+                        entry(path)?.let(result::add)
+                    }
+                    result.sortedBy { it.name }
                 }
-                result.sortedBy { it.name }
             }
         } catch (_: Exception) { null }
     }

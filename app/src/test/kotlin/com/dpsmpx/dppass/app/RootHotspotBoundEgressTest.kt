@@ -1,12 +1,12 @@
 package com.dpsmpx.dppass.app
 
-import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.UUID
 
 class RootHotspotBoundEgressTest {
     private val request = RootHotspotLifecycle.Request(9, RootHotspotAdmission.Mode.VPN)
@@ -29,8 +29,10 @@ class RootHotspotBoundEgressTest {
             plan = selected
             assertEquals(bound.networkPlan(identity).generation, plan.generation)
             object : RootHotspotServiceRuntime.Egress<Unit> {
-                override fun prepare(resource: Unit, identity: RootHotspotInterfaceEvidence.Identity,
-                                     owned: (String) -> Boolean) = complete.also { calls += "prepare" }
+                override fun prepare(
+                    resource: Unit, identity: RootHotspotInterfaceEvidence.Identity,
+                    owned: (String) -> Boolean,
+                ) = complete.also { calls += "prepare" }
                 override fun attach(identity: RootHotspotInterfaceEvidence.Identity, owned: (String) -> Boolean) =
                     true.also { calls += "attach" }
                 override fun stop(identity: RootHotspotInterfaceEvidence.Identity?, owned: (String) -> Boolean) =

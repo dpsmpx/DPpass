@@ -79,10 +79,12 @@ internal class RootSocketEpochFile(val source: RootSocketEpochSource) {
 /** Публикует только номер и категорию сети. Адреса остаются в памяти Android. */
 internal class RootSocketNetworkEpoch(context: Context) : AutoCloseable {
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
-    private val epochFile = RootSocketEpochFile(RootSocketEpochSource(
-        File(context.noBackupFilesDir, "root-socket-epoch"),
-        UUID.randomUUID().toString().replace("-", ""),
-    ))
+    private val epochFile = RootSocketEpochFile(
+        RootSocketEpochSource(
+            File(context.noBackupFilesDir, "root-socket-epoch"),
+            UUID.randomUUID().toString().replace("-", ""),
+        ),
+    )
     val source: RootSocketEpochSource get() = epochFile.source
     private var closed = false
     private var registered = false

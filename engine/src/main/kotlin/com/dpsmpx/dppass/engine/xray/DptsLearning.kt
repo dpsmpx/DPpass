@@ -34,20 +34,26 @@ object DptsLearning {
 
     fun analyze(plan: DptsPlan, rows: List<Zapret2GoogleAttempt>): Evidence {
         if (plan.suite != null || rows.size != plan.probes.size ||
-            rows.isEmpty() || plan.probes.size > DptsScript.MAX_PROBES)
+            rows.isEmpty() || plan.probes.size > DptsScript.MAX_PROBES
+        ) {
             return Evidence(reason = "incomplete_or_legacy_suite")
+        }
         val matching = rows.indices.all { i -> plan.probes[i].matches(rows[i]) }
         if (!matching) return Evidence(reason = "mismatched_probe_rows")
-        if (!DptsScript.uniqueProbeIdentities(plan))
+        if (!DptsScript.uniqueProbeIdentities(plan)) {
             return Evidence(reason = "duplicate_probe_identity")
-        if (!DptsScript.probePlanValid(plan))
+        }
+        if (!DptsScript.probePlanValid(plan)) {
             return Evidence(reason = "invalid_probe_plan")
+        }
 
         val fingerprints = rows.map { it.result.dnsFingerprint }.distinct()
         val counts = rows.map { it.result.dnsAnswers }.distinct()
         if (fingerprints.size != 1 || counts.size != 1 ||
-            !DptsScript.dnsSetValid(plan, fingerprints.single(), counts.single()))
+            !DptsScript.dnsSetValid(plan, fingerprints.single(), counts.single())
+        ) {
             return Evidence(reason = "dns_address_set_changed")
+        }
 
         val tlsCount = rows.indices.count { i ->
             plan.probes[i].handshakeVerified(rows[i].result)
@@ -55,14 +61,19 @@ object DptsLearning {
         val transportCount = rows.indices.count { i ->
             plan.probes[i].transportVerified(rows[i].result)
         }
-        val htmlCount = if (plan.host == "www.youtube.com")
+        val htmlCount = if (plan.host == "www.youtube.com") {
             rows.indices.count { i -> plan.probes[i].boundedHttpsSuccess(rows[i].result) }
-        else 0
-        val base = Evidence(transportVerified = transportCount, htmlVerified = htmlCount,
-            tlsVerified = tlsCount, reason = "no_verified_html")
+        } else {
+            0
+        }
+        val base = Evidence(
+            transportVerified = transportCount, htmlVerified = htmlCount,
+            tlsVerified = tlsCount, reason = "no_verified_html",
+        )
         if (!plan.observeLearning) return base.copy(reason = "learning_disabled_in_script")
-        if (plan.host != "www.youtube.com")
+        if (plan.host != "www.youtube.com") {
             return base.copy(reason = if (tlsCount > 0) "transport_only_not_content" else "no_verified_transport")
+        }
 
         fun on(ip: Int, protocol: String, method: String): List<Pair<DptsProbe, Zapret2GoogleProbe>>? {
             return (1..Zapret2SiteSearch.ATTEMPTS).map { attempt ->
@@ -86,9 +97,12 @@ object DptsLearning {
                 // Only coherent ClientHello timeouts without any reply are
                 // a failed plain baseline; contradictory evidence cannot train.
                 if (baseline.any { (_, r) ->
-                    r.outcome != "timeout_tls_no_reply" || r.tlsStage != "clienthello_sent" ||
-                        r.alpn != "-" || r.httpStatus != 0 || r.bodyBytes != 0L
-                }) continue
+                        r.outcome != "timeout_tls_no_reply" || r.tlsStage != "clienthello_sent" ||
+                            r.alpn != "-" || r.httpStatus != 0 || r.bodyBytes != 0L
+                    }
+                ) {
+                    continue
+                }
                 for (method in trainable) {
                     val candidate = on(ip, protocol, method) ?: continue
                     if (!candidate.all { (spec, r) -> spec.boundedHttpsSuccess(r) }) continue
@@ -101,12 +115,14 @@ object DptsLearning {
                     // Request-owned counts prove that the intended operation ran.
                     // Lost context or skipped/ambiguous actions cannot train the model.
                     if (baseline.any { (_, r) -> r.appliedDelta != 0L || r.skippedDelta != 0L } ||
-                        candidate.any { (_, r) -> r.appliedDelta != 1L || r.skippedDelta != 0L }) {
+                        candidate.any { (_, r) -> r.appliedDelta != 1L || r.skippedDelta != 0L }
+                    ) {
                         actionUnverifiedPairs++
                         continue
                     }
                     if (baseline.any { (_, r) -> r.elapsedMillis < 0L } ||
-                        candidate.any { (spec, r) -> r.elapsedMillis !in 0L..spec.timeoutMs.toLong() }) {
+                        candidate.any { (spec, r) -> r.elapsedMillis !in 0L..spec.timeoutMs.toLong() }
+                    ) {
                         elapsedInvalidPairs++
                         continue
                     }
@@ -120,9 +136,11 @@ object DptsLearning {
                     .map { it.ipIndex }.distinct().size >= 2
             }
         }
-        return base.copy(addressProofs = proofs, winners = winners,
+        return base.copy(
+            addressProofs = proofs, winners = winners,
             timeoutMismatchPairs = timeoutMismatchPairs, actionUnverifiedPairs = actionUnverifiedPairs,
-            elapsedInvalidPairs = elapsedInvalidPairs, reason = when {
+            elapsedInvalidPairs = elapsedInvalidPairs,
+            reason = when {
                 winners.isNotEmpty() -> "verified_two_ips"
                 proofs.isNotEmpty() -> "verified_single_ip_only"
                 timeoutMismatchPairs > 0 -> "incomparable_timeout_budgets"
@@ -131,7 +149,7 @@ object DptsLearning {
                 htmlCount > 0 -> "no_matched_failed_plain_and_three_repeats"
                 tlsCount > 0 -> "transport_only_not_content"
                 else -> "no_verified_transport"
-            })
+            },
+        )
     }
-
 }

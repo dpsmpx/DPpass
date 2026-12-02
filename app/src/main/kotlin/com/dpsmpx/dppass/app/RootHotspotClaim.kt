@@ -26,8 +26,10 @@ internal class RootHotspotClaim private constructor(
         owner: RootHotspotOwner,
         networkSlot: RootHotspotNetworkSlot,
         procRoot: String = "/proc",
-    ) : this(RootHotspotOwnerRecord(session, token, owner, networkSlot),
-        lockDirectory, waitSeconds, adapterDirectories, procRoot)
+    ) : this(
+        RootHotspotOwnerRecord(session, token, owner, networkSlot),
+        lockDirectory, waitSeconds, adapterDirectories, procRoot,
+    )
 
     private val owner = data.owner
     private val networkSlot = data.networkSlot
@@ -43,8 +45,10 @@ internal class RootHotspotClaim private constructor(
         require(waitSeconds in 1..10)
         require(procRoot.startsWith("/") && procRoot.none { it == '\u0000' || it == '\n' || it == '\r' })
         require(adapters.distinct().size == adapters.size && lockDirectory !in adapters)
-        adapters.forEach { require(it.startsWith("/") && it != "/" && !it.endsWith("/"))
-            require(it.none { c -> c == '\u0000' || c == '\n' || c == '\r' }) }
+        adapters.forEach {
+            require(it.startsWith("/") && it != "/" && !it.endsWith("/"))
+            require(it.none { c -> c == '\u0000' || c == '\n' || c == '\r' })
+        }
     }
 
     private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
@@ -79,7 +83,9 @@ internal class RootHotspotClaim private constructor(
 
     /** Previous boot, or positive same-boot kernel identity proof. No signal. */
     private fun orphanProof(helperPath: String?): String {
-        val sameBoot = if (helperPath == null) "exit 1" else {
+        val sameBoot = if (helperPath == null) {
+            "exit 1"
+        } else {
             val helper = quote(helperPath)
             RootPidfdCleanup.helperAdmission(helper) + "\n" +
                 "$helper gone " + owner.identity.pid + " " + quote(owner.identity.startTime) + " " +
@@ -91,15 +97,17 @@ internal class RootHotspotClaim private constructor(
 
     /** Requires an initialized shared ROOT directory. Never overwrite a claim,
      * including a partial claim after a crash. Failed/ambiguous is not a grant. */
-    fun acquire(): String = transaction(listOf(
-        absent() + " || exit 1",
-        RootHotspotInterlock.adaptersIdle(adapters),
-        liveOwner(),
-        networkEvidence.script(),
-        "set -C",
-        "printf '%s\\n' " + quote(record) + " > " + quote(marker),
-        matches(),
-    ).joinToString("\n"))
+    fun acquire(): String = transaction(
+        listOf(
+            absent() + " || exit 1",
+            RootHotspotInterlock.adaptersIdle(adapters),
+            liveOwner(),
+            networkEvidence.script(),
+            "set -C",
+            "printf '%s\\n' " + quote(record) + " > " + quote(marker),
+            matches(),
+        ).joinToString("\n"),
+    )
 
     /** Only an unbound record for this exact request may enter the controller. */
     fun pendingFor(request: RootHotspotLifecycle.Request): Boolean =
@@ -124,10 +132,14 @@ internal class RootHotspotClaim private constructor(
      * only from the claim, never from a free-form command argument. */
     fun tunLaunch(socketPath: String, appUid: Int, source: String, digest: String): RootHotspotTunLaunch.Command {
         val session = checkNotNull(data.session) { "ROOT hotspot interface not bound" }
-        val body = RootHotspotTunLaunch.script(lockDirectory, socketPath, appUid,
-            owner.identity.pid, source, digest)
-        return RootHotspotTunLaunch.Command(session,
-            transaction(matches() + "\n" + liveOwner() + "\n" + body + "\n" + matches() + "\n" + liveOwner()))
+        val body = RootHotspotTunLaunch.script(
+            lockDirectory, socketPath, appUid,
+            owner.identity.pid, source, digest,
+        )
+        return RootHotspotTunLaunch.Command(
+            session,
+            transaction(matches() + "\n" + liveOwner() + "\n" + body + "\n" + matches() + "\n" + liveOwner()),
+        )
     }
 
     /** No-signal proof of retirement of the helper named in a successful
@@ -135,8 +147,10 @@ internal class RootHotspotClaim private constructor(
     fun tunHelperRetired(receipt: RootHotspotTunLaunch.Receipt): String {
         require(data.session == receipt.identity.session)
         val helper = quote("$lockDirectory/root-pidfd")
-        return owned(RootPidfdCleanup.helperAdmission(helper) + "\n" +
-            "$helper absent " + receipt.helperPid + " " + quote(owner.bootId.toString()) + " >/dev/null || exit 1")
+        return owned(
+            RootPidfdCleanup.helperAdmission(helper) + "\n" +
+                "$helper absent " + receipt.helperPid + " " + quote(owner.bootId.toString()) + " >/dev/null || exit 1",
+        )
     }
 
     /** Configure only the TUN named in the receipt for this exact session.
@@ -164,18 +178,22 @@ internal class RootHotspotClaim private constructor(
     fun bind(session: RootHotspotAdmission.Session): Binding {
         check(data.session == null) { "ROOT hotspot already bound" }
         require(session.generation == data.generation && session.mode == data.mode)
-        val next = RootHotspotClaim(data.copy(downstreamIndex = session.downstreamIndex),
-            lockDirectory, waitSeconds, adapters, procRoot)
-        val script = transaction(listOf(
-            matches(), liveOwner(), RootHotspotInterlock.adaptersIdle(adapters),
-            networkEvidence.script(),
-            "tmp=\$(mktemp " + quote("$lockDirectory/.hotspot.owner.XXXXXX") + ") || exit 1",
-            "trap 'rm -f \"\$tmp\"' EXIT",
-            "printf '%s\\n' " + quote(next.record) + " > \"\$tmp\" || exit 1",
-            matches(), liveOwner(),
-            "mv -f \"\$tmp\" " + quote(marker) + " || exit 1",
-            next.matches(),
-        ).joinToString("\n"))
+        val next = RootHotspotClaim(
+            data.copy(downstreamIndex = session.downstreamIndex),
+            lockDirectory, waitSeconds, adapters, procRoot,
+        )
+        val script = transaction(
+            listOf(
+                matches(), liveOwner(), RootHotspotInterlock.adaptersIdle(adapters),
+                networkEvidence.script(),
+                "tmp=\$(mktemp " + quote("$lockDirectory/.hotspot.owner.XXXXXX") + ") || exit 1",
+                "trap 'rm -f \"\$tmp\"' EXIT",
+                "printf '%s\\n' " + quote(next.record) + " > \"\$tmp\" || exit 1",
+                matches(), liveOwner(),
+                "mv -f \"\$tmp\" " + quote(marker) + " || exit 1",
+                next.matches(),
+            ).joinToString("\n"),
+        )
         return Binding(script, next)
     }
 
@@ -194,18 +212,20 @@ internal class RootHotspotClaim private constructor(
     fun recoverAfter(verifiedCleanup: String, helperPath: String? = null): String =
         retireAfter(orphanProof(helperPath), verifiedCleanup)
 
-    private fun retireAfter(proof: String, verifiedCleanup: String): String = transaction(listOf(
-        matches(),
-        proof,
-        RootHotspotInterlock.adaptersIdle(adapters),
-        "(\n$verifiedCleanup\n) || exit 1",
-        networkEvidence.script(),
-        RootHotspotInterlock.adaptersIdle(adapters),
-        matches(),
-        proof,
-        "rm " + quote(marker) + " || exit 1",
-        absent() + " || exit 1",
-    ).joinToString("\n"))
+    private fun retireAfter(proof: String, verifiedCleanup: String): String = transaction(
+        listOf(
+            matches(),
+            proof,
+            RootHotspotInterlock.adaptersIdle(adapters),
+            "(\n$verifiedCleanup\n) || exit 1",
+            networkEvidence.script(),
+            RootHotspotInterlock.adaptersIdle(adapters),
+            matches(),
+            proof,
+            "rm " + quote(marker) + " || exit 1",
+            absent() + " || exit 1",
+        ).joinToString("\n"),
+    )
 
     companion object {
         /** Reconstruct only from an exact parsed record. Recovery still checks
@@ -236,30 +256,36 @@ internal class RootHotspotClaim private constructor(
          * This is an observation only; never use it as a grant to start. */
         fun inspectState(lockDirectory: String = RootLifecycleTransaction.SHARED_LOCK_DIRECTORY): String {
             val file = "'" + RootHotspotInterlock.marker(lockDirectory).replace("'", "'\\''") + "'"
-            return RootProcessIdentity.lockedTransaction("$lockDirectory/lifecycle.lock", listOf(
-                "set -eu",
-                "if test ! -e $file && test ! -L $file; then",
-                "    printf 'absent\\n'; exit 0",
-                "fi",
-                "test -f $file && test ! -L $file || exit 1",
-                "test \"\$(stat -c %u $file)\" = \"\$(id -u)\" || exit 1",
-                "test \"\$(wc -c < $file)\" -le 256 || exit 1",
-                "printf 'present\\n'",
-                "cat $file",
-            ).joinToString("\n"))
+            return RootProcessIdentity.lockedTransaction(
+                "$lockDirectory/lifecycle.lock",
+                listOf(
+                    "set -eu",
+                    "if test ! -e $file && test ! -L $file; then",
+                    "    printf 'absent\\n'; exit 0",
+                    "fi",
+                    "test -f $file && test ! -L $file || exit 1",
+                    "test \"\$(stat -c %u $file)\" = \"\$(id -u)\" || exit 1",
+                    "test \"\$(wc -c < $file)\" -le 256 || exit 1",
+                    "printf 'present\\n'",
+                    "cat $file",
+                ).joinToString("\n"),
+            )
         }
 
         /** Read under lock; caller must parse the complete successful stdout.
          * Inspection never grants ownership; recovery rechecks the exact record. */
         fun inspect(lockDirectory: String = RootLifecycleTransaction.SHARED_LOCK_DIRECTORY): String {
             val file = "'" + RootHotspotInterlock.marker(lockDirectory).replace("'", "'\\''") + "'"
-            return RootProcessIdentity.lockedTransaction("$lockDirectory/lifecycle.lock", listOf(
-                "set -eu",
-                "test -f $file && test ! -L $file || exit 1",
-                "test \"\$(stat -c %u $file)\" = \"\$(id -u)\" || exit 1",
-                "test \"\$(wc -c < $file)\" -le 256 || exit 1",
-                "cat $file",
-            ).joinToString("\n"))
+            return RootProcessIdentity.lockedTransaction(
+                "$lockDirectory/lifecycle.lock",
+                listOf(
+                    "set -eu",
+                    "test -f $file && test ! -L $file || exit 1",
+                    "test \"\$(stat -c %u $file)\" = \"\$(id -u)\" || exit 1",
+                    "test \"\$(wc -c < $file)\" -le 256 || exit 1",
+                    "cat $file",
+                ).joinToString("\n"),
+            )
         }
     }
 }

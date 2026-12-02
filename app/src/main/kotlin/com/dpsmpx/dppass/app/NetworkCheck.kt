@@ -117,10 +117,12 @@ object NetworkCheck {
             r = withContext(Dispatchers.IO) { engine.speedTest() }
             val desyncAfter = engine.desyncCounters()
             if (desyncBefore != null && desyncAfter != null) {
-                log.info("speed_desync_counters",
+                log.info(
+                    "speed_desync_counters",
                     "scope" to Safe("process_delta"),
                     "applied" to (desyncAfter.applied - desyncBefore.applied).coerceAtLeast(0),
-                    "skipped" to (desyncAfter.skipped - desyncBefore.skipped).coerceAtLeast(0))
+                    "skipped" to (desyncAfter.skipped - desyncBefore.skipped).coerceAtLeast(0),
+                )
             }
             when (r) {
                 is Outcome.Success -> with(r.value) {

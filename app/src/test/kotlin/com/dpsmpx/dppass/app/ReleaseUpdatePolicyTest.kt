@@ -1,11 +1,11 @@
 package com.dpsmpx.dppass.app
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
-import kotlin.test.assertFailsWith
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 
 class ReleaseUpdatePolicyTest {
     private val hash = "a".repeat(64)
@@ -67,16 +67,21 @@ class ReleaseUpdatePolicyTest {
         }
         assertEquals(newer, selected)
         assertEquals(listOf(1, 2, 3), seen)
-        assertNull(ReleaseUpdatePolicy.scanPages({}) {
-            ReleaseUpdatePolicy.ReleasePage(0, emptyList())
-        })
+        assertNull(
+            ReleaseUpdatePolicy.scanPages({}) {
+                ReleaseUpdatePolicy.ReleasePage(0, emptyList())
+            },
+        )
     }
 
     @Test fun pagedSelectionRejectsAmbiguousHighestAcrossPages() {
         val update = ReleaseUpdatePolicy.candidate(tag, name, 42, url, 163)!!
         fun scan(other: ReleaseUpdate) = ReleaseUpdatePolicy.scanPages({}) { page ->
-            if (page == 1) ReleaseUpdatePolicy.ReleasePage(100, listOf(update))
-            else ReleaseUpdatePolicy.ReleasePage(1, listOf(other))
+            if (page == 1) {
+                ReleaseUpdatePolicy.ReleasePage(100, listOf(update))
+            } else {
+                ReleaseUpdatePolicy.ReleasePage(1, listOf(other))
+            }
         }
         assertEquals(update, scan(update))
         assertFailsWith<IllegalArgumentException> {
@@ -96,8 +101,11 @@ class ReleaseUpdatePolicyTest {
         assertEquals(ReleaseUpdatePolicy.MAX_RELEASE_PAGES, loads)
         assertFailsWith<IllegalStateException> {
             ReleaseUpdatePolicy.scanPages({}) { page ->
-                if (page == 1) ReleaseUpdatePolicy.ReleasePage(100, listOf(update))
-                else error("network failed")
+                if (page == 1) {
+                    ReleaseUpdatePolicy.ReleasePage(100, listOf(update))
+                } else {
+                    error("network failed")
+                }
             }
         }
         for (count in listOf(-1, 101)) {

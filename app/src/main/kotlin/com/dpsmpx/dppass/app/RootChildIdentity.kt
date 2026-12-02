@@ -9,9 +9,11 @@ internal object RootChildIdentity {
     private fun quote(raw: String): String = "'" + raw.replace("'", "'\\''") + "'"
 
     private fun validateGeneration(generation: String) {
-        require(generation.isNotEmpty() && generation.all {
-            it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-'
-        })
+        require(
+            generation.isNotEmpty() && generation.all {
+                it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-'
+            },
+        )
     }
 
     private fun regular(path: String): String =
@@ -117,12 +119,14 @@ internal object RootChildIdentity {
     /** Caller holds the lifecycle lock and selected a strict helper launch. */
     fun confirmExecutable(pidFile: String, generation: String, path: String, helper: String): String {
         val binary = quote(helper)
-        return (recordedIdentity(pidFile, generation) + listOf(
-            RootPidfdCleanup.helperAdmission(binary),
-            "status=\$( $binary check-executable \"\$pid\" \"\$saved_ticks\" \"\$saved_boot\" " + quote(path) + " ) || exit 1",
-            "test \"\$status\" = live",
-            ")",
-        )).joinToString("\n")
+        return (
+            recordedIdentity(pidFile, generation) + listOf(
+                RootPidfdCleanup.helperAdmission(binary),
+                "status=\$( $binary check-executable \"\$pid\" \"\$saved_ticks\" \"\$saved_boot\" " + quote(path) + " ) || exit 1",
+                "test \"\$status\" = live",
+                ")",
+            )
+            ).joinToString("\n")
     }
 
     fun matchesScript(pidFile: String, generation: String, path: String, procRoot: String = "/proc"): String =
@@ -201,17 +205,21 @@ internal object RootChildIdentity {
             "test \"\$saved_boot\" = \"\$boot\" || exit 1",
             readStat(procRoot),
         )
-        val result = if (expected == null) listOf(
-            "if test \"\$saved_ticks\" != \"\$ticks\"; then exit 0; fi",
-            "case \"\$state\" in Z|X|x) exit 0 ;; *) exit 1 ;; esac",
-        ) else listOf(
-            RUNNING,
-            "test \"\$saved_ticks\" = \"\$ticks\" || exit 1",
-            expected + " || exit 1",
-            readStat(procRoot),
-            RUNNING,
-            "test \"\$saved_ticks\" = \"\$ticks\" || exit 1",
-        )
+        val result = if (expected == null) {
+            listOf(
+                "if test \"\$saved_ticks\" != \"\$ticks\"; then exit 0; fi",
+                "case \"\$state\" in Z|X|x) exit 0 ;; *) exit 1 ;; esac",
+            )
+        } else {
+            listOf(
+                RUNNING,
+                "test \"\$saved_ticks\" = \"\$ticks\" || exit 1",
+                expected + " || exit 1",
+                readStat(procRoot),
+                RUNNING,
+                "test \"\$saved_ticks\" = \"\$ticks\" || exit 1",
+            )
+        }
         return (checks + result + ")").joinToString("\n")
     }
 }

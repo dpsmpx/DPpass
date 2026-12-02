@@ -107,8 +107,10 @@ class SessionWatch(
         }
         val now = regime()
         if (networkGeneration() != generation || now !== beforeRegime || quiet()) {
-            core.log.info("adaptive_probe_discarded", "profile" to Safe(profileId.value),
-                "ok" to !failed, "reason" to Safe("network_changed"))
+            core.log.info(
+                "adaptive_probe_discarded", "profile" to Safe(profileId.value),
+                "ok" to !failed, "reason" to Safe("network_changed"),
+            )
             return null
         }
         val stalled = failed && result.errors.any { it.code == DiagCode.PAYLOAD_STALLED }

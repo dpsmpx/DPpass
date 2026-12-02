@@ -37,9 +37,11 @@ internal class RootSocketLifecycle(
             RootPidfdCleanup.requireForLaunch(directory),
             // Start the watchdog under the shared lock before launching
             // listeners. Its first check sees the resulting generation.
-            lifecycle.launchWatchdog(watchdog, shell,
+            lifecycle.launchWatchdog(
+                watchdog, shell,
                 RootProcessIdentity.appAlive(owner.pid, owner.startTime) + " && " + healthy(ipv6),
-                cleanup(stopWatch = false)),
+                cleanup(stopWatch = false),
+            ),
             launchListener("127.0.0.1:$port", "pid", ready4, epoch, evidence4),
             if (ipv6) launchListener("[::1]:$port", "pid6", ready6, epoch, evidence6) else ":",
             redirect.install(ipv6),
@@ -51,10 +53,12 @@ internal class RootSocketLifecycle(
 
     fun alive(ipv6: Boolean): String = lifecycle.alive(lifecycle.watchdogHealthy(watchdog) + " && " + healthy(ipv6))
 
-    fun readEvidence(ipv6: Boolean): String = lifecycle.alive(buildString {
-        appendLine(readSnapshot(evidence4, 4))
-        if (ipv6) appendLine(readSnapshot(evidence6, 6))
-    })
+    fun readEvidence(ipv6: Boolean): String = lifecycle.alive(
+        buildString {
+            appendLine(readSnapshot(evidence4, 4))
+            if (ipv6) appendLine(readSnapshot(evidence6, 6))
+        },
+    )
 
     private fun readSnapshot(snapshot: String, family: Int): String {
         val path = quote(snapshot)
@@ -67,8 +71,10 @@ internal class RootSocketLifecycle(
 
     fun probeIpv6(): String = redirect.probeIpv6()
 
-    private fun launchListener(address: String, name: String, readiness: String,
-                               epoch: RootSocketEpochSource?, snapshot: String): String {
+    private fun launchListener(
+        address: String, name: String, readiness: String,
+        epoch: RootSocketEpochSource?, snapshot: String,
+    ): String {
         val file = quote(readiness)
         val ready = readyReceipt(readiness)
         val command = buildString {

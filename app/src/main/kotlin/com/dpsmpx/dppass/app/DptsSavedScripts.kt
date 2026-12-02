@@ -9,7 +9,8 @@ internal object DptsSavedScripts {
     private const val PREFIX = "script."
     private val forbiddenNameCategories = setOf(
         CharCategory.CONTROL, CharCategory.FORMAT,
-        CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR)
+        CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR,
+    )
 
     data class ScriptId(val name: String, val personal: Boolean)
     data class ScriptEntry(val id: ScriptId, val source: String)
@@ -40,8 +41,10 @@ internal object DptsSavedScripts {
             ?: defaultSource
 
     fun restoreEditorName(value: Any?): String =
-        (value as? String)?.takeIf { it.length <= MAX_NAME_LENGTH &&
-            it.none { char -> char.category in forbiddenNameCategories } }.orEmpty()
+        (value as? String)?.takeIf {
+            it.length <= MAX_NAME_LENGTH &&
+                it.none { char -> char.category in forbiddenNameCategories }
+        }.orEmpty()
 
     fun preferenceKey(id: ScriptId): String? =
         if (id.personal && validName(id.name)) PREFIX + id.name else null
@@ -80,13 +83,17 @@ internal object DptsSavedScripts {
     }
 
     /** Copy an exact catalog entry into a new personal slot, never replacing an existing entry. */
-    fun copyAdmission(values: Map<String, *>, builtIn: Map<String, String>,
-        entry: ScriptEntry, name: String): Edit {
+    fun copyAdmission(
+        values: Map<String, *>, builtIn: Map<String, String>,
+        entry: ScriptEntry, name: String,
+    ): Edit {
         if (!validDraft(name, entry.source)) return Edit.INVALID
         val current = if (entry.id.personal) {
             val key = preferenceKey(entry.id) ?: return Edit.INVALID
             values[key]
-        } else builtIn[entry.id.name]
+        } else {
+            builtIn[entry.id.name]
+        }
         if (current != entry.source) return Edit.CHANGED
         if (values.containsKey(PREFIX + name)) return Edit.OCCUPIED
         if (values.keys.count { it.startsWith(PREFIX) } >= MAX_SCRIPTS) return Edit.LIMIT
@@ -97,18 +104,24 @@ internal object DptsSavedScripts {
     data class EditorSnapshot(val name: String, val source: String)
 
     /** A catalog selection can outlive the preference entry it represented. */
-    fun entryAvailable(values: Map<String, *>, builtIn: Map<String, String>,
-        entry: ScriptEntry): Boolean {
+    fun entryAvailable(
+        values: Map<String, *>, builtIn: Map<String, String>,
+        entry: ScriptEntry,
+    ): Boolean {
         if (!validDraft(entry.id.name, entry.source)) return false
         return if (entry.id.personal) {
             val key = preferenceKey(entry.id) ?: return false
             values[key] == entry.source
-        } else builtIn[entry.id.name] == entry.source
+        } else {
+            builtIn[entry.id.name] == entry.source
+        }
     }
 
     /** Preserve any unsaved name or text; only exact stored drafts may be replaced silently. */
-    fun replacementNeedsConfirmation(values: Map<String, *>, builtIn: Map<String, String>,
-        current: EditorSnapshot, target: EditorSnapshot): Boolean {
+    fun replacementNeedsConfirmation(
+        values: Map<String, *>, builtIn: Map<String, String>,
+        current: EditorSnapshot, target: EditorSnapshot,
+    ): Boolean {
         if (current == target || (current.name.isEmpty() && current.source.isEmpty())) return false
         if (!validDraft(current.name, current.source)) return true
         val personal = ScriptEntry(ScriptId(current.name, true), current.source)

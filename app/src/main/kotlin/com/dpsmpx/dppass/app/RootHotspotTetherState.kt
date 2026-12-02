@@ -30,12 +30,23 @@ internal object RootHotspotTetherState {
 
     fun parse(raw: String): Snapshot? {
         if (raw.length > 256 * 1024 || !raw.endsWith('\n') ||
-            raw.any { it == '\u0000' || it == '\r' }) return null
+            raw.any { it == '\u0000' || it == '\r' }
+        ) {
+            return null
+        }
         val lines = raw.lines().map { it.trim() }
-        if (lines.any { it.startsWith("Permission Denial") || it.startsWith("Dump timeout") ||
-                it.startsWith("Can't find service") }) return null
+        if (lines.any {
+                it.startsWith("Permission Denial") || it.startsWith("Dump timeout") ||
+                    it.startsWith("Can't find service")
+            }
+        ) {
+            return null
+        }
         if (lines.count { it == "Tethering:" } != 1 ||
-            lines.count { it == "Tether state:" } != 1) return null
+            lines.count { it == "Tether state:" } != 1
+        ) {
+            return null
+        }
         val start = lines.indexOf("Tether state:")
         if (lines.indexOf("Tethering:") >= start) return null
         val end = lines.indexOfFirst { upstream.matches(it) }
@@ -50,7 +61,10 @@ internal object RootHotspotTetherState {
         // --short must finish with the explicit AOSP sentinel. A header
         // alone can be a truncated dump, not evidence that no AP exists.
         if (lines.getOrNull(log + 1) != "<log removed for brevity>" ||
-            lines.drop(log + 2).any { it.isNotEmpty() }) return null
+            lines.drop(log + 2).any { it.isNotEmpty() }
+        ) {
+            return null
+        }
         val states = linkedMapOf<String, State>()
         for (line in lines.subList(start + 1, end)) {
             val match = row.matchEntire(line) ?: return null

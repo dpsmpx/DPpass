@@ -58,8 +58,10 @@ class ServerlessModeTest {
             val plan = ServerlessMode.plan(settings, sites, policy, ipv4Only = true)
             assertEquals(com.dpsmpx.dppass.routing.DnsStrategy.IPV4_ONLY, config.dns.strategy)
             assertEquals(config.dns, plan.dns)
-            assertEquals(com.dpsmpx.dppass.routing.DnsStrategy.PREFER_IPV4,
-                ServerlessMode.config(settings, policy).dns.strategy)
+            assertEquals(
+                com.dpsmpx.dppass.routing.DnsStrategy.PREFER_IPV4,
+                ServerlessMode.config(settings, policy).dns.strategy,
+            )
         }
     }
 

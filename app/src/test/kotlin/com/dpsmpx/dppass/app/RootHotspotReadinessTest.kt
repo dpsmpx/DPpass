@@ -20,16 +20,25 @@ class RootHotspotReadinessTest {
     }
 
     @Test fun savedClaimIsReportedWithoutExposingItsContents() {
-        val record = RootHotspotOwnerRecord(9, RootHotspotAdmission.Mode.VPN, null,
-            java.util.UUID.randomUUID(), RootHotspotOwner(RootOwnerIdentity(123, "456"),
-                java.util.UUID.randomUUID()), RootHotspotNetworkFixture.slot)
+        val record = RootHotspotOwnerRecord(
+            9, RootHotspotAdmission.Mode.VPN, null,
+            java.util.UUID.randomUUID(),
+            RootHotspotOwner(
+                RootOwnerIdentity(123, "456"),
+                java.util.UUID.randomUUID(),
+            ),
+            RootHotspotNetworkFixture.slot,
+        )
         val root = RootHotspotRootAccess({ args, _ ->
             val script = args.last()
-            RootCommandRunner.CompleteResult(0, when {
-                "baseline_available" in script -> "baseline_available\n"
-                "printf 'present" in script -> "present\n" + record.line() + "\n"
-                else -> ""
-            })
+            RootCommandRunner.CompleteResult(
+                0,
+                when {
+                    "baseline_available" in script -> "baseline_available\n"
+                    "printf 'present" in script -> "present\n" + record.line() + "\n"
+                    else -> ""
+                },
+            )
         })
         val report = RootHotspotReadiness(root).inspect()
         assertEquals(RootHotspotReadiness.ClaimStatus.PRESENT, report.claim)
@@ -43,8 +52,9 @@ class RootHotspotReadinessTest {
             val output = when {
                 "baseline_available" in script -> "baseline_available\n"
                 "printf 'present" in script -> "absent\n"
-                "dumpsys tethering --short" in script -> "Tethering:\nTether state:\nUpstream wanted: false\n" +
-                    "Current upstream interface(s): null\nHardware offload:\nfixture\nLog:\n<log removed for brevity>\n"
+                "dumpsys tethering --short" in script ->
+                    "Tethering:\nTether state:\nUpstream wanted: false\n" +
+                        "Current upstream interface(s): null\nHardware offload:\nfixture\nLog:\n<log removed for brevity>\n"
                 "ip -o link show" in script -> "1: lo: <LOOPBACK> mtu 65536\n"
                 "ip -4 -o addr show" in script -> "1: lo inet 127.0.0.1/8 scope host lo\n"
                 else -> error("unexpected mutation")

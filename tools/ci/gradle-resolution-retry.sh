@@ -30,12 +30,18 @@ for attempt in 1 2 3 4; do
   if ! grep -Eq 'could not resolve plugin artifact|Could not resolve all (files|artifacts|dependencies)|Could not (GET|HEAD|download)' "$log"; then
     exit "$status"
   fi
+  # Authentication/authorization failures need a different remedy, not more traffic.
+  if grep -Eq 'Received status code (401|403) from server' "$log"; then
+    exit "$status"
+  fi
   if grep -Eq 'Received status code 429 from server' "$log"; then
     rate_limited=true
+  fi
+  # Once throttled, keep the cache and longer backoff for the entire invocation.
+  if [[ "$rate_limited" == true ]]; then
     echo "::warning::Gradle repository rate limited; retry $((attempt+1))/4 without refreshing cached dependencies"
     sleep "$((60 * (1 << (attempt-1))))"
   else
-    rate_limited=false
     echo "::warning::Gradle dependency resolution failed; retry $((attempt+1))/4 refreshing metadata using the same pinned versions"
     sleep "$((15 * (1 << (attempt-1))))"
   fi

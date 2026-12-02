@@ -18,6 +18,7 @@ internal class RootHotspotPlatformObservationSource(
             override val request: RootHotspotLifecycle.Request,
             val identity: RootHotspotInterfaceEvidence.Identity,
         ) : OwnerEvidence
+
         /** Positive request retirement; identity is null only when platform
          * independently establishes that no AP was created by this request. */
         data class Retired(
@@ -45,21 +46,34 @@ internal class RootHotspotPlatformObservationSource(
         result.takeIf { first == tether.stable() && owner == ownerEvidence() }
     }
 
-    private fun active(identity: RootHotspotInterfaceEvidence.Identity,
-                       state: RootHotspotTetherState.Snapshot,
-                       topology: RootHotspotInterfaceEvidence.Inventory): RootHotspotPlatformGate.Observation? {
+    private fun active(
+        identity: RootHotspotInterfaceEvidence.Identity,
+        state: RootHotspotTetherState.Snapshot,
+        topology: RootHotspotInterfaceEvidence.Inventory,
+    ): RootHotspotPlatformGate.Observation? {
         if (!request.matches(identity.session) || state.isolatedLocalOnly != identity.name) return null
-        if (RootHotspotInterfaceEvidence.discover(identity.session, topology,
-                setOf(identity.name), identity.gateway) != identity) return null
-        return RootHotspotPlatformGate.Observation(request, RootHotspotInterfaceEvidence.PlatformState.LOCAL_ONLY,
-            setOf(identity.name), identity.gateway, false)
+        if (RootHotspotInterfaceEvidence.discover(
+                identity.session, topology,
+                setOf(identity.name), identity.gateway,
+            ) != identity
+        ) {
+            return null
+        }
+        return RootHotspotPlatformGate.Observation(
+            request, RootHotspotInterfaceEvidence.PlatformState.LOCAL_ONLY,
+            setOf(identity.name), identity.gateway, false,
+        )
     }
 
-    private fun retired(identity: RootHotspotInterfaceEvidence.Identity?,
-                        state: RootHotspotTetherState.Snapshot,
-                        topology: RootHotspotInterfaceEvidence.Inventory): RootHotspotPlatformGate.Observation? {
+    private fun retired(
+        identity: RootHotspotInterfaceEvidence.Identity?,
+        state: RootHotspotTetherState.Snapshot,
+        topology: RootHotspotInterfaceEvidence.Inventory,
+    ): RootHotspotPlatformGate.Observation? {
         if (!state.idle) return null
-        val platformState = if (identity == null) RootHotspotInterfaceEvidence.PlatformState.ABSENT else {
+        val platformState = if (identity == null) {
+            RootHotspotInterfaceEvidence.PlatformState.ABSENT
+        } else {
             if (!request.matches(identity.session)) return null
             // Missing from tethering is not itself proof of a missing
             // kernel interface. Require consistent independent topology.
@@ -69,8 +83,9 @@ internal class RootHotspotPlatformObservationSource(
                     RootHotspotInterfaceEvidence.PlatformState.INACTIVE
                 else -> return null
             }
-            if (!RootHotspotInterfaceEvidence.stopped(identity, RootHotspotInterfaceEvidence.StopObservation(
-                    identity.session, true, candidate, topology))) return null
+            if (!RootHotspotInterfaceEvidence.stopped(identity, RootHotspotInterfaceEvidence.StopObservation(identity.session, true, candidate, topology))) {
+                return null
+            }
             candidate
         }
         return RootHotspotPlatformGate.Observation(request, platformState, emptySet(), null, true)

@@ -43,6 +43,14 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(list(totals.values()), [[6, 2, 2]])
         self.assertEqual(len(notes), 1)
 
+    def test_explicit_session_start_excludes_partial_previous_run(self):
+        start = "2026-11-29T10:00:00Z INFO app session_start version=0.8.3"
+        totals, notes = v.parse_log("\n".join((event(delivered=1, first_reply_timeout=7),
+                                               start, event(), event(method="split"))))
+        self.assertEqual(len(totals), 2)
+        self.assertTrue(all(values == [3, 1, 1] for values in totals.values()))
+        self.assertIn("строки до начала выбранного сеанса исключены", notes)
+
     def test_multiple_generations_keep_counts_without_exporting_ids(self):
         totals, _ = v.parse_log("\n".join([event(generation=123456), event(generation=123457)]))
         self.assertEqual(list(totals.values()), [[6, 2, 2]])

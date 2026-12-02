@@ -38,8 +38,8 @@ import com.dpsmpx.dppass.app.ui.SubscriptionsScreen
 import com.dpsmpx.dppass.app.ui.Ui
 import com.dpsmpx.dppass.app.ui.Zapret2AutoTestScreen
 import com.dpsmpx.dppass.connection.LocalProxyOffer
-import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.connection.Zapret2Backend
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
@@ -133,8 +133,10 @@ class MainActivity : Activity(), Host {
                 val restoreRequested = g.core.activation.state.activeConfig == null
                 val restoreStarted = Clock.MONOTONIC.nowMillis()
                 val restored = if (restoreRequested) g.core.restoreAwaitingActivation() else emptyList()
-                StartupPerformance.record(StartupPerformance.Phase.ACTIVITY_RESTORE, restoreStarted,
-                    restored = restoreRequested)
+                StartupPerformance.record(
+                    StartupPerformance.Phase.ACTIVITY_RESTORE, restoreStarted,
+                    restored = restoreRequested,
+                )
                 g to restored
             }
             val renderStarted = Clock.MONOTONIC.nowMillis()
@@ -410,8 +412,12 @@ class MainActivity : Activity(), Host {
                         val result = try {
                             g.storageReset.reset()
                         } catch (e: Exception) {
-                            Outcome.failure(Diagnostic.fromThrowable(DiagCode.STORAGE_WRITE_FAILED,
-                                "сброс хранилища прерван", e))
+                            Outcome.failure(
+                                Diagnostic.fromThrowable(
+                                    DiagCode.STORAGE_WRITE_FAILED,
+                                    "сброс хранилища прерван", e,
+                                ),
+                            )
                         }
                         AppGraph.storageRecovery.complete(result)
                     }
@@ -549,9 +555,11 @@ class MainActivity : Activity(), Host {
                 }
                 if (pendingDptsImport !== request) return@launch
                 val current = stack.lastOrNull() as? Zapret2AutoTestScreen
-                if (text == null || !request.matches(current, current?.importSnapshot()))
+                if (text == null || !request.matches(current, current?.importSnapshot())) {
                     toast(getString(R.string.dpts_file_failed))
-                else request.owner.offerImportedScript(text)
+                } else {
+                    request.owner.offerImportedScript(text)
+                }
             } finally {
                 if (pendingDptsImport === request) pendingDptsImport = null
             }
@@ -585,11 +593,13 @@ class MainActivity : Activity(), Host {
         }
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(when {
-                name.endsWith(".txt") -> "text/plain"
-                name.endsWith(".csv") -> "text/csv"
-                else -> "application/json"
-            })
+            .setType(
+                when {
+                    name.endsWith(".txt") -> "text/plain"
+                    name.endsWith(".csv") -> "text/csv"
+                    else -> "application/json"
+                },
+            )
             .putExtra(Intent.EXTRA_TITLE, name)
         try {
             @Suppress("DEPRECATION") // Activity Result API есть только в AndroidX, а его нет (D-34)
@@ -700,8 +710,9 @@ class MainActivity : Activity(), Host {
             requestCode == REQUEST_FILE && resultCode == RESULT_OK -> data?.data?.let(::readFile)
             requestCode == REQUEST_DPTS_FILE -> {
                 val uri = data?.data
-                if (resultCode == RESULT_OK && uri != null) readDptsFile(uri)
-                else {
+                if (resultCode == RESULT_OK && uri != null) {
+                    readDptsFile(uri)
+                } else {
                     pendingDptsImport = null
                     if (resultCode == RESULT_OK) toast(getString(R.string.dpts_file_failed))
                 }
@@ -709,8 +720,9 @@ class MainActivity : Activity(), Host {
             requestCode == REQUEST_QR && resultCode == RESULT_OK -> data?.data?.let(::readQr)
             requestCode == REQUEST_EXPORT -> {
                 val uri = data?.data
-                if (resultCode == RESULT_OK && uri != null) writeExport(uri)
-                else {
+                if (resultCode == RESULT_OK && uri != null) {
+                    writeExport(uri)
+                } else {
                     pendingExport.clear()
                     if (resultCode == RESULT_OK) toast(getString(R.string.export_failed))
                 }

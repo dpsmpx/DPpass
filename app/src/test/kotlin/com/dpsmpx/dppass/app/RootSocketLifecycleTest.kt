@@ -1,9 +1,9 @@
 package com.dpsmpx.dppass.app
 
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -211,8 +211,10 @@ class RootSocketLifecycleTest {
             assertFalse(File(dir, "installed").exists())
             assertOk(packet.start(owner, true, pidfd, helper))
             assertOk(packet.alive(true))
-            val snapshot = RootPacketMetrics.parse("output " + File(root, "metrics-output").readText() +
-                "input " + File(root, "metrics-input").readText())
+            val snapshot = RootPacketMetrics.parse(
+                "output " + File(root, "metrics-output").readText() +
+                    "input " + File(root, "metrics-input").readText(),
+            )
             assertEquals(RootPacketMetrics(2, 3, 0, 0), snapshot?.get("output"))
             assertEquals(RootPacketMetrics(4, 5, 1, 2), snapshot?.get("input"))
             assertOk(packet.readMetrics())
@@ -275,8 +277,7 @@ class RootSocketLifecycleTest {
         assertTrue(listOf("pid", "pid6", "generation", "ready-input").none { File(root, it).exists() })
     }
 
-    private fun fixtures(kind: RootPackagedHelper = RootPackagedHelper.SOCKET):
-        Pair<RootHelperDeployment.Staged, RootHelperDeployment.Staged> {
+    private fun fixtures(kind: RootPackagedHelper = RootPackagedHelper.SOCKET): Pair<RootHelperDeployment.Staged, RootHelperDeployment.Staged> {
         val pidfd = System.getenv("DPPASS_ROOT_SOCKET_TEST_PIDFD")
         val socket = System.getenv("DPPASS_ROOT_SOCKET_TEST_HELPER")
         assumeTrue(pidfd != null && socket != null, "requires the host ROOT socket fixtures from CI")

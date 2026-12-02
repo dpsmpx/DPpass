@@ -6,8 +6,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class RootHotspotFirewallEvidenceTest {
-    private val identity = RootHotspotInterfaceEvidence.Identity(
-        RootHotspotAdmission.Session(9, 12, RootHotspotAdmission.Mode.VPN), "wlan1", "192.168.43.1")
+    private val identity = RootHotspotInterfaceEvidence.Identity(RootHotspotAdmission.Session(9, 12, RootHotspotAdmission.Mode.VPN), "wlan1", "192.168.43.1")
     private val plan = RootHotspotNetworkPlan(identity, "dpgateway", RootHotspotNetworkFixture.slot, "0123456789abcdef")
     private val guard = plan.firewallExpected(false)
     private val active = plan.firewallExpected(true)
@@ -15,8 +14,10 @@ class RootHotspotFirewallEvidenceTest {
     private val input = RootHotspotFirewallEvidence.Chain.INPUT4
     private val dns = RootHotspotFirewallEvidence.Chain.DNS4
 
-    private fun dump(chain: RootHotspotFirewallEvidence.Chain,
-                     rules: List<String>, tail: List<String> = emptyList()): String =
+    private fun dump(
+        chain: RootHotspotFirewallEvidence.Chain,
+        rules: List<String>, tail: List<String> = emptyList(),
+    ): String =
         (listOf("-P " + chain.chain + " ACCEPT") + rules + tail).joinToString("\n", postfix = "\n")
 
     @Test fun guardAndAttachedPrefixesMatchInsertionOrder() {
@@ -30,9 +31,19 @@ class RootHotspotFirewallEvidenceTest {
     }
 
     @Test fun completeKnownListingsAreAccepted() {
-        for (expected in listOf(guard, active)) for ((chain, rules) in expected) {
-            assertTrue(RootHotspotFirewallEvidence.matches(chain, dump(chain, rules,
-                listOf("-A " + chain.chain + " -j DROP")), rules))
+        for (expected in listOf(guard, active)) {
+            for ((chain, rules) in expected) {
+                assertTrue(
+                    RootHotspotFirewallEvidence.matches(
+                        chain,
+                        dump(
+                            chain, rules,
+                            listOf("-A " + chain.chain + " -j DROP"),
+                        ),
+                        rules,
+                    ),
+                )
+            }
         }
     }
 
@@ -46,23 +57,37 @@ class RootHotspotFirewallEvidenceTest {
     @Test fun duplicateOrForeignOwnershipIsRejected() {
         val rules = guard.getValue(forward)
         assertFalse(RootHotspotFirewallEvidence.matches(forward, dump(forward, rules + rules.first()), rules))
-        assertFalse(RootHotspotFirewallEvidence.matches(forward, dump(forward, rules,
-            listOf(rules.first().replace("0123456789abcdef", "fedcba9876543210"))), rules))
+        assertFalse(
+            RootHotspotFirewallEvidence.matches(
+                forward,
+                dump(
+                    forward, rules,
+                    listOf(rules.first().replace("0123456789abcdef", "fedcba9876543210")),
+                ),
+                rules,
+            ),
+        )
     }
 
     @Test fun truncatedAndMalformedListingsFailClosed() {
         val rules = guard.getValue(forward)
         val raw = dump(forward, rules)
-        for (bad in listOf(raw.dropLast(1), "", raw + "error\n", raw + "-P FORWARD DROP\n",
-            raw.replace("-P FORWARD ACCEPT", "-P INPUT ACCEPT"), raw + "\u0000\n")) {
+        for (bad in listOf(
+            raw.dropLast(1), "", raw + "error\n", raw + "-P FORWARD DROP\n",
+            raw.replace("-P FORWARD ACCEPT", "-P INPUT ACCEPT"), raw + "\u0000\n",
+        )) {
             assertFalse(RootHotspotFirewallEvidence.matches(forward, bad, rules))
         }
     }
 
     @Test fun knownCommentQuotesAndProtocolModuleAreNormalized() {
         val rules = guard.getValue(input)
-        val formatted = rules.map { it.replace("--comment dppass-hotspot-0123456789abcdef",
-            "--comment \"dppass-hotspot-0123456789abcdef\"").replace("-p udp ", "-p udp -m udp ") }
+        val formatted = rules.map {
+            it.replace(
+                "--comment dppass-hotspot-0123456789abcdef",
+                "--comment \"dppass-hotspot-0123456789abcdef\"",
+            ).replace("-p udp ", "-p udp -m udp ")
+        }
         assertTrue(RootHotspotFirewallEvidence.matches(input, dump(input, formatted), rules))
     }
 

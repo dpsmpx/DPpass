@@ -1,13 +1,13 @@
 package com.dpsmpx.dppass.app
 
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
 import java.util.UUID
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Test
 
 class RootHotspotClaimLeaseTest {
     private val session = RootHotspotAdmission.Session(9, 12, RootHotspotAdmission.Mode.VPN)
@@ -16,8 +16,13 @@ class RootHotspotClaimLeaseTest {
     private class Resource
     private fun reservation() = RootHotspotReservation<Resource> { }
 
-    private fun run(script: String) = RootCommandRunner.run(listOf("/bin/sh", "-c",
-        RootHotspotNetworkFixture.clean + script), 10_000).exitCode == 0
+    private fun run(script: String) = RootCommandRunner.run(
+        listOf(
+            "/bin/sh", "-c",
+            RootHotspotNetworkFixture.clean + script,
+        ),
+        10_000,
+    ).exitCode == 0
 
     private fun fixture(test: (File, RootHotspotClaim) -> Unit) {
         if (!File("/bin/sh").canExecute() || !run("command -v flock >/dev/null")) return
@@ -27,8 +32,13 @@ class RootHotspotClaimLeaseTest {
                 RootOwnerIdentity(ProcessHandle.current().pid().toInt(), RootProcessIdentity.currentAppStartTime()),
                 UUID.fromString(File("/proc/sys/kernel/random/boot_id").readText().trim()),
             )
-            test(dir, RootHotspotClaim.pending(session.generation, session.mode, owner, slot,
-                dir.path, adapterDirectories = emptyList()))
+            test(
+                dir,
+                RootHotspotClaim.pending(
+                    session.generation, session.mode, owner, slot,
+                    dir.path, adapterDirectories = emptyList(),
+                ),
+            )
         } finally {
             dir.deleteRecursively()
         }
@@ -39,11 +49,13 @@ class RootHotspotClaimLeaseTest {
         val marker = File(dir, "hotspot.owner")
         val resource = Resource()
         val pending = reservation()
-        assertTrue(lease.reserveAndRequest(pending) {
-            assertTrue(marker.exists())
-            assertEquals(null, RootHotspotOwnerRecord.parse(marker.readText())?.session)
-            it.started(resource)
-        })
+        assertTrue(
+            lease.reserveAndRequest(pending) {
+                assertTrue(marker.exists())
+                assertEquals(null, RootHotspotOwnerRecord.parse(marker.readText())?.session)
+                it.started(resource)
+            },
+        )
         assertEquals(resource, pending.take(1000))
         assertThrows(IllegalStateException::class.java) { lease.owned(":") }
         assertTrue(lease.bind(identity))

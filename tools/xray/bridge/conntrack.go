@@ -104,19 +104,30 @@ func SetConnTracking(on bool) {
 }
 
 func (t *connTracker) setEnabled(on bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.enabled.Store(on)
 	if !on {
-		t.mu.Lock()
 		t.live = map[uint64]*trackedConn{}
 		t.closed = nil
 		t.skipped = 0
-		t.mu.Unlock()
 	}
 }
 
 // open — новое соединение; nil — учёт выключен или открытых слишком много.
-func (t *connTracker) open(ctx context.Context, dest xnet.Destination) (context.Context, *trackedConn) {
+func (t *connTracker) open(ctx context.Context, dest xnet.Destination, route string) (context.Context, *trackedConn) {
 	if !t.enabled.Load() {
+		return ctx, nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// Admission and disabling share the lock. A connection cannot publish
+	// a record after the user has cleared the tracker.
+	if !t.enabled.Load() {
+		return ctx, nil
+	}
+	if len(t.live) >= connMaxLive {
+		t.skipped++
 		return ctx, nil
 	}
 	outbounds := session.OutboundsFromContext(ctx)
@@ -136,6 +147,7 @@ func (t *connTracker) open(ctx context.Context, dest xnet.Destination) (context.
 		target:  dest.NetAddr(),
 		start:   t.now(),
 		state:   connOpen,
+		route:   route,
 		ob:      outbounds[len(outbounds)-1],
 		content: content,
 	}
@@ -144,12 +156,6 @@ func (t *connTracker) open(ctx context.Context, dest xnet.Destination) (context.
 		if in.Source.IsValid() {
 			c.source = in.Source.NetAddr()
 		}
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if len(t.live) >= connMaxLive {
-		t.skipped++
-		return ctx, nil
 	}
 	t.live[c.id] = c
 	return ctx, c
@@ -171,7 +177,10 @@ func (c *trackedConn) capture() {
 	}
 	protocol := c.content.Protocol
 	c.t.mu.Lock()
-	c.route, c.domain, c.protocol = route, domain, protocol
+	if route != "" {
+		c.route = route
+	}
+	c.domain, c.protocol = domain, protocol
 	c.t.mu.Unlock()
 }
 
@@ -198,6 +207,11 @@ func (c *trackedConn) finish(failed bool) {
 		t := c.t
 		t.mu.Lock()
 		defer t.mu.Unlock()
+		// A connection from a cleared tracking session cannot resurrect
+		// its addresses when it eventually closes, even after re-enabling.
+		if !t.enabled.Load() || t.live[c.id] != c {
+			return
+		}
 		c.end = t.now()
 		c.state = connClosed
 		if failed {
@@ -213,20 +227,22 @@ func (c *trackedConn) finish(failed bool) {
 
 // trackingDispatcher — диспетчер ядра с учётом соединений.
 type trackingDispatcher struct {
-	inner *dispatcher.DefaultDispatcher
+	inner     *dispatcher.DefaultDispatcher
+	outbounds outbound.Manager
 }
 
 func init() {
 	// Маркер обёртки — сообщение, у которого в Xray нет своей фабрики.
 	common.Must(common.RegisterConfig((*dispatcher.SessionConfig)(nil), func(ctx context.Context, _ interface{}) (interface{}, error) {
-		d := new(dispatcher.DefaultDispatcher)
+		d := &trackingDispatcher{inner: new(dispatcher.DefaultDispatcher)}
 		// Те же зависимости, что у фабрики Xray: и порядок готовности тот же.
 		if err := core.RequireFeatures(ctx, func(om outbound.Manager, router routing.Router, pm policy.Manager, sm stats.Manager, _ dns.Client) error {
-			return d.Init(&dispatcher.Config{}, om, router, pm, sm)
+			d.outbounds = om
+			return d.inner.Init(&dispatcher.Config{}, om, router, pm, sm)
 		}); err != nil {
 			return nil, err
 		}
-		return &trackingDispatcher{inner: d}, nil
+		return d, nil
 	}))
 }
 
@@ -247,10 +263,21 @@ func (d *trackingDispatcher) Start() error { return d.inner.Start() }
 
 func (d *trackingDispatcher) Close() error { return d.inner.Close() }
 
+// Forced routing is known before asynchronous dispatch. Preserve it when a
+// caller closes its pipe before we can safely read the dispatcher's session.
+func (d *trackingDispatcher) forcedRoute(ctx context.Context) string {
+	if tag := session.GetForcedOutboundTagFromContext(ctx); tag != "" {
+		if handler := d.outbounds.GetHandler(tag); handler != nil {
+			return handler.Tag()
+		}
+	}
+	return ""
+}
+
 // Dispatch — входы прокси (раздача, без VPN): ядро отдаёт входу свою пару
 // каналов; учёт — на стороне входа: запись — к серверу, чтение — ответ.
 func (d *trackingDispatcher) Dispatch(ctx context.Context, dest xnet.Destination) (*transport.Link, error) {
-	ctx, c := tracker.open(ctx, dest)
+	ctx, c := tracker.open(ctx, dest, d.forcedRoute(ctx))
 	link, err := d.inner.Dispatch(ctx, dest)
 	if c == nil {
 		return link, err
@@ -268,7 +295,7 @@ func (d *trackingDispatcher) Dispatch(ctx context.Context, dest xnet.Destination
 // DispatchLink — вход TUN и тестовый вход: каналы входа ядро передаёт
 // исходящему; чтение — от программы к серверу, запись — ответ.
 func (d *trackingDispatcher) DispatchLink(ctx context.Context, dest xnet.Destination, link *transport.Link) error {
-	ctx, c := tracker.open(ctx, dest)
+	ctx, c := tracker.open(ctx, dest, d.forcedRoute(ctx))
 	if c == nil {
 		return d.inner.DispatchLink(ctx, dest, link)
 	}
@@ -394,6 +421,9 @@ func (t *connTracker) snapshot() ([]string, bool, uint64) {
 	now := t.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if !t.enabled.Load() {
+		return nil, false, 0
+	}
 	keep := t.closed[:0]
 	for _, c := range t.closed {
 		if now.Sub(c.end) <= connRetain {

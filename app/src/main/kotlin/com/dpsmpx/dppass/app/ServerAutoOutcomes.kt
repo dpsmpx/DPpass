@@ -10,7 +10,13 @@ import com.dpsmpx.dppass.network.NetworkType
 
 /** Порядок контекстов соответствует строкам серверной модели V4. */
 internal enum class ServerAutoContext {
-    MOBILE_TCP, MOBILE_QUIC, WIFI_TCP, WIFI_QUIC, OTHER_TCP, OTHER_QUIC;
+    MOBILE_TCP,
+    MOBILE_QUIC,
+    WIFI_TCP,
+    WIFI_QUIC,
+    OTHER_TCP,
+    OTHER_QUIC,
+    ;
 
     companion object {
         fun of(network: NetworkType, transport: TransportClass): ServerAutoContext {
@@ -46,7 +52,8 @@ internal data class ServerAutoContextOutcome(
     val unmeasured: Int get() = attempted - verifiedSuccesses - measuredFailures
 
     fun log(logger: Logger, observationsBefore: Long?) {
-        logger.info("server_auto_outcome",
+        logger.info(
+            "server_auto_outcome",
             "context" to context,
             "model_scored" to (observationsBefore != null),
             "observations_before" to observationsBefore,
@@ -58,7 +65,8 @@ internal data class ServerAutoContextOutcome(
             "measured_failures" to measuredFailures,
             "unmeasured" to unmeasured,
             "first_attempt" to firstEvidence,
-            "first_moved" to firstMoved)
+            "first_moved" to firstMoved,
+        )
     }
 }
 
@@ -86,9 +94,11 @@ internal fun serverAutoOutcomes(
                 val records = attemptsByProfile[id] ?: continue
                 attempted++
                 if (moved) attemptedMoved++
-                when (records.firstNotNullOfOrNull { record ->
-                    record.measuredServerEvidence().takeUnless { it == ServerLearningEvidence.NONE }
-                }) {
+                when (
+                    records.firstNotNullOfOrNull { record ->
+                        record.measuredServerEvidence().takeUnless { it == ServerLearningEvidence.NONE }
+                    }
+                ) {
                     ServerLearningEvidence.VERIFIED_SUCCESS -> verifiedSuccesses++
                     ServerLearningEvidence.MEASURED_FAILURE -> measuredFailures++
                     else -> Unit
@@ -98,7 +108,9 @@ internal fun serverAutoOutcomes(
                     firstMoved = moved
                 }
             }
-            ServerAutoContextOutcome(context, candidates.size, plannedMoved, attempted, attemptedMoved,
-                verifiedSuccesses, measuredFailures, firstEvidence, firstMoved)
+            ServerAutoContextOutcome(
+                context, candidates.size, plannedMoved, attempted, attemptedMoved,
+                verifiedSuccesses, measuredFailures, firstEvidence, firstMoved,
+            )
         }
 }

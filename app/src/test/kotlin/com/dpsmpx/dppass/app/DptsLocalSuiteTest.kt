@@ -1,7 +1,7 @@
 package com.dpsmpx.dppass.app
 
-import com.dpsmpx.dppass.engine.xray.DptsScript
 import com.dpsmpx.dppass.engine.xray.DptsInterruption
+import com.dpsmpx.dppass.engine.xray.DptsScript
 import com.dpsmpx.dppass.engine.xray.Zapret2GoogleProbe
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -9,14 +9,17 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class DptsLocalSuiteTest {
-    private fun row(case: DptsLocalCase) = Zapret2GoogleProbe(
-        case.outcome, 0, 0, 10, if (case.method == "plain") 0 else 1, 0)
+    private fun row(case: DptsLocalCase) = Zapret2GoogleProbe(case.outcome, 0, 0, 10, if (case.method == "plain") 0 else 1, 0)
 
     @Test fun offlineAdmissionOnlyForFixedLocalOperations() {
-        assertEquals(DptsLocalSuite.HTTP_COMBINED,
-            DptsLocalSuite.fromScript("dpts 1\nhost example.com\nsuite local_http_combined"))
-        assertEquals(DptsLocalSuite.TLS,
-            DptsLocalSuite.fromScript("dpts 1\nhost example.com\nsuite local_tls"))
+        assertEquals(
+            DptsLocalSuite.HTTP_COMBINED,
+            DptsLocalSuite.fromScript("dpts 1\nhost example.com\nsuite local_http_combined"),
+        )
+        assertEquals(
+            DptsLocalSuite.TLS,
+            DptsLocalSuite.fromScript("dpts 1\nhost example.com\nsuite local_tls"),
+        )
         assertEquals(null, DptsLocalSuite.fromScript("dpts 1\nhost example.org\nhttps"))
         assertEquals(null, DptsLocalSuite.fromScript("dpts 1\nhost example.com\nlearn observe\nsuite local_tls"))
         assertEquals(null, DptsLocalSuite.fromScript("dpts 1\nhost example.org\nsuite site_https"))
@@ -28,8 +31,10 @@ class DptsLocalSuiteTest {
 
     @Test fun fixedCasesKeepOrderAndEndpoints() {
         assertEquals(listOf("plain", "http-hostcase", "http-hostows"), DptsLocalSuite.HTTP.cases.map { it.method })
-        assertEquals(listOf("local_tls12", "local_tls12", "local_tls12", "local_tls13", "local_tls13", "local_tls13"),
-            DptsLocalSuite.TLS.cases.map { it.target })
+        assertEquals(
+            listOf("local_tls12", "local_tls12", "local_tls12", "local_tls13", "local_tls13", "local_tls13"),
+            DptsLocalSuite.TLS.cases.map { it.target },
+        )
     }
 
     @Test fun completeAndInterruptedReportsAreNeverTrainable() {
@@ -57,12 +62,14 @@ class DptsLocalSuiteTest {
             for (case in suite.cases) {
                 val good = row(case)
                 assertTrue(case.verified(good))
-                for (bad in listOf(good.copy(outcome = "ok"), good.copy(httpStatus = 200),
+                for (bad in listOf(
+                    good.copy(outcome = "ok"), good.copy(httpStatus = 200),
                     good.copy(bodyBytes = 1), good.copy(appliedDelta = good.appliedDelta + 1),
                     good.copy(skippedDelta = 1), good.copy(elapsedMillis = -1),
                     good.copy(dnsFingerprint = "abcdef12"), good.copy(dnsAnswers = 1),
                     good.copy(protocol = "h1"), good.copy(ipIndex = 1),
-                    good.copy(tlsStage = "tls_verified"), good.copy(alpn = "h2"))) {
+                    good.copy(tlsStage = "tls_verified"), good.copy(alpn = "h2"),
+                )) {
                     assertFalse(case.verified(bad))
                 }
             }
@@ -71,18 +78,24 @@ class DptsLocalSuiteTest {
 
     @Test fun combinedPresetHasTwelveCasesAndCompilerBudgetMatches() {
         val suite = DptsLocalSuite.ACCEPTANCE
-        assertEquals(listOf("HTTP / plain", "HTTP / http-hostcase", "HTTP / http-hostows",
-            "HTTP / http-host-combined", "TLS 1.2 / plain", "TLS 1.2 / multisplit",
-            "TLS 1.2 / tlsrec-split", "TLS 1.2 / tlsrec-chain", "TLS 1.3 / plain",
-            "TLS 1.3 / multisplit", "TLS 1.3 / tlsrec-split", "TLS 1.3 / tlsrec-chain"),
-            suite.cases.map { it.label })
+        assertEquals(
+            listOf(
+                "HTTP / plain", "HTTP / http-hostcase", "HTTP / http-hostows",
+                "HTTP / http-host-combined", "TLS 1.2 / plain", "TLS 1.2 / multisplit",
+                "TLS 1.2 / tlsrec-split", "TLS 1.2 / tlsrec-chain", "TLS 1.3 / plain",
+                "TLS 1.3 / multisplit", "TLS 1.3 / tlsrec-split", "TLS 1.3 / tlsrec-chain",
+            ),
+            suite.cases.map { it.label },
+        )
         assertEquals(12, suite.cases.size)
         assertEquals(60_000L, suite.budgetMs)
         assertEquals(3, suite.cases.count { it.method == "plain" })
-        for ((id, local) in listOf("local_http_hostcase" to DptsLocalSuite.HTTP,
+        for ((id, local) in listOf(
+            "local_http_hostcase" to DptsLocalSuite.HTTP,
             "local_http_combined" to DptsLocalSuite.HTTP_COMBINED,
             "local_tls_chain" to DptsLocalSuite.TLS_CHAIN,
-            "local_tls" to DptsLocalSuite.TLS, "local_acceptance" to suite)) {
+            "local_tls" to DptsLocalSuite.TLS, "local_acceptance" to suite,
+        )) {
             val plan = DptsScript.compile("dpts 1\nhost example.com\nlearn off\nsuite $id")
             assertEquals(local.budgetMs, plan.budgetMs)
             assertFalse(plan.observeLearning)
@@ -94,8 +107,10 @@ class DptsLocalSuiteTest {
         }
         val legacy = suite.cases.filterNot { it.method in setOf("http-host-combined", "tlsrec-chain") }.map(::row)
         assertTrue(suite.report(legacy).contains("ACCEPTANCE: NOT_VERIFIED"))
-        for (invalid in listOf(rows.dropLast(1), rows + rows.first(),
-            listOf(rows.first().copy(skippedDelta = 1)) + rows.drop(1))) {
+        for (invalid in listOf(
+            rows.dropLast(1), rows + rows.first(),
+            listOf(rows.first().copy(skippedDelta = 1)) + rows.drop(1),
+        )) {
             assertTrue(suite.report(invalid).contains("ACCEPTANCE: NOT_VERIFIED"))
         }
     }
@@ -117,29 +132,43 @@ class DptsLocalSuiteTest {
             val rows = csvRows(suite.csv(suite.cases.map(::row)))
             assertEquals(suite.cases.map { it.label }, rows.map { it["label"] })
             assertEquals(suite.cases.indices.map { (it + 1).toString() }, rows.map { it["case_index"] })
-            assertTrue(rows.all {
-                it["format"] == "dpts_local1" && it["suite"] == suite.name &&
-                    it["run_state"] == "completed" && it["verified"] == "true" &&
-                    it["acceptance"] == "PASS" && it["training_eligible"] == "false" &&
-                    it["physical_network_acceptance"] == "not_measured" &&
-                    it["observation"] == "observed" && it["version"] == ""
-            })
+            assertTrue(
+                rows.all {
+                    it["format"] == "dpts_local1" && it["suite"] == suite.name &&
+                        it["run_state"] == "completed" && it["verified"] == "true" &&
+                        it["acceptance"] == "PASS" && it["training_eligible"] == "false" &&
+                        it["physical_network_acceptance"] == "not_measured" &&
+                        it["observation"] == "observed" && it["version"] == ""
+                },
+            )
         }
     }
 
     @Test fun localCsvDistinguishesMissingFromUnverifiedAndRetainsStopReason() {
         val suite = DptsLocalSuite.ACCEPTANCE
         val good = row(suite.cases.first())
-        val rows = csvRows(suite.csv(listOf(good, row(suite.cases[1]).copy(skippedDelta = 1)),
-            DptsInterruption.USER_STOP))
+        val rows = csvRows(
+            suite.csv(
+                listOf(good, row(suite.cases[1]).copy(skippedDelta = 1)),
+                DptsInterruption.USER_STOP,
+            ),
+        )
         assertEquals(12, rows.size)
         assertEquals("true", rows[0]["verified"])
         assertEquals("false", rows[1]["verified"])
         assertEquals("1", rows[1]["skipped_delta"])
-        assertTrue(rows.drop(2).all { it["observation"] == "missing" && it["verified"] == "" &&
-            it["elapsed_ms"] == "" && it["outcome"] == "" })
-        assertTrue(rows.all { it["run_state"] == "interrupted" &&
-            it["interruption"] == DptsInterruption.USER_STOP.wire && it["acceptance"] == "NOT_VERIFIED" })
+        assertTrue(
+            rows.drop(2).all {
+                it["observation"] == "missing" && it["verified"] == "" &&
+                    it["elapsed_ms"] == "" && it["outcome"] == ""
+            },
+        )
+        assertTrue(
+            rows.all {
+                it["run_state"] == "interrupted" &&
+                    it["interruption"] == DptsInterruption.USER_STOP.wire && it["acceptance"] == "NOT_VERIFIED"
+            },
+        )
     }
 
     @Test fun localCsvCannotClaimPassWithExtraRowsOrUntrustedOutcome() {
@@ -165,10 +194,14 @@ class DptsLocalSuiteTest {
             }
             val identity = DptsBuildIdentity.capture(file, 0, "0.8.3-rc.12")
             val result = csvRows(suite.csv(suite.cases.map(::row), buildIdentity = identity))
-            assertTrue(result.all { it["version"] == identity.version &&
-                it["base_apk_sha256"] == identity.baseDigest &&
-                it["apk_arm64_jni_sha256"] == identity.arm64JniDigest &&
-                it["single_apk_identity"] == "true" && it["physical_network_acceptance"] == "not_measured" })
+            assertTrue(
+                result.all {
+                    it["version"] == identity.version &&
+                        it["base_apk_sha256"] == identity.baseDigest &&
+                        it["apk_arm64_jni_sha256"] == identity.arm64JniDigest &&
+                        it["single_apk_identity"] == "true" && it["physical_network_acceptance"] == "not_measured"
+                },
+            )
         } finally {
             file.delete()
         }

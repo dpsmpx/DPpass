@@ -1,7 +1,7 @@
 package com.dpsmpx.dppass.app
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -19,12 +19,14 @@ class DptsDiagnosticJobTest {
         var secondRan = false
         val slot = DptsDiagnosticJob(this) {}
         try {
-            assertTrue(slot.start {
-                withContext(NonCancellable) {
-                    entered.complete(Unit)
-                    release.await()
-                }
-            })
+            assertTrue(
+                slot.start {
+                    withContext(NonCancellable) {
+                        entered.complete(Unit)
+                        release.await()
+                    }
+                },
+            )
             withTimeout(5000) { entered.await() }
             assertTrue(slot.busy)
             slot.cancel()

@@ -25,14 +25,18 @@ class DptsRunWindowTest {
         assertFalse(DptsRunWindow(-1L, 12000).canFinish(0L))
     }
 
-    @Test fun ContractFailuresAreNotOrdinaryNetworkObservations() {
-        for (outcome in listOf("engine_off", "dns_not_prepared", "invalid_target",
+    @Test fun contractFailuresAreNotOrdinaryNetworkObservations() {
+        for (outcome in listOf(
+            "engine_off", "dns_not_prepared", "invalid_target",
             "invalid_strategy", "invalid_index", "invalid_timeout", "unsupported",
-            "contract_error")) {
+            "contract_error",
+        )) {
             assertTrue(DptsRunWindow.invalidExecution(outcome))
         }
-        for (outcome in listOf("ok", "timeout_tls_no_reply", "dial_failed",
-            "http_status", "quic_timeout_no_reply")) {
+        for (outcome in listOf(
+            "ok", "timeout_tls_no_reply", "dial_failed",
+            "http_status", "quic_timeout_no_reply",
+        )) {
             assertFalse(DptsRunWindow.invalidExecution(outcome))
         }
     }

@@ -34,8 +34,10 @@ internal class RootHotspotEgressCoordinator<R : Any>(
 
     private fun refused() = RootHotspotAdmission.Evidence(false, null, null, null, null, null, null)
 
-    override fun prepare(resource: R, identity: RootHotspotInterfaceEvidence.Identity,
-                         owned: (String) -> Boolean): RootHotspotAdmission.Evidence {
+    override fun prepare(
+        resource: R, identity: RootHotspotInterfaceEvidence.Identity,
+        owned: (String) -> Boolean,
+    ): RootHotspotAdmission.Evidence {
         check(state == State.NEW)
         val selected = planFor(identity)
         require(selected.identity == identity)
@@ -48,7 +50,10 @@ internal class RootHotspotEgressCoordinator<R : Any>(
         state = State.GUARD_ATTEMPTED
         guardAttempted = true
         if (!owned(selected.guard()) || !firewall.stable(selected.firewallExpected(false)) ||
-            !routing.stable(selected, false) || !driver.verifyGuard(selected)) return refused()
+            !routing.stable(selected, false) || !driver.verifyGuard(selected)
+        ) {
+            return refused()
+        }
         state = State.ENGINE_ATTEMPTED
         engineAttempted = true
         if (!driver.startEngine(resource, selected)) return refused()
@@ -64,11 +69,17 @@ internal class RootHotspotEgressCoordinator<R : Any>(
         if (!driver.platformSafe(checkNotNull(resource), identity) ||
             !firewall.stable(selected.firewallExpected(false)) ||
             !routing.stable(selected, false) || !driver.verifyGuard(selected) ||
-            RootHotspotAdmission.refusal(identity.session, driver.evidence(selected)) != null) return false
+            RootHotspotAdmission.refusal(identity.session, driver.evidence(selected)) != null
+        ) {
+            return false
+        }
         state = State.ATTACH_ATTEMPTED
         attachAttempted = true
         if (!owned(selected.attach()) || !firewall.stable(selected.firewallExpected(true)) ||
-            !routing.stable(selected, true) || !driver.verifyAttached(selected)) return false
+            !routing.stable(selected, true) || !driver.verifyAttached(selected)
+        ) {
+            return false
+        }
         state = State.READY
         return true
     }
@@ -96,8 +107,10 @@ internal class RootHotspotEgressCoordinator<R : Any>(
         // controller independently closes the AP even on exception.
         detached = !attachAttempted
         try {
-            if (attachAttempted) detached = owned(selected.detach()) &&
-                firewall.stable(selected.firewallExpected(false)) && routing.stable(selected, false)
+            if (attachAttempted) {
+                detached = owned(selected.detach()) &&
+                    firewall.stable(selected.firewallExpected(false)) && routing.stable(selected, false)
+            }
         } finally {
             if (engineAttempted && driver.stopEngine(selected) && driver.verifyEngineStopped(selected)) {
                 engineAttempted = false

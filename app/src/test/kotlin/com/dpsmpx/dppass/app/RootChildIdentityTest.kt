@@ -1,11 +1,11 @@
 package com.dpsmpx.dppass.app
 
-import java.io.File
-import java.nio.file.Files
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
 
 class RootChildIdentityTest {
     @Test fun strictLifecycleHealthRequiresNativeLiveReceiptAndCompleteIdentity() {
@@ -140,7 +140,13 @@ class RootChildIdentityTest {
                 neither()
             }
             pid.writeText("123\n")
-            for (invalid in listOf("v1 launch 123 bad $firstBoot", "v1 other 123 456 $firstBoot", "v1 launch 124 456 $firstBoot", "v2 launch 123 456 $firstBoot")) {
+            val invalidRecords = listOf(
+                "v1 launch 123 bad $firstBoot",
+                "v1 other 123 456 $firstBoot",
+                "v1 launch 124 456 $firstBoot",
+                "v2 launch 123 456 $firstBoot",
+            )
+            for (invalid in invalidRecords) {
                 record.writeText(invalid)
                 neither()
             }
@@ -252,8 +258,10 @@ class RootChildIdentityTest {
             // Simulate a positive post-signal death proof without touching
             // any real process. The sidecar remains for lifecycle retirement.
             reset()
-            val terminated = run("kill() { echo \"\$1\" > '${signal.path}'; " +
-                "printf '%s\\n' '${statLine("456", "Z")}' > '${stat.path}'; return 0; }\n")
+            val terminated = run(
+                "kill() { echo \"\$1\" > '${signal.path}'; " +
+                    "printf '%s\\n' '${statLine("456", "Z")}' > '${stat.path}'; return 0; }\n",
+            )
             assertEquals(0, terminated.exitCode)
             assertEquals("123", signal.readText().trim())
             assertFalse(pid.exists())

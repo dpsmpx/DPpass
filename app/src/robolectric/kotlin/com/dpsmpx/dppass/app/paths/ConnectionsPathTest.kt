@@ -80,14 +80,30 @@ class ConnectionsPathTest {
             }
             val table = act.view(a, GridTable::class.java)
             expect(table != null) { "нет таблицы на экране; видно: ${act.texts(a)}" }
-            fun cell(row: Int, col: ConnColumn): String = act.d.main { table!!.model!!.text(row, ConnectionsScreen.LIVE.indexOf(col)) }
-            fun rows(): Int = act.d.main { table!!.model?.rows ?: 0 }
-            act.d.waitUntil("строка пробы в таблице", 15_000) { rows() > 0 }
-            val proxy = (0 until rows()).firstOrNull { cell(it, ConnColumn.ROUTE) == c.getString(R.string.conn_route_proxy) }
-            expect(proxy != null) { "нет соединения через сервер: ${(0 until rows()).map { cell(it, ConnColumn.HOST) + " " + cell(it, ConnColumn.ROUTE) }}" }
-            val inbound = cell(proxy!!, ConnColumn.INBOUND)
-            expect(inbound == c.getString(R.string.conn_in_self)) { "проба DPpass — не своё соединение: $inbound" }
-            expect(cell(proxy, ConnColumn.STATE) != c.getString(R.string.conn_state_open)) { "проба после отказа всё ещё открыта" }
+            // The first visible row may precede the final route snapshot.
+            // Read the complete model on the UI thread in one turn.
+            fun finishedProbe(): Boolean = act.d.main {
+                val model = table!!.model ?: return@main false
+                fun value(row: Int, column: ConnColumn): String = model.text(row, ConnectionsScreen.LIVE.indexOf(column))
+                (0 until model.rows).any { row ->
+                    value(row, ConnColumn.ROUTE) == c.getString(R.string.conn_route_proxy) &&
+                        value(row, ConnColumn.INBOUND) == c.getString(R.string.conn_in_self) &&
+                        value(row, ConnColumn.STATE) != c.getString(R.string.conn_state_open)
+                }
+            }
+            try {
+                act.d.waitUntil("завершённая собственная проба через сервер", 15_000) { finishedProbe() }
+            } catch (e: AssertionError) {
+                val routes = act.d.main {
+                    val model = table!!.model
+                    (0 until (model?.rows ?: 0)).map { row ->
+                        listOf(ConnColumn.HOST, ConnColumn.ROUTE, ConnColumn.INBOUND, ConnColumn.STATE).map { col ->
+                            model!!.text(row, ConnectionsScreen.LIVE.indexOf(col))
+                        }
+                    }
+                }
+                throw AssertionError("${e.message}; строки: $routes", e)
+            }
 
             // Сортировка нажатием на заголовок: адрес — по алфавиту, снова — обратно.
             val host = ConnectionsScreen.LIVE.indexOf(ConnColumn.HOST)

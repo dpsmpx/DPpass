@@ -40,8 +40,10 @@ internal object RootHotspotRuntimeFactory {
         val gate = RootHotspotPlatformGate<WifiManager.LocalOnlyHotspotReservation>(request, inventory, platform::observe)
         val ap = RootHotspotAndroidAccessPoint(wifi, handler, gate, { notifyStopped(request) }, platform)
         val guardedProof = object : RootHotspotEngineDriver.Proof<WifiManager.LocalOnlyHotspotReservation> {
-            override fun platformSafe(resource: WifiManager.LocalOnlyHotspotReservation,
-                                      identity: RootHotspotInterfaceEvidence.Identity): Boolean =
+            override fun platformSafe(
+                resource: WifiManager.LocalOnlyHotspotReservation,
+                identity: RootHotspotInterfaceEvidence.Identity,
+            ): Boolean =
                 gate.discover(resource) == identity && offload.allows(identity) &&
                     RootHotspotTunInput.isPhysical(physicalNetwork, connectivity) &&
                     proof.platformSafe(resource, identity)
@@ -50,18 +52,25 @@ internal object RootHotspotRuntimeFactory {
             override fun evidence(plan: RootHotspotNetworkPlan): RootHotspotAdmission.Evidence {
                 val independent = proof.evidence(plan)
                 // A positive dump never fabricates a session proof.
-                return if (offload.allows(plan.identity)) independent
-                else independent.copy(noOffloadBypass = null)
+                return if (offload.allows(plan.identity)) {
+                    independent
+                } else {
+                    independent.copy(noOffloadBypass = null)
+                }
             }
             override fun attached(plan: RootHotspotNetworkPlan) = proof.attached(plan)
         }
         val egress = RootHotspotBoundEgress<WifiManager.LocalOnlyHotspotReservation>(request) { bound, plan ->
-            val driver = RootHotspotEngineDriver(RootHotspotEngineOwner.shared(sharedEngine),
+            val driver = RootHotspotEngineDriver(
+                RootHotspotEngineOwner.shared(sharedEngine),
                 config, { _, selected ->
                     check(selected === plan)
-                    RootHotspotTunAcquirer.acquire(app, root, bound, selected.identity.session,
-                        physicalNetwork, connectivity, mtu)
-                }, guardedProof)
+                    RootHotspotTunAcquirer.acquire(
+                        app, root, bound, selected.identity.session,
+                        physicalNetwork, connectivity, mtu,
+                    )
+                }, guardedProof,
+            )
             RootHotspotEgressCoordinator({ identity ->
                 require(identity == plan.identity)
                 plan

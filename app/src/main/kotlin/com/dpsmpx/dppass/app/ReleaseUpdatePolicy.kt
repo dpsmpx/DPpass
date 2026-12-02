@@ -22,6 +22,7 @@ internal object ReleaseUpdatePolicy {
             require(elapsed in 0 until budgetMillis) { "update deadline exceeded" }
         }
     }
+
     /** Shared across all release pages, not reset for each HTTP response. */
     class ListingBudget(private var remaining: Int = MAX_LISTING_BYTES) {
         init { require(remaining in 1..MAX_LISTING_BYTES) }

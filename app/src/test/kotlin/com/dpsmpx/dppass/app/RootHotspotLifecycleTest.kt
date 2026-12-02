@@ -25,16 +25,19 @@ class RootHotspotLifecycleTest {
         val first = session(1)
         val second = session(2)
         var cleanupCalls = 0
-        assertEquals(StartResult.READY, owner.start(first, {
-            assertEquals(State.STARTING, owner.snapshot().state)
-            assertEquals(StopResult.STALE, owner.stop(second))
-            evidence(first)
-        }, { true }, {
-            cleanupCalls++
-            assertEquals(State.STOPPING, owner.snapshot().state)
-            assertEquals(StopResult.BUSY, owner.stop(first))
-            RootHotspotShutdown.Result.STOPPED
-        }))
+        assertEquals(
+            StartResult.READY,
+            owner.start(first, {
+                assertEquals(State.STARTING, owner.snapshot().state)
+                assertEquals(StopResult.STALE, owner.stop(second))
+                evidence(first)
+            }, { true }, {
+                cleanupCalls++
+                assertEquals(State.STOPPING, owner.snapshot().state)
+                assertEquals(StopResult.BUSY, owner.stop(first))
+                RootHotspotShutdown.Result.STOPPED
+            }),
+        )
         assertEquals(StartResult.BUSY, owner.start(second, { error("must not prepare") }, { false }, { error("must not clean") }))
         assertEquals(StopResult.STALE, owner.stop(first.copy(downstreamIndex = 3)))
         assertEquals(StopResult.STALE, owner.stop(first.copy(mode = Mode.LOCAL_STRATEGIES)))
@@ -53,12 +56,15 @@ class RootHotspotLifecycleTest {
         val owner = RootHotspotLifecycle()
         val first = session(1)
         var attempts = 0
-        assertEquals(StartResult.CLEANUP_PENDING, owner.start(
-            first, { evidence(first).copy(confinedDns = null) }, { error("must not attach") }, {
-                attempts++
-                if (attempts < 3) RootHotspotShutdown.Result.GUARD_RETAINED else RootHotspotShutdown.Result.STOPPED
-            },
-        ))
+        assertEquals(
+            StartResult.CLEANUP_PENDING,
+            owner.start(
+                first, { evidence(first).copy(confinedDns = null) }, { error("must not attach") }, {
+                    attempts++
+                    if (attempts < 3) RootHotspotShutdown.Result.GUARD_RETAINED else RootHotspotShutdown.Result.STOPPED
+                },
+            ),
+        )
         assertEquals(RootHotspotLifecycle.Snapshot(State.CLEANUP_PENDING, first), owner.snapshot())
         assertEquals(StartResult.BUSY, owner.start(session(2), { error("must not prepare") }, { false }, { error("must not clean") }))
         assertEquals(StopResult.CLEANUP_PENDING, owner.stop(first))
@@ -84,10 +90,13 @@ class RootHotspotLifecycleTest {
         val first = session(1)
         val failure = IllegalStateException("stop failed")
         var attempts = 0
-        assertEquals(StartResult.READY, owner.start(first, { evidence(first) }, { true }, {
-            if (++attempts == 1) throw failure
-            RootHotspotShutdown.Result.STOPPED
-        }))
+        assertEquals(
+            StartResult.READY,
+            owner.start(first, { evidence(first) }, { true }, {
+                if (++attempts == 1) throw failure
+                RootHotspotShutdown.Result.STOPPED
+            }),
+        )
         assertSame(failure, assertThrows(IllegalStateException::class.java) { owner.stop(first) })
         assertEquals(RootHotspotLifecycle.Snapshot(State.CLEANUP_PENDING, first), owner.snapshot())
         assertEquals(StopResult.STOPPED, owner.stop(first))
@@ -99,11 +108,14 @@ class RootHotspotLifecycleTest {
         val first = session(1)
         val primary = IllegalStateException("prepare failed")
         var attempts = 0
-        assertSame(primary, assertThrows(IllegalStateException::class.java) {
-            owner.start(first, { throw primary }, { error("must not attach") }, {
-                if (++attempts == 1) RootHotspotShutdown.Result.CLEANUP_PENDING else RootHotspotShutdown.Result.STOPPED
-            })
-        })
+        assertSame(
+            primary,
+            assertThrows(IllegalStateException::class.java) {
+                owner.start(first, { throw primary }, { error("must not attach") }, {
+                    if (++attempts == 1) RootHotspotShutdown.Result.CLEANUP_PENDING else RootHotspotShutdown.Result.STOPPED
+                })
+            },
+        )
         assertEquals(State.CLEANUP_PENDING, owner.snapshot().state)
         assertEquals(StopResult.STOPPED, owner.stop(first))
     }
@@ -193,7 +205,9 @@ class RootHotspotLifecycleTest {
                     if (cleaned.incrementAndGet() == 1) {
                         pause.awaitRelease()
                         RootHotspotShutdown.Result.GUARD_RETAINED
-                    } else RootHotspotShutdown.Result.STOPPED
+                    } else {
+                        RootHotspotShutdown.Result.STOPPED
+                    }
                 })
             }
             pause.awaitEntry()
@@ -222,11 +236,14 @@ class RootHotspotLifecycleTest {
         val pool = Executors.newFixedThreadPool(2)
         val cleaned = AtomicInteger()
         try {
-            assertEquals(StartResult.READY, owner.start(first, { evidence(first) }, { true }, {
-                cleaned.incrementAndGet()
-                pause.awaitRelease()
-                RootHotspotShutdown.Result.STOPPED
-            }))
+            assertEquals(
+                StartResult.READY,
+                owner.start(first, { evidence(first) }, { true }, {
+                    cleaned.incrementAndGet()
+                    pause.awaitRelease()
+                    RootHotspotShutdown.Result.STOPPED
+                }),
+            )
             val stop = pool.submit<StopResult> { owner.stop(first) }
             pause.awaitEntry()
             pool.submit {
@@ -318,12 +335,15 @@ class RootHotspotLifecycleTest {
         val owner = RootHotspotLifecycle()
         val first = session(1)
         var attempts = 0
-        assertEquals(StartResult.CLEANUP_PENDING, owner.start(first, { evidence(first) }, {
-            assertEquals(StopResult.CANCEL_REQUESTED, owner.stop(first))
-            true
-        }, {
-            if (++attempts == 1) RootHotspotShutdown.Result.GUARD_RETAINED else RootHotspotShutdown.Result.STOPPED
-        }))
+        assertEquals(
+            StartResult.CLEANUP_PENDING,
+            owner.start(first, { evidence(first) }, {
+                assertEquals(StopResult.CANCEL_REQUESTED, owner.stop(first))
+                true
+            }, {
+                if (++attempts == 1) RootHotspotShutdown.Result.GUARD_RETAINED else RootHotspotShutdown.Result.STOPPED
+            }),
+        )
         assertEquals(RootHotspotLifecycle.Snapshot(State.CLEANUP_PENDING, first, true), owner.snapshot())
         assertEquals(StopResult.STOPPED, owner.stop(first))
         assertEquals(2, attempts)
@@ -355,15 +375,18 @@ class RootHotspotLifecycleTest {
         val first = session(1)
         val failure = IllegalStateException("prepare failed")
         var cleaned = 0
-        assertSame(failure, assertThrows(IllegalStateException::class.java) {
-            owner.start(first, {
-                assertEquals(StopResult.CANCEL_REQUESTED, owner.stop(first))
-                throw failure
-            }, { error("must not attach") }, {
-                cleaned++
-                RootHotspotShutdown.Result.STOPPED
-            })
-        })
+        assertSame(
+            failure,
+            assertThrows(IllegalStateException::class.java) {
+                owner.start(first, {
+                    assertEquals(StopResult.CANCEL_REQUESTED, owner.stop(first))
+                    throw failure
+                }, { error("must not attach") }, {
+                    cleaned++
+                    RootHotspotShutdown.Result.STOPPED
+                })
+            },
+        )
         assertEquals(1, cleaned)
         assertEquals(State.IDLE, owner.snapshot().state)
     }

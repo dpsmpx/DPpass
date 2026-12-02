@@ -26,14 +26,18 @@ class RootHotspotSessionRunnerTest {
             assertSame(resource, it)
             calls += "release"
         }
-        assertEquals(StartResult.READY, runner.start(session, 1000,
-            request = { calls += "request"; it.started(resource) },
-            prepare = { assertSame(resource, it); calls += "prepare"; evidence(session) },
-            attach = { assertSame(resource, it); calls += "attach"; true },
-            stopEgress = { calls += "egress"; true },
-            verifyStopped = { calls += "verify"; true },
-            retireGuards = { calls += "guards"; true },
-        ))
+        assertEquals(
+            StartResult.READY,
+            runner.start(
+                session, 1000,
+                request = { calls += "request"; it.started(resource) },
+                prepare = { assertSame(resource, it); calls += "prepare"; evidence(session) },
+                attach = { assertSame(resource, it); calls += "attach"; true },
+                stopEgress = { calls += "egress"; true },
+                verifyStopped = { calls += "verify"; true },
+                retireGuards = { calls += "guards"; true },
+            ),
+        )
         assertEquals(listOf("request", "prepare", "attach"), calls)
         assertEquals(StopResult.STOPPED, runner.stop(session))
         assertEquals(listOf("request", "prepare", "attach", "egress", "release", "verify", "guards"), calls)
@@ -45,14 +49,18 @@ class RootHotspotSessionRunnerTest {
         val calls = mutableListOf<String>()
         var stopped = false
         val runner = RootHotspotSessionRunner<Reservation> { calls += "release" }
-        assertEquals(StartResult.CLEANUP_PENDING, runner.start(session, 1000,
-            request = { it.started(Reservation()) },
-            prepare = { evidence(session).copy(noOffloadBypass = null) },
-            attach = { error("must not attach") },
-            stopEgress = { calls += "egress"; true },
-            verifyStopped = { calls += "verify"; stopped },
-            retireGuards = { calls += "guards"; true },
-        ))
+        assertEquals(
+            StartResult.CLEANUP_PENDING,
+            runner.start(
+                session, 1000,
+                request = { it.started(Reservation()) },
+                prepare = { evidence(session).copy(noOffloadBypass = null) },
+                attach = { error("must not attach") },
+                stopEgress = { calls += "egress"; true },
+                verifyStopped = { calls += "verify"; stopped },
+                retireGuards = { calls += "guards"; true },
+            ),
+        )
         assertEquals(listOf("egress", "release", "verify"), calls)
         assertEquals(State.CLEANUP_PENDING, runner.snapshot().state)
         stopped = true
@@ -71,14 +79,18 @@ class RootHotspotSessionRunnerTest {
             assertSame(resource, it)
             if (++releases == 1) throw primary
         }
-        assertEquals(StartResult.READY, runner.start(session, 1000,
-            request = { it.started(resource) },
-            prepare = { evidence(session) },
-            attach = { true },
-            stopEgress = { true },
-            verifyStopped = { verified++; true },
-            retireGuards = { retired++; true },
-        ))
+        assertEquals(
+            StartResult.READY,
+            runner.start(
+                session, 1000,
+                request = { it.started(resource) },
+                prepare = { evidence(session) },
+                attach = { true },
+                stopEgress = { true },
+                verifyStopped = { verified++; true },
+                retireGuards = { retired++; true },
+            ),
+        )
         assertSame(primary, assertThrows(IllegalStateException::class.java) { runner.stop(session) })
         assertEquals(State.CLEANUP_PENDING, runner.snapshot().state)
         assertEquals(0, verified)
@@ -97,7 +109,8 @@ class RootHotspotSessionRunnerTest {
         var stopped = false
         val runner = RootHotspotSessionRunner<Reservation> { releases++ }
         assertThrows(TimeoutException::class.java) {
-            runner.start(session, 1,
+            runner.start(
+                session, 1,
                 request = { pending = it },
                 prepare = { error("no reservation") },
                 attach = { error("must not attach") },
@@ -124,16 +137,20 @@ class RootHotspotSessionRunnerTest {
             assertSame(resource, it)
             released++
         }
-        assertSame(primary, assertThrows(IllegalStateException::class.java) {
-            runner.start(session, 1000,
-                request = { it.started(resource); throw primary },
-                prepare = { error("must not prepare") },
-                attach = { error("must not attach") },
-                stopEgress = { true },
-                verifyStopped = { true },
-                retireGuards = { true },
-            )
-        })
+        assertSame(
+            primary,
+            assertThrows(IllegalStateException::class.java) {
+                runner.start(
+                    session, 1000,
+                    request = { it.started(resource); throw primary },
+                    prepare = { error("must not prepare") },
+                    attach = { error("must not attach") },
+                    stopEgress = { true },
+                    verifyStopped = { true },
+                    retireGuards = { true },
+                )
+            },
+        )
         assertEquals(1, released)
         assertEquals(State.IDLE, runner.snapshot().state)
     }
@@ -142,17 +159,21 @@ class RootHotspotSessionRunnerTest {
         val session = session()
         var released = 0
         val runner = RootHotspotSessionRunner<Reservation> { released++ }
-        assertEquals(StartResult.CANCELLED, runner.start(session, 1000,
-            request = { it.started(Reservation()) },
-            prepare = {
-                assertEquals(StopResult.CANCEL_REQUESTED, runner.stop(session))
-                evidence(session)
-            },
-            attach = { error("must not attach") },
-            stopEgress = { true },
-            verifyStopped = { true },
-            retireGuards = { true },
-        ))
+        assertEquals(
+            StartResult.CANCELLED,
+            runner.start(
+                session, 1000,
+                request = { it.started(Reservation()) },
+                prepare = {
+                    assertEquals(StopResult.CANCEL_REQUESTED, runner.stop(session))
+                    evidence(session)
+                },
+                attach = { error("must not attach") },
+                stopEgress = { true },
+                verifyStopped = { true },
+                retireGuards = { true },
+            ),
+        )
         assertEquals(1, released)
         assertEquals(State.IDLE, runner.snapshot().state)
     }

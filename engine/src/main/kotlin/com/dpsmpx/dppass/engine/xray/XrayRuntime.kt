@@ -8,13 +8,13 @@ import com.dpsmpx.dppass.diagnostics.Redactor
 import com.dpsmpx.dppass.engine.ConnNetwork
 import com.dpsmpx.dppass.engine.ConnState
 import com.dpsmpx.dppass.engine.DesyncCounters
-import com.dpsmpx.dppass.engine.Zapret2Stages
 import com.dpsmpx.dppass.engine.EngineConnection
 import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.InboundKind
 import com.dpsmpx.dppass.engine.RouteKind
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.TrafficStats
+import com.dpsmpx.dppass.engine.Zapret2Stages
 
 /**
  * Нативная граница ядра Xray (D-25): то, что умеет мост `libdppassxray`
@@ -199,6 +199,7 @@ internal object XrayJni {
     @JvmStatic external fun nativeTraffic(): LongArray?
 
     @JvmStatic external fun nativePassiveQuality(): LongArray?
+
     @JvmStatic external fun nativeDisplayTraffic(): LongArray?
 
     @JvmStatic external fun nativeProbeDns(target: ByteArray, timeoutMillis: Int): ByteArray
@@ -227,11 +228,15 @@ internal object XrayJni {
 
     /** Coarse physical network class only: MOBILE, WIFI, OTHER. */
     @JvmStatic external fun nativeDPTSGeneration(): Long
-    @JvmStatic external fun nativeTrainZapret2NeuralFromDPTS(
-        network: ByteArray, methods: ByteArray, generation: Long): ByteArray
+
+    @JvmStatic external fun nativeTrainZapret2NeuralFromDPTS(network: ByteArray, methods: ByteArray, generation: Long): ByteArray
+
     @JvmStatic external fun nativeSnapshotZapret2NeuralModel(): ByteArray
+
     @JvmStatic external fun nativeAckZapret2NeuralModel(snapshot: ByteArray): ByteArray
+
     @JvmStatic external fun nativeTrainRootSocketModel(model: ByteArray, network: ByteArray, batch: ByteArray): ByteArray
+
     @JvmStatic external fun nativeRankRootSocketModel(model: ByteArray): Int
 
     @JvmStatic external fun nativeSetZapret2NeuralNetwork(network: ByteArray): ByteArray
@@ -422,16 +427,15 @@ class JniXrayRuntime private constructor() : XrayRuntime {
         fun configureZapret2Planner(socketPath: String?): XrayResult =
             XrayJni.decode(XrayJni.nativeSetZapret2Planner(socketPath.orEmpty().encodeToByteArray()))
 
-        /** Update selected domain overrides without reconnecting active TCP sessions. */
         /** Fixed google.com destination; never changes the active VPN profile. */
         fun probeZapret2Google(strategy: String, targetID: String, timeoutMillis: Int): Zapret2GoogleProbe =
-            Zapret2GoogleProbe.fromWire(
-                XrayJni.nativeProbeZapret2Google(strategy.encodeToByteArray(), targetID.encodeToByteArray(), timeoutMillis))
+            Zapret2GoogleProbe.fromWire(XrayJni.nativeProbeZapret2Google(strategy.encodeToByteArray(), targetID.encodeToByteArray(), timeoutMillis))
 
         /** Snapshot for an optional one-button report; no destination metadata. */
         fun snapshotZapret2Stages(): Zapret2Stages? =
             Zapret2Stages.fromWire(XrayJni.nativeZapret2Stages())
 
+        /** Update selected domain overrides without reconnecting active TCP sessions. */
         fun configureZapret2AdaptiveHosts(hostsText: String): XrayResult =
             XrayJni.decode(XrayJni.nativeSetZapret2AdaptiveHosts(hostsText.encodeToByteArray()))
 
@@ -439,14 +443,13 @@ class JniXrayRuntime private constructor() : XrayRuntime {
         fun configureZapret2NeuralModel(model: ByteArray): XrayResult =
             XrayJni.decode(XrayJni.nativeSetZapret2NeuralModel(model))
 
-        /** Only changed numeric weights, no hostnames/traffic, from the local Go model. */
         /** Update live contextual MLP only with independently validated DPTS proof. */
         fun dptsGeneration(): Long = XrayJni.nativeDPTSGeneration()
 
         fun trainZapret2NeuralFromDPTS(network: String, methods: List<String>, generation: Long): XrayResult =
-            XrayJni.decode(XrayJni.nativeTrainZapret2NeuralFromDPTS(
-                network.encodeToByteArray(), methods.joinToString(",").encodeToByteArray(), generation))
+            XrayJni.decode(XrayJni.nativeTrainZapret2NeuralFromDPTS(network.encodeToByteArray(), methods.joinToString(",").encodeToByteArray(), generation))
 
+        /** Only changed numeric weights, no hostnames/traffic, from the local Go model. */
         fun snapshotZapret2NeuralModel(): ByteArray? =
             XrayJni.nativeSnapshotZapret2NeuralModel().takeIf { it.isNotEmpty() }
 

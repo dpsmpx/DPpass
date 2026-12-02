@@ -66,6 +66,24 @@ case "$MODE" in
       exit 7
     fi
     ;;
+  mixed429)
+    if (( n < 4 )); then
+      echo 'could not resolve plugin artifact'
+      if (( n != 2 )); then echo 'Received status code 429 from server: Too Many Requests'; fi
+      exit 7
+    fi
+    ;;
+  config401|config403|mixed429403)
+    echo 'could not resolve plugin artifact'
+    if [[ "$MODE" == mixed429403 && "$n" == 1 ]]; then
+      echo 'Received status code 429 from server: Too Many Requests'
+    elif [[ "$MODE" == config401 ]]; then
+      echo 'Received status code 401 from server: Unauthorized'
+    else
+      echo 'Received status code 403 from server: Forbidden'
+    fi
+    exit 7
+    ;;
   other)
     echo 'compilation error'
     exit 6
@@ -75,14 +93,18 @@ EOF
 chmod +x gradlew
 # Suppress delay in isolated fixture only.
 mkdir bin
-printf '#!/usr/bin/env bash\nexit 0\n' > bin/sleep
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> delays\n' > bin/sleep
 chmod +x bin/sleep
 export PATH="$tmp/bin:$PATH"
 check() {
-  rm -f count
+  rm -f count delays
   local mode="$1" expected_status="$2" expected_attempts="$3" status=0
   MODE="$mode" bash "$root/tools/ci/gradle-resolution-retry.sh" :test || status=$?
   [[ "$status" == "$expected_status" && "$(cat count)" == "$expected_attempts" ]]
+  if [[ "$mode" == mixed429 ]]; then
+    [[ "$(cat delays)" == $'60\n120\n240' ]]
+  fi
+  echo "PASS $mode"
 }
 check transient 0 2
 check late 0 4
@@ -93,5 +115,9 @@ check classpath403 9 1
 check classpath429_with_test 9 1
 check config429 0 2
 check persistent429 7 4
+check mixed429 0 4
+check config401 7 1
+check config403 7 1
+check mixed429403 7 2
 check other 6 1
 echo 'Gradle resolution retry fixtures passed'

@@ -1,12 +1,12 @@
 package com.dpsmpx.dppass.app
 
-import java.nio.file.Files
-import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
 
 class RootProcessIdentityTest {
     @Test fun watchdogUsesExplicitResolvedInterpreterAndKeepsChildPid() {
@@ -20,10 +20,14 @@ class RootProcessIdentityTest {
             Files.createSymbolicLink(alias.toPath(), File("/bin/sh").toPath())
             script.writeText("printf '%s\\n' \"\$\$\" \"\$0\"\n")
             val launch = RootProcessIdentity.detachedWatchdog(script.path, log.path, alias.path)
-            val result = RootCommandRunner.run(listOf("/bin/sh", "-c",
-                "set -eu\nsh() { exit 91; }\n" + launch +
-                    "\nchild=\$!\nprintf '%s\\n' \"\$child\" > '" + pidFile.path + "'\nwait \"\$child\""),
-                timeoutMillis = 5000)
+            val result = RootCommandRunner.run(
+                listOf(
+                    "/bin/sh", "-c",
+                    "set -eu\nsh() { exit 91; }\n" + launch +
+                        "\nchild=\$!\nprintf '%s\\n' \"\$child\" > '" + pidFile.path + "'\nwait \"\$child\"",
+                ),
+                timeoutMillis = 5000,
+            )
             assertEquals(0, result.exitCode)
             assertEquals(listOf(pidFile.readText().trim(), script.path), log.readLines())
             log.delete()
@@ -97,8 +101,12 @@ class RootProcessIdentityTest {
         val command = RootProcessIdentity.appAlive(123, "456", dir.path)
         fun run(): Int {
             checked.delete()
-            return RootCommandRunner.run(listOf("/bin/sh", "-c",
-                "kill() { test \"\$1 \$2\" = '-0 123' || exit 1; touch '${checked.path}'; }\n" + command)).exitCode
+            return RootCommandRunner.run(
+                listOf(
+                    "/bin/sh", "-c",
+                    "kill() { test \"\$1 \$2\" = '-0 123' || exit 1; touch '${checked.path}'; }\n" + command,
+                ),
+            ).exitCode
         }
         fun write(state: String, ticks: String = "456", pid: Int = 123) {
             stat.writeText("$pid (owner ) name) $state " + List(18) { "0" }.joinToString(" ") + " $ticks 0")
@@ -145,6 +153,7 @@ class RootProcessIdentityTest {
         assertTrue(command.indexOf("grep -Fxq") < command.indexOf("kill "))
         assertTrue(command.endsWith("rm -f '/root/watch.pid' || exit 1"))
     }
+
     @Test fun executableAliveRejectsUnrelatedOrInvalidPid() {
         if (!File("/bin/sh").canExecute() || !File("/proc/self/exe").exists()) return
         val sleep = listOf("/bin/sleep", "/usr/bin/sleep").firstOrNull { File(it).canExecute() } ?: return
@@ -173,9 +182,13 @@ class RootProcessIdentityTest {
             val optional = dir.resolve("optional.pid").toFile()
             val startTime = requireNotNull(RootProcessIdentity.startTime(File("/proc/$pid/stat").readText()))
             fun watchdogStatus(expected: String, appStart: String = startTime): Int = RootCommandRunner.run(
-                listOf("/bin/sh", "-c", RootProcessIdentity.watchdogCondition(
-                    pid.toInt(), appStart, pidFile.toString(), expected, optional.path,
-                )), timeoutMillis = 5_000,
+                listOf(
+                    "/bin/sh", "-c",
+                    RootProcessIdentity.watchdogCondition(
+                        pid.toInt(), appStart, pidFile.toString(), expected, optional.path,
+                    ),
+                ),
+                timeoutMillis = 5_000,
             ).exitCode
             try {
                 assertEquals(0, watchdogStatus(executable))
@@ -252,10 +265,14 @@ class RootProcessIdentityTest {
         try {
             val pid = child.inputStream.bufferedReader().readLine().toLong()
             pidFile.writeText(pid.toString())
-            val result = RootCommandRunner.run(listOf("/bin/sh", "-c",
-                "kill() { echo unexpected_signal; exit 42; }\n" +
-                    RootProcessIdentity.stopExecutable(pidFile.path, "/not-the-owned-executable"),
-            ), timeoutMillis = 5_000)
+            val result = RootCommandRunner.run(
+                listOf(
+                    "/bin/sh", "-c",
+                    "kill() { echo unexpected_signal; exit 42; }\n" +
+                        RootProcessIdentity.stopExecutable(pidFile.path, "/not-the-owned-executable"),
+                ),
+                timeoutMillis = 5_000,
+            )
             assertEquals(0, result.exitCode)
             assertTrue(child.isAlive)
             assertFalse(result.outputTail.contains("unexpected_signal"))
@@ -275,7 +292,6 @@ class RootProcessIdentityTest {
         assertNull(RootProcessIdentity.startTime("no delimiter"))
     }
 
-
     @Test fun lockedTransactionSerializesAndFencesDeferredCleanup() {
         if (!File("/bin/sh").canExecute()) return
         if (RootCommandRunner.run(listOf("/bin/sh", "-c", "command -v flock")).exitCode != 0) return
@@ -292,9 +308,12 @@ class RootProcessIdentityTest {
             .first { it.isFile }.readText()
         fun transaction(body: String, waitSeconds: Int = 5): String =
             fixture + "\n" + RootProcessIdentity.lockedTransaction(lock, body, waitSeconds)
-        val holder = ProcessBuilder("/bin/sh", "-c", transaction(
-            "echo ready > '${ready.path}'; while ! test -e '${release.path}'; do sleep 0.05; done; echo new > '${generation.path}'",
-        )).start()
+        val holder = ProcessBuilder(
+            "/bin/sh", "-c",
+            transaction(
+                "echo ready > '${ready.path}'; while ! test -e '${release.path}'; do sleep 0.05; done; echo new > '${generation.path}'",
+            ),
+        ).start()
         try {
             val deadline = System.nanoTime() + 3_000_000_000L
             while (!ready.exists() && System.nanoTime() < deadline) Thread.sleep(10)
@@ -309,9 +328,13 @@ class RootProcessIdentityTest {
             assertTrue(holder.waitFor(5, java.util.concurrent.TimeUnit.SECONDS))
             assertEquals(0, holder.exitValue())
             fun guarded(expected: String): Int = RootCommandRunner.run(
-                listOf("/bin/sh", "-c", transaction(
-                    RootProcessIdentity.generationMatches(generation.path, expected) + " || exit 0\n echo cleaned > '${marker.path}'",
-                )), timeoutMillis = 5_000,
+                listOf(
+                    "/bin/sh", "-c",
+                    transaction(
+                        RootProcessIdentity.generationMatches(generation.path, expected) + " || exit 0\n echo cleaned > '${marker.path}'",
+                    ),
+                ),
+                timeoutMillis = 5_000,
             ).exitCode
             assertEquals(0, guarded("old"))
             assertFalse(marker.exists())
@@ -324,7 +347,6 @@ class RootProcessIdentityTest {
             dir.toFile().deleteRecursively()
         }
     }
-
 
     @Test fun detachedChildDoesNotRetainLifecycleLock() {
         if (!File("/bin/sh").canExecute()) return
@@ -367,17 +389,22 @@ class RootProcessIdentityTest {
         }
     }
 
-
     @Test fun lockOpenFailureNeverRunsTransactionBody() {
         if (!File("/bin/sh").canExecute()) return
         if (RootCommandRunner.run(listOf("/bin/sh", "-c", "command -v flock")).exitCode != 0) return
         val dir = Files.createTempDirectory("dppass-root-lock-failure")
         val marker = dir.resolve("ran").toFile()
         try {
-            val result = RootCommandRunner.run(listOf("/bin/sh", "-c", RootProcessIdentity.lockedTransaction(
-                dir.resolve("missing-parent").resolve("lock").toString(),
-                "echo ran > '${marker.path}'",
-            )), timeoutMillis = 5_000)
+            val result = RootCommandRunner.run(
+                listOf(
+                    "/bin/sh", "-c",
+                    RootProcessIdentity.lockedTransaction(
+                        dir.resolve("missing-parent").resolve("lock").toString(),
+                        "echo ran > '${marker.path}'",
+                    ),
+                ),
+                timeoutMillis = 5_000,
+            )
             assertFalse(result.exitCode == 0)
             assertFalse(marker.exists())
         } finally {
@@ -442,15 +469,26 @@ class RootProcessIdentityTest {
         val lifecycle = RootLifecycleTransaction(dir.toString(), "owner")
         val marker = dir.resolve("started").toFile()
         try {
-            val result = RootCommandRunner.run(listOf("/bin/sh", "-c",
-                lifecycle.start("exit 7", "echo started > '${marker.path}'"),
-            ), timeoutMillis = 10_000)
+            val result = RootCommandRunner.run(
+                listOf(
+                    "/bin/sh", "-c",
+                    lifecycle.start("exit 7", "echo started > '${marker.path}'"),
+                ),
+                timeoutMillis = 10_000,
+            )
             assertFalse(result.exitCode == 0)
             assertFalse(marker.exists())
             assertEquals("owner", dir.resolve("generation").toFile().readText().trim())
-            assertEquals(0, RootCommandRunner.run(listOf("/bin/sh", "-c",
-                lifecycle.stop("exit 0"),
-            ), timeoutMillis = 10_000).exitCode)
+            assertEquals(
+                0,
+                RootCommandRunner.run(
+                    listOf(
+                        "/bin/sh", "-c",
+                        lifecycle.stop("exit 0"),
+                    ),
+                    timeoutMillis = 10_000,
+                ).exitCode,
+            )
             assertFalse(dir.resolve("generation").toFile().exists())
         } finally {
             dir.toFile().deleteRecursively()
@@ -495,10 +533,15 @@ class RootProcessIdentityTest {
         ).exitCode
         try {
             assertEquals(0, run(current.start(":", ":")))
-            assertEquals(0, run(old.watchdog(
-                "echo probe > '${marker.path}'; false",
-                "echo cleanup > '${marker.path}'",
-            )))
+            assertEquals(
+                0,
+                run(
+                    old.watchdog(
+                        "echo probe > '${marker.path}'; false",
+                        "echo cleanup > '${marker.path}'",
+                    ),
+                ),
+            )
             assertFalse(marker.exists())
             assertEquals("current", dir.resolve("generation").toFile().readText().trim())
         } finally {
@@ -565,11 +608,14 @@ class RootProcessIdentityTest {
         )
         try {
             assertEquals(0, run(previous.start(":", ":")).exitCode)
-            val holder = ProcessBuilder("/bin/sh", "-c", RootProcessIdentity.lockedTransaction(
-                lock.path,
-                "echo ready > '${ready.path}'; i=0; while ! test -e '${release.path}' && test \"\$i\" -lt 200; do " +
-                    "sleep 0.05; i=\$((i+1)); done",
-            )).start()
+            val holder = ProcessBuilder(
+                "/bin/sh", "-c",
+                RootProcessIdentity.lockedTransaction(
+                    lock.path,
+                    "echo ready > '${ready.path}'; i=0; while ! test -e '${release.path}' && test \"\$i\" -lt 200; do " +
+                        "sleep 0.05; i=\$((i+1)); done",
+                ),
+            ).start()
             try {
                 val deadline = System.nanoTime() + 3_000_000_000L
                 while (!ready.exists() && System.nanoTime() < deadline) Thread.sleep(10)
@@ -721,9 +767,12 @@ class RootProcessIdentityTest {
             stat.writeText("123 (name with ) delimiter) $state " + List(18) { "0" }.joinToString(" ") + " $ticks 0")
         }
         fun inspect(): String {
-            val result = RootCommandRunner.run(listOf("/bin/sh", "-c",
-                RootOwnerStatus.inspect(adapter.path, proc.path),
-            ))
+            val result = RootCommandRunner.run(
+                listOf(
+                    "/bin/sh", "-c",
+                    RootOwnerStatus.inspect(adapter.path, proc.path),
+                ),
+            )
             assertEquals(0, result.exitCode)
             return result.outputTail.trim()
         }
@@ -971,7 +1020,6 @@ class RootProcessIdentityTest {
             dir.toFile().deleteRecursively()
         }
     }
-
 
     @Test fun failedAtomicPublicationPreservesPreviousOwnerAndFencesLegacyPartialRecords() {
         if (!File("/bin/sh").canExecute()) return
@@ -1298,8 +1346,15 @@ class RootProcessIdentityTest {
             assertFalse(run(next.start(oldCheck, launch, preservePreviousOwner = true)).exitCode == 0)
             assertEquals("old", record.readText().trim())
             assertTrue(sidecar.exists())
-            assertEquals(0, run(next.start("$oldCheck; rm -f '${pid.path}'", launch,
-                preservePreviousOwner = true)).exitCode)
+            assertEquals(
+                0,
+                run(
+                    next.start(
+                        "$oldCheck; rm -f '${pid.path}'", launch,
+                        preservePreviousOwner = true,
+                    ),
+                ).exitCode,
+            )
             assertEquals("next", record.readText().trim())
             assertFalse(sidecar.exists())
             assertTrue(launched.exists())

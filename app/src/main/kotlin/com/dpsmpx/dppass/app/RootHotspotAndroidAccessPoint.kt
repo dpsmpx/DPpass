@@ -22,7 +22,8 @@ internal class RootHotspotAndroidAccessPoint(
         check(platform.idleBeforeDispatch()) { "ROOT hotspot platform baseline unconfirmed" }
         gate.dispatched()
         try {
-            RootHotspotLocalAccessPoint.request(wifi, handler, pending,
+            RootHotspotLocalAccessPoint.request(
+                wifi, handler, pending,
                 onStopped = { gate.terminal(); notifyStopped() },
                 onStarted = gate::started,
                 onFailed = { gate.terminal() },

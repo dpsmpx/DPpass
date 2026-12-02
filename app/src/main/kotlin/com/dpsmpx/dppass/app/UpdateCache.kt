@@ -40,8 +40,10 @@ internal object UpdateCache {
      * Reserve against existing managed bytes plus the entire incoming temporary APK.
      * This is a private-cache budget, not a guarantee of filesystem free space.
      */
-    fun reserve(directory: File, keepDigest: String, incoming: Long, now: Long,
-        checkActive: () -> Unit, limit: Long = MAX_CACHE_BYTES, retainMillis: Long = RETAIN_MILLIS) {
+    fun reserve(
+        directory: File, keepDigest: String, incoming: Long, now: Long,
+        checkActive: () -> Unit, limit: Long = MAX_CACHE_BYTES, retainMillis: Long = RETAIN_MILLIS,
+    ) {
         require(Regex("[0-9a-f]{64}").matches(keepDigest))
         require(limit in 1..MAX_CACHE_BYTES && incoming in 1..limit && retainMillis > 0 && now >= 0)
         val root = directory.toPath()
@@ -64,7 +66,8 @@ internal object UpdateCache {
                     val current = regular(path)
                     if (current != null && current.size() == attrs.size() &&
                         current.lastModifiedTime() == attrs.lastModifiedTime() &&
-                        current.fileKey() == attrs.fileKey()) {
+                        current.fileKey() == attrs.fileKey()
+                    ) {
                         Files.delete(path)
                         continue
                     }

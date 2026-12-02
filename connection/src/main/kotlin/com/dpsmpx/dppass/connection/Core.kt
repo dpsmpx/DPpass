@@ -21,8 +21,8 @@ import com.dpsmpx.dppass.diagnostics.Safe
 import com.dpsmpx.dppass.diagnostics.map
 import com.dpsmpx.dppass.engine.BackendCompiler
 import com.dpsmpx.dppass.engine.CapabilityChecker
-import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.DesyncTrick
+import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.LocalProxySpec
 import com.dpsmpx.dppass.engine.ProxyEngine
@@ -214,17 +214,21 @@ class DPpassCore(
      * поставщика явно. Подписка получает новую удачную ревизию только
      * после успешной активации.
      */
-    suspend fun activateSubscription(base: ConfigIr, candidate: SubscriptionCandidate,
+    suspend fun activateSubscription(
+        base: ConfigIr, candidate: SubscriptionCandidate,
         expectedState: ActivationState? = null,
         relatedCommit: (() -> Outcome<Unit>)? = null,
-        relatedBookBytes: ByteArray? = null): Pair<Subscription, ActivationResult> {
+        relatedBookBytes: ByteArray? = null,
+    ): Pair<Subscription, ActivationResult> {
         val ir = base.copy(
             profiles = candidate.profiles,
             routing = candidate.providerRouting ?: base.routing,
             dns = candidate.providerDns ?: base.dns,
         )
-        val r = activation.activate(ir, "subscription:${candidate.subscription.id}#${candidate.revision.number}", candidate.revision.checksum,
-            expectedState = expectedState, relatedCommit = relatedCommit, relatedBookBytes = relatedBookBytes)
+        val r = activation.activate(
+            ir, "subscription:${candidate.subscription.id}#${candidate.revision.number}", candidate.revision.checksum,
+            expectedState = expectedState, relatedCommit = relatedCommit, relatedBookBytes = relatedBookBytes,
+        )
         logActivation(r)
         val sub = when (r) {
             is ActivationResult.Activated -> candidate.subscription.recordSuccess(candidate.revision, candidate.metadata)
@@ -290,15 +294,24 @@ class DPpassCore(
     ): ConnectionReport? {
         val ir = activation.state.activeConfig ?: return null
         val full = plan(assessment, preferred, regime) ?: return null
-        val plan = if (pinned && preferred != null) pinTo(full, preferred) else {
+        val plan = if (pinned && preferred != null) {
+            pinTo(full, preferred)
+        } else {
             // Explicit user choice and allowlist-specific evidence retain
             // the original planner order. The optional model can only
             // permute equivalent adjacent slots, not replace profiles.
             val candidate = if (preferred == null &&
-                (assessment ?: regime)?.restriction != com.dpsmpx.dppass.network.RestrictionClass.ALLOWLIST_LIKE)
-                rerank?.invoke(full) ?: full else full
-            if (ServerAutoOrdering.accepts(full, candidate, health::of, health.lastGood()))
-                candidate else full
+                (assessment ?: regime)?.restriction != com.dpsmpx.dppass.network.RestrictionClass.ALLOWLIST_LIKE
+            ) {
+                rerank?.invoke(full) ?: full
+            } else {
+                full
+            }
+            if (ServerAutoOrdering.accepts(full, candidate, health::of, health.lastGood())) {
+                candidate
+            } else {
+                full
+            }
         }
         val orchestrator = ConnectionOrchestrator(compiler, engine, checker, health, clock, log, policy, stability, assessment ?: regime, splitMemory, pause)
         return orchestrator.connect(ir, plan, tun, share, splitClientHello, splitSites, local, systemTun)
@@ -551,7 +564,15 @@ class DPpassCore(
             "apps" to Safe(settings.apps.wire),
             "n" to sites.size,
             "local_desync" to Safe(desync?.label ?: "off"),
-            "local_backend" to Safe(if (byeDpiPort != null) "byedpi" else if (desync != null) "zapret2" else "serverless"),
+            "local_backend" to Safe(
+                if (byeDpiPort != null) {
+                    "byedpi"
+                } else if (desync != null) {
+                    "zapret2"
+                } else {
+                    "serverless"
+                },
+            ),
             "dns_ipv4_only" to ipv4Only,
             "quic_force_tcp" to forceQuicTcp,
             "https_unmatched" to catchAllHttps,

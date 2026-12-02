@@ -2,9 +2,9 @@ package com.dpsmpx.dppass.app
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.assertFailsWith
 
 class ServerContextHeadTest {
     @Test fun positiveAndNegativeUpdatesMoveOnlySelectedHead() {
@@ -28,8 +28,9 @@ class ServerContextHeadTest {
             for (context in 0..5) {
                 for (hash in listOf(0L, 1L, 100L, Long.MAX_VALUE)) {
                     val index = ServerContextHead.sparseIndex(context, capacity, hash)
-                    if (context.toLong() >= capacity) assertNull(index)
-                    else {
+                    if (context.toLong() >= capacity) {
+                        assertNull(index)
+                    } else {
                         requireNotNull(index)
                         assertTrue(index in 0 until capacity)
                         assertEquals(context.toLong(), index % 6)

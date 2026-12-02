@@ -1,7 +1,5 @@
 package com.dpsmpx.dppass.app.ui
 
-import com.dpsmpx.dppass.connection.Zapret2Backend
-
 import android.app.Activity
 import android.os.Build
 import android.view.Gravity
@@ -12,6 +10,7 @@ import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.AppGraph
 import com.dpsmpx.dppass.app.AppPrefs
 import com.dpsmpx.dppass.app.TunnelStatus
+import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import kotlinx.coroutines.CoroutineScope
 import java.text.DateFormat

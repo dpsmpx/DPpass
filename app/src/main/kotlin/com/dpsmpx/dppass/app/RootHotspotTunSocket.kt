@@ -32,8 +32,10 @@ internal class RootHotspotTunSocket private constructor(
             fd = server.fileDescriptor
             events = OsConstants.POLLIN.toShort()
         }
-        check(Os.poll(arrayOf(item), timeoutMillis) == 1 &&
-            item.revents.toInt() and OsConstants.POLLIN != 0) { "ROOT hotspot TUN socket not ready" }
+        check(
+            Os.poll(arrayOf(item), timeoutMillis) == 1 &&
+                item.revents.toInt() and OsConstants.POLLIN != 0,
+        ) { "ROOT hotspot TUN socket not ready" }
         return server.accept()
     }
 
@@ -61,8 +63,10 @@ internal class RootHotspotTunSocket private constructor(
             try {
                 Os.chmod(directory.absolutePath, 448) // 0700
                 val stat = Os.lstat(directory.absolutePath)
-                check(OsConstants.S_ISDIR(stat.st_mode) && stat.st_uid == Process.myUid() &&
-                    stat.st_mode and 511 == 448)
+                check(
+                    OsConstants.S_ISDIR(stat.st_mode) && stat.st_uid == Process.myUid() &&
+                        stat.st_mode and 511 == 448,
+                )
                 require(RootHotspotTunLaunch.socketPathValid(path.absolutePath))
                 val socket = LocalSocket()
                 bound = socket

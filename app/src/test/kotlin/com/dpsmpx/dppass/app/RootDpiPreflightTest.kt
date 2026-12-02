@@ -58,8 +58,10 @@ class RootDpiPreflightTest {
             assertEquals(!current.rooted, RootDpiPreflight.matchesStartRequest(current, null))
             assertFalse(RootDpiPreflight.matchesStartRequest(current, "unknown"))
             for (requested in Zapret2Backend.entries) {
-                assertEquals(current.rooted && requested == current,
-                    RootDpiPreflight.matchesStartRequest(current, requested.wire))
+                assertEquals(
+                    current.rooted && requested == current,
+                    RootDpiPreflight.matchesStartRequest(current, requested.wire),
+                )
             }
         }
     }
@@ -68,9 +70,11 @@ class RootDpiPreflightTest {
         val failure = TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "fixture"))
         assertTrue(LocalBackendChoice.maySelectNativeRoot(TunnelStatus.Idle))
         assertTrue(LocalBackendChoice.maySelectNativeRoot(failure))
-        for (status in listOf(TunnelStatus.Connecting(null),
+        for (status in listOf(
+            TunnelStatus.Connecting(null),
             TunnelStatus.Connected(ProfileId("fixture"), "fixture", 1), TunnelStatus.Stopping,
-            failure.copy(trafficBlocked = true), failure.copy(rootCleanupPending = true))) {
+            failure.copy(trafficBlocked = true), failure.copy(rootCleanupPending = true),
+        )) {
             assertFalse(LocalBackendChoice.maySelectNativeRoot(status))
         }
     }
@@ -79,19 +83,27 @@ class RootDpiPreflightTest {
         for (kind in RootDpiPreflight.Kind.entries) {
             assertNull(RootDpiPreflight.refusal(kind, all))
             assertTrue(RootDpiPreflight.refusal(kind, null) != null)
-            assertEquals("ROOT: требуется CAP_NET_ADMIN",
-                RootDpiPreflight.refusal(kind, all.copy(netAdmin = false)))
+            assertEquals(
+                "ROOT: требуется CAP_NET_ADMIN",
+                RootDpiPreflight.refusal(kind, all.copy(netAdmin = false)),
+            )
             assertNull(RootDpiPreflight.refusal(kind, all.copy(ipv6Nat = false, ipv6Mangle = false)))
         }
         assertNull(RootDpiPreflight.refusal(socket, all.copy(netRaw = false, ipv4Mangle = false)))
-        assertEquals("ROOT: требуется CAP_NET_RAW",
-            RootDpiPreflight.refusal(packet, all.copy(netRaw = false)))
+        assertEquals(
+            "ROOT: требуется CAP_NET_RAW",
+            RootDpiPreflight.refusal(packet, all.copy(netRaw = false)),
+        )
         assertNull(RootDpiPreflight.refusal(RootDpiPreflight.Kind.NFQUEUE, all.copy(netRaw = false)))
-        assertEquals("ROOT: недоступна IPv4 NAT OUTPUT",
-            RootDpiPreflight.refusal(socket, all.copy(ipv4Nat = false)))
+        assertEquals(
+            "ROOT: недоступна IPv4 NAT OUTPUT",
+            RootDpiPreflight.refusal(socket, all.copy(ipv4Nat = false)),
+        )
         assertNull(RootDpiPreflight.refusal(packet, all.copy(ipv4Nat = false)))
-        assertEquals("ROOT: недоступна IPv4 mangle OUTPUT",
-            RootDpiPreflight.refusal(packet, all.copy(ipv4Mangle = false)))
+        assertEquals(
+            "ROOT: недоступна IPv4 mangle OUTPUT",
+            RootDpiPreflight.refusal(packet, all.copy(ipv4Mangle = false)),
+        )
     }
 
     @Test fun everyStartReadsFreshCapabilitiesAndRefusesBeforeLaunch() {

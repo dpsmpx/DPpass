@@ -30,8 +30,9 @@ data class DptsProbe(
 
     fun handshakeVerified(result: Zapret2GoogleProbe): Boolean =
         when (wireProtocol) {
-            "quic" -> result.outcome == "quic_verified" &&
-                result.tlsStage == "quic_tls_verified" && result.alpn == "h3"
+            "quic" ->
+                result.outcome == "quic_verified" &&
+                    result.tlsStage == "quic_tls_verified" && result.alpn == "h3"
             "h1" -> result.tlsStage == "tls_verified" && result.alpn == "http/1.1"
             "h2" -> result.tlsStage == "tls_verified" && result.alpn == "h2"
             else -> false
@@ -78,6 +79,7 @@ object DptsScript {
     private val allowedMethods = Zapret2ProbeCatalog.scriptTcpMethods
     private val allowedQuic = Zapret2ProbeCatalog.scriptQuicMethods
     private val supported = setOf("https", "tls", "quic", "sni")
+
     // Fixed routines do not consume an arbitrary host from the script.
     // The two site searches do; null marks precisely those two cases.
     private val suiteHosts: Map<String, String?> = mapOf(
@@ -100,14 +102,16 @@ object DptsScript {
     private val optionPattern = Regex("[a-z_]+=[a-zA-Z0-9,._-]+")
 
     fun compile(source: String): DptsPlan {
-        if (source.length > MAX_SOURCE_LENGTH)
+        if (source.length > MAX_SOURCE_LENGTH) {
             throw DptsCompileException(0, "script exceeds 12,000 characters")
+        }
         // Keep original source positions when skipping comments and blanks.
         val lines = source.lineSequence().mapIndexed { index, text -> (index + 1) to text.trim() }
             .filter { (_, text) -> text.isNotEmpty() && !text.startsWith("#") }.toList()
         val header = lines.firstOrNull()
-        if (header?.second != HEADER)
+        if (header?.second != HEADER) {
             throw DptsCompileException(header?.first ?: 1, "expected 'dpts 1'")
+        }
         if (lines.size > 40) throw DptsCompileException(lines[40].first, "too many statements")
 
         var name = "DPTS diagnostic"
@@ -123,17 +127,22 @@ object DptsScript {
         fun csv(line: Int, value: String, allowed: Set<String>): List<String> {
             val result = value.split(',')
             if (result.isEmpty() || result.any { it !in allowed } ||
-                result.size != result.distinct().size)
+                result.size != result.distinct().size
+            ) {
                 throw DptsCompileException(line, "unsupported or duplicate value: $value")
+            }
             return result
         }
 
-        fun positive(line: Int, key: String, value: String?, max: Int,
-            fallback: Int): Int {
+        fun positive(
+            line: Int, key: String, value: String?, max: Int,
+            fallback: Int,
+        ): Int {
             if (value == null) return fallback
             val parsed = value.toIntOrNull()
-            if (parsed == null || parsed !in 1..max)
+            if (parsed == null || parsed !in 1..max) {
                 throw DptsCompileException(line, "$key must be 1..$max")
+            }
             return parsed
         }
 
@@ -141,152 +150,230 @@ object DptsScript {
             val (lineNo, line) = lines[index]
             when {
                 line.startsWith("name ") -> {
-                    if (named || probes.isNotEmpty() || suite != null)
+                    if (named || probes.isNotEmpty() || suite != null) {
                         throw DptsCompileException(lineNo, "name must appear once before probes")
+                    }
                     val rawTitle = line.removePrefix("name ").trim()
                     val quoted = rawTitle.startsWith('"') && rawTitle.endsWith('"') && rawTitle.length >= 2
                     val title = if (quoted) rawTitle.substring(1, rawTitle.length - 1) else rawTitle
                     if (title.isBlank() || title.length > 80 || title.any {
                             it == '"' || it.isISOControl() ||
-                                it.category in setOf(CharCategory.FORMAT, CharCategory.LINE_SEPARATOR,
-                                    CharCategory.PARAGRAPH_SEPARATOR)
-                        })
+                                it.category in setOf(
+                                    CharCategory.FORMAT, CharCategory.LINE_SEPARATOR,
+                                    CharCategory.PARAGRAPH_SEPARATOR,
+                                )
+                        }
+                    ) {
                         throw DptsCompileException(lineNo, "invalid title")
+                    }
                     name = title
                     named = true
                 }
                 line.startsWith("host ") -> {
-                    if (host != null || probes.isNotEmpty() || suite != null)
+                    if (host != null || probes.isNotEmpty() || suite != null) {
                         throw DptsCompileException(lineNo, "host must appear once before probes")
-                    val canonical = Zapret2SiteSearch.normalizedHost(
-                        line.removePrefix("host ").trim())
-                    host = canonical ?: throw DptsCompileException(lineNo,
-                        "only a valid public DNS hostname is allowed")
+                    }
+                    val canonical = Zapret2SiteSearch.normalizedHost(line.removePrefix("host ").trim())
+                    host = canonical ?: throw DptsCompileException(
+                        lineNo,
+                        "only a valid public DNS hostname is allowed",
+                    )
                 }
                 line.startsWith("learn ") -> {
-                    if (learned || probes.isNotEmpty() || suite != null)
+                    if (learned || probes.isNotEmpty() || suite != null) {
                         throw DptsCompileException(lineNo, "learn must appear once before probes")
+                    }
                     val mode = line.removePrefix("learn ").trim()
-                    if (mode != "off" && mode != "observe")
+                    if (mode != "off" && mode != "observe") {
                         throw DptsCompileException(lineNo, "learn supports off or observe only")
+                    }
                     observe = mode == "observe"
                     learned = true
                 }
                 line.startsWith("suite ") -> {
-                    if (suite != null || probes.isNotEmpty())
+                    if (suite != null || probes.isNotEmpty()) {
                         throw DptsCompileException(lineNo, "suite must be the only operation")
-                    val currentHost = host ?: throw DptsCompileException(lineNo,
-                        "declare host before suite")
+                    }
+                    val currentHost = host ?: throw DptsCompileException(
+                        lineNo,
+                        "declare host before suite",
+                    )
                     val id = line.removePrefix("suite ").trim()
-                    if (id !in suites)
+                    if (id !in suites) {
                         throw DptsCompileException(lineNo, "unknown built-in suite: $id")
+                    }
                     val fixedHost = suiteHosts[id]
-                    if (fixedHost != null && currentHost != fixedHost)
+                    if (fixedHost != null && currentHost != fixedHost) {
                         throw DptsCompileException(lineNo, "this suite requires $fixedHost")
-                    if (id in setOf("local_http_hostcase", "local_http_combined", "local_tls", "local_tls_chain", "local_acceptance") && observe)
+                    }
+                    if (id in setOf("local_http_hostcase", "local_http_combined", "local_tls", "local_tls_chain", "local_acceptance") && observe) {
                         throw DptsCompileException(lineNo, "local self-test cannot provide learning evidence")
+                    }
                     suite = id
                 }
                 else -> {
-                    if (suite != null) throw DptsCompileException(lineNo,
-                        "suite cannot be mixed with individual probes")
-                    val currentHost = host ?: throw DptsCompileException(lineNo,
-                        "declare host before the first probe")
+                    if (suite != null) {
+                        throw DptsCompileException(
+                            lineNo,
+                            "suite cannot be mixed with individual probes",
+                        )
+                    }
+                    val currentHost = host ?: throw DptsCompileException(
+                        lineNo,
+                        "declare host before the first probe",
+                    )
                     val parts = line.split(Regex("\\s+"))
                     val kind = parts.first()
-                    if (kind !in supported)
+                    if (kind !in supported) {
                         throw DptsCompileException(lineNo, "unknown operation: $kind")
+                    }
                     val options = LinkedHashMap<String, String>()
                     for (token in parts.drop(1)) {
-                        if (!optionPattern.matches(token))
+                        if (!optionPattern.matches(token)) {
                             throw DptsCompileException(lineNo, "invalid option syntax")
+                        }
                         val key = token.substringBefore('=')
                         val value = token.substringAfter('=')
-                        if (options.put(key, value) != null)
+                        if (options.put(key, value) != null) {
                             throw DptsCompileException(lineNo, "duplicate option $key")
+                        }
                     }
                     val allowedOptions = when (kind) {
                         "https" -> setOf("protocols", "methods", "ips", "attempts", "timeout_ms")
                         "quic" -> setOf("methods", "ips", "attempts", "timeout_ms")
-                        "tls" -> setOf("versions", "methods", "ips", "attempts",
-                            "timeout_ms", "compare_google")
+                        "tls" -> setOf(
+                            "versions", "methods", "ips", "attempts",
+                            "timeout_ms", "compare_google",
+                        )
                         else -> setOf("ips", "attempts", "timeout_ms")
                     }
                     val unknown = options.keys - allowedOptions
-                    if (unknown.isNotEmpty())
+                    if (unknown.isNotEmpty()) {
                         throw DptsCompileException(lineNo, "unsupported options: $unknown")
+                    }
                     val ipsMax = if (kind == "sni" || kind == "tls") 2 else 8
-                    val ips = positive(lineNo, "ips", options["ips"], ipsMax,
-                        if (kind == "sni" || kind == "tls") 2 else 2)
-                    val attempts = positive(lineNo, "attempts", options["attempts"],
-                        3, 3)
-                    val timeoutMs = positive(lineNo, "timeout_ms", options["timeout_ms"],
-                        12_000, 5_000)
-                    if (timeoutMs < 1_000)
+                    val ips = positive(
+                        lineNo, "ips", options["ips"], ipsMax,
+                        if (kind == "sni" || kind == "tls") 2 else 2,
+                    )
+                    val attempts = positive(
+                        lineNo, "attempts", options["attempts"],
+                        3, 3,
+                    )
+                    val timeoutMs = positive(
+                        lineNo, "timeout_ms", options["timeout_ms"],
+                        12_000, 5_000,
+                    )
+                    if (timeoutMs < 1_000) {
                         throw DptsCompileException(lineNo, "timeout_ms must be >= 1000")
-                    val methods = if (kind == "sni") listOf("plain")
-                        else csv(lineNo, options["methods"] ?: "plain",
-                            if (kind == "quic") allowedQuic else allowedMethods)
-                    val protocols = if (kind == "https")
+                    }
+                    val methods = if (kind == "sni") {
+                        listOf("plain")
+                    } else {
+                        csv(
+                            lineNo, options["methods"] ?: "plain",
+                            if (kind == "quic") allowedQuic else allowedMethods,
+                        )
+                    }
+                    val protocols = if (kind == "https") {
                         csv(lineNo, options["protocols"] ?: "h1", setOf("h1", "h2"))
-                        else listOf(if (kind == "quic") "quic" else "h1")
-                    val versions = if (kind == "tls")
+                    } else {
+                        listOf(if (kind == "quic") "quic" else "h1")
+                    }
+                    val versions = if (kind == "tls") {
                         csv(lineNo, options["versions"] ?: "12,13", setOf("12", "13"))
-                        else emptyList()
+                    } else {
+                        emptyList()
+                    }
                     val google = when (options["compare_google"]) {
                         null, "false" -> false
                         "true" -> true
-                        else -> throw DptsCompileException(lineNo,
-                            "compare_google must be true or false")
+                        else -> throw DptsCompileException(
+                            lineNo,
+                            "compare_google must be true or false",
+                        )
                     }
                     if ((kind == "sni" || google) &&
-                        currentHost != Zapret2SiteSearch.YOUTUBE_API_HOST)
-                        throw DptsCompileException(lineNo,
-                            "same-IP Google controls are only supported for YouTube API")
-                    if (google && methods != listOf("plain"))
-                        throw DptsCompileException(lineNo,
-                            "Google TLS control requires method=plain")
+                        currentHost != Zapret2SiteSearch.YOUTUBE_API_HOST
+                    ) {
+                        throw DptsCompileException(
+                            lineNo,
+                            "same-IP Google controls are only supported for YouTube API",
+                        )
+                    }
+                    if (google && methods != listOf("plain")) {
+                        throw DptsCompileException(
+                            lineNo,
+                            "Google TLS control requires method=plain",
+                        )
+                    }
 
-                    fun emit(target: String, method: String, phase: String,
-                        protocol: String, ip: Int, attempt: Int) {
+                    fun emit(
+                        target: String, method: String, phase: String,
+                        protocol: String, ip: Int, attempt: Int,
+                    ) {
                         // A native attempt is identified by target and method.
                         // Repeating a statement must not create ambiguous evidence.
-                        if (!emitted.add(target to method))
+                        if (!emitted.add(target to method)) {
                             throw DptsCompileException(lineNo, "duplicate probe target and method")
+                        }
                         val nextSize = probes.size + 1
                         val nextBudget = budget + timeoutMs.toLong()
-                        if (nextSize > MAX_PROBES || nextBudget > MAX_BUDGET_MS)
-                            throw DptsCompileException(lineNo,
-                                "limit exceeded: 64 sockets or 240 seconds worst case")
-                        probes.add(DptsProbe(target, method, phase,
-                            protocol, ip, attempt, timeoutMs))
+                        if (nextSize > MAX_PROBES || nextBudget > MAX_BUDGET_MS) {
+                            throw DptsCompileException(
+                                lineNo,
+                                "limit exceeded: 64 sockets or 240 seconds worst case",
+                            )
+                        }
+                        probes.add(
+                            DptsProbe(
+                                target, method, phase,
+                                protocol, ip, attempt, timeoutMs,
+                            ),
+                        )
                         budget = nextBudget
                     }
                     for (ip in 0 until ips) {
                         for (attempt in 1..attempts) {
                             when (kind) {
-                                "https" -> for (protocol in protocols)
-                                    for (method in methods)
-                                        emit(scriptTarget(currentHost, protocol, ip, attempt),
-                                            method, "https", protocol, ip, attempt)
-                                "quic" -> for (method in methods)
-                                    emit(scriptTarget(currentHost, "quic", ip, attempt),
-                                        method, "quic", "quic", ip, attempt)
-                                "tls" -> for (version in versions)
+                                "https" -> for (protocol in protocols) {
+                                    for (method in methods) {
+                                        emit(
+                                            scriptTarget(currentHost, protocol, ip, attempt),
+                                            method, "https", protocol, ip, attempt,
+                                        )
+                                    }
+                                }
+                                "quic" -> for (method in methods) {
+                                    emit(
+                                        scriptTarget(currentHost, "quic", ip, attempt),
+                                        method, "quic", "quic", ip, attempt,
+                                    )
+                                }
+                                "tls" -> for (version in versions) {
                                     for (method in methods) {
                                         val protocol = "tls$version"
-                                        emit(scriptTarget(currentHost, protocol, ip, attempt),
-                                            method, "tls", protocol, ip, attempt)
-                                        if (google)
-                                            emit(Zapret2SiteSearch.tlsVersionTrial(
-                                                ip, attempt, version.toInt(), true),
-                                                "plain", "tls_google", protocol, ip, attempt)
+                                        emit(
+                                            scriptTarget(currentHost, protocol, ip, attempt),
+                                            method, "tls", protocol, ip, attempt,
+                                        )
+                                        if (google) {
+                                            emit(
+                                                Zapret2SiteSearch.tlsVersionTrial(ip, attempt, version.toInt(), true),
+                                                "plain", "tls_google", protocol, ip, attempt,
+                                            )
+                                        }
                                     }
+                                }
                                 "sni" -> {
-                                    emit(scriptTarget(currentHost, "h1", ip, attempt),
-                                        "plain", "sni_api", "h1", ip, attempt)
-                                    emit(Zapret2SiteSearch.sameIpControlTrial(ip, attempt),
-                                        "plain", "sni_google", "h1", ip, attempt)
+                                    emit(
+                                        scriptTarget(currentHost, "h1", ip, attempt),
+                                        "plain", "sni_api", "h1", ip, attempt,
+                                    )
+                                    emit(
+                                        Zapret2SiteSearch.sameIpControlTrial(ip, attempt),
+                                        "plain", "sni_google", "h1", ip, attempt,
+                                    )
                                 }
                             }
                         }
@@ -295,16 +382,21 @@ object DptsScript {
             }
         }
         if (host == null) throw DptsCompileException(1, "missing host")
-        if (probes.isEmpty() && suite == null)
+        if (probes.isEmpty() && suite == null) {
             throw DptsCompileException(1, "no probes declared")
-        return DptsPlan(name, host, probes, when (suite) {
-            "local_http_hostcase" -> 15000L
-            "local_http_combined" -> 10000L
-            "local_tls" -> 30000L
-            "local_tls_chain" -> 20000L
-            "local_acceptance" -> 60000L
-            else -> budget
-        }, observe, suite)
+        }
+        return DptsPlan(
+            name, host, probes,
+            when (suite) {
+                "local_http_hostcase" -> 15000L
+                "local_http_combined" -> 10000L
+                "local_tls" -> 30000L
+                "local_tls_chain" -> 20000L
+                "local_acceptance" -> 60000L
+                else -> budget
+            },
+            observe, suite,
+        )
     }
 
     private fun scriptTarget(host: String, kind: String, ip: Int, attempt: Int): String {
@@ -337,20 +429,34 @@ object DptsScript {
             }
             "tls" -> {
                 if (p.ipIndex >= 2 || p.protocol !in setOf("tls12", "tls13") ||
-                    p.method !in allowedMethods) return false
+                    p.method !in allowedMethods
+                ) {
+                    return false
+                }
                 scriptTarget(host, p.protocol, p.ipIndex, p.attempt)
             }
             "sni_api", "sni_google" -> {
                 if (host != Zapret2SiteSearch.YOUTUBE_API_HOST || p.ipIndex >= 2 ||
-                    p.protocol != "h1" || p.method != "plain") return false
-                if (p.phase == "sni_api") scriptTarget(host, "h1", p.ipIndex, p.attempt)
-                else Zapret2SiteSearch.sameIpControlTrial(p.ipIndex, p.attempt)
+                    p.protocol != "h1" || p.method != "plain"
+                ) {
+                    return false
+                }
+                if (p.phase == "sni_api") {
+                    scriptTarget(host, "h1", p.ipIndex, p.attempt)
+                } else {
+                    Zapret2SiteSearch.sameIpControlTrial(p.ipIndex, p.attempt)
+                }
             }
             "tls_google" -> {
                 if (host != Zapret2SiteSearch.YOUTUBE_API_HOST || p.ipIndex >= 2 ||
-                    p.protocol !in setOf("tls12", "tls13") || p.method != "plain") return false
-                Zapret2SiteSearch.tlsVersionTrial(p.ipIndex, p.attempt,
-                    if (p.protocol == "tls12") 12 else 13, true)
+                    p.protocol !in setOf("tls12", "tls13") || p.method != "plain"
+                ) {
+                    return false
+                }
+                Zapret2SiteSearch.tlsVersionTrial(
+                    p.ipIndex, p.attempt,
+                    if (p.protocol == "tls12") 12 else 13, true,
+                )
             }
             else -> return false
         }
@@ -373,40 +479,57 @@ object DptsScript {
         probePlanValid(plan) && prepared.outcome == "dns_ready" &&
             dnsSetValid(plan, prepared.dnsFingerprint, prepared.dnsAnswers)
 
-    fun rowMatchesPreparation(spec: DptsProbe, row: Zapret2GoogleAttempt,
-        prepared: Zapret2GoogleProbe): Boolean =
+    fun rowMatchesPreparation(
+        spec: DptsProbe, row: Zapret2GoogleAttempt,
+        prepared: Zapret2GoogleProbe,
+    ): Boolean =
         spec.matches(row) && row.result.dnsFingerprint == prepared.dnsFingerprint &&
             row.result.dnsAnswers == prepared.dnsAnswers
 
-    fun completeEvidence(plan: DptsPlan, prepared: Zapret2GoogleProbe,
-        rows: List<Zapret2GoogleAttempt>): Boolean =
+    fun completeEvidence(
+        plan: DptsPlan, prepared: Zapret2GoogleProbe,
+        rows: List<Zapret2GoogleAttempt>,
+    ): Boolean =
         preparationValid(plan, prepared) && rows.size == plan.probes.size &&
             plan.probes.indices.all { rowMatchesPreparation(plan.probes[it], rows[it], prepared) }
 
     /** Caller never includes HTTP response bytes, raw IPs, credentials or URLs. */
-    fun report(plan: DptsPlan, network: String, prepared: Zapret2GoogleProbe,
+    fun report(
+        plan: DptsPlan, network: String, prepared: Zapret2GoogleProbe,
         observations: List<Zapret2GoogleAttempt>,
-        interruption: DptsInterruption? = null): String = buildString {
+        interruption: DptsInterruption? = null,
+    ): String = buildString {
         appendLine("=== DPpass — DPTS/1 ===")
         if (interruption != null) appendLine("RUN: interrupted; reason=${interruption.wire}; training_eligible=false")
         appendLine("Название: ${plan.title}")
         appendLine("Сеть: $network; host=${plan.host}")
-        appendLine("DoH: ${prepared.outcome}; IPv4=${prepared.dnsAnswers};" +
-            " fingerprint=${prepared.dnsFingerprint}")
+        appendLine(
+            "DoH: ${prepared.outcome}; IPv4=${prepared.dnsAnswers};" +
+                " fingerprint=${prepared.dnsFingerprint}",
+        )
         val preparationValid = preparationValid(plan, prepared)
         val matched = plan.probes.indices.mapNotNull { i ->
             val row = observations.getOrNull(i) ?: return@mapNotNull null
-            if (preparationValid && rowMatchesPreparation(plan.probes[i], row, prepared))
-                i to row.result else null
+            if (preparationValid && rowMatchesPreparation(plan.probes[i], row, prepared)) {
+                i to row.result
+            } else {
+                null
+            }
         }.toMap()
-        appendLine("Выполнено: ${observations.size}/${plan.probes.size};" +
-            " worst_case_budget_ms=${plan.budgetMs}")
-        appendLine("matched_rows=${matched.size}; unbound_rows=${observations.size - matched.size};" +
-            " missing_rows=${(plan.probes.size - observations.size).coerceAtLeast(0)};" +
-            " extra_rows=${(observations.size - plan.probes.size).coerceAtLeast(0)}")
+        appendLine(
+            "Выполнено: ${observations.size}/${plan.probes.size};" +
+                " worst_case_budget_ms=${plan.budgetMs}",
+        )
+        appendLine(
+            "matched_rows=${matched.size}; unbound_rows=${observations.size - matched.size};" +
+                " missing_rows=${(plan.probes.size - observations.size).coerceAtLeast(0)};" +
+                " extra_rows=${(observations.size - plan.probes.size).coerceAtLeast(0)}",
+        )
         appendLine("probe_plan_valid=" + probePlanValid(plan))
-        appendLine("dns_preparation_valid=$preparationValid; complete_evidence=" +
-            (interruption == null && completeEvidence(plan, prepared, observations)))
+        appendLine(
+            "dns_preparation_valid=$preparationValid; complete_evidence=" +
+                (interruption == null && completeEvidence(plan, prepared, observations)),
+        )
         for (phase in plan.probes.map { it.phase }.distinct()) {
             val indices = plan.probes.indices.filter { plan.probes[it].phase == phase }
             val results = indices.mapNotNull { i -> matched[i]?.let { plan.probes[i] to it } }
@@ -420,11 +543,13 @@ object DptsScript {
             // only bounded 2xx bytes, not the type or application content.
             val content = if (plan.host in setOf("www.youtube.com", "i.ytimg.com")) bounded else 0
             val planned = indices.size
-            appendLine("  phase=$phase: transport=$transport/$planned;" +
-                " tls_verified=$verified/$planned;" +
-                " bounded_http_success=$bounded/$planned;" +
-                " content_verified=$content/$planned;" +
-                " matched=${results.size}/$planned")
+            appendLine(
+                "  phase=$phase: transport=$transport/$planned;" +
+                    " tls_verified=$verified/$planned;" +
+                    " bounded_http_success=$bounded/$planned;" +
+                    " content_verified=$content/$planned;" +
+                    " matched=${results.size}/$planned",
+            )
         }
         // Preserve declaration order and use planned denominators even
         // for a cancelled run. Latency is reported only for verified replies.
@@ -442,32 +567,46 @@ object DptsScript {
             }
             val content = if (plan.host in setOf("www.youtube.com", "i.ytimg.com")) bounded else 0
             val times = replies.map { it.second.elapsedMillis }.filter { it >= 0 }.sorted()
-            val median = if (times.isEmpty()) "-" else {
+            val median = if (times.isEmpty()) {
+                "-"
+            } else {
                 val mid = times.size / 2
-                if (times.size % 2 == 1) times[mid].toString()
-                else (times[mid - 1] + (times[mid] - times[mid - 1]) / 2).toString()
+                if (times.size % 2 == 1) {
+                    times[mid].toString()
+                } else {
+                    (times[mid - 1] + (times[mid] - times[mid - 1]) / 2).toString()
+                }
             }
-            appendLine("  phase=${key.first} protocol=${key.second} method=${key.third};" +
-                " matched=${results.size}/${indices.size}; tls_verified=$handshakes/${indices.size};" +
-                " transport=${replies.size}/${indices.size}; bounded_http_success=$bounded/${indices.size};" +
-                " content_verified=$content/${indices.size}; verified_reply_median_ms=$median")
+            appendLine(
+                "  phase=${key.first} protocol=${key.second} method=${key.third};" +
+                    " matched=${results.size}/${indices.size}; tls_verified=$handshakes/${indices.size};" +
+                    " transport=${replies.size}/${indices.size}; bounded_http_success=$bounded/${indices.size};" +
+                    " content_verified=$content/${indices.size}; verified_reply_median_ms=$median",
+            )
         }
         for ((i, row) in observations.withIndex()) {
             val spec = plan.probes.getOrNull(i) ?: break
             val r = row.result
             val binding = if (i in matched) "matched" else "unbound"
-            appendLine("  step=$i phase=${spec.phase} ip_index=${spec.ipIndex}" +
-                " method=${spec.method} protocol=${spec.protocol}" +
-                " attempt=${spec.attempt} binding=$binding outcome=${r.outcome}" +
-                " tls_stage=${r.tlsStage} alpn=${r.alpn}" +
-                " http=${r.httpStatus} body_bytes_bounded=${r.bodyBytes}" +
-                " elapsed_ms=${r.elapsedMillis} timeout_ms=${spec.timeoutMs}" +
-                " applied_delta=${r.appliedDelta} skipped_delta=${r.skippedDelta}")
+            appendLine(
+                "  step=$i phase=${spec.phase} ip_index=${spec.ipIndex}" +
+                    " method=${spec.method} protocol=${spec.protocol}" +
+                    " attempt=${spec.attempt} binding=$binding outcome=${r.outcome}" +
+                    " tls_stage=${r.tlsStage} alpn=${r.alpn}" +
+                    " http=${r.httpStatus} body_bytes_bounded=${r.bodyBytes}" +
+                    " elapsed_ms=${r.elapsedMillis} timeout_ms=${spec.timeoutMs}" +
+                    " applied_delta=${r.appliedDelta} skipped_delta=${r.skippedDelta}",
+            )
         }
-        appendLine(if (interruption != null)
-            "LEARNING: disabled_for_interrupted_run; model_weights_unchanged." else if (plan.observeLearning)
-            "LEARNING: observations_exported_only; model_weights_unchanged." else
-            "LEARNING: disabled.")
+        appendLine(
+            if (interruption != null) {
+                "LEARNING: disabled_for_interrupted_run; model_weights_unchanged."
+            } else if (plan.observeLearning) {
+                "LEARNING: observations_exported_only; model_weights_unchanged."
+            } else {
+                "LEARNING: disabled."
+            },
+        )
         appendLine("AUTO: not_applied; DNS/routes/QUIC/VPN profile unchanged.")
         appendLine("3xx/4xx HTTP proves transport only; TLS/QUIC does not prove API POST or video.")
         appendLine("IP addresses, private paths, cookies, certificates and response bodies not exported.")

@@ -22,20 +22,26 @@ internal object LocalBackendChoice {
     fun show(host: Host, includeProvider: Boolean) {
         val activity = host.activity
         val expected = host.prefs.zapret2Backend
-        val choices = listOf(Zapret2Backend.VPN_SERVICE, Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_SOCKET_AUTO, Zapret2Backend.ROOT_PACKET, Zapret2Backend.ROOT,
-            Zapret2Backend.BYEDPI_VPN, Zapret2Backend.BYEDPI_ROOT)
+        val choices = listOf(
+            Zapret2Backend.VPN_SERVICE, Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_SOCKET_AUTO, Zapret2Backend.ROOT_PACKET, Zapret2Backend.ROOT,
+            Zapret2Backend.BYEDPI_VPN, Zapret2Backend.BYEDPI_ROOT,
+        )
         val options = (if (includeProvider) listOf(Zapret2Backend.OFF) + choices else choices)
             .filter { RootDpiExecutor.of(it)?.unavailable(activity) == null }
         val selected = options.indexOf(expected)
         val labels = options.map { activity.getString(label(activity, it)) }.toTypedArray()
-        Ui.secure(AlertDialog.Builder(activity)
-            .setTitle(R.string.local_backend_choose)
-            .setSingleChoiceItems(labels, selected) { dialog, which ->
-                dialog.dismiss()
-                if (host.prefs.zapret2Backend != expected) {
-                    host.toast(activity.getString(R.string.local_backend_changed))
-                } else select(host, options[which])
-            }.setNegativeButton(android.R.string.cancel, null).show())
+        Ui.secure(
+            AlertDialog.Builder(activity)
+                .setTitle(R.string.local_backend_choose)
+                .setSingleChoiceItems(labels, selected) { dialog, which ->
+                    dialog.dismiss()
+                    if (host.prefs.zapret2Backend != expected) {
+                        host.toast(activity.getString(R.string.local_backend_changed))
+                    } else {
+                        select(host, options[which])
+                    }
+                }.setNegativeButton(android.R.string.cancel, null).show(),
+        )
     }
 
     fun select(host: Host, requested: Zapret2Backend) {
@@ -53,7 +59,8 @@ internal object LocalBackendChoice {
                 return false
             }
             if (requested in setOf(Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_SOCKET_AUTO, Zapret2Backend.ROOT_PACKET) &&
-                !maySelectNativeRoot(TunnelState.status.value)) {
+                !maySelectNativeRoot(TunnelState.status.value)
+            ) {
                 host.toast(activity.getString(R.string.local_backend_root_disconnect))
                 return false
             }
@@ -74,11 +81,15 @@ internal object LocalBackendChoice {
                 Zapret2Backend.ROOT_PACKET -> R.string.local_backend_root_packet_confirm
                 else -> R.string.local_backend_root_confirm
             }
-            Ui.secure(AlertDialog.Builder(activity).setTitle(R.string.local_backend_confirm)
-                .setMessage(activity.getString(message, activity.getString(label(activity, requested))))
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.local_backend_confirm) { _, _ -> apply() }.show())
-        } else apply()
+            Ui.secure(
+                AlertDialog.Builder(activity).setTitle(R.string.local_backend_confirm)
+                    .setMessage(activity.getString(message, activity.getString(label(activity, requested))))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.local_backend_confirm) { _, _ -> apply() }.show(),
+            )
+        } else {
+            apply()
+        }
     }
 
     internal fun maySelectNativeRoot(status: TunnelStatus): Boolean = !status.busy && status != TunnelStatus.Stopping

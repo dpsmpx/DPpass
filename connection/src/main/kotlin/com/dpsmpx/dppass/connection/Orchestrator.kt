@@ -34,14 +34,18 @@ fun interface HealthChecker {
 
 /** Optional server-model evidence, distinct from existing connection health policy. */
 enum class ServerLearningEvidence {
-    NONE, VERIFIED_SUCCESS, MEASURED_FAILURE;
+    NONE,
+    VERIFIED_SUCCESS,
+    MEASURED_FAILURE,
+    ;
 
     companion object {
         /** Called only for a failed health probe, after the engine started. */
         fun fromHealthFailure(code: DiagCode): ServerLearningEvidence = when (code) {
             DiagCode.ENDPOINT_UNREACHABLE, DiagCode.TLS_HANDSHAKE_FAILED,
             DiagCode.AUTHENTICATION_FAILED, DiagCode.PAYLOAD_STALLED,
-            DiagCode.HEALTH_CHECK_FAILED -> MEASURED_FAILURE
+            DiagCode.HEALTH_CHECK_FAILED,
+            -> MEASURED_FAILURE
             else -> NONE
         }
     }
@@ -221,10 +225,14 @@ class ConnectionOrchestrator(
         val shareRefused: Diagnostic?
         val serverLearningEvidence: ServerLearningEvidence
 
-        data class Ok(val session: EngineSession, override val shareRefused: Diagnostic? = null,
-            override val serverLearningEvidence: ServerLearningEvidence = ServerLearningEvidence.NONE) : Try
-        data class Fail(val reason: Diagnostic, override val shareRefused: Diagnostic? = null, val split: Boolean = false,
-            override val serverLearningEvidence: ServerLearningEvidence = ServerLearningEvidence.NONE) : Try
+        data class Ok(
+            val session: EngineSession, override val shareRefused: Diagnostic? = null,
+            override val serverLearningEvidence: ServerLearningEvidence = ServerLearningEvidence.NONE,
+        ) : Try
+        data class Fail(
+            val reason: Diagnostic, override val shareRefused: Diagnostic? = null, val split: Boolean = false,
+            override val serverLearningEvidence: ServerLearningEvidence = ServerLearningEvidence.NONE,
+        ) : Try
     }
 
     private suspend fun tryOne(
@@ -289,14 +297,22 @@ class ConnectionOrchestrator(
         }
         if (result is Outcome.Failure) {
             session.stop()
-            return Try.Fail(result.errors.first(), split = applied,
-                serverLearningEvidence = ServerLearningEvidence.fromHealthFailure(result.errors.first().code))
+            return Try.Fail(
+                result.errors.first(), split = applied,
+                serverLearningEvidence = ServerLearningEvidence.fromHealthFailure(result.errors.first().code),
+            )
         }
         // Успех с оговоркой (например, здоровье не проверено, D-32) — в журнал, а не мимо.
         result.diagnostics.forEach(log::diagnostic)
-        return Try.Ok(session, serverLearningEvidence =
-            if (result.diagnostics.any { it.code == DiagCode.HEALTH_CHECK_SKIPPED }) ServerLearningEvidence.NONE
-            else ServerLearningEvidence.VERIFIED_SUCCESS)
+        return Try.Ok(
+            session,
+            serverLearningEvidence =
+            if (result.diagnostics.any { it.code == DiagCode.HEALTH_CHECK_SKIPPED }) {
+                ServerLearningEvidence.NONE
+            } else {
+                ServerLearningEvidence.VERIFIED_SUCCESS
+            },
+        )
     }
 
     private companion object {

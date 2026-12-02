@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 class ConnectScreen(host: Host) : Screen(host) {
     private val source = Ui.text(context, R.style.Text_DPpass_Secondary).apply { gravity = Gravity.CENTER_HORIZONTAL }
     private val power = PowerButton(context)
+
     /** Explicit path choice, directly under the big power button. */
     private val pathPicker = Ui.column(context, 4)
     private val title = Ui.text(context, R.style.Text_DPpass_Headline).apply { gravity = Gravity.CENTER_HORIZONTAL }
@@ -44,24 +45,34 @@ class ConnectScreen(host: Host) : Screen(host) {
     private val upTotal = Ui.text(context, R.style.Text_DPpass_Caption)
     private val ping = Ui.text(context, R.style.Text_DPpass_Body)
     private val jitter = Ui.text(context, R.style.Text_DPpass_Body)
+
     // Text rows only; a plain View with WRAP_CONTENT can fill the ScrollView.
     private val stats = Ui.card(context, 4).apply {
         setPadding(Ui.dp(context, 12), Ui.dp(context, 6), Ui.dp(context, 12), Ui.dp(context, 6))
-        addView(Ui.row(context, 8).apply {
-            addView(compactMetric(context.getString(R.string.traffic_down), downSpeed, downTotal), Ui.weight())
-            addView(compactMetric(context.getString(R.string.traffic_up), upSpeed, upTotal), Ui.weight())
-        }, Ui.matchWidth())
-        addView(Ui.row(context, 8).apply {
-            addView(compactMetric("Ping", ping), Ui.weight())
-            addView(compactMetric("Jitter", jitter), Ui.weight())
-        }, Ui.matchWidth())
+        addView(
+            Ui.row(context, 8).apply {
+                addView(compactMetric(context.getString(R.string.traffic_down), downSpeed, downTotal), Ui.weight())
+                addView(compactMetric(context.getString(R.string.traffic_up), upSpeed, upTotal), Ui.weight())
+            },
+            Ui.matchWidth(),
+        )
+        addView(
+            Ui.row(context, 8).apply {
+                addView(compactMetric("Ping", ping), Ui.weight())
+                addView(compactMetric("Jitter", jitter), Ui.weight())
+            },
+            Ui.matchWidth(),
+        )
     }
 
     private fun compactMetric(label: String, value: TextView, total: TextView? = null): LinearLayout = Ui.column(context).apply {
-        addView(Ui.row(context, 4).apply {
-            addView(Ui.text(context, R.style.Text_DPpass_Caption, label), Ui.wrap())
-            addView(value, Ui.weight())
-        }, Ui.matchWidth())
+        addView(
+            Ui.row(context, 4).apply {
+                addView(Ui.text(context, R.style.Text_DPpass_Caption, label), Ui.wrap())
+                addView(value, Ui.weight())
+            },
+            Ui.matchWidth(),
+        )
         total?.let { addView(it, Ui.matchWidth()) }
     }
 
@@ -205,12 +216,18 @@ class ConnectScreen(host: Host) : Screen(host) {
     private val updateCard = Ui.card(context).apply {
         visibility = View.GONE
         addView(updateText, Ui.matchWidth())
-        addView(Ui.row(context, 8).apply {
-            addView(updateButton, Ui.weight())
-            addView(Ui.button(context, R.string.app_update_hide, Ui.Style.TEXT).apply {
-                setOnClickListener { (context as? MainActivity)?.updates?.hide() }
-            }, Ui.weight())
-        }, Ui.matchWidth())
+        addView(
+            Ui.row(context, 8).apply {
+                addView(updateButton, Ui.weight())
+                addView(
+                    Ui.button(context, R.string.app_update_hide, Ui.Style.TEXT).apply {
+                        setOnClickListener { (context as? MainActivity)?.updates?.hide() }
+                    },
+                    Ui.weight(),
+                )
+            },
+            Ui.matchWidth(),
+        )
     }
 
     override val view: View = scroll(
@@ -229,11 +246,14 @@ class ConnectScreen(host: Host) : Screen(host) {
             addView(source, Ui.matchWidth())
             val size = Ui.dp(context, 184)
             addView(power, LinearLayout.LayoutParams(size, size).apply { topMargin = Ui.dp(context, 24) })
-            addView(pathPicker, Ui.matchWidth().apply {
-                topMargin = Ui.dp(context, 12)
-                marginStart = Ui.dp(context, 24)
-                marginEnd = Ui.dp(context, 24)
-            })
+            addView(
+                pathPicker,
+                Ui.matchWidth().apply {
+                    topMargin = Ui.dp(context, 12)
+                    marginStart = Ui.dp(context, 24)
+                    marginEnd = Ui.dp(context, 24)
+                },
+            )
             addView(title, Ui.matchWidth().apply { topMargin = Ui.dp(context, 20) })
             addView(detail, Ui.matchWidth().apply { topMargin = Ui.dp(context, 4) })
             addView(stats, Ui.matchWidth().apply { topMargin = Ui.dp(context, 8) })
@@ -272,32 +292,50 @@ class ConnectScreen(host: Host) : Screen(host) {
         // local AUTO. Switching a connected tunnel uses the normal restart.
         pathPicker.removeAllViews()
         pathPicker.addView(
-            Ui.segmented(context, listOf(
-                context.getString(R.string.path_provider),
-                context.getString(R.string.path_local_auto),
-            ), if (localMode) 1 else 0) { choice ->
+            Ui.segmented(
+                context,
+                listOf(
+                    context.getString(R.string.path_provider),
+                    context.getString(R.string.path_local_auto),
+                ),
+                if (localMode) 1 else 0,
+            ) { choice ->
                 LocalBackendChoice.select(host, if (choice == 0) Zapret2Backend.OFF else host.prefs.lastLocalBackend)
-            }, Ui.matchWidth(),
+            },
+            Ui.matchWidth(),
         )
         pathPicker.addView(
-            Ui.text(context, R.style.Text_DPpass_Caption,
-                if (localMode) context.getString(LocalBackendChoice.label(context, host.prefs.zapret2Backend))
-                else context.getString(R.string.path_provider_explained)).apply {
+            Ui.text(
+                context, R.style.Text_DPpass_Caption,
+                if (localMode) {
+                    context.getString(LocalBackendChoice.label(context, host.prefs.zapret2Backend))
+                } else {
+                    context.getString(R.string.path_provider_explained)
+                },
+            ).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-            }, Ui.matchWidth(),
+            },
+            Ui.matchWidth(),
         )
-        pathPicker.addView(Ui.button(context, R.string.local_backend_choose, Ui.Style.TEXT, R.drawable.ic_shield).apply {
-            setOnClickListener { LocalBackendChoice.show(host, includeProvider = false) }
-        }, Ui.matchWidth())
+        pathPicker.addView(
+            Ui.button(context, R.string.local_backend_choose, Ui.Style.TEXT, R.drawable.ic_shield).apply {
+                setOnClickListener { LocalBackendChoice.show(host, includeProvider = false) }
+            },
+            Ui.matchWidth(),
+        )
         val canConnect = localMode || hasServers || serverlessReady
 
-        source.text = if (localMode) context.getString(R.string.zapret2_mode_title) else when (val s = ConfigSource.of(core?.activation?.state?.active?.source)) {
-            ConfigSource.None -> context.getString(R.string.source_none)
-            ConfigSource.Own -> context.getString(R.string.source_own)
-            is ConfigSource.FromSubscription -> {
-                val sub = (core?.subscriptions?.state() as? Outcome.Success)?.value?.find(s.id)
-                val name = sub?.displayName ?: s.id.value
-                context.getString(R.string.source_subscription, name)
+        source.text = if (localMode) {
+            context.getString(R.string.zapret2_mode_title)
+        } else {
+            when (val s = ConfigSource.of(core?.activation?.state?.active?.source)) {
+                ConfigSource.None -> context.getString(R.string.source_none)
+                ConfigSource.Own -> context.getString(R.string.source_own)
+                is ConfigSource.FromSubscription -> {
+                    val sub = (core?.subscriptions?.state() as? Outcome.Success)?.value?.find(s.id)
+                    val name = sub?.displayName ?: s.id.value
+                    context.getString(R.string.source_subscription, name)
+                }
             }
         }
         source.visibility = if (graph == null) View.INVISIBLE else View.VISIBLE

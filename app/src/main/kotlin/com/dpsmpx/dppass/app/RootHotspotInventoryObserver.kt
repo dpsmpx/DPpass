@@ -44,14 +44,22 @@ internal class RootHotspotInventoryObserver(
         return try {
             val before = platform() ?: return false
             if (before.session != identity.session || !before.requestRetired ||
-                before.state !in setOf(RootHotspotInterfaceEvidence.PlatformState.ABSENT,
-                    RootHotspotInterfaceEvidence.PlatformState.INACTIVE)) return false
+                before.state !in setOf(
+                    RootHotspotInterfaceEvidence.PlatformState.ABSENT,
+                    RootHotspotInterfaceEvidence.PlatformState.INACTIVE,
+                )
+            ) {
+                return false
+            }
             val inventory = stableInventory() ?: return false
             val after = platform() ?: return false
             if (before != after) return false
-            RootHotspotInterfaceEvidence.stopped(identity, RootHotspotInterfaceEvidence.StopObservation(
-                after.session, after.requestRetired, after.state, inventory,
-            ))
+            RootHotspotInterfaceEvidence.stopped(
+                identity,
+                RootHotspotInterfaceEvidence.StopObservation(
+                    after.session, after.requestRetired, after.state, inventory,
+                ),
+            )
         } catch (failure: InterruptedException) {
             Thread.currentThread().interrupt()
             false

@@ -22,32 +22,44 @@ internal object RootHotspotLocalAccessPoint {
         onFailed: () -> Unit = {},
     ) {
         try {
-            wifi.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
-                override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
-                    onStarted.invoke(reservation)
-                    pending.started(reservation)
-                }
-
-                override fun onStopped() {
-                    try {
-                        pending.failed(IllegalStateException("Точка доступа остановилась"))
-                    } finally {
-                        onStopped.invoke()
+            wifi.startLocalOnlyHotspot(
+                object : WifiManager.LocalOnlyHotspotCallback() {
+                    override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
+                        onStarted.invoke(reservation)
+                        pending.started(reservation)
                     }
-                }
 
-                override fun onFailed(reason: Int) {
-                    onFailed.invoke()
-                    pending.failed(IllegalStateException("Отказ Android: $reason"))
-                }
-            }, handler)
+                    override fun onStopped() {
+                        try {
+                            pending.failed(IllegalStateException("Точка доступа остановилась"))
+                        } finally {
+                            onStopped.invoke()
+                        }
+                    }
+
+                    override fun onFailed(reason: Int) {
+                        onFailed.invoke()
+                        pending.failed(IllegalStateException("Отказ Android: $reason"))
+                    }
+                },
+                handler,
+            )
+        } catch (revokedPermission: SecurityException) {
+            failRequest(pending, revokedPermission)
         } catch (failure: Throwable) {
-            try {
-                pending.failed(failure)
-            } catch (cleanup: Throwable) {
-                if (cleanup !== failure) failure.addSuppressed(cleanup)
-            }
-            throw failure
+            failRequest(pending, failure)
         }
+    }
+
+    private fun failRequest(
+        pending: RootHotspotReservation<WifiManager.LocalOnlyHotspotReservation>,
+        failure: Throwable,
+    ): Nothing {
+        try {
+            pending.failed(failure)
+        } catch (cleanup: Throwable) {
+            if (cleanup !== failure) failure.addSuppressed(cleanup)
+        }
+        throw failure
     }
 }

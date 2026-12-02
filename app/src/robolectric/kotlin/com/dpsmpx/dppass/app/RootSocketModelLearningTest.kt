@@ -1,6 +1,11 @@
 package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.app.Zapret2NeuralModel.Kind
+import org.json.JSONObject
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import kotlin.test.assertContentEquals
@@ -8,11 +13,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import org.json.JSONObject
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26, 29, 36], manifest = Config.NONE)
@@ -82,14 +82,18 @@ class RootSocketModelLearningTest {
             one.replace("\"split\"", "\"unknown\""),
             line(4, entry(2, 1, "split", 20000), entry(1, 1, "split", 20000)),
             one.trimEnd(),
-        )) assertFailsWith<IllegalArgumentException> { consume(bad) }
+        )) {
+            assertFailsWith<IllegalArgumentException> { consume(bad) }
+        }
     }
 
     @Test
     fun explicitTimeoutIsSeparateFromZeroByteCloseAndPass() {
         val learner = RootSocketModelLearning(byteArrayOf(1))
-        val data = line(4, entry(1, 1, "split", 0, true), entry(2, 2, "pass", 0, true),
-            entry(3, 2, "split", 20000))
+        val data = line(
+            4, entry(1, 1, "split", 0, true), entry(2, 2, "pass", 0, true),
+            entry(3, 2, "split", 20000),
+        )
         var count = 0
         repeat(2) {
             learner.consume(epoch, data, { _, _, batch ->
@@ -112,9 +116,11 @@ class RootSocketModelLearningTest {
             }) { _, _ -> true }
         }
         assertEquals(1, count)
-        for (bad in listOf(line(4, entry(4, 1, "split", 0)),
+        for (bad in listOf(
+            line(4, entry(4, 1, "split", 0)),
             line(4, entry(4, 1, "split", 20000, true)),
-            line(4, entry(4, 1, "split", 0, true)).replace("\"first_reply_timeout\":true", "\"first_reply_timeout\":\"true\""))) {
+            line(4, entry(4, 1, "split", 0, true)).replace("\"first_reply_timeout\":true", "\"first_reply_timeout\":\"true\""),
+        )) {
             assertFailsWith<IllegalArgumentException> {
                 learner.consume(epoch, bad, { _, _, _ -> error("unexpected training") }) { _, _ -> false }
             }
@@ -124,8 +130,10 @@ class RootSocketModelLearningTest {
     @Test
     fun diagnosticsWithoutModelAreGroupedAndDeduplicated() {
         val learner = RootSocketModelLearning(null)
-        val data = line(4, entry(1, 1, "split", 15000), entry(2, 1, "split", 0, true),
-            entry(3, 2, "pass", 17000)) + line(6, entry(1, 1, "split", 18000))
+        val data = line(
+            4, entry(1, 1, "split", 15000), entry(2, 1, "split", 0, true),
+            entry(3, 2, "pass", 17000),
+        ) + line(6, entry(1, 1, "split", 18000))
         val expected = mapOf(
             RootSocketObservationKey(4, "TLS", "split") to RootSocketObservationCounts(1, 1),
             RootSocketObservationKey(4, "HTTP", "pass") to RootSocketObservationCounts(1, 0),
@@ -171,8 +179,10 @@ class RootSocketModelLearningTest {
         val learner = RootSocketModelLearning(null)
         val one = line(4, entry(1, 1, "split", 20000))
         fun read(data: String, current: RootSocketTrainingEpoch = epoch) {
-            learner.consume(current, data, { _, _, _ -> error("no model") },
-                report = { error("invalid report") }) { _, _ -> error("no model") }
+            learner.consume(
+                current, data, { _, _, _ -> error("no model") },
+                report = { error("invalid report") },
+            ) { _, _ -> error("no model") }
         }
         read(one, epoch.copy(generation = 8))
         assertFailsWith<IllegalArgumentException> { read(one + line(6, entry(1, 1, "pass", 0))) }

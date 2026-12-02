@@ -1,15 +1,15 @@
 package com.dpsmpx.dppass.desktop.ui
 
 import java.awt.datatransfer.Clipboard
-import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.ClipboardOwner
+import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.awt.datatransfer.Transferable
-import javax.swing.JTextArea
+import java.io.InputStream
 import javax.swing.JPasswordField
+import javax.swing.JTextArea
 import javax.swing.SwingUtilities
 import javax.swing.TransferHandler
-import java.io.InputStream
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -97,8 +97,10 @@ class SecretClipboardTest {
     @Test
     fun copyPutsTextIntoTheGivenClipboard() {
         val clipboard = Clipboard("тест")
-        assertEquals(SecretClipboard.CopyResult.COPIED,
-            SecretClipboard.copy("synthetic-password-01", clipboard, windows = true))
+        assertEquals(
+            SecretClipboard.CopyResult.COPIED,
+            SecretClipboard.copy("synthetic-password-01", clipboard, windows = true),
+        )
         assertEquals("synthetic-password-01", clipboard.getData(DataFlavor.stringFlavor))
         assertEquals(3, clipboard.availableDataFlavors.count { "x-dppass-clipboard" in it.mimeType }, "текст и три формата запрета")
         assertFalse(SecretClipboard.transferable("x", windows = true).isDataFlavorSupported(DataFlavor.imageFlavor))

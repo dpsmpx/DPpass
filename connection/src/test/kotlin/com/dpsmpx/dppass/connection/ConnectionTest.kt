@@ -563,9 +563,11 @@ class OrchestratorTest {
         val plan = CandidatePlanner.plan(config, MockBackend.FULL, null, book, null, 0)
         val engine = MockProxyEngine()
         val log = Logger("t", MemoryLogSink(), clock::nowMillis)
-        val report = ConnectionOrchestrator(MockBackendCompiler(), engine,
+        val report = ConnectionOrchestrator(
+            MockBackendCompiler(), engine,
             { _, _ -> Outcome.Success(Unit, listOf(Diagnostic.warning(DiagCode.HEALTH_CHECK_SKIPPED, "unchecked"))) },
-            book, clock, log) {}.connect(config, plan, null)
+            book, clock, log,
+        ) {}.connect(config, plan, null)
         assertIs<ConnectionReport.Connected>(report)
         assertTrue(report.attempts.single().ok)
         assertEquals(ServerLearningEvidence.NONE, report.attempts.single().serverLearningEvidence)
@@ -579,19 +581,29 @@ class OrchestratorTest {
         val plan = CandidatePlanner.plan(config, MockBackend.FULL, null, book, null, 0)
         val engine = MockProxyEngine().apply { behavior = MockBehavior(rejectConfig = true) }
         val log = Logger("t", MemoryLogSink(), clock::nowMillis)
-        val report = ConnectionOrchestrator(MockBackendCompiler(), engine,
-            { _, _ -> error("health check must not start") }, book, clock, log) {}.connect(config, plan, null)
+        val report = ConnectionOrchestrator(
+            MockBackendCompiler(), engine,
+            { _, _ -> error("health check must not start") }, book, clock, log,
+        ) {}.connect(config, plan, null)
         assertIs<ConnectionReport.Failed>(report)
         assertEquals(ServerLearningEvidence.NONE, report.attempts.single().serverLearningEvidence)
     }
 
     @Test
     fun onlyExplicitHealthFailureCodesCanLabelServerModel() {
-        val measured = setOf(DiagCode.ENDPOINT_UNREACHABLE, DiagCode.TLS_HANDSHAKE_FAILED,
-            DiagCode.AUTHENTICATION_FAILED, DiagCode.PAYLOAD_STALLED, DiagCode.HEALTH_CHECK_FAILED)
+        val measured = setOf(
+            DiagCode.ENDPOINT_UNREACHABLE, DiagCode.TLS_HANDSHAKE_FAILED,
+            DiagCode.AUTHENTICATION_FAILED, DiagCode.PAYLOAD_STALLED, DiagCode.HEALTH_CHECK_FAILED,
+        )
         for (code in DiagCode.entries) {
-            assertEquals(if (code in measured) ServerLearningEvidence.MEASURED_FAILURE
-                else ServerLearningEvidence.NONE, ServerLearningEvidence.fromHealthFailure(code))
+            assertEquals(
+                if (code in measured) {
+                    ServerLearningEvidence.MEASURED_FAILURE
+                } else {
+                    ServerLearningEvidence.NONE
+                },
+                ServerLearningEvidence.fromHealthFailure(code),
+            )
         }
     }
 

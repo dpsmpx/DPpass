@@ -1,11 +1,11 @@
 package com.dpsmpx.dppass.app
 
-import java.util.concurrent.RejectedExecutionException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.RejectedExecutionException
 
 class RootHotspotHealthSchedulerTest {
     private class Runtime(private val request: RootHotspotLifecycle.Request) : RootHotspotServiceOwner.Runtime {
@@ -23,8 +23,10 @@ class RootHotspotHealthSchedulerTest {
             state = if (stopOk) RootHotspotLifecycle.State.IDLE else RootHotspotLifecycle.State.CLEANUP_PENDING
             return if (stopOk) RootHotspotLifecycle.StopResult.STOPPED else RootHotspotLifecycle.StopResult.CLEANUP_PENDING
         }
-        override fun snapshot() = RootHotspotLifecycle.Snapshot(state,
-            if (state == RootHotspotLifecycle.State.READY) RootHotspotAdmission.Session(request.generation, 12, request.mode) else null)
+        override fun snapshot() = RootHotspotLifecycle.Snapshot(
+            state,
+            if (state == RootHotspotLifecycle.State.READY) RootHotspotAdmission.Session(request.generation, 12, request.mode) else null,
+        )
         override fun verifyReady() = healthy.also { checks++ }
     }
 
@@ -47,8 +49,10 @@ class RootHotspotHealthSchedulerTest {
             if (reportFailure) error("report unavailable")
         }
         fun start(): RootHotspotLifecycle.Request {
-            assertEquals(RootHotspotServiceOwner.Result.READY,
-                owner.start(RootHotspotAdmission.Mode.VPN) { Runtime(it).also { runtime = it } })
+            assertEquals(
+                RootHotspotServiceOwner.Result.READY,
+                owner.start(RootHotspotAdmission.Mode.VPN) { Runtime(it).also { runtime = it } },
+            )
             return requireNotNull(owner.snapshot().request)
         }
     }

@@ -40,6 +40,7 @@ class SessionRecoveryTest {
         val calls = mutableListOf<String>()
         var waiting = 0
         val failures = mutableListOf<Int>()
+        val failureReasons = mutableListOf<Diagnostic>()
         val notified = mutableListOf<Int>()
         val confirmations = mutableListOf<Pair<Long, Long>>()
         val resets = mutableListOf<Long>()
@@ -60,6 +61,7 @@ class SessionRecoveryTest {
 
             override fun failed(reason: Diagnostic, attempts: Int) {
                 failures += attempts
+                failureReasons += reason
             }
 
             override fun unreachable(reason: Diagnostic, attempts: Int) {
@@ -207,8 +209,10 @@ class SessionRecoveryTest {
 
     @Test
     fun liveRouteChangeDuringProbeDiscardsSuccessAndWaitsAgain() {
-        val w = World(probe = { Outcome.Success(Unit) }, restart = null, probeMillis = 2_000,
-            generation = { if (it < 4_000) 1L else 2L })
+        val w = World(
+            probe = { Outcome.Success(Unit) }, restart = null, probeMillis = 2_000,
+            generation = { if (it < 4_000) 1L else 2L },
+        )
         assertTrue(w.run())
         assertEquals(listOf("probe@3000", "probe@8000"), w.calls.filter { it.startsWith("probe@") })
         assertTrue(w.failures.isEmpty())
@@ -217,8 +221,10 @@ class SessionRecoveryTest {
 
     @Test
     fun mixedProbeFailureDoesNotTriggerRestartOnNewRoute() {
-        val w = World(probe = { if (it < 4_000) fail("old route") else Outcome.Success(Unit) },
-            probeMillis = 2_000, generation = { if (it < 4_000) 1L else 2L })
+        val w = World(
+            probe = { if (it < 4_000) fail("old route") else Outcome.Success(Unit) },
+            probeMillis = 2_000, generation = { if (it < 4_000) 1L else 2L },
+        )
         assertTrue(w.run())
         assertTrue(w.calls.none { it.startsWith("restart") })
         assertTrue(w.failures.isEmpty())
@@ -227,8 +233,10 @@ class SessionRecoveryTest {
 
     @Test
     fun liveRouteChangeDuringRestartDoesNotCompleteRecoveryLoop() {
-        val w = World(probe = { null }, restart = { Outcome.Success(Unit) }, restartMillis = 2_000,
-            generation = { if (it < 4_000) 1L else 2L })
+        val w = World(
+            probe = { null }, restart = { Outcome.Success(Unit) }, restartMillis = 2_000,
+            generation = { if (it < 4_000) 1L else 2L },
+        )
         assertTrue(w.run())
         assertEquals(listOf("restart@3000", "restart@8000"), w.calls.filter { it.startsWith("restart@") })
         assertTrue(w.failures.isEmpty())
@@ -237,8 +245,10 @@ class SessionRecoveryTest {
 
     @Test
     fun changeDuringBackoffStartsNewGenerationWithFreshBudget() {
-        val w = World(probe = { if (it >= 11_000) Outcome.Success(Unit) else fail("old route") },
-            restart = null, generation = { if (it < 5_000) 1L else 2L })
+        val w = World(
+            probe = { if (it >= 11_000) Outcome.Success(Unit) else fail("old route") },
+            restart = null, generation = { if (it < 5_000) 1L else 2L },
+        )
         assertTrue(w.run())
         assertEquals(listOf("attempt1@3000", "attempt1@11000"), w.calls.filter { it.startsWith("attempt") })
         assertEquals(listOf(1), w.failures)
@@ -247,14 +257,74 @@ class SessionRecoveryTest {
 
     @Test
     fun routeChangeAfterUnreachableNoticeResetsEvidenceBeforeNextAttempt() {
-        val w = World(probe = { if (it >= 41_000) Outcome.Success(Unit) else fail("old route") },
-            restart = null, generation = { if (it < 20_000) 1L else 2L })
+        val w = World(
+            probe = { if (it >= 41_000) Outcome.Success(Unit) else fail("old route") },
+            restart = null, generation = { if (it < 20_000) 1L else 2L },
+        )
         assertTrue(w.run())
         assertEquals(listOf(3), w.notified)
         assertEquals(listOf(38_000L), w.resets)
-        assertEquals(listOf("attempt1@3000", "attempt2@8000", "attempt3@18000", "attempt1@41000"),
-            w.calls.filter { it.startsWith("attempt") })
+        assertEquals(
+            listOf("attempt1@3000", "attempt2@8000", "attempt3@18000", "attempt1@41000"),
+            w.calls.filter { it.startsWith("attempt") },
+        )
         assertEquals(listOf(1, 2, 3), w.failures)
+    }
+
+    @Test
+    fun outageWithSameGenerationResetsConsecutiveFailureBudget() {
+        val w = World(
+            network = { it !in 17_000 until 24_000 }, restart = null,
+            generation = { 1L }, probe = { if (it >= 27_000) Outcome.Success(Unit) else fail("old route") },
+        )
+        assertTrue(w.run())
+        assertEquals(
+            listOf("attempt1@3000", "attempt2@8000", "attempt1@27000"),
+            w.calls.filter { it.startsWith("attempt") },
+        )
+        assertEquals(listOf(1, 2), w.failures)
+        assertEquals(1, w.waiting)
+        assertTrue(w.notified.isEmpty())
+    }
+
+    @Test
+    fun outageAfterNoticeAllowsNewNoticeOnlyAfterFreshFailures() {
+        val w = World(
+            network = { it !in 30_000 until 50_000 }, restart = null,
+            generation = { 1L },
+        )
+        assertTrue(!w.run(limit = 70_000))
+        assertEquals(listOf(1, 2, 3, 1, 2, 3), w.failures)
+        assertEquals(
+            listOf("unreachable@18000", "unreachable@68000"),
+            w.calls.filter { it.startsWith("unreachable@") },
+        )
+        assertEquals(1, w.waiting)
+    }
+
+    @Test
+    fun initialOutageDiscardsPriorManualFailureAndDegradation() {
+        val old = Diagnostic.error(DiagCode.ENDPOINT_UNREACHABLE, "old failure")
+        val w = World(network = { it >= 4_000 }, probe = { null }, restart = null)
+        assertTrue(!w.run(degraded = old, failedBefore = 2, limit = 8_000))
+        assertEquals(listOf("attempt1@7000"), w.calls.filter { it.startsWith("attempt") })
+        assertEquals(listOf(1), w.failures)
+        assertEquals(DiagCode.HEALTH_CHECK_FAILED, w.failureReasons.single().code)
+        assertTrue(w.notified.isEmpty())
+    }
+
+    @Test
+    fun initialOutageSamplesNetworkGenerationAndReprobesBeforeRestart() {
+        val samples = mutableListOf<Long>()
+        val w = World(
+            network = { it >= 4_000 }, probe = { Outcome.Success(Unit) },
+            generation = { samples += it; if (it < 4_000) 1L else 2L },
+        )
+        assertTrue(w.run(degraded = Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "old route")))
+        assertTrue(samples.contains(2_000))
+        assertEquals(listOf("probe@7000"), w.calls.filter { it.startsWith("probe@") })
+        assertEquals(listOf(7_000L to 2L), w.confirmations)
+        assertTrue(w.calls.none { it.startsWith("restart") })
     }
 
     @Test
@@ -267,8 +337,10 @@ class SessionRecoveryTest {
 
     @Test
     fun finalPublicationRejectionRequiresFreshProbe() {
-        val w = World(probe = { Outcome.Success(Unit) }, restart = null,
-            generation = { 1L }, confirm = { now, generation -> now >= 6000 && generation == 1L })
+        val w = World(
+            probe = { Outcome.Success(Unit) }, restart = null,
+            generation = { 1L }, confirm = { now, generation -> now >= 6000 && generation == 1L },
+        )
         assertTrue(w.run())
         assertEquals(listOf(3000L to 1L, 6000L to 1L), w.confirmations)
         assertEquals(listOf("probe@3000", "probe@6000"), w.calls.filter { it.startsWith("probe@") })
@@ -278,8 +350,10 @@ class SessionRecoveryTest {
 
     @Test
     fun changedRouteBeforePublicationNeverConfirmsOldRestart() {
-        val w = World(probe = { null }, restart = { Outcome.Success(Unit) }, restartMillis = 2000,
-            generation = { if (it < 4000) 1L else 2L })
+        val w = World(
+            probe = { null }, restart = { Outcome.Success(Unit) }, restartMillis = 2000,
+            generation = { if (it < 4000) 1L else 2L },
+        )
         assertTrue(w.run())
         assertEquals(listOf(10000L to 2L), w.confirmations)
         assertEquals(2, w.calls.count { it.startsWith("restart@") })

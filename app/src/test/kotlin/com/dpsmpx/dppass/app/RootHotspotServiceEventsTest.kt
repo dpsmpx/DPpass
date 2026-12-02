@@ -1,12 +1,12 @@
 package com.dpsmpx.dppass.app
 
-import java.util.concurrent.Executor
-import java.util.concurrent.RejectedExecutionException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 
 class RootHotspotServiceEventsTest {
     private val mode = RootHotspotAdmission.Mode.VPN
@@ -30,9 +30,14 @@ class RootHotspotServiceEventsTest {
         }
         override fun snapshot(): RootHotspotLifecycle.Snapshot {
             check(!failSnapshot)
-            return RootHotspotLifecycle.Snapshot(current,
-                if (current == RootHotspotLifecycle.State.READY)
-                    RootHotspotAdmission.Session(request.generation, 12, request.mode) else null)
+            return RootHotspotLifecycle.Snapshot(
+                current,
+                if (current == RootHotspotLifecycle.State.READY) {
+                    RootHotspotAdmission.Session(request.generation, 12, request.mode)
+                } else {
+                    null
+                },
+            )
         }
     }
 
@@ -41,9 +46,12 @@ class RootHotspotServiceEventsTest {
         val events = RootHotspotServiceEvents(owner, Executor { error("must not schedule") }) { _, _ ->
             error("unexpected failure")
         }
-        assertEquals(RootHotspotServiceOwner.Result.STOPPED, owner.start(mode) { request ->
-            Runtime(request).apply { beforeStart = { assertTrue(events.platformStopped(request)) } }
-        })
+        assertEquals(
+            RootHotspotServiceOwner.Result.STOPPED,
+            owner.start(mode) { request ->
+                Runtime(request).apply { beforeStart = { assertTrue(events.platformStopped(request)) } }
+            },
+        )
         assertEquals(RootHotspotServiceOwner.State.IDLE, owner.snapshot().state)
     }
 
@@ -82,9 +90,12 @@ class RootHotspotServiceEventsTest {
 
     @Test fun stopExceptionRetainsOwnerAndReportsFailure() {
         val owner = RootHotspotServiceOwner()
-        assertEquals(RootHotspotServiceOwner.Result.READY, owner.start(mode) {
-            Runtime(it).apply { beforeStop = { error("stop failed") } }
-        })
+        assertEquals(
+            RootHotspotServiceOwner.Result.READY,
+            owner.start(mode) {
+                Runtime(it).apply { beforeStop = { error("stop failed") } }
+            },
+        )
         val request = requireNotNull(owner.snapshot().request)
         val failures = mutableListOf<Exception>()
         val events = RootHotspotServiceEvents(owner, Executor { it.run() }) { _, failure -> failures += failure }

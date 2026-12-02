@@ -1,19 +1,21 @@
 package com.dpsmpx.dppass.app
 
-import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.UUID
 
 class RootHotspotRootAccessTest {
     private val boot = UUID.fromString("00000000-0000-0000-0000-000000000102")
     private val identity = RootOwnerIdentity(123, "456")
-    private val record = RootHotspotOwnerRecord(9, RootHotspotAdmission.Mode.VPN, null,
+    private val record = RootHotspotOwnerRecord(
+        9, RootHotspotAdmission.Mode.VPN, null,
         UUID.fromString("00000000-0000-0000-0000-000000000103"),
-        RootHotspotOwner(identity, boot), RootHotspotNetworkFixture.slot)
+        RootHotspotOwner(identity, boot), RootHotspotNetworkFixture.slot,
+    )
 
     private fun access(code: Int, output: String) = RootHotspotRootAccess({ _, _ ->
         RootCommandRunner.CompleteResult(code, output)
@@ -52,10 +54,14 @@ class RootHotspotRootAccessTest {
 
     @Test fun inspectionDistinguishesAbsentPresentAndUnknown() {
         assertEquals(RootHotspotRootAccess.ClaimState.Absent, access(0, "absent\n").inspect())
-        assertEquals(RootHotspotRootAccess.ClaimState.Present(record),
-            access(0, "present\n" + record.line() + "\n").inspect())
-        for (raw in listOf("", "absent", "absent\nextra", "present\n", "present\nmalformed\n",
-            "present\n" + record.line())) {
+        assertEquals(
+            RootHotspotRootAccess.ClaimState.Present(record),
+            access(0, "present\n" + record.line() + "\n").inspect(),
+        )
+        for (raw in listOf(
+            "", "absent", "absent\nextra", "present\n", "present\nmalformed\n",
+            "present\n" + record.line(),
+        )) {
             assertEquals(RootHotspotRootAccess.ClaimState.Unknown, access(0, raw).inspect())
         }
         assertEquals(RootHotspotRootAccess.ClaimState.Unknown, access(1, "absent\n").inspect())

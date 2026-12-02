@@ -122,6 +122,9 @@ PAGE_16K = native.PAGE_16K
 # геоданных (D-27) — 40,8…44,2 МиБ (больше всех x86_64) плюс запас; до
 # набора было 40. Новое значение — вместе с замером (docs/PERFORMANCE_BUDGET.md, §4).
 ABI_APK_BUDGET_MIB = 46
+# Debug without R8: x86_64 46.9 MiB on 2026-12-02 (CI 46925879152).
+# Explicit hostcheck-only budget; release and external APK checks retain 46.
+DEBUG_ABI_APK_BUDGET_MIB = 48
 
 
 def sdk_dir():
@@ -470,9 +473,13 @@ def main():
     a.add_argument("apk", nargs="?")
     a.add_argument("--abi", choices=sorted(native.ABIS), help="APK одного ABI (D-28, D-35)")
     a.add_argument("--release", action="store_true", help="сборка release: R8 и договор JNI (D-91)")
+    a.add_argument("--debug-budget", action="store_true", help="отдельный бюджет штатного debug APK без R8")
     a.add_argument("--alpine", action="store_true",
                    help="только experimental Alpine/PRoot ARM64: разрешённые ELF и извлекаемые native libs")
     args = a.parse_args()
+    if args.debug_budget and (args.apk is not None or args.release or args.abi or args.alpine):
+        a.error("--debug-budget applies only to the default debug APK")
+    budget = DEBUG_ABI_APK_BUDGET_MIB if args.debug_budget else ABI_APK_BUDGET_MIB
     apk = args.apk or (RELEASE_APK if args.release else APK)
     if not os.path.isfile(apk):
         print(f"✗ check_apk: нет {os.path.relpath(apk, PROJ)} — сначала ./gradlew :app:{'assembleRelease' if args.release else 'assembleDebug'}")
@@ -547,8 +554,11 @@ def main():
             problems.append(f"dex: класс {desc.replace('/', '.')} — {test_only}, тестовая фикстура; в APK ей не место")
             continue
         root_ok = next((r for r in CODE_ROOTS if desc.startswith(r)), None)
-        if args.alpine and desc.startswith("com/dpsmpx/dpai/android/linux/"):
-            root_ok = "com/dpsmpx/dpai/android/linux/"
+        # The imported PTY JNI declaration is compiled in all variants; only
+        # Alpine packages its native implementation. Allow this exact own class,
+        # not arbitrary code under the historical DPai namespace.
+        if desc == "com/dpsmpx/dpai/android/linux/NativeCalls":
+            root_ok = "com/dpsmpx/dpai/android/linux/NativeCalls"
         if root_ok:
             by_root[root_ok] = by_root.get(root_ok, 0) + 1
         elif desc.startswith(SYNTHETIC_ONLY_ROOTS) and synthetic:
@@ -568,8 +578,8 @@ def main():
     size = os.path.getsize(apk)
     per_abi, holes = abi_apk_sizes(apk)
     for abi, n in sorted(per_abi.items()):
-        if n > ABI_APK_BUDGET_MIB * 1024 * 1024:
-            problems.append(f"APK для {abi} — {n / 1024 / 1024:.1f} МиБ, предел {ABI_APK_BUDGET_MIB} МиБ "
+        if n > budget * 1024 * 1024:
+            problems.append(f"APK для {abi} — {n / 1024 / 1024:.1f} МиБ, предел {budget} МиБ "
                             "(D-28; новое значение — с замером, docs/PERFORMANCE_BUDGET.md, §4)")
     abi_sizes = ", ".join(f"{abi} {n / 1024 / 1024:.1f}" for abi, n in sorted(per_abi.items()))
 
@@ -587,7 +597,7 @@ def main():
           (f"ARM64 Alpine allowlist, извлечение при установке, ELF/JNI ({native_sizes}); " if args.alpine
            else f"только {native.LIBRARY} ({native_sizes}), несжатая, выровнена по 16 КБ в zip и ELF, экспорт JNI = XrayJni; ") +
           f"{geodata}; {legal}; " + (f"{release}; " if release else "") +
-          f"APK одного ABI (D-28) — {abi_sizes} МиБ, предел {ABI_APK_BUDGET_MIB}"
+          f"APK одного ABI (D-28) — {abi_sizes} МиБ, предел {budget}"
           + (f"; пустоты пошаговой упаковки AGP — {holes / 1024 / 1024:.1f} МиБ, в оценку не входят" if holes > 1024 * 1024 else ""))
     return 0
 

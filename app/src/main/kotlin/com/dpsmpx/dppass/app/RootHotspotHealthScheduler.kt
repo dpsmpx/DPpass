@@ -75,8 +75,11 @@ internal class RootHotspotHealthScheduler(
         if (result == RootHotspotServiceOwner.Result.READY) {
             if (enqueue(request)) report(request, result)
         } else {
-            if (result == RootHotspotServiceOwner.Result.BUSY && ready(request)) failClosed(request)
-            else report(request, result)
+            if (result == RootHotspotServiceOwner.Result.BUSY && ready(request)) {
+                failClosed(request)
+            } else {
+                report(request, result)
+            }
         }
     }
 
@@ -108,9 +111,11 @@ internal class RootHotspotHealthScheduler(
     companion object {
         /** Executor must be single-threaded and owned by the future service.
          * Cancellation never interrupts in-flight native/ROOT operations. */
-        fun onWorker(owner: RootHotspotServiceOwner, worker: ScheduledExecutorService,
-                     intervalMillis: Long = 10_000,
-                     onResult: (RootHotspotLifecycle.Request, RootHotspotServiceOwner.Result) -> Unit) =
+        fun onWorker(
+            owner: RootHotspotServiceOwner, worker: ScheduledExecutorService,
+            intervalMillis: Long = 10_000,
+            onResult: (RootHotspotLifecycle.Request, RootHotspotServiceOwner.Result) -> Unit,
+        ) =
             RootHotspotHealthScheduler(owner, { delay, task ->
                 val future = worker.schedule(Runnable { task() }, delay, TimeUnit.MILLISECONDS)
                 Cancellation { future.cancel(false) }

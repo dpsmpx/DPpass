@@ -9,6 +9,7 @@ package com.dpsmpx.dppass.engine
  */
 object Zapret2ProbeCatalog {
     const val PLAIN_TAG: String = "dppass:test-plain"
+
     // The order of trainable methods also defines the current model layout.
     val siteTcpMethods: List<String> = listOf(
         "plain", "split-1", "split", "fake-3", "fake-5", "disorder", "tlsrec-split",
@@ -26,6 +27,7 @@ object Zapret2ProbeCatalog {
     // Calibration requires a current TLS output. 'plain' is a
     // control, 'auto' is a selector, and script-only methods have no slot.
     val modelTcpMethods: List<String> = siteTcpMethods.filterNot { it == "plain" }
+
     // The diagnostic baseline is first in the UI, but last in the model.
     val modelQuicMethods: List<String> = siteQuicMethods.filterNot { it == "plain" } + "pass"
     val verifiedHtmlMethods: Set<String> = modelTcpMethods.toSet()
@@ -35,7 +37,6 @@ object Zapret2ProbeCatalog {
     val rootSocketModelFormat: String = modelFormat + ";executor=root-socket;tcp-pass-slot=8"
     val rootPacketModelFormat: String = modelFormat + ";executor=root-packet"
 
-    /** Dedicated test ingress; routes through the real protected exp dialer. */
     /** Fixed safe HTTPS destinations; no user-provided URL or redirect chain. */
     val targets: List<String> = listOf(
         "google_final",
@@ -53,6 +54,7 @@ object Zapret2ProbeCatalog {
         "youtube_api_dns_google",
         "youtube_api_dns_quad9",
     )
+
     // The two modes that repeatedly delivered www.youtube.com HTML in
     // on-device tests. These controls never train a new global winner.
     val dnsStrategies: List<String> = listOf("fake-5", "tlsrec-split")
@@ -76,16 +78,26 @@ object Zapret2ProbeCatalog {
     }
 
     fun tag(strategy: String): String? =
-        if (strategy !in allProbeStrategies) null
-        else if (strategy == "plain") PLAIN_TAG
-        else "dppass:test-$strategy"
+        if (strategy !in allProbeStrategies) {
+            null
+        } else if (strategy == "plain") {
+            PLAIN_TAG
+        } else {
+            "dppass:test-$strategy"
+        }
 
     /** Private diagnostic adapter; never shared with live AUTO routing. */
     fun diagnosticDialerTag(strategy: String): String? =
-        if (strategy == "plain" || strategy !in allProbeStrategies) null
-        else "dppass:diag-exp-$strategy"
+        if (strategy == "plain" || strategy !in allProbeStrategies) {
+            null
+        } else {
+            "dppass:diag-exp-$strategy"
+        }
 
     fun experimentTag(strategy: String): String? =
-        if (strategy == "plain" || strategy !in allProbeStrategies) null
-        else "dppass:exp-$strategy"
+        if (strategy == "plain" || strategy !in allProbeStrategies) {
+            null
+        } else {
+            "dppass:exp-$strategy"
+        }
 }

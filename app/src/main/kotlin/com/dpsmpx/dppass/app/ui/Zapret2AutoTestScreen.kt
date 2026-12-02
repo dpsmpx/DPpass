@@ -5,62 +5,62 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.text.InputFilter
-import android.text.Editable
-import android.text.TextWatcher
 import android.os.SystemClock
-import android.view.View
+import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
-import android.widget.EditText
-import android.widget.Spinner
-import android.widget.ArrayAdapter
+import android.text.TextWatcher
+import android.view.View
 import android.widget.AdapterView
-import android.widget.ProgressBar
-import android.widget.ListView
+import android.widget.ArrayAdapter
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.ProgressBar
+import android.widget.Spinner
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.AppGraph
 import com.dpsmpx.dppass.app.DptsBuildIdentity
-import com.dpsmpx.dppass.app.DptsLocalSuite
 import com.dpsmpx.dppass.app.DptsCompletedRun
-import com.dpsmpx.dppass.app.DptsDiagnosticJob
-import com.dpsmpx.dppass.app.DptsSavedScripts
-import com.dpsmpx.dppass.app.DptsWorkspace
 import com.dpsmpx.dppass.app.DptsCsv
+import com.dpsmpx.dppass.app.DptsDiagnosticJob
+import com.dpsmpx.dppass.app.DptsLocalSuite
 import com.dpsmpx.dppass.app.DptsReportArchive
 import com.dpsmpx.dppass.app.DptsReportCopy
 import com.dpsmpx.dppass.app.DptsRunWindow
+import com.dpsmpx.dppass.app.DptsSavedScripts
 import com.dpsmpx.dppass.app.DptsSession
+import com.dpsmpx.dppass.app.DptsWorkspace
 import com.dpsmpx.dppass.app.NetworkCheck
 import com.dpsmpx.dppass.app.TunnelState
 import com.dpsmpx.dppass.app.TunnelStatus
+import com.dpsmpx.dppass.app.Zapret2NeuralModel
 import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.engine.ServerlessPlan
 import com.dpsmpx.dppass.engine.Zapret2ProbeCatalog
+import com.dpsmpx.dppass.engine.xray.DptsCompileException
+import com.dpsmpx.dppass.engine.xray.DptsInterruption
+import com.dpsmpx.dppass.engine.xray.DptsLearning
+import com.dpsmpx.dppass.engine.xray.DptsPlan
+import com.dpsmpx.dppass.engine.xray.DptsPresets
+import com.dpsmpx.dppass.engine.xray.DptsScript
 import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
+import com.dpsmpx.dppass.engine.xray.XrayResult
+import com.dpsmpx.dppass.engine.xray.Zapret2DNSComparisonReport
 import com.dpsmpx.dppass.engine.xray.Zapret2GoogleAttempt
 import com.dpsmpx.dppass.engine.xray.Zapret2GoogleProbe
 import com.dpsmpx.dppass.engine.xray.Zapret2GoogleReport
-import com.dpsmpx.dppass.engine.xray.Zapret2DNSComparisonReport
-import com.dpsmpx.dppass.engine.xray.Zapret2MatrixReport
 import com.dpsmpx.dppass.engine.xray.Zapret2H3Policy
 import com.dpsmpx.dppass.engine.xray.Zapret2H3Report
+import com.dpsmpx.dppass.engine.xray.Zapret2MatrixReport
 import com.dpsmpx.dppass.engine.xray.Zapret2SiteSearch
-import com.dpsmpx.dppass.app.Zapret2NeuralModel
-import com.dpsmpx.dppass.engine.xray.XrayResult
-import com.dpsmpx.dppass.engine.xray.DptsInterruption
-import com.dpsmpx.dppass.engine.xray.DptsPlan
-import com.dpsmpx.dppass.engine.xray.DptsLearning
-import com.dpsmpx.dppass.engine.xray.DptsScript
-import com.dpsmpx.dppass.engine.xray.DptsPresets
-import com.dpsmpx.dppass.engine.xray.DptsCompileException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -85,39 +85,56 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         minLines = 7
         maxLines = 15
         filters = arrayOf(InputFilter.LengthFilter(DptsScript.MAX_SOURCE_LENGTH))
-        setText(DptsSavedScripts.restoreEditor(
-            context.getSharedPreferences("dpts_editor", Context.MODE_PRIVATE).all["source"],
-            DptsPresets.scripts.getValue("YouTube · homepage")))
+        setText(
+            DptsSavedScripts.restoreEditor(
+                context.getSharedPreferences("dpts_editor", Context.MODE_PRIVATE).all["source"],
+                DptsPresets.scripts.getValue("YouTube · homepage"),
+            ),
+        )
         contentDescription = context.getString(R.string.dpts_script_hint)
     }
     private var dptsPresets: List<DptsSavedScripts.ScriptEntry> = emptyList()
-    private val personalScripts = DptsSavedScripts.restore(
-        context.getSharedPreferences("dpts_saved_scripts", Context.MODE_PRIVATE).all)
+    private val personalScripts = DptsSavedScripts.restore(context.getSharedPreferences("dpts_saved_scripts", Context.MODE_PRIVATE).all)
     private val dptsNameInput = EditText(context).apply {
         hint = context.getString(R.string.dpts_name_hint)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         isSingleLine = true
         filters = arrayOf(InputFilter.LengthFilter(DptsSavedScripts.MAX_NAME_LENGTH))
-        setText(DptsSavedScripts.restoreEditorName(
-            context.getSharedPreferences("dpts_editor", Context.MODE_PRIVATE).all["name"]))
+        setText(DptsSavedScripts.restoreEditorName(context.getSharedPreferences("dpts_editor", Context.MODE_PRIVATE).all["name"]))
     }
     private val dptsPresetSpinner = Spinner(context)
-    private val dptsDeleteButton = Ui.button(context, R.string.dpts_delete_script,
-        Ui.Style.OUTLINE, R.drawable.ic_dns).apply { isEnabled = false }
-    private val dptsLoadButton = Ui.button(context, R.string.dpts_load_preset,
-        Ui.Style.OUTLINE, R.drawable.ic_dns)
-    private val dptsFileButton = Ui.button(context, R.string.dpts_file_actions,
-        Ui.Style.OUTLINE, R.drawable.ic_dns)
-    private val dptsPreviewButton = Ui.button(context, R.string.dpts_preview_plan,
-        Ui.Style.OUTLINE, R.drawable.ic_speed)
-    private val dptsRunButton = Ui.button(context, R.string.dpts_run_script,
-        Ui.Style.PRIMARY, R.drawable.ic_speed)
-    private val dptsSaveButton = Ui.button(context, R.string.dpts_save_script,
-        Ui.Style.OUTLINE, R.drawable.ic_dns)
-    private val dptsTrainButton = Ui.button(context, R.string.dpts_train_network,
-        Ui.Style.OUTLINE, R.drawable.ic_speed)
-    private val dptsStopButton = Ui.button(context, R.string.dpts_stop_script,
-        Ui.Style.OUTLINE, R.drawable.ic_speed)
+    private val dptsDeleteButton = Ui.button(
+        context, R.string.dpts_delete_script,
+        Ui.Style.OUTLINE, R.drawable.ic_dns,
+    ).apply { isEnabled = false }
+    private val dptsLoadButton = Ui.button(
+        context, R.string.dpts_load_preset,
+        Ui.Style.OUTLINE, R.drawable.ic_dns,
+    )
+    private val dptsFileButton = Ui.button(
+        context, R.string.dpts_file_actions,
+        Ui.Style.OUTLINE, R.drawable.ic_dns,
+    )
+    private val dptsPreviewButton = Ui.button(
+        context, R.string.dpts_preview_plan,
+        Ui.Style.OUTLINE, R.drawable.ic_speed,
+    )
+    private val dptsRunButton = Ui.button(
+        context, R.string.dpts_run_script,
+        Ui.Style.PRIMARY, R.drawable.ic_speed,
+    )
+    private val dptsSaveButton = Ui.button(
+        context, R.string.dpts_save_script,
+        Ui.Style.OUTLINE, R.drawable.ic_dns,
+    )
+    private val dptsTrainButton = Ui.button(
+        context, R.string.dpts_train_network,
+        Ui.Style.OUTLINE, R.drawable.ic_speed,
+    )
+    private val dptsStopButton = Ui.button(
+        context, R.string.dpts_stop_script,
+        Ui.Style.OUTLINE, R.drawable.ic_speed,
+    )
     private var matrixCsv: String? = null
     private var archiveReady = false
     private val archive by lazy { DptsReportArchive(File(context.noBackupFilesDir, "dpts-reports-v1")) }
@@ -152,14 +169,18 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         if (offline) {
             val snapshot = TunnelState.snapshot()
             if (snapshot.status != TunnelStatus.Idle) return null
-            return DptsSession.offline(snapshot,
-                runCatching { JniXrayRuntime.dptsGeneration() }.getOrNull())
+            return DptsSession.offline(
+                snapshot,
+                runCatching { JniXrayRuntime.dptsGeneration() }.getOrNull(),
+            )
         }
         if (!ready(TunnelState.status.value)) return null
         val underlying = NetworkCheck.underlying(context)
-        return DptsSession.capture(underlying.type.toString(),
+        return DptsSession.capture(
+            underlying.type.toString(),
             underlying.network?.networkHandle,
-            runCatching { JniXrayRuntime.dptsGeneration() }.getOrNull())
+            runCatching { JniXrayRuntime.dptsGeneration() }.getOrNull(),
+        )
     }
 
     private class DiagnosticIncomplete : Exception()
@@ -169,12 +190,15 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         if (expected != currentSession(expected.offline)) throw DiagnosticIncomplete()
     }
 
-    private suspend fun guardedProbe(method: String, target: String,
-        timeout: Int): Zapret2GoogleProbe {
+    private suspend fun guardedProbe(
+        method: String, target: String,
+        timeout: Int,
+    ): Zapret2GoogleProbe {
         currentCoroutineContext().ensureActive()
         requireDiagnosticSession()
-        if (activeSession?.offline == true && !DptsLocalSuite.allowsOfflineProbe(method, target))
+        if (activeSession?.offline == true && !DptsLocalSuite.allowsOfflineProbe(method, target)) {
             throw DiagnosticIncomplete()
+        }
         val response = try {
             withContext(Dispatchers.IO) {
                 JniXrayRuntime.probeZapret2Google(method, target, timeout)
@@ -226,8 +250,10 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             override fun afterTextChanged(s: Editable?) = Unit
         })
         dptsPresetSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?,
-                position: Int, id: Long) {
+            override fun onItemSelected(
+                parent: AdapterView<*>?, view: View?,
+                position: Int, id: Long,
+            ) {
                 renderDeleteControl()
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {
@@ -248,28 +274,48 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
     }
 
     override fun content(): View = Ui.column(context, 12).apply {
-        addView(Ui.text(context, R.style.Text_DPpass_Caption,
-            context.getString(R.string.dpts_unified_note)), Ui.matchWidth())
+        addView(
+            Ui.text(
+                context, R.style.Text_DPpass_Caption,
+                context.getString(R.string.dpts_unified_note),
+            ),
+            Ui.matchWidth(),
+        )
         addView(dptsPresetSpinner, Ui.matchWidth())
-        addView(dptsLoadButton.apply { setOnClickListener { loadSelectedScript() } },
-            Ui.matchWidth())
-        addView(dptsDeleteButton.apply { setOnClickListener { deleteSelectedScript() } },
-            Ui.matchWidth())
+        addView(
+            dptsLoadButton.apply { setOnClickListener { loadSelectedScript() } },
+            Ui.matchWidth(),
+        )
+        addView(
+            dptsDeleteButton.apply { setOnClickListener { deleteSelectedScript() } },
+            Ui.matchWidth(),
+        )
         addView(dptsNameInput, Ui.matchWidth())
         addView(dptsEditor, Ui.matchWidth())
-        addView(dptsSaveButton.apply { setOnClickListener { saveCurrentScript() } },
-            Ui.matchWidth())
+        addView(
+            dptsSaveButton.apply { setOnClickListener { saveCurrentScript() } },
+            Ui.matchWidth(),
+        )
         addView(dptsFileButton.apply { setOnClickListener { showFileActions() } }, Ui.matchWidth())
         addView(dptsPreviewButton.apply { setOnClickListener { previewPlan() } }, Ui.matchWidth())
-        addView(dptsRunButton.apply { setOnClickListener { startDptsScript() } },
-            Ui.matchWidth())
-        addView(dptsTrainButton.apply { setOnClickListener { trainFromLastScript() } },
-            Ui.matchWidth())
-        addView(dptsStopButton.apply { setOnClickListener {
-            manualStopRequested = diagnostic.cancellable
-            diagnostic.cancel()
-            statusText.text = context.getString(R.string.zapret2_autotest_cancelled)
-        } }, Ui.matchWidth())
+        addView(
+            dptsRunButton.apply { setOnClickListener { startDptsScript() } },
+            Ui.matchWidth(),
+        )
+        addView(
+            dptsTrainButton.apply { setOnClickListener { trainFromLastScript() } },
+            Ui.matchWidth(),
+        )
+        addView(
+            dptsStopButton.apply {
+                setOnClickListener {
+                    manualStopRequested = diagnostic.cancellable
+                    diagnostic.cancel()
+                    statusText.text = context.getString(R.string.zapret2_autotest_cancelled)
+                }
+            },
+            Ui.matchWidth(),
+        )
         addView(progress, Ui.matchWidth())
         addView(statusText, Ui.matchWidth())
         addView(resultText, Ui.matchWidth())
@@ -384,17 +430,20 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 resultText.visibility = View.VISIBLE
                 statusText.text = context.getString(R.string.dpts_stopped)
                 if (session == currentSession(session.offline) &&
-                    !copyReport("DPpass local partial", report)) {
+                    !copyReport("DPpass local partial", report)
+                ) {
                     statusText.text = context.getString(R.string.zapret2_autotest_copy_failed)
                 }
             }
             try {
-                statusText.text = "DPTS: APK SHA-256"
+                statusText.text = context.getString(R.string.dpts_status_hash_apk)
                 buildIdentity = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
                     val app = context.applicationInfo
-                    DptsBuildIdentity.capture(File(app.sourceDir),
-                        app.splitSourceDirs?.size ?: 0, AppGraph.appVersion(context)) {
+                    DptsBuildIdentity.capture(
+                        File(app.sourceDir),
+                        app.splitSourceDirs?.size ?: 0, AppGraph.appVersion(context),
+                    ) {
                         job.ensureActive()
                     }
                 }
@@ -411,7 +460,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                         interrupted(DptsInterruption.BUDGET_EXPIRED)
                         return@launchDiagnostic
                     }
-                    statusText.text = "DPTS: " + case.label
+                    statusText.text = context.getString(R.string.dpts_status_case, case.label)
                     val row = guardedProbe(case.method, case.target, 5000)
                     if (SystemClock.elapsedRealtime() - startedAt >= budget) {
                         interrupted(DptsInterruption.BUDGET_EXPIRED)
@@ -424,11 +473,17 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 matrixCsv = suite.csv(rows, buildIdentity = buildIdentity)
             } catch (_: DiagnosticIncomplete) {
                 ensureActive()
-                interrupted(if (session != currentSession(session.offline)) DptsInterruption.SESSION_CHANGED
-                    else DptsInterruption.EXECUTION_ERROR)
+                interrupted(
+                    if (session != currentSession(session.offline)) {
+                        DptsInterruption.SESSION_CHANGED
+                    } else {
+                        DptsInterruption.EXECUTION_ERROR
+                    },
+                )
             } catch (cancelled: CancellationException) {
                 if (manualStopRequested && session == currentSession(session.offline) &&
-                    source == dptsEditor.text.toString()) {
+                    source == dptsEditor.text.toString()
+                ) {
                     interrupted(DptsInterruption.USER_STOP)
                 } else {
                     invalidateDptsRun()
@@ -443,18 +498,25 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         dptsPresets.getOrNull(dptsPresetSpinner.selectedItemPosition)
 
     private fun scriptLabel(entry: DptsSavedScripts.ScriptEntry): String =
-        if (entry.id.personal) context.getString(R.string.dpts_personal_label, entry.id.name)
-        else entry.id.name
+        if (entry.id.personal) {
+            context.getString(R.string.dpts_personal_label, entry.id.name)
+        } else {
+            entry.id.name
+        }
 
     private fun refreshScriptCatalog(chosen: DptsSavedScripts.ScriptId? = selectedScript()?.id) {
         dptsPresets = DptsSavedScripts.catalog(DptsPresets.scripts, personalScripts)
         val labels = dptsPresets.map(::scriptLabel)
-        dptsPresetSpinner.adapter = ArrayAdapter(context,
-            android.R.layout.simple_spinner_item, labels).apply {
+        dptsPresetSpinner.adapter = ArrayAdapter(
+            context,
+            android.R.layout.simple_spinner_item, labels,
+        ).apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
-        dptsPresetSpinner.setSelection(dptsPresets.indexOfFirst { it.id == chosen }
-            .coerceAtLeast(0))
+        dptsPresetSpinner.setSelection(
+            dptsPresets.indexOfFirst { it.id == chosen }
+                .coerceAtLeast(0),
+        )
         renderDeleteControl()
     }
 
@@ -479,30 +541,36 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                     // The editable text remains available even after deleting
                     // the saved catalog entry. Built-ins are never removed.
                     statusText.text = context.getString(R.string.dpts_script_deleted)
-                } else if (!diagnostic.busy) scriptEditRejected()
+                } else if (!diagnostic.busy) {
+                    scriptEditRejected()
+                }
             }.show()
     }
 
-    private fun editorSnapshot() = DptsSavedScripts.EditorSnapshot(
-        dptsNameInput.text.toString(), dptsEditor.text.toString())
+    private fun editorSnapshot() = DptsSavedScripts.EditorSnapshot(dptsNameInput.text.toString(), dptsEditor.text.toString())
 
     private fun loadSelectedScript() {
         if (diagnostic.busy) return
         val entry = selectedScript() ?: return
-        fun available() = DptsSavedScripts.entryAvailable(
-            savedPreferences().all, DptsPresets.scripts, entry)
+        fun available() = DptsSavedScripts.entryAvailable(savedPreferences().all, DptsPresets.scripts, entry)
         if (!available()) { scriptEditRejected(); return }
-        offerEditorReplacement(DptsSavedScripts.EditorSnapshot(entry.id.name, entry.source),
-            R.string.dpts_load_preset, R.string.dpts_script_loaded, ::available)
+        offerEditorReplacement(
+            DptsSavedScripts.EditorSnapshot(entry.id.name, entry.source),
+            R.string.dpts_load_preset, R.string.dpts_script_loaded, ::available,
+        )
     }
 
     private fun newScript() {
-        offerEditorReplacement(DptsSavedScripts.EditorSnapshot("", ""),
-            R.string.dpts_new_script, R.string.dpts_new_script_ready)
+        offerEditorReplacement(
+            DptsSavedScripts.EditorSnapshot("", ""),
+            R.string.dpts_new_script, R.string.dpts_new_script_ready,
+        )
     }
 
-    private fun offerEditorReplacement(target: DptsSavedScripts.EditorSnapshot,
-        title: Int, status: Int, available: () -> Boolean = { true }) {
+    private fun offerEditorReplacement(
+        target: DptsSavedScripts.EditorSnapshot,
+        title: Int, status: Int, available: () -> Boolean = { true },
+    ) {
         if (diagnostic.busy) return
         val expected = editorSnapshot()
         fun replaceDraft() {
@@ -518,14 +586,19 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             if (expected != target) persistEditor()
             statusText.text = context.getString(status)
         }
-        if (DptsSavedScripts.replacementNeedsConfirmation(savedPreferences().all,
-                DptsPresets.scripts, expected, target)) {
+        if (DptsSavedScripts.replacementNeedsConfirmation(
+                savedPreferences().all,
+                DptsPresets.scripts, expected, target,
+            )
+        ) {
             AlertDialog.Builder(context).setTitle(title)
                 .setMessage(R.string.dpts_replace_editor)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok) { _, _ -> replaceDraft() }
                 .show()
-        } else replaceDraft()
+        } else {
+            replaceDraft()
+        }
     }
 
     private fun savedPreferences() =
@@ -566,13 +639,16 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 .setPositiveButton(R.string.dpts_save_script) { _, _ ->
                     saveConfirmedScript(name, source, expected)
                 }.show()
-        } else saveConfirmedScript(name, source, expected)
+        } else {
+            saveConfirmedScript(name, source, expected)
+        }
     }
 
     private fun saveConfirmedScript(name: String, source: String, expected: String?) {
         if (diagnostic.busy) return
         if (dptsNameInput.text.toString().trim() != name || dptsEditor.text.toString() != source ||
-            DptsSavedScripts.saveAdmission(savedPreferences().all, name, source, expected) != DptsSavedScripts.Edit.READY) {
+            DptsSavedScripts.saveAdmission(savedPreferences().all, name, source, expected) != DptsSavedScripts.Edit.READY
+        ) {
             scriptEditRejected()
             return
         }
@@ -608,7 +684,8 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                         savedPreferences().edit().remove(old).putString(key, entry.source).apply()
                         // Rename the editor label only if it still contains the exact saved draft.
                         if (dptsNameInput.text.toString() == entry.id.name &&
-                            dptsEditor.text.toString() == entry.source) {
+                            dptsEditor.text.toString() == entry.source
+                        ) {
                             dptsNameInput.setText(name)
                             persistEditor()
                         }
@@ -678,9 +755,13 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         }
         val scope = Spinner(context).apply {
             contentDescription = context.getString(R.string.dpts_search_scope)
-            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item,
-                listOf(R.string.dpts_search_all, R.string.dpts_search_builtin,
-                    R.string.dpts_search_personal).map { context.getString(it) }).apply {
+            adapter = ArrayAdapter(
+                context, android.R.layout.simple_spinner_item,
+                listOf(
+                    R.string.dpts_search_all, R.string.dpts_search_builtin,
+                    R.string.dpts_search_personal,
+                ).map { context.getString(it) },
+            ).apply {
                 setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
             }
         }
@@ -688,15 +769,16 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         val list = ListView(context)
         var matches: List<DptsSavedScripts.ScriptEntry> = emptyList()
         val dialog = AlertDialog.Builder(context).setTitle(R.string.dpts_find_script)
-            .setView(Ui.column(context, 8).apply {
-                val pad = Ui.dp(context, 16)
-                setPadding(pad, pad, pad, 0)
-                addView(query, Ui.matchWidth())
-                addView(scope, Ui.matchWidth())
-                addView(count, Ui.matchWidth())
-                addView(list, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(context, 240)))
-            }).setNegativeButton(android.R.string.cancel, null).create()
+            .setView(
+                Ui.column(context, 8).apply {
+                    val pad = Ui.dp(context, 16)
+                    setPadding(pad, pad, pad, 0)
+                    addView(query, Ui.matchWidth())
+                    addView(scope, Ui.matchWidth())
+                    addView(count, Ui.matchWidth())
+                    addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(context, 240)))
+                },
+            ).setNegativeButton(android.R.string.cancel, null).create()
         fun refreshMatches() {
             val filter = when (scope.selectedItemPosition) {
                 1 -> DptsSavedScripts.CatalogScope.BUILT_IN
@@ -704,8 +786,10 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 else -> DptsSavedScripts.CatalogScope.ALL
             }
             matches = DptsSavedScripts.filterCatalog(entries, query.text.toString(), filter)
-            list.adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1,
-                matches.map(::scriptLabel))
+            list.adapter = ArrayAdapter(
+                context, android.R.layout.simple_list_item_1,
+                matches.map(::scriptLabel),
+            )
             count.text = context.getString(R.string.dpts_search_count, matches.size, entries.size)
         }
         query.addTextChangedListener(object : TextWatcher {
@@ -844,18 +928,28 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 } + damaged.map { entry ->
                     context.getString(R.string.dpts_archive_damaged_entry, entry.id, entry.bytes)
                 }
-                val title = context.getString(R.string.dpts_archive_inventory, inventory.occupied,
-                    DptsReportArchive.MAX_RECORDS, inventory.blocked)
+                val title = context.getString(
+                    R.string.dpts_archive_inventory, inventory.occupied,
+                    DptsReportArchive.MAX_RECORDS, inventory.blocked,
+                )
                 val dialog = AlertDialog.Builder(context).setTitle(title)
                     .setNegativeButton(android.R.string.cancel, null)
-                if (records.isNotEmpty()) dialog.setNeutralButton(R.string.dpts_archive_export_all) { _, _ ->
-                    confirmArchiveExport(inventory)
+                if (records.isNotEmpty()) {
+                    dialog.setNeutralButton(R.string.dpts_archive_export_all) { _, _ ->
+                        confirmArchiveExport(inventory)
+                    }
                 }
-                if (labels.isEmpty()) dialog.setMessage(R.string.dpts_archive_blocked_only)
-                else dialog.setItems(labels.toTypedArray()) { _, index ->
-                    if (!diagnostic.busy) {
-                        if (index < records.size) showArchivedReport(records[index])
-                        else confirmDamagedReport(damaged[index - records.size])
+                if (labels.isEmpty()) {
+                    dialog.setMessage(R.string.dpts_archive_blocked_only)
+                } else {
+                    dialog.setItems(labels.toTypedArray()) { _, index ->
+                        if (!diagnostic.busy) {
+                            if (index < records.size) {
+                                showArchivedReport(records[index])
+                            } else {
+                                confirmDamagedReport(damaged[index - records.size])
+                            }
+                        }
                     }
                 }
                 dialog.show()
@@ -866,8 +960,12 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
     private fun confirmArchiveExport(inventory: DptsReportArchive.Inventory) {
         if (archiveBusy || diagnostic.busy || inventory.records.isEmpty()) return
         AlertDialog.Builder(context).setTitle(R.string.dpts_archive_export_all)
-            .setMessage(context.getString(R.string.dpts_archive_export_confirm,
-                inventory.records.size, inventory.damaged.size, inventory.blocked))
+            .setMessage(
+                context.getString(
+                    R.string.dpts_archive_export_confirm,
+                    inventory.records.size, inventory.damaged.size, inventory.blocked,
+                ),
+            )
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.dpts_archive_export_all) { _, _ ->
                 if (!archiveBusy && !diagnostic.busy) {
@@ -912,8 +1010,15 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                     .setMessage(record.report).setPositiveButton(android.R.string.ok, null).show()
             },
             R.string.dpts_archive_copy to {
-                host.toast(context.getString(if (copyReport("DPpass archived DPTS", record.report))
-                    R.string.dpts_archive_copied else R.string.zapret2_autotest_copy_failed))
+                host.toast(
+                    context.getString(
+                        if (copyReport("DPpass archived DPTS", record.report)) {
+                            R.string.dpts_archive_copied
+                        } else {
+                            R.string.zapret2_autotest_copy_failed
+                        },
+                    ),
+                )
             },
             R.string.dpts_export_report to { host.saveDocument("DPpass-DPTS-${record.id}.txt", record.report) },
             R.string.dpts_share_report to { shareText(record.report) },
@@ -974,13 +1079,16 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             }
             statusText.text = context.getString(R.string.dpts_script_loaded)
         }
-        if ((expected.name.isEmpty() && expected.source.isEmpty()) || expected.source == source) replaceDraft()
-        else AlertDialog.Builder(context)
-            .setTitle(title)
-            .setMessage(R.string.dpts_replace_editor)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ -> replaceDraft() }
-            .show()
+        if ((expected.name.isEmpty() && expected.source.isEmpty()) || expected.source == source) {
+            replaceDraft()
+        } else {
+            AlertDialog.Builder(context)
+                .setTitle(title)
+                .setMessage(R.string.dpts_replace_editor)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ -> replaceDraft() }
+                .show()
+        }
     }
 
     private fun previewPlan() {
@@ -1005,16 +1113,17 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             true
         }
 
-    private suspend fun publishCompletedReport(label: String, report: String,
-        successMessage: Int = R.string.zapret2_autotest_done) {
+    private suspend fun publishCompletedReport(
+        label: String, report: String,
+        successMessage: Int = R.string.zapret2_autotest_done,
+    ) {
         currentCoroutineContext().ensureActive()
         requireDiagnosticSession()
         archiveReady = true
         resultText.text = report
         resultText.visibility = View.VISIBLE
         val copied = copyReport(label, report)
-        statusText.text = context.getString(
-            if (copied) successMessage else R.string.zapret2_autotest_copy_failed)
+        statusText.text = context.getString(if (copied) successMessage else R.string.zapret2_autotest_copy_failed)
         host.toast(statusText.text)
     }
 
@@ -1054,13 +1163,15 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         val evidence = DptsLearning.analyze(run.plan, run.rows)
         val candidates = evidence.winners
         if (candidates.isEmpty()) {
-            statusText.text = context.getString(when (evidence.reason) {
-                "learning_disabled_in_script" -> R.string.dpts_train_disabled
-                "verified_single_ip_only" -> R.string.dpts_train_partial
-                "transport_only_not_content" -> R.string.dpts_train_transport_only
-                "no_verified_transport" -> R.string.dpts_train_no_transport
-                else -> R.string.dpts_train_no_evidence
-            })
+            statusText.text = context.getString(
+                when (evidence.reason) {
+                    "learning_disabled_in_script" -> R.string.dpts_train_disabled
+                    "verified_single_ip_only" -> R.string.dpts_train_partial
+                    "transport_only_not_content" -> R.string.dpts_train_transport_only
+                    "no_verified_transport" -> R.string.dpts_train_no_transport
+                    else -> R.string.dpts_train_no_evidence
+                },
+            )
             appendTrainingLog("not_applied reason=" + evidence.reason + " " + evidence.report())
             return
         }
@@ -1070,11 +1181,14 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         // A regenerated or independently persisted model must not be replaced
         // using a later baseline that was not part of this training action.
         val expected = Zapret2NeuralModel.readVerified(context, kind) ?: run {
-            val generated = Zapret2NeuralModel.generate(context, kind,
-                Zapret2NeuralModel.DEFAULT_HIDDEN).getOrNull()
+            val generated = Zapret2NeuralModel.generate(
+                context, kind,
+                Zapret2NeuralModel.DEFAULT_HIDDEN,
+            ).getOrNull()
             if (generated == null ||
                 runCatching { JniXrayRuntime.configureZapret2NeuralModel(generated) }
-                    .getOrNull() != XrayResult.Ok) {
+                    .getOrNull() != XrayResult.Ok
+            ) {
                 statusText.text = context.getString(R.string.dpts_train_model_error)
                 appendTrainingLog("not_applied reason=local_model_unavailable")
                 return
@@ -1118,13 +1232,19 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             JniXrayRuntime.acknowledgeZapret2NeuralModel(snapshot)
         }.getOrNull()
         val persisted = ack == XrayResult.Ok
-        statusText.text = if (persisted)
+        statusText.text = if (persisted) {
             context.getString(R.string.dpts_train_success, candidates.joinToString(", "))
-        else context.getString(R.string.dpts_train_ack_error)
-        appendTrainingLog(if (persisted)
-            "local_verified_html_head_updated persisted=true eligible_methods=" +
-                candidates.joinToString(",") + " " + evidence.report()
-            else "local_verified_html_head_updated snapshot_persisted_ack_failed")
+        } else {
+            context.getString(R.string.dpts_train_ack_error)
+        }
+        appendTrainingLog(
+            if (persisted) {
+                "local_verified_html_head_updated persisted=true eligible_methods=" +
+                    candidates.joinToString(",") + " " + evidence.report()
+            } else {
+                "local_verified_html_head_updated snapshot_persisted_ack_failed"
+            },
+        )
     }
 
     private fun start(dnsComparison: Boolean = false) {
@@ -1145,14 +1265,15 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         progress.progress = 0
         progress.visibility = View.VISIBLE
         resultText.visibility = View.GONE
-        statusText.text = context.getString(R.string.zapret2_autotest_progress,
-            0, total, targets.first(), strategies.first(), 0, REPEATS)
+        statusText.text = context.getString(
+            R.string.zapret2_autotest_progress,
+            0, total, targets.first(), strategies.first(), 0, REPEATS,
+        )
         launchDiagnostic { session ->
             val network = session.network
             try {
                 val stageStart = withContext(Dispatchers.IO) {
-                    try { JniXrayRuntime.snapshotZapret2Stages() }
-                    catch (_: LinkageError) { null }
+                    try { JniXrayRuntime.snapshotZapret2Stages() } catch (_: LinkageError) { null }
                 }
                 var done = 0
                 for (target in targets) {
@@ -1163,7 +1284,8 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                             // No browser, manual strategy switch, or VPN restart.
                             statusText.text = context.getString(
                                 R.string.zapret2_autotest_progress,
-                                done, total, target, strategy, attempt, REPEATS)
+                                done, total, target, strategy, attempt, REPEATS,
+                            )
                             val response = guardedProbe(strategy, target, timeout)
                             ensureActive()
                             rows += Zapret2GoogleAttempt(strategy, attempt, response, target)
@@ -1171,19 +1293,24 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                             progress.progress = done
                             statusText.text = context.getString(
                                 R.string.zapret2_autotest_progress,
-                                done, total, target, strategy, attempt, REPEATS)
+                                done, total, target, strategy, attempt, REPEATS,
+                            )
                         }
                     }
                 }
                 val stageEnd = withContext(Dispatchers.IO) {
-                    try { JniXrayRuntime.snapshotZapret2Stages() }
-                    catch (_: LinkageError) { null }
+                    try { JniXrayRuntime.snapshotZapret2Stages() } catch (_: LinkageError) { null }
                 }
-                val stages = if (stageStart == null || stageEnd == null) null
-                    else stageEnd.delta(stageStart)
-                val report = if (dnsComparison)
+                val stages = if (stageStart == null || stageEnd == null) {
+                    null
+                } else {
+                    stageEnd.delta(stageStart)
+                }
+                val report = if (dnsComparison) {
                     Zapret2DNSComparisonReport.render(stamp, network, rows)
-                else Zapret2GoogleReport.render(stamp, network, quic, rows, stages)
+                } else {
+                    Zapret2GoogleReport.render(stamp, network, quic, rows, stages)
+                }
                 publishCompletedReport(if (dnsComparison) "DPpass protected DoH comparison" else "DPpass Zapret2 HTTPS diagnostics", report)
             } catch (_: CancellationException) {
                 statusText.text = context.getString(R.string.zapret2_autotest_cancelled)
@@ -1220,8 +1347,10 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 progress.max = preparations.size
                 for ((index, id) in preparations.withIndex()) {
                     ensureActive()
-                    statusText.text = context.getString(R.string.zapret2_autotest_progress,
-                        index, progress.max, id, "plain", 1, 1)
+                    statusText.text = context.getString(
+                        R.string.zapret2_autotest_progress,
+                        index, progress.max, id, "plain", 1, 1,
+                    )
                     val response = guardedProbe("plain", id, DNS_TIMEOUT_MILLIS)
                     ensureActive()
                     rows += Zapret2GoogleAttempt("plain", 1, response, id)
@@ -1263,8 +1392,10 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 for ((index, trial) in trials.withIndex()) {
                     ensureActive()
                     val done = preparations.size + index
-                    statusText.text = context.getString(R.string.zapret2_autotest_progress,
-                        done, total, trial.first, trial.second, 1, 1)
+                    statusText.text = context.getString(
+                        R.string.zapret2_autotest_progress,
+                        done, total, trial.first, trial.second, 1, 1,
+                    )
                     val response = guardedProbe(trial.second, trial.first, MATRIX_TIMEOUT_MILLIS)
                     ensureActive()
                     rows += Zapret2GoogleAttempt(trial.second, 1, response, trial.first)
@@ -1278,7 +1409,6 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             }
         }
     }
-
 
     /**
      * Opt-in, short-lived target-specific HTTP/3 experiment. First check
@@ -1306,14 +1436,18 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             var done = 0
             var expired = false
             try {
-                suspend fun attempt(target: String, number: Int, maxAttempts: Int,
-                    timeout: Int): Zapret2GoogleAttempt {
+                suspend fun attempt(
+                    target: String, number: Int, maxAttempts: Int,
+                    timeout: Int,
+                ): Zapret2GoogleAttempt {
                     ensureActive()
                     if (!ready(TunnelState.status.value)) {
                         throw CancellationException("VpnService disconnected during H3 diagnostic")
                     }
-                    statusText.text = context.getString(R.string.zapret2_autotest_progress,
-                        done, progress.max, target, "plain", number, maxAttempts)
+                    statusText.text = context.getString(
+                        R.string.zapret2_autotest_progress,
+                        done, progress.max, target, "plain", number, maxAttempts,
+                    )
                     val result = guardedProbe("plain", target, timeout)
                     ensureActive()
                     val row = Zapret2GoogleAttempt("plain", number, result, target)
@@ -1328,8 +1462,10 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 // interpret a YouTube timeout as selective filtering when this
                 // control also fails. No live routes or AUTO are modified.
                 progress.max = done + 1
-                val googlePreparation = attempt("google_control_prepare", 1, 1,
-                    DNS_TIMEOUT_MILLIS).result
+                val googlePreparation = attempt(
+                    "google_control_prepare", 1, 1,
+                    DNS_TIMEOUT_MILLIS,
+                ).result
                 val googleReady = googlePreparation.outcome == "dns_ready" &&
                     googlePreparation.dnsAnswers > 0
                 if (googleReady) {
@@ -1338,24 +1474,34 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 }
 
                 progress.max = done + 1
-                val preparation = attempt("youtube_api_h3_prepare", 1, 1,
-                    DNS_TIMEOUT_MILLIS).result
+                val preparation = attempt(
+                    "youtube_api_h3_prepare", 1, 1,
+                    DNS_TIMEOUT_MILLIS,
+                ).result
                 if (preparation.outcome == "dns_ready" && preparation.dnsAnswers > 0) {
                     val preparedAt = SystemClock.elapsedRealtime()
                     val count = preparation.dnsAnswers.coerceAtMost(16)
                     val viable = mutableListOf<Int>()
                     progress.max = done + count
                     for (index in 0 until count) {
-                        if (!Zapret2H3Policy.fresh(preparedAt,
-                                SystemClock.elapsedRealtime())) {
+                        if (!Zapret2H3Policy.fresh(
+                                preparedAt,
+                                SystemClock.elapsedRealtime(),
+                            )
+                        ) {
                             expired = true
                             break
                         }
-                        val row = attempt(Zapret2H3Policy.target(index, "quic"),
-                            1, 3, MATRIX_TIMEOUT_MILLIS)
+                        val row = attempt(
+                            Zapret2H3Policy.target(index, "quic"),
+                            1, 3, MATRIX_TIMEOUT_MILLIS,
+                        )
                         if (row.result.outcome == "quic_verified" &&
                             row.result.tlsStage == "quic_tls_verified" &&
-                            row.result.alpn == "h3") viable += index
+                            row.result.alpn == "h3"
+                        ) {
+                            viable += index
+                        }
                     }
 
                     // A single returned datagram may be a Version Negotiation,
@@ -1365,13 +1511,18 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                     val peerReplyRechecks = Zapret2H3Policy.peerReplyRechecks(rows)
                     progress.max = done + peerReplyRechecks.size
                     for (index in peerReplyRechecks) {
-                        if (!Zapret2H3Policy.fresh(preparedAt,
-                                SystemClock.elapsedRealtime())) {
+                        if (!Zapret2H3Policy.fresh(
+                                preparedAt,
+                                SystemClock.elapsedRealtime(),
+                            )
+                        ) {
                             expired = true
                             break
                         }
-                        attempt(Zapret2H3Policy.target(index, "quic"),
-                            2, 2, MATRIX_TIMEOUT_MILLIS)
+                        attempt(
+                            Zapret2H3Policy.target(index, "quic"),
+                            2, 2, MATRIX_TIMEOUT_MILLIS,
+                        )
                     }
 
                     // Complete all three independent samples for every
@@ -1381,8 +1532,11 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                     val stable = mutableListOf<Int>()
                     progress.max = done + viable.size * 2
                     for (index in viable) {
-                        if (!Zapret2H3Policy.fresh(preparedAt,
-                                SystemClock.elapsedRealtime())) {
+                        if (!Zapret2H3Policy.fresh(
+                                preparedAt,
+                                SystemClock.elapsedRealtime(),
+                            )
+                        ) {
                             expired = true
                             break
                         }
@@ -1390,8 +1544,10 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                             it.target == Zapret2H3Policy.target(index, "quic")
                         }.toMutableList()
                         for (number in 2..3) {
-                            val row = attempt(Zapret2H3Policy.target(index, "quic"),
-                                number, 3, MATRIX_TIMEOUT_MILLIS)
+                            val row = attempt(
+                                Zapret2H3Policy.target(index, "quic"),
+                                number, 3, MATRIX_TIMEOUT_MILLIS,
+                            )
                             quicRows += row
                             // Keep the third attempt even after a timeout:
                             // a later recovered handshake is diagnostic evidence.
@@ -1407,27 +1563,39 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                     // negative results (including legitimate Version Negotiation).
                     if (stable.isEmpty() && !expired && googleReady) {
                         progress.max = done + 1
-                        val v2Before = attempt("google_control_ip00_quicv2", 1, 2,
-                            MATRIX_TIMEOUT_MILLIS)
+                        val v2Before = attempt(
+                            "google_control_ip00_quicv2", 1, 2,
+                            MATRIX_TIMEOUT_MILLIS,
+                        )
                         if (Zapret2H3Policy.verifiedV2Control(v2Before)) {
                             progress.max = done + count
                             for (index in 0 until count) {
-                                if (!Zapret2H3Policy.fresh(preparedAt,
-                                        SystemClock.elapsedRealtime())) {
+                                if (!Zapret2H3Policy.fresh(
+                                        preparedAt,
+                                        SystemClock.elapsedRealtime(),
+                                    )
+                                ) {
                                     expired = true
                                     break
                                 }
-                                attempt(Zapret2H3Policy.target(index, "quicv2"),
-                                    1, 1, MATRIX_TIMEOUT_MILLIS)
+                                attempt(
+                                    Zapret2H3Policy.target(index, "quicv2"),
+                                    1, 1, MATRIX_TIMEOUT_MILLIS,
+                                )
                             }
                         }
                         // Repeat the independent control regardless of the
                         // first outcome, provided the RRset has not expired.
-                        if (Zapret2H3Policy.fresh(preparedAt,
-                                SystemClock.elapsedRealtime())) {
+                        if (Zapret2H3Policy.fresh(
+                                preparedAt,
+                                SystemClock.elapsedRealtime(),
+                            )
+                        ) {
                             progress.max = done + 1
-                            attempt("google_control_ip00_quicv2", 2, 2,
-                                MATRIX_TIMEOUT_MILLIS)
+                            attempt(
+                                "google_control_ip00_quicv2", 2, 2,
+                                MATRIX_TIMEOUT_MILLIS,
+                            )
                         } else {
                             expired = true
                         }
@@ -1435,18 +1603,25 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
 
                     progress.max = done + stable.size * 2
                     for (index in stable) {
-                        if (!Zapret2H3Policy.fresh(preparedAt,
-                                SystemClock.elapsedRealtime())) {
+                        if (!Zapret2H3Policy.fresh(
+                                preparedAt,
+                                SystemClock.elapsedRealtime(),
+                            )
+                        ) {
                             expired = true
                             break
                         }
-                        val get = attempt(Zapret2H3Policy.target(index, "h3"),
-                            1, 1, H3_TIMEOUT_MILLIS)
+                        val get = attempt(
+                            Zapret2H3Policy.target(index, "h3"),
+                            1, 1, H3_TIMEOUT_MILLIS,
+                        )
                         // If HTTP/3 GET fails, this address is discarded in
                         // favour of the next independently stable candidate.
                         if (!get.result.httpReachable) continue
-                        val api = attempt(Zapret2H3Policy.target(index, "h3api"),
-                            1, 1, H3_TIMEOUT_MILLIS)
+                        val api = attempt(
+                            Zapret2H3Policy.target(index, "h3api"),
+                            1, 1, H3_TIMEOUT_MILLIS,
+                        )
                         if (api.result.outcome == "h3_api_json_valid") break
                     }
                 }
@@ -1499,15 +1674,14 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         progress.progress = 0
         progress.max = methods.size * Zapret2SiteSearch.MAX_IPS * Zapret2SiteSearch.ATTEMPTS
         resultText.visibility = View.GONE
-        statusText.text = "DoH · $domain"
+        statusText.text = context.getString(R.string.dpts_status_doh_host, domain)
         launchDiagnostic { session ->
             val network = session.network
             try {
                 val prepared = guardedProbe("plain", Zapret2SiteSearch.prepare(domain), DNS_TIMEOUT_MILLIS)
                 ensureActive()
                 if (prepared.outcome != "dns_ready" || prepared.dnsAnswers < 1) {
-                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail) +
-                        " (${prepared.outcome})"
+                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail, prepared.outcome)
                     resultText.text = statusText.text
                     resultText.visibility = View.VISIBLE
                     return@launchDiagnostic
@@ -1530,7 +1704,8 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                             if (!ready(TunnelState.status.value) ||
                                 NetworkCheck.underlying(context).type.toString() != network ||
                                 SystemClock.elapsedRealtime() - preparedAt >=
-                                    Zapret2SiteSearch.TTL_MS - SITE_TIMEOUT_MILLIS) {
+                                Zapret2SiteSearch.TTL_MS - SITE_TIMEOUT_MILLIS
+                            ) {
                                 expired = true
                                 break@scan
                             }
@@ -1538,13 +1713,15 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                             statusText.text = context.getString(
                                 R.string.zapret2_autotest_progress,
                                 rows.size, total, domain + " IPv4 #$ip", method,
-                                number, Zapret2SiteSearch.ATTEMPTS)
+                                number, Zapret2SiteSearch.ATTEMPTS,
+                            )
                             val response = guardedProbe(method, target, SITE_TIMEOUT_MILLIS)
                             ensureActive()
                             rows += Zapret2GoogleAttempt(method, number, response, target)
                             progress.progress = rows.size
                             if (response.outcome == "dns_not_prepared" ||
-                                response.outcome == "engine_off") {
+                                response.outcome == "engine_off"
+                            ) {
                                 expired = true
                                 break@scan
                             }
@@ -1562,8 +1739,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 // The explicit "Train" button has its own stronger evidence
                 // gate and changes only the contextual MLP, not the route.
                 val commit: Zapret2GoogleProbe? = null
-                val report = Zapret2SiteSearch.report(
-                    domain, network, quic, prepared, rows, selection, commit)
+                val report = Zapret2SiteSearch.report(domain, network, quic, prepared, rows, selection, commit)
                 publishCompletedReport("DPpass site strategy search", report)
             } catch (_: CancellationException) {
                 statusText.text = context.getString(R.string.zapret2_autotest_cancelled)
@@ -1588,17 +1764,18 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         resultText.visibility = View.GONE
         progress.visibility = View.VISIBLE
         progress.progress = 0
-        statusText.text = "DoH · ${Zapret2SiteSearch.YOUTUBE_API_HOST}"
+        statusText.text = context.getString(R.string.dpts_status_doh_host, Zapret2SiteSearch.YOUTUBE_API_HOST)
         launchDiagnostic { session ->
             val network = session.network
             try {
-                val prepared = guardedProbe("plain",
-                            Zapret2SiteSearch.prepare(Zapret2SiteSearch.YOUTUBE_API_HOST),
-                            DNS_TIMEOUT_MILLIS)
+                val prepared = guardedProbe(
+                    "plain",
+                    Zapret2SiteSearch.prepare(Zapret2SiteSearch.YOUTUBE_API_HOST),
+                    DNS_TIMEOUT_MILLIS,
+                )
                 ensureActive()
                 if (prepared.outcome != "dns_ready" || prepared.dnsAnswers < 1) {
-                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail) +
-                        " (${prepared.outcome})"
+                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail, prepared.outcome)
                     resultText.text = statusText.text
                     resultText.visibility = View.VISIBLE
                     return@launchDiagnostic
@@ -1616,18 +1793,22 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                         if (!ready(TunnelState.status.value) ||
                             NetworkCheck.underlying(context).type.toString() != network ||
                             SystemClock.elapsedRealtime() - startedAt >=
-                                Zapret2SiteSearch.TTL_MS - API_SWEEP_TIMEOUT_MILLIS) {
+                            Zapret2SiteSearch.TTL_MS - API_SWEEP_TIMEOUT_MILLIS
+                        ) {
                             invalid = true
                             break@scan
                         }
                         val target = Zapret2SiteSearch.apiSweepTrial(ip, 1, proto)
-                        statusText.text = "API IPv4 #$ip · $proto / $method · ${rows.size}/$total"
+                        statusText.text = context.getString(
+                            R.string.dpts_status_api_ipv4, ip, proto, method, rows.size, total,
+                        )
                         val response = guardedProbe(method, target, API_SWEEP_TIMEOUT_MILLIS)
                         ensureActive()
                         rows += Zapret2GoogleAttempt(method, 1, response, target)
                         progress.progress = rows.size
                         if (response.outcome == "dns_not_prepared" ||
-                            response.outcome == "engine_off") {
+                            response.outcome == "engine_off"
+                        ) {
                             invalid = true
                             break@scan
                         }
@@ -1652,25 +1833,28 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                         if (!ready(TunnelState.status.value) ||
                             NetworkCheck.underlying(context).type.toString() != network ||
                             SystemClock.elapsedRealtime() - startedAt >=
-                                Zapret2SiteSearch.TTL_MS - API_SWEEP_TIMEOUT_MILLIS) {
+                            Zapret2SiteSearch.TTL_MS - API_SWEEP_TIMEOUT_MILLIS
+                        ) {
                             showIncompleteDpts()
                             return@launchDiagnostic
                         }
-                        val target = Zapret2SiteSearch.apiSweepTrial(
-                            candidate.result.ipIndex, attempt, candidate.result.protocol)
-                        statusText.text = "API IPv4 #${candidate.result.ipIndex} · " +
-                            "${candidate.result.protocol} / ${candidate.strategy} · $attempt/3"
+                        val target = Zapret2SiteSearch.apiSweepTrial(candidate.result.ipIndex, attempt, candidate.result.protocol)
+                        statusText.text = context.getString(
+                            R.string.dpts_status_api_ipv4, candidate.result.ipIndex,
+                            candidate.result.protocol, candidate.strategy, attempt, 3,
+                        )
                         val response = guardedProbe(candidate.strategy, target, API_SWEEP_TIMEOUT_MILLIS)
                         ensureActive()
-                        rows += Zapret2GoogleAttempt(candidate.strategy, attempt,
-                            response, target)
+                        rows += Zapret2GoogleAttempt(
+                            candidate.strategy, attempt,
+                            response, target,
+                        )
                         progress.progress = rows.size
                     }
                 }
                 progress.max = rows.size
                 progress.progress = rows.size
-                val report = Zapret2SiteSearch.apiSweepReport(
-                    network, prepared, rows, ipCount)
+                val report = Zapret2SiteSearch.apiSweepReport(network, prepared, rows, ipCount)
                 publishCompletedReport("DPpass API IP/H2 sweep", report)
             } catch (_: CancellationException) {
                 statusText.text = context.getString(R.string.zapret2_autotest_cancelled)
@@ -1696,18 +1880,15 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         progress.visibility = View.VISIBLE
         progress.progress = 0
         resultText.visibility = View.GONE
-        statusText.text = "DoH · API и Google TLS"
+        statusText.text = context.getString(R.string.dpts_status_doh_google)
         launchDiagnostic { session ->
             val network = session.network
             try {
-                suspend fun probe(method: String, target: String, ms: Int):
-                    Zapret2GoogleProbe = guardedProbe(method, target, ms)
-                val prepared = probe("plain", Zapret2SiteSearch.prepare(
-                    Zapret2SiteSearch.YOUTUBE_API_HOST), DNS_TIMEOUT_MILLIS)
+                suspend fun probe(method: String, target: String, ms: Int): Zapret2GoogleProbe = guardedProbe(method, target, ms)
+                val prepared = probe("plain", Zapret2SiteSearch.prepare(Zapret2SiteSearch.YOUTUBE_API_HOST), DNS_TIMEOUT_MILLIS)
                 ensureActive()
                 if (prepared.outcome != "dns_ready" || prepared.dnsAnswers < 1) {
-                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail) +
-                        " (${prepared.outcome})"
+                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail, prepared.outcome)
                     resultText.text = statusText.text
                     resultText.visibility = View.VISIBLE
                     return@launchDiagnostic
@@ -1716,26 +1897,34 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 val ownPrepared = probe("plain", "google_control_prepare", DNS_TIMEOUT_MILLIS)
                 ensureActive()
                 val ownControl = if (ownPrepared.outcome == "dns_ready" &&
-                    ownPrepared.dnsAnswers > 0)
+                    ownPrepared.dnsAnswers > 0
+                ) {
                     probe("plain", "google_control_ip00_h1", SNI_CONTROL_TIMEOUT_MILLIS)
-                else null
+                } else {
+                    null
+                }
                 ensureActive()
-                val ipCount = prepared.dnsAnswers.coerceAtMost(
-                    Zapret2SiteSearch.MAX_SWEEP_IPS)
+                val ipCount = prepared.dnsAnswers.coerceAtMost(Zapret2SiteSearch.MAX_SWEEP_IPS)
                 val rows = mutableListOf<Zapret2GoogleAttempt>()
                 progress.max = ipCount * 2 + 8
                 var expired = false
                 suspend fun check(ip: Int, attempt: Int, google: Boolean) {
-                    val target = if (google) Zapret2SiteSearch.sameIpControlTrial(ip, attempt)
-                        else Zapret2SiteSearch.apiSweepTrial(ip, attempt, "h1")
+                    val target = if (google) {
+                        Zapret2SiteSearch.sameIpControlTrial(ip, attempt)
+                    } else {
+                        Zapret2SiteSearch.apiSweepTrial(ip, attempt, "h1")
+                    }
                     val name = if (google) "Google SNI" else "YouTube API SNI"
-                    statusText.text = "IPv4 #$ip · $name · $attempt/3"
+                    statusText.text = context.getString(R.string.dpts_status_sni, ip, name, attempt)
                     val response = probe("plain", target, SNI_CONTROL_TIMEOUT_MILLIS)
                     ensureActive()
                     rows += Zapret2GoogleAttempt("plain", attempt, response, target)
                     progress.progress = rows.size
                     if (response.outcome == "dns_not_prepared" ||
-                        response.outcome == "engine_off") expired = true
+                        response.outcome == "engine_off"
+                    ) {
+                        expired = true
+                    }
                 }
                 scan@ for (ip in 0 until ipCount) {
                     for (google in listOf(false, true)) {
@@ -1743,7 +1932,8 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                         if (!ready(TunnelState.status.value) ||
                             NetworkCheck.underlying(context).type.toString() != network ||
                             SystemClock.elapsedRealtime() - preparedAt >=
-                                Zapret2SiteSearch.TTL_MS - SNI_CONTROL_TIMEOUT_MILLIS) {
+                            Zapret2SiteSearch.TTL_MS - SNI_CONTROL_TIMEOUT_MILLIS
+                        ) {
                             expired = true
                             break@scan
                         }
@@ -1772,7 +1962,8 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                             if (!ready(TunnelState.status.value) ||
                                 NetworkCheck.underlying(context).type.toString() != network ||
                                 SystemClock.elapsedRealtime() - preparedAt >=
-                                    Zapret2SiteSearch.TTL_MS - SNI_CONTROL_TIMEOUT_MILLIS) {
+                                Zapret2SiteSearch.TTL_MS - SNI_CONTROL_TIMEOUT_MILLIS
+                            ) {
                                 expired = true
                                 break@repeatLoop
                             }
@@ -1789,8 +1980,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 }
                 progress.max = rows.size
                 progress.progress = rows.size
-                val report = Zapret2SiteSearch.sameIpControlReport(
-                    network, prepared, ownControl, ownPrepared, rows, ipCount)
+                val report = Zapret2SiteSearch.sameIpControlReport(network, prepared, ownControl, ownPrepared, rows, ipCount)
                 publishCompletedReport("DPpass same-IP TLS SNI control", report)
             } catch (_: CancellationException) {
                 statusText.text = context.getString(R.string.zapret2_autotest_cancelled)
@@ -1820,11 +2010,11 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                     guardedProbe("plain", target, timeout)
                 val prepared = probe(
                     Zapret2SiteSearch.prepare(Zapret2SiteSearch.YOUTUBE_API_HOST),
-                    DNS_TIMEOUT_MILLIS)
+                    DNS_TIMEOUT_MILLIS,
+                )
                 ensureActive()
                 if (prepared.outcome != "dns_ready" || prepared.dnsAnswers == 0) {
-                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail) +
-                        " (${prepared.outcome})"
+                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail, prepared.outcome)
                     resultText.text = statusText.text
                     resultText.visibility = View.VISIBLE
                     return@launchDiagnostic
@@ -1842,24 +2032,26 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                                 if (!ready(TunnelState.status.value) ||
                                     NetworkCheck.underlying(context).type.toString() != network ||
                                     SystemClock.elapsedRealtime() - timestamp >=
-                                        Zapret2SiteSearch.TTL_MS - TLS_VERSION_TIMEOUT_MILLIS) {
+                                    Zapret2SiteSearch.TTL_MS - TLS_VERSION_TIMEOUT_MILLIS
+                                ) {
                                     expired = true
                                     break@outer
                                 }
-                                val target = Zapret2SiteSearch.tlsVersionTrial(
-                                    ip, attempt, version, google)
-                                statusText.text = "IPv4 #$ip · TLS 1.${version % 10} · " +
-                                    (if (google) "Google" else "YouTube API") +
-                                    " · $attempt/3"
+                                val target = Zapret2SiteSearch.tlsVersionTrial(ip, attempt, version, google)
+                                statusText.text = context.getString(
+                                    R.string.dpts_status_tls_version, ip, version % 10,
+                                    if (google) "Google" else "YouTube API", attempt,
+                                )
                                 val response = probe(target, TLS_VERSION_TIMEOUT_MILLIS)
                                 ensureActive()
-                                if (response.outcome in setOf(
-                                    "dns_not_prepared", "engine_off", "invalid_target")) {
+                                if (response.outcome in setOf("dns_not_prepared", "engine_off", "invalid_target")) {
                                     expired = true
                                     break@outer
                                 }
-                                rows += Zapret2GoogleAttempt("plain", attempt,
-                                    response, target)
+                                rows += Zapret2GoogleAttempt(
+                                    "plain", attempt,
+                                    response, target,
+                                )
                                 progress.progress = rows.size
                             }
                         }
@@ -1871,8 +2063,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                     resultText.visibility = View.VISIBLE
                     return@launchDiagnostic
                 }
-                val report = Zapret2SiteSearch.tlsVersionReport(
-                    network, prepared, rows, count)
+                val report = Zapret2SiteSearch.tlsVersionReport(network, prepared, rows, count)
                 publishCompletedReport("DPpass same-IP TLS 1.2/1.3", report)
             } catch (_: CancellationException) {
                 statusText.text = context.getString(R.string.zapret2_autotest_cancelled)
@@ -1880,7 +2071,6 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             }
         }
     }
-
 
     /**
      * DPTS executes a statically validated, deterministic matrix through
@@ -1924,7 +2114,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         progress.max = plan.probes.size
         progress.progress = 0
         resultText.visibility = View.GONE
-        statusText.text = "DPTS: DoH · ${plan.host}"
+        statusText.text = context.getString(R.string.dpts_status_doh_plan, plan.host)
         launchDiagnostic { session ->
             val network = session.network
             val rows = mutableListOf<Zapret2GoogleAttempt>()
@@ -1954,8 +2144,10 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             }
             try {
                 val window = DptsRunWindow(SystemClock.elapsedRealtime(), DNS_TIMEOUT_MILLIS)
-                val prepared = guardedProbe("plain",
-                            Zapret2SiteSearch.prepare(plan.host), DNS_TIMEOUT_MILLIS)
+                val prepared = guardedProbe(
+                    "plain",
+                    Zapret2SiteSearch.prepare(plan.host), DNS_TIMEOUT_MILLIS,
+                )
                 ensureActive()
                 preparation = prepared
                 if (session != currentSession()) {
@@ -1980,8 +2172,10 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                         interrupted(DptsInterruption.BUDGET_EXPIRED)
                         return@launchDiagnostic
                     }
-                    statusText.text = "DPTS: ${plan.title} · ${index + 1}/${plan.probes.size}" +
-                        " · ${probe.phase}/${probe.method} IPv4 #${probe.ipIndex}"
+                    statusText.text = context.getString(
+                        R.string.dpts_status_plan_progress, plan.title, index + 1, plan.probes.size,
+                        probe.phase, probe.method, probe.ipIndex,
+                    )
                     val response = guardedProbe(probe.method, probe.target, probe.timeoutMs)
                     ensureActive()
                     if (session != currentSession()) {
@@ -1992,8 +2186,10 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                         interrupted(DptsInterruption.BUDGET_EXPIRED)
                         return@launchDiagnostic
                     }
-                    rows += Zapret2GoogleAttempt(probe.method, probe.attempt,
-                        response, probe.target)
+                    rows += Zapret2GoogleAttempt(
+                        probe.method, probe.attempt,
+                        response, probe.target,
+                    )
                     progress.progress = rows.size
                 }
                 if (session != currentSession()) {
@@ -2012,13 +2208,19 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 matrixCsv = DptsCsv.render(plan, network, prepared, rows)
             } catch (_: DiagnosticIncomplete) {
                 ensureActive()
-                interrupted(if (session != currentSession()) DptsInterruption.SESSION_CHANGED
-                    else DptsInterruption.EXECUTION_ERROR)
+                interrupted(
+                    if (session != currentSession()) {
+                        DptsInterruption.SESSION_CHANGED
+                    } else {
+                        DptsInterruption.EXECUTION_ERROR
+                    },
+                )
             } catch (cancelled: CancellationException) {
                 // A hidden screen or automatic session-loss cancellation
                 // must not overwrite clipboard or publish late results.
                 if (manualStopRequested && session == currentSession() &&
-                    source == dptsEditor.text.toString()) {
+                    source == dptsEditor.text.toString()
+                ) {
                     interrupted(DptsInterruption.USER_STOP)
                 } else {
                     invalidateDptsRun()

@@ -87,8 +87,9 @@ class NetworkWatch(
             // Идёт проверка по кнопке — дождаться только в том же поколении.
             while (check.busy() && check.stillCurrent(snapshot)) sleep(BUSY_POLL_MILLIS)
         }
-        if (result !is Outcome.Failure)
+        if (result !is Outcome.Failure) {
             retake("network_checked", snapshot)
+        }
     }
 
     /** До отмены (остановка сеанса): опрос сети и проверка после каждой смены; новая смена отменяет прежнюю проверку. */

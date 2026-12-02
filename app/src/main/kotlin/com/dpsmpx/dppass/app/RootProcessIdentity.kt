@@ -59,21 +59,24 @@ internal object RootProcessIdentity {
             "test \"\${20}\" = " + quote(appStartTime) + " && kill -0 $appPid 2>/dev/null )"
     }
 
-    fun watchdogCondition(appPid: Int, appStartTime: String, pidFile: String, executable: String,
-                          optionalPidFile: String? = null): String {
-        return appAlive(appPid, appStartTime) + " && " + executableAlive(pidFile, executable) +
-            (optionalPidFile?.let { " && " + optionalExecutableAlive(it, executable) } ?: "")
-    }
+    fun watchdogCondition(
+        appPid: Int, appStartTime: String, pidFile: String, executable: String,
+        optionalPidFile: String? = null,
+    ): String = appAlive(appPid, appStartTime) + " && " + executableAlive(pidFile, executable) +
+        (optionalPidFile?.let { " && " + optionalExecutableAlive(it, executable) } ?: "")
 
     // Keep the PID file until the matching process is no longer observable.
     // A failed signal or a process that does not exit must fail cleanup.
     private fun stopOwned(pidFile: String, identity: String): String =
-        withPid(pidFile, "if $identity; then " +
-            "if ! kill \"\$pid\" 2>/dev/null; then " +
-            "if $identity; then echo 'ROOT: process stop failed'; exit 1; fi; fi; " +
-            "remaining=2; while $identity; do " +
-            "test \"\$remaining\" -gt 0 || { echo 'ROOT: process still active'; exit 1; }; " +
-            "sleep 1; remaining=\$((remaining-1)); done; fi") +
+        withPid(
+            pidFile,
+            "if $identity; then " +
+                "if ! kill \"\$pid\" 2>/dev/null; then " +
+                "if $identity; then echo 'ROOT: process stop failed'; exit 1; fi; fi; " +
+                "remaining=2; while $identity; do " +
+                "test \"\$remaining\" -gt 0 || { echo 'ROOT: process still active'; exit 1; }; " +
+                "sleep 1; remaining=\$((remaining-1)); done; fi",
+        ) +
             "; rm -f " + quote(pidFile) + " || exit 1"
 
     fun stopExecutable(pidFile: String, executable: String): String =

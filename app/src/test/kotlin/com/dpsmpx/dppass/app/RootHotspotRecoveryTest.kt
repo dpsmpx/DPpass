@@ -1,13 +1,13 @@
 package com.dpsmpx.dppass.app
 
-import java.io.File
-import java.nio.file.Files
-import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.UUID
 
 class RootHotspotRecoveryTest {
     private val session = RootHotspotAdmission.Session(7, 12, RootHotspotAdmission.Mode.VPN)
@@ -21,11 +21,13 @@ class RootHotspotRecoveryTest {
     @Test fun recordIsCanonicalAndBounded() {
         val raw = record.line() + "\n"
         assertEquals(record, RootHotspotOwnerRecord.parse(raw))
-        for (bad in listOf(raw.trimEnd(), raw + "\n", raw.replace("v3", "v2"), raw.replace(" 12000 ", " 9999 "), raw.replace(" 400\n", " 1000\n"),
+        for (bad in listOf(
+            raw.trimEnd(), raw + "\n", raw.replace("v3", "v2"), raw.replace(" 12000 ", " 9999 "), raw.replace(" 400\n", " 1000\n"),
             raw.replace(" 7 ", " 07 "), raw.replace(" 123 ", " 1 "), raw.replace(" 456 ", " 0456 "),
             raw.replace("VPN", "UNKNOWN"), raw.replace(token.toString(), "1-1-1-1-1"),
             raw.replace(boot.toString(), boot.toString().uppercase().replace("1", "A") + "x"),
-            "x".repeat(257))) {
+            "x".repeat(257),
+        )) {
             assertNull(RootHotspotOwnerRecord.parse(bad))
         }
     }
@@ -97,9 +99,11 @@ class RootHotspotRecoveryTest {
         bootFile.writeText(boot.toString() + "\n")
         val helper = File(dir, "helper")
         fun install(code: Int) {
-            helper.writeText("#!/bin/sh\ncase \"\$1\" in --version) echo dppass-root-pidfd/1;; " +
-                "gone) test \"\$2 \$3 \$4\" = '123 456 " + boot + "' || exit 1; exit " + code +
-                ";; *) exit 1;; esac\n")
+            helper.writeText(
+                "#!/bin/sh\ncase \"\$1\" in --version) echo dppass-root-pidfd/1;; " +
+                    "gone) test \"\$2 \$3 \$4\" = '123 456 " + boot + "' || exit 1; exit " + code +
+                    ";; *) exit 1;; esac\n",
+            )
             assertTrue(helper.setExecutable(true, true))
         }
         install(1)

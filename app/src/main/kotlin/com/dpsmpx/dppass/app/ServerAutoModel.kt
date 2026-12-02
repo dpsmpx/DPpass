@@ -7,11 +7,11 @@ import com.dpsmpx.dppass.connection.ConnectionPlan
 import com.dpsmpx.dppass.connection.ConnectionReport
 import com.dpsmpx.dppass.connection.DPpassCore
 import com.dpsmpx.dppass.connection.HealthState
-import com.dpsmpx.dppass.connection.ServerLearningEvidence
 import com.dpsmpx.dppass.connection.ServerAutoOrdering
 import com.dpsmpx.dppass.connection.ServerAutoScore
-import com.dpsmpx.dppass.network.NetworkType
+import com.dpsmpx.dppass.connection.ServerLearningEvidence
 import com.dpsmpx.dppass.diagnostics.Safe
+import com.dpsmpx.dppass.network.NetworkType
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -48,8 +48,10 @@ object ServerAutoModel {
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
-    private fun features(core: DPpassCore, profile: com.dpsmpx.dppass.config.ServerProfile,
-                         rank: Int, network: NetworkType, now: Long): DoubleArray {
+    private fun features(
+        core: DPpassCore, profile: com.dpsmpx.dppass.config.ServerProfile,
+        rank: Int, network: NetworkType, now: Long,
+    ): DoubleArray {
         val health = core.health.of(profile.id)
         val latency = core.latency.millis(profile.id)
         val freshness = health.lastSuccessMillis?.let { previous ->
@@ -100,17 +102,21 @@ object ServerAutoModel {
     }
 
     /** Stable keyed index; the JSON contains only numeric weights, never IDs. */
-    private fun sparseIndex(seed: String, scenario: Int, profileId: String,
-                            feature: Int, bucket: Int, capacity: Long): Long? {
-        val data = "${seed}|${scenario}|${profileId}|${feature}|${bucket}"
+    private fun sparseIndex(
+        seed: String, scenario: Int, profileId: String,
+        feature: Int, bucket: Int, capacity: Long,
+    ): Long? {
+        val data = "$seed|$scenario|$profileId|$feature|$bucket"
         val hash = MessageDigest.getInstance("SHA-256").digest(data.encodeToByteArray())
         var n = 0L
         for (i in 0 until 7) n = (n shl 8) or (hash[i].toLong() and 255L)
         return ServerContextHead.sparseIndex(scenario, capacity, n)
     }
 
-    private fun sparseFeatures(seed: String, x: DoubleArray, scenario: Int, profileId: String,
-                               capacity: Long): Map<Long, Double> {
+    private fun sparseFeatures(
+        seed: String, x: DoubleArray, scenario: Int, profileId: String,
+        capacity: Long,
+    ): Map<Long, Double> {
         if (ServerContextHead.sparseSlots(scenario, capacity) == 0L) return emptyMap()
         return buildMap {
             for (i in x.indices) {
@@ -122,8 +128,10 @@ object ServerAutoModel {
         }
     }
 
-    private fun forward(model: JSONObject, x: DoubleArray, scenario: Int,
-                        sparseLogit: Double): Pair<Double, DoubleArray> {
+    private fun forward(
+        model: JSONObject, x: DoubleArray, scenario: Int,
+        sparseLogit: Double,
+    ): Pair<Double, DoubleArray> {
         val hidden = lastHidden(model, x)
         val out = model.getJSONArray("output").getJSONArray(scenario)
         val weights = DoubleArray(hidden.size) { out.getDouble(it) }
@@ -136,16 +144,23 @@ object ServerAutoModel {
      * Never changes the candidate SET. Restrict to healthy/unknown pairs
      * and adjacent swaps; backoff failures retain planner placement.
      */
-    internal fun rerank(context: Context, plan: ConnectionPlan, core: DPpassCore,
-               network: NetworkType, now: Long, token: Any, mode: ServerAutoMode): ConnectionPlan {
+    internal fun rerank(
+        context: Context, plan: ConnectionPlan, core: DPpassCore,
+        network: NetworkType, now: Long, token: Any, mode: ServerAutoMode,
+    ): ConnectionPlan {
         val plannerOnly = mode == ServerAutoMode.PLANNER
         val snapshot = if (plannerOnly) null else Zapret2NeuralModel.readVerified(context, Zapret2NeuralModel.Kind.SERVER)
         if (snapshot == null || plan.attempts.isEmpty()) {
             // No server identities, IP addresses or subscription URLs in logs.
-            core.log.info("server_auto_model", "mode" to mode, "installed" to if (plannerOnly) null else (snapshot != null),
-                "candidates" to plan.attempts.size, "reordered" to 0)
-            if (plan.attempts.isEmpty()) finishLearning(token)
-            else learning.publish(token, plan, Batch(plan, network, null, null))
+            core.log.info(
+                "server_auto_model", "mode" to mode, "installed" to if (plannerOnly) null else (snapshot != null),
+                "candidates" to plan.attempts.size, "reordered" to 0,
+            )
+            if (plan.attempts.isEmpty()) {
+                finishLearning(token)
+            } else {
+                learning.publish(token, plan, Batch(plan, network, null, null))
+            }
             return plan
         }
         return runCatching {
@@ -163,25 +178,37 @@ object ServerAutoModel {
                 val sparseLogit = terms.entries.sumOf { (index, feature) ->
                     sparse.optDouble(index.toString(), 0.0) * feature
                 }
-                Triple(attempt, Pending(feat, scenario, terms),
-                    forward(model, feat, scenario, sparseLogit).first)
+                Triple(
+                    attempt, Pending(feat, scenario, terms),
+                    forward(model, feat, scenario, sparseLogit).first,
+                )
             }
             // Обучение использует признаки до исхода попытки, включая план из одного сервера.
             val training = if (mode == ServerAutoMode.ADAPTIVE) {
-                Training(scored.associate { it.first.profile.id.value to it.second },
-                    model.getJSONArray("hidden").length(), digest(snapshot))
-            } else null
-            val ordered = ServerAutoOrdering.rank(plan, scored.map { entry ->
-                ServerAutoScore(entry.third, contextObservations[entry.second.scenario])
-            }, core.health::of, core.health.lastGood())
+                Training(
+                    scored.associate { it.first.profile.id.value to it.second },
+                    model.getJSONArray("hidden").length(), digest(snapshot),
+                )
+            } else {
+                null
+            }
+            val ordered = ServerAutoOrdering.rank(
+                plan,
+                scored.map { entry ->
+                    ServerAutoScore(entry.third, contextObservations[entry.second.scenario])
+                },
+                core.health::of, core.health.lastGood(),
+            )
             val reordered = ordered.attempts.indices.count { i ->
                 ordered.attempts[i].profile.id != plan.attempts[i].profile.id
             }
-            core.log.info("server_auto_model", "mode" to mode, "installed" to true,
+            core.log.info(
+                "server_auto_model", "mode" to mode, "installed" to true,
                 "hidden" to model.getJSONArray("hidden").length(),
                 "observations" to observations,
                 "candidates" to plan.attempts.size,
-                "reordered" to reordered)
+                "reordered" to reordered,
+            )
             if (learning.publish(token, ordered, Batch(plan, network, contextObservations, training))) ordered else plan
         }.getOrElse {
             finishLearning(token)
@@ -216,8 +243,10 @@ object ServerAutoModel {
         // A user may regenerate another model of the same width while
         // connecting. Never train stale features into replacement weights.
         if (digest(raw) != training.digest) {
-            core.log.info("server_auto_learning", "trained" to 0,
-                "persisted" to false, "replaced" to true)
+            core.log.info(
+                "server_auto_learning", "trained" to 0,
+                "persisted" to false, "replaced" to true,
+            )
             return
         }
         runCatching {
@@ -235,9 +264,13 @@ object ServerAutoModel {
                 val recency = model.optJSONArray("sparse_recency")?.let { order ->
                     List(order.length()) { order.getLong(it) }
                 }
-                ServerSparseWeights(capacity, weights.keys().asSequence().associate { key ->
-                    key.toLong() to weights.getDouble(key)
-                }, recency)
+                ServerSparseWeights(
+                    capacity,
+                    weights.keys().asSequence().associate { key ->
+                        key.toLong() to weights.getDouble(key)
+                    },
+                    recency,
+                )
             }
             var learned = 0
             val seen = mutableSetOf<String>()
@@ -292,17 +325,25 @@ object ServerAutoModel {
                     context, Zapret2NeuralModel.Kind.SERVER, raw, updated,
                 )
             }
-            core.log.info("server_auto_learning",
+            core.log.info(
+                "server_auto_learning",
                 "trained" to learned,
                 "observations" to model.getInt("observations"),
-                "persisted" to persisted)
-            if (!persisted) core.log.warning("server_auto_learning_failed",
-                "reason" to Safe("storage_or_stale_model"))
+                "persisted" to persisted,
+            )
+            if (!persisted) {
+                core.log.warning(
+                    "server_auto_learning_failed",
+                    "reason" to Safe("storage_or_stale_model"),
+                )
+            }
         }.onFailure {
             // Prior versions swallowed training failures, making a zero
             // observation count indistinguishable from a true cold start.
-            core.log.warning("server_auto_learning_failed",
-                "reason" to Safe("invalid_model_or_storage"))
+            core.log.warning(
+                "server_auto_learning_failed",
+                "reason" to Safe("invalid_model_or_storage"),
+            )
         }
     }
 
