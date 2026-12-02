@@ -436,7 +436,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 }
             }
             try {
-                statusText.text = "DPTS: APK SHA-256"
+                statusText.text = context.getString(R.string.dpts_status_hash_apk)
                 buildIdentity = withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
                     val app = context.applicationInfo
@@ -460,7 +460,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                         interrupted(DptsInterruption.BUDGET_EXPIRED)
                         return@launchDiagnostic
                     }
-                    statusText.text = "DPTS: " + case.label
+                    statusText.text = context.getString(R.string.dpts_status_case, case.label)
                     val row = guardedProbe(case.method, case.target, 5000)
                     if (SystemClock.elapsedRealtime() - startedAt >= budget) {
                         interrupted(DptsInterruption.BUDGET_EXPIRED)
@@ -1674,15 +1674,14 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         progress.progress = 0
         progress.max = methods.size * Zapret2SiteSearch.MAX_IPS * Zapret2SiteSearch.ATTEMPTS
         resultText.visibility = View.GONE
-        statusText.text = "DoH · $domain"
+        statusText.text = context.getString(R.string.dpts_status_doh_host, domain)
         launchDiagnostic { session ->
             val network = session.network
             try {
                 val prepared = guardedProbe("plain", Zapret2SiteSearch.prepare(domain), DNS_TIMEOUT_MILLIS)
                 ensureActive()
                 if (prepared.outcome != "dns_ready" || prepared.dnsAnswers < 1) {
-                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail) +
-                        " (${prepared.outcome})"
+                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail, prepared.outcome)
                     resultText.text = statusText.text
                     resultText.visibility = View.VISIBLE
                     return@launchDiagnostic
@@ -1765,7 +1764,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         resultText.visibility = View.GONE
         progress.visibility = View.VISIBLE
         progress.progress = 0
-        statusText.text = "DoH · ${Zapret2SiteSearch.YOUTUBE_API_HOST}"
+        statusText.text = context.getString(R.string.dpts_status_doh_host, Zapret2SiteSearch.YOUTUBE_API_HOST)
         launchDiagnostic { session ->
             val network = session.network
             try {
@@ -1776,8 +1775,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 )
                 ensureActive()
                 if (prepared.outcome != "dns_ready" || prepared.dnsAnswers < 1) {
-                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail) +
-                        " (${prepared.outcome})"
+                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail, prepared.outcome)
                     resultText.text = statusText.text
                     resultText.visibility = View.VISIBLE
                     return@launchDiagnostic
@@ -1801,7 +1799,9 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                             break@scan
                         }
                         val target = Zapret2SiteSearch.apiSweepTrial(ip, 1, proto)
-                        statusText.text = "API IPv4 #$ip · $proto / $method · ${rows.size}/$total"
+                        statusText.text = context.getString(
+                            R.string.dpts_status_api_ipv4, ip, proto, method, rows.size, total,
+                        )
                         val response = guardedProbe(method, target, API_SWEEP_TIMEOUT_MILLIS)
                         ensureActive()
                         rows += Zapret2GoogleAttempt(method, 1, response, target)
@@ -1839,8 +1839,10 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                             return@launchDiagnostic
                         }
                         val target = Zapret2SiteSearch.apiSweepTrial(candidate.result.ipIndex, attempt, candidate.result.protocol)
-                        statusText.text = "API IPv4 #${candidate.result.ipIndex} · " +
-                            "${candidate.result.protocol} / ${candidate.strategy} · $attempt/3"
+                        statusText.text = context.getString(
+                            R.string.dpts_status_api_ipv4, candidate.result.ipIndex,
+                            candidate.result.protocol, candidate.strategy, attempt, 3,
+                        )
                         val response = guardedProbe(candidate.strategy, target, API_SWEEP_TIMEOUT_MILLIS)
                         ensureActive()
                         rows += Zapret2GoogleAttempt(
@@ -1878,7 +1880,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         progress.visibility = View.VISIBLE
         progress.progress = 0
         resultText.visibility = View.GONE
-        statusText.text = "DoH · API и Google TLS"
+        statusText.text = context.getString(R.string.dpts_status_doh_google)
         launchDiagnostic { session ->
             val network = session.network
             try {
@@ -1886,8 +1888,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 val prepared = probe("plain", Zapret2SiteSearch.prepare(Zapret2SiteSearch.YOUTUBE_API_HOST), DNS_TIMEOUT_MILLIS)
                 ensureActive()
                 if (prepared.outcome != "dns_ready" || prepared.dnsAnswers < 1) {
-                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail) +
-                        " (${prepared.outcome})"
+                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail, prepared.outcome)
                     resultText.text = statusText.text
                     resultText.visibility = View.VISIBLE
                     return@launchDiagnostic
@@ -1914,7 +1915,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                         Zapret2SiteSearch.apiSweepTrial(ip, attempt, "h1")
                     }
                     val name = if (google) "Google SNI" else "YouTube API SNI"
-                    statusText.text = "IPv4 #$ip · $name · $attempt/3"
+                    statusText.text = context.getString(R.string.dpts_status_sni, ip, name, attempt)
                     val response = probe("plain", target, SNI_CONTROL_TIMEOUT_MILLIS)
                     ensureActive()
                     rows += Zapret2GoogleAttempt("plain", attempt, response, target)
@@ -2013,8 +2014,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 )
                 ensureActive()
                 if (prepared.outcome != "dns_ready" || prepared.dnsAnswers == 0) {
-                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail) +
-                        " (${prepared.outcome})"
+                    statusText.text = context.getString(R.string.zapret2_site_search_dns_fail, prepared.outcome)
                     resultText.text = statusText.text
                     resultText.visibility = View.VISIBLE
                     return@launchDiagnostic
@@ -2038,9 +2038,10 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                                     break@outer
                                 }
                                 val target = Zapret2SiteSearch.tlsVersionTrial(ip, attempt, version, google)
-                                statusText.text = "IPv4 #$ip · TLS 1.${version % 10} · " +
-                                    (if (google) "Google" else "YouTube API") +
-                                    " · $attempt/3"
+                                statusText.text = context.getString(
+                                    R.string.dpts_status_tls_version, ip, version % 10,
+                                    if (google) "Google" else "YouTube API", attempt,
+                                )
                                 val response = probe(target, TLS_VERSION_TIMEOUT_MILLIS)
                                 ensureActive()
                                 if (response.outcome in setOf("dns_not_prepared", "engine_off", "invalid_target")) {
@@ -2113,7 +2114,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         progress.max = plan.probes.size
         progress.progress = 0
         resultText.visibility = View.GONE
-        statusText.text = "DPTS: DoH · ${plan.host}"
+        statusText.text = context.getString(R.string.dpts_status_doh_plan, plan.host)
         launchDiagnostic { session ->
             val network = session.network
             val rows = mutableListOf<Zapret2GoogleAttempt>()
@@ -2171,8 +2172,10 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                         interrupted(DptsInterruption.BUDGET_EXPIRED)
                         return@launchDiagnostic
                     }
-                    statusText.text = "DPTS: ${plan.title} · ${index + 1}/${plan.probes.size}" +
-                        " · ${probe.phase}/${probe.method} IPv4 #${probe.ipIndex}"
+                    statusText.text = context.getString(
+                        R.string.dpts_status_plan_progress, plan.title, index + 1, plan.probes.size,
+                        probe.phase, probe.method, probe.ipIndex,
+                    )
                     val response = guardedProbe(probe.method, probe.target, probe.timeoutMs)
                     ensureActive()
                     if (session != currentSession()) {

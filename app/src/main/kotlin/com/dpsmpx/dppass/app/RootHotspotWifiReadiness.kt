@@ -10,6 +10,8 @@ import android.os.Build
 /** Read permission/capability state only. Never requests permission,
  * reads location, enables Wi-Fi, creates an AP or changes system settings. */
 internal object RootHotspotWifiReadiness {
+    private const val NEARBY_WIFI_DEVICES = "android.permission.NEARBY_WIFI_DEVICES"
+
     enum class Check { WIFI_HARDWARE, WIFI_SERVICE, WIFI_PERMISSION, LOCATION_ENABLED }
     data class Facts(
         val sdk: Int, val hardware: Boolean, val service: Boolean,
@@ -18,7 +20,7 @@ internal object RootHotspotWifiReadiness {
     data class Report(val failed: Set<Check>, val missingPermissions: Set<String>)
 
     fun requiredPermissions(sdk: Int): Set<String> = if (sdk >= 33) {
-        setOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+        setOf(NEARBY_WIFI_DEVICES)
     } else {
         setOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
     }
@@ -51,7 +53,7 @@ internal object RootHotspotWifiReadiness {
         } else {
             runCatching {
                 val manager = app.getSystemService(LocationManager::class.java) ?: return@runCatching false
-                if (sdk >= 28) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     manager.isLocationEnabled
                 } else {
                     manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||

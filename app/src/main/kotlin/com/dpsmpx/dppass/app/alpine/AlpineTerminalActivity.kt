@@ -73,7 +73,7 @@ class AlpineTerminalActivity : Activity() {
         output = TextView(this).apply {
             typeface = android.graphics.Typeface.MONOSPACE
             setTextIsSelectable(true)
-            text = getString(R.string.alpine_note) + "\n"
+            text = getString(R.string.alpine_note)
             setTextColor(0xffe5e7eb.toInt())
             setBackgroundColor(0xff111827.toInt())
             setPadding(pad, pad, pad, pad)
@@ -329,7 +329,10 @@ class AlpineTerminalActivity : Activity() {
     private fun append(text: String) {
         val previous = output.text.toString()
         // Bound the UI log, never persist shell output or secrets on disk.
-        output.text = (previous + text).takeLast(64 * 1024)
+        output.text = buildString {
+            append(previous)
+            append(text)
+        }.takeLast(64 * 1024)
         if (followOutput) scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
 

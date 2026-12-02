@@ -208,8 +208,8 @@ jobs:
           --tests '*ExecutorModelStorageTest'
           --tests '*RootSocketModelLearningTest'
           --tests '*StrategyModelStatusTest'
-      - name: Compile Android device test sources
-        run: bash tools/ci/gradle-resolution-retry.sh :app:compileDebugAndroidTestKotlin
+      - name: Lint Kotlin and Android and compile device test sources
+        run: bash tools/ci/gradle-resolution-retry.sh ktlintCheck :app:lint :app:compileDebugAndroidTestKotlin
       - name: Build ARM64 app with actual Alpine minirootfs and PRoot
         run: ./gradlew --no-daemon --console=plain :app:assembleDebug -Pdppass.alpine=true -Pdppass.nativeAbis=arm64-v8a
       - name: Verify PRoot executables, PTY JNI and Alpine rootfs packaged

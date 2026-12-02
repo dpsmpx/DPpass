@@ -37,7 +37,7 @@ internal class AppUpdates(private val activity: MainActivity) {
     val busy: Boolean get() = working || readyApk != null
     private var status = R.string.app_update_idle
     val statusText: String get() = if (status == R.string.app_update_available) {
-        activity.getString(status, available?.tag.orEmpty())
+        activity.getString(R.string.app_update_available, available?.tag.orEmpty())
     } else {
         activity.getString(status)
     }

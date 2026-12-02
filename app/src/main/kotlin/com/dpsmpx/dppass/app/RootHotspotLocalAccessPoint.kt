@@ -44,13 +44,22 @@ internal object RootHotspotLocalAccessPoint {
                 },
                 handler,
             )
+        } catch (revokedPermission: SecurityException) {
+            failRequest(pending, revokedPermission)
         } catch (failure: Throwable) {
-            try {
-                pending.failed(failure)
-            } catch (cleanup: Throwable) {
-                if (cleanup !== failure) failure.addSuppressed(cleanup)
-            }
-            throw failure
+            failRequest(pending, failure)
         }
+    }
+
+    private fun failRequest(
+        pending: RootHotspotReservation<WifiManager.LocalOnlyHotspotReservation>,
+        failure: Throwable,
+    ): Nothing {
+        try {
+            pending.failed(failure)
+        } catch (cleanup: Throwable) {
+            if (cleanup !== failure) failure.addSuppressed(cleanup)
+        }
+        throw failure
     }
 }
