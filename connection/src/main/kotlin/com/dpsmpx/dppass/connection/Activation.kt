@@ -388,7 +388,7 @@ class ActivationStore(private val blobs: BlobStore, private val quarantine: Quar
         if (recovered is Outcome.Failure) return recovered
         val bytes = when (val r = blobs.read(KEY)) {
             is Outcome.Failure -> return r
-            is Outcome.Success -> r.value ?: return Outcome.Success(ActivationState.EMPTY)
+            is Outcome.Success -> r.value ?: return Outcome.Success(ActivationState.EMPTY, recovered.diagnostics)
         }
         val parsed = parse(String(bytes, Charsets.UTF_8))
         if (parsed is Outcome.Failure) {
@@ -411,7 +411,7 @@ class ActivationStore(private val blobs: BlobStore, private val quarantine: Quar
                 ),
             )
         }
-        return parsed
+        return Outcome.Success(parsed.valueOrNull()!!, recovered.diagnostics + parsed.diagnostics)
     }
 
     private fun parse(text: String): Outcome<ActivationState> {
