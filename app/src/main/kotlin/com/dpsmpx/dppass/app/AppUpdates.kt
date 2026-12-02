@@ -121,7 +121,9 @@ internal class AppUpdates(private val activity: MainActivity) {
                 withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
                     val deadline = ReleaseUpdatePolicy.Deadline(SystemClock::elapsedRealtime, ReleaseUpdatePolicy.DOWNLOAD_MILLIS)
-                    downloadAndVerify(update) { job.ensureActive(); deadline.check() }
+                    UpdateCache.exclusive {
+                        downloadAndVerify(update) { job.ensureActive(); deadline.check() }
+                    }
                 }
                 readyApk = update.sha256
                 status = R.string.app_update_ready
@@ -149,7 +151,12 @@ internal class AppUpdates(private val activity: MainActivity) {
                 withContext(Dispatchers.IO) {
                     val job = currentCoroutineContext()
                     val deadline = ReleaseUpdatePolicy.Deadline(SystemClock::elapsedRealtime, ReleaseUpdatePolicy.CHECK_MILLIS)
-                    verifyCached(digest, null) { job.ensureActive(); deadline.check() }
+                    UpdateCache.exclusive {
+                        verifyCached(digest, null) { job.ensureActive(); deadline.check() }
+                        UpdateCache.touch(UpdateApkProvider.file(activity, digest), System.currentTimeMillis())
+                        job.ensureActive()
+                        deadline.check()
+                    }
                 }
                 status = R.string.app_update_ready
                 if (foreground) launchInstaller(digest)
@@ -262,6 +269,7 @@ internal class AppUpdates(private val activity: MainActivity) {
 
     @Suppress("DEPRECATION")
     private fun downloadAndVerify(update: ReleaseUpdate, checkActive: () -> Unit) {
+        checkActive()
         val target = UpdateApkProvider.file(activity, update.sha256)
         require(target.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
         require(UpdateApkProvider.isCacheDirectory(activity))
@@ -276,6 +284,8 @@ internal class AppUpdates(private val activity: MainActivity) {
                 checkActive()
             }
         }
+        UpdateCache.reserve(requireNotNull(target.parentFile), update.sha256, update.size,
+            System.currentTimeMillis(), checkActive)
         val temp = File.createTempFile("download-", ".apk", target.parentFile)
         try {
             val digest = MessageDigest.getInstance("SHA-256")
