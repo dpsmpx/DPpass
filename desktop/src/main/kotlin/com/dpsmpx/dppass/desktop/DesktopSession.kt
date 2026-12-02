@@ -41,6 +41,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Состояние туннеля для окна. */
 sealed interface SessionStatus {
@@ -200,6 +201,8 @@ class DesktopSession(
     @Volatile
     private var job: Job? = null
 
+    private val disconnectRequested = AtomicBoolean(false)
+
     @Volatile
     private var session: EngineSession? = null
 
@@ -226,8 +229,10 @@ class DesktopSession(
     private var usageMeter: UsageMeter? = null
 
     fun connect(preferred: ProfileId?) {
-        if (job?.isActive == true) return
-        job = scope.launch { lock.withLock { connectNow(preferred) } }
+        if (disconnectRequested.get() || job?.isActive == true) return
+        job = scope.launch { lock.withLock {
+            if (!disconnectRequested.get()) connectNow(preferred)
+        } }
     }
 
     /** Сервер сеанса; null — туннеля нет. Пока туннель стоит без соединения (D-115) — тоже он. */
@@ -267,18 +272,20 @@ class DesktopSession(
     fun reconnect(preferred: ProfileId?) = reconnectGuarded(preferred) { true }
 
     private fun reconnectGuarded(preferred: ProfileId?, stillCurrent: () -> Boolean) {
-        if (!stillCurrent()) return
+        fun allowed() = !disconnectRequested.get() && stillCurrent()
+        if (!allowed()) return
         val running = job
         job = scope.launch {
-            if (!stillCurrent()) return@launch
+            if (!allowed()) return@launch
             running?.cancel()
             running?.join()
-            if (!stillCurrent()) return@launch
+            if (!allowed()) return@launch
             stopRecovery()
             lock.withLock {
-                if (!on || !stillCurrent()) return@withLock
+                if (!on || !allowed()) return@withLock
                 stopNow()
-                connectNow(preferred)
+                currentCoroutineContext().ensureActive()
+                if (!disconnectRequested.get()) connectNow(preferred)
             }
         }
     }
@@ -317,6 +324,7 @@ class DesktopSession(
     }
 
     private fun restart() {
+        if (disconnectRequested.get()) return
         if (!canRestartInPlace()) {
             if (on) reconnect(prefs.selectedServer) else connect(prefs.selectedServer)
             return
@@ -328,7 +336,7 @@ class DesktopSession(
             stopRecovery()
             lock.withLock {
                 val ctx = current?.let(::retarget)
-                if (!on || ctx == null) return@withLock
+                if (disconnectRequested.get() || !on || ctx == null) return@withLock
                 state.value = SessionStatus.Blocked(ctx.profileId, ctx.name, BlockReason.RECONNECTING)
                 val generation = graph.networkCheck.observeNetwork().generation
                 val failed = restartInPlace()
@@ -362,17 +370,24 @@ class DesktopSession(
     }
 
     fun disconnect() {
-        // Ответ «Остаться» и вопрос — до отключения (D-58); смены сети — тоже (D-80); закрепление сервера — тоже (D-115).
-        declined.clear()
+        if (!disconnectRequested.compareAndSet(false, true)) return
         noticeState.value = null
-        changes = null
-        pin = null
         val running = job
-        scope.launch {
-            running?.cancel()
-            running?.join()
-            stopRecovery()
-            lock.withLock { stopNow() }
+        job = scope.launch {
+            try {
+                running?.cancelAndJoin()
+                stopRecovery()
+                lock.withLock {
+                    stopNow()
+                    // Clear only after previous producers have stopped.
+                    declined.clear()
+                    noticeState.value = null
+                    changes = null
+                    pin = null
+                }
+            } finally {
+                disconnectRequested.set(false)
+            }
         }
     }
 
@@ -681,7 +696,7 @@ class DesktopSession(
     }
 
     private fun onWatch(ctx: Current, end: SessionWatch.End) {
-        if (current !== ctx || !on || recovery?.isActive == true) return
+        if (disconnectRequested.get() || current !== ctx || !on || recovery?.isActive == true) return
         when (end) {
             SessionWatch.End.NetworkLost -> startRecovery(null)
             is SessionWatch.End.Degraded -> onDegraded(ctx, end.decision)
@@ -725,7 +740,7 @@ class DesktopSession(
      * сбой сервера уже подтверждён; [failedBefore] — попыток уже не удалось.
      */
     private fun startRecovery(degraded: Diagnostic?, failedBefore: Int = 0) {
-        if (recovery?.isActive == true) return
+        if (disconnectRequested.get() || recovery?.isActive == true) return
         val core = graph.core
         var told = false
         val events = object : SessionRecovery.Events {
@@ -786,13 +801,15 @@ class DesktopSession(
         val ctx = current?.let(::retarget)
         if (!on || ctx == null) return Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "туннель отключён — восстанавливать нечего")
         stopCore()
+        currentCoroutineContext().ensureActive()
+        if (disconnectRequested.get()) return Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "отключение запрошено")
         return connectNow(prefs.selectedServer ?: ctx.profileId, recovering = true)
     }
 
     /** Called under lock, only publish after the same live route is observed. */
     private fun resumeAfterRecovery(generation: Long): Boolean {
         val ctx = current ?: return false
-        if (!on || session == null) return false
+        if (disconnectRequested.get() || !on || session == null) return false
         val snapshot = graph.networkCheck.observeNetwork()
         if (snapshot.key == null || snapshot.generation != generation) return false
         state.value = SessionStatus.Connected(ctx.profileId, ctx.name, graph.core.clock.nowMillis())
@@ -877,31 +894,46 @@ class DesktopSession(
      * Остановить ядро, оставив туннель (D-115): трафик сеанса — в учёт, наблюдатели —
      * стоп. TUN, маршруты и правила снимает только [stopNow].
      */
-    private suspend fun stopCore() {
-        // Учёт трафика (D-92): последние секунды сеанса — до остановки ядра, и всё — на диск.
-        usageTick?.cancel()
+    private suspend fun stopCore(): Unit = withContext(NonCancellable) {
+        val workers = arrayOf(usageTick, watch, networkWatch, shareWatch)
         usageTick = null
+        watch = null
+        networkWatch = null
+        shareWatch = null
         val meter = usageMeter
         usageMeter = null
-        session?.let { s -> meter?.let { m -> withContext(Dispatchers.IO) { recordUsage(s, m) } } }
-        withContext(NonCancellable + Dispatchers.IO) {
-            graph.core.usage.flush().diagnostics.forEach(graph.core.log::diagnostic)
-            graph.core.analyzer.flush().diagnostics.forEach(graph.core.log::diagnostic)
-        }
-        watch?.cancel()
-        watch = null
-        networkWatch?.cancel()
-        networkWatch = null
-        shareWatch?.cancel()
-        shareWatch = null
         shareState.value = null
-        val s = session ?: return
-        withContext(NonCancellable) { s.stop() }
+        // Cancel all producers before awaiting any one of them. In-flight IO
+        // must finish before the final counter read, flush and engine stop.
+        drainSessionWorkers(*workers)
+        withContext(Dispatchers.IO) {
+            session?.let { s -> meter?.let { m ->
+                stopAccounting("session_final_usage_failed") { recordUsage(s, m) }
+            } }
+            stopAccounting("session_usage_flush_failed") {
+                graph.core.usage.flush().diagnostics.forEach(graph.core.log::diagnostic)
+            }
+            stopAccounting("session_analyzer_flush_failed") {
+                graph.core.analyzer.flush().diagnostics.forEach(graph.core.log::diagnostic)
+            }
+        }
+        val s = session ?: return@withContext
+        s.stop()
         session = null
-        withContext(NonCancellable + Dispatchers.IO) { graph.core.persistStability() }
+        withContext(Dispatchers.IO) {
+            stopAccounting("session_stability_flush_failed") { graph.core.persistStability() }
+        }
     }
 
-    private suspend fun stopNow() {
+    private fun stopAccounting(event: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (_: Exception) {
+            graph.core.log.warning(event)
+        }
+    }
+
+    private suspend fun stopNow(): Unit = withContext(NonCancellable) {
         // Туннель может стоять и без ядра — восстановление не удалось (D-115): снять и его.
         val held = session != null || tunnel != null
         if (held) state.value = SessionStatus.Disconnecting
@@ -911,7 +943,7 @@ class DesktopSession(
         on = false
         if (!held) {
             if (state.value !is SessionStatus.Failed) state.value = SessionStatus.Disconnected
-            return
+            return@withContext
         }
         withContext(NonCancellable + Dispatchers.IO) { tunnel?.close() }
         tunnel = null
