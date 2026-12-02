@@ -214,6 +214,13 @@ class AppPrefs(context: Context) {
             prefs.edit().putStringSet(EXPIRY_DONE, value).apply()
         }
 
+    /** Одноразовые билеты уже поставленных отложенных напоминаний. */
+    var expirySnoozes: Set<String>
+        get() = prefs.getStringSet(EXPIRY_SNOOZES, null).orEmpty().toSet()
+        set(value) {
+            prefs.edit().putStringSet(EXPIRY_SNOOZES, value).apply()
+        }
+
     var tab: Int
         get() = prefs.getInt(TAB, 0)
         set(value) {
@@ -251,5 +258,6 @@ class AppPrefs(context: Context) {
         const val EXPIRY_DAYS = "expiry_days"
         const val EXPIRY_MINUTE = "expiry_minute"
         const val EXPIRY_DONE = "expiry_done"
+        const val EXPIRY_SNOOZES = "expiry_snoozes"
     }
 }
