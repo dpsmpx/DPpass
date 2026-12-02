@@ -102,7 +102,10 @@ check() {
   MODE="$mode" bash "$root/tools/ci/gradle-resolution-retry.sh" :test || status=$?
   [[ "$status" == "$expected_status" && "$(cat count)" == "$expected_attempts" ]]
   if [[ "$mode" == mixed429 ]]; then
-    [[ "$(cat delays)" == 
+    [[ "$(cat delays)" == $'60\n120\n240' ]]
+  fi
+  echo "PASS $mode"
+}
 check transient 0 2
 check late 0 4
 check persistent 7 4
@@ -116,20 +119,5 @@ check mixed429 0 4
 check config401 7 1
 check config403 7 1
 check mixed429403 7 2
-check other 6 1
-echo 'Gradle resolution retry fixtures passed'
-60\n120\n240' ]]
-  fi
-  echo "PASS $mode"
-}
-check transient 0 2
-check late 0 4
-check persistent 7 4
-check task 9 1
-check classpath429 0 2
-check classpath403 9 1
-check classpath429_with_test 9 1
-check config429 0 2
-check persistent429 7 4
 check other 6 1
 echo 'Gradle resolution retry fixtures passed'
