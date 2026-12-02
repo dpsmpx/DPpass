@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import csv
 import hashlib
 import io
 from pathlib import Path
@@ -26,6 +27,35 @@ def fixture():
         "physical_acceptance=pending",
     ])
     return raw, manifest
+
+
+def csv_fixture(manifest, version="0.8.3-rc.9"):
+    from verify_acceptance_report import CSV_HEADER, CASES, manifest_fields
+    m = manifest_fields(manifest)
+    stream = io.StringIO(newline="")
+    writer = csv.writer(stream)
+    writer.writerow(CSV_HEADER)
+    for index, (label, applied) in enumerate(CASES, 1):
+        group, method = label.split(" / ")
+        target = {"HTTP": "local_http_hostcase", "TLS 1.2": "local_tls12",
+                  "TLS 1.3": "local_tls13"}[group]
+        outcome = "local_http_verified" if group == "HTTP" else "local_tls_verified"
+        writer.writerow(["dpts_local1", "ACCEPTANCE", "completed", "", "60000", "0", "PASS",
+                         "false", "not_measured", version, "0", m["apk_sha256"], m["jni_sha256"],
+                         "true", index, label, method, target, outcome, "observed", outcome,
+                         applied, "0", "10", "true"])
+    return stream.getvalue()
+
+
+def change_csv(text, field, value, row=None):
+    rows = list(csv.reader(io.StringIO(text)))
+    column = rows[0].index(field)
+    for index, fields in enumerate(rows[1:], 1):
+        if row is None or index == row:
+            fields[column] = value
+    stream = io.StringIO(newline="")
+    csv.writer(stream).writerows(rows)
+    return stream.getvalue()
 
 
 class FakeDevice:
@@ -125,6 +155,61 @@ class VerifyInstalledTest(unittest.TestCase):
         with self.assertRaisesRegex(v.Mismatch, "signer_mismatch"):
             v.verify(manifest, version, command=device, report=report)
 
+    def test_local_csv_matches_installed_candidate(self):
+        raw, manifest = fixture()
+        local = csv_fixture(manifest)
+        device = FakeDevice(raw)
+        self.assertEqual(v.verify(manifest, "165\n0.8.3-rc.9\n", command=device, local_csv=local),
+                         (165, "0.8.3-rc.9"))
+        self.assertTrue(any("pull" in call for call in device.calls))
+
+    def test_local_csv_rejects_mismatched_metadata_before_adb(self):
+        raw, manifest = fixture()
+        local = csv_fixture(manifest)
+        for field, value, reason in [
+            ("version", "0.8.3-rc.8", "candidate_version_mismatch"),
+            ("base_apk_sha256", "b" * 64, "candidate_digest_mismatch"),
+            ("apk_arm64_jni_sha256", "b" * 64, "candidate_digest_mismatch"),
+            ("split_count", "1", "single_apk_identity_required"),
+            ("physical_network_acceptance", "PASS", "single_apk_identity_required"),
+            ("training_eligible", "true", "run_not_completed"),
+            ("run_state", "interrupted", "run_not_completed"),
+            ("extra_rows", "1", "unexpected_case_budget_or_count"),
+            ("acceptance", "NOT_VERIFIED", "aggregate_not_verified"),
+            ("suite", "TLS", "combined_local_csv_required"),
+        ]:
+            with self.subTest(field=field):
+                device = FakeDevice(raw)
+                with self.assertRaisesRegex(v.Mismatch, reason):
+                    v.verify(manifest, "165\n0.8.3-rc.9\n", command=device,
+                             local_csv=change_csv(local, field, value))
+                self.assertEqual(device.calls, [])
+
+    def test_local_csv_rejects_incomplete_or_wrong_case(self):
+        raw, manifest = fixture()
+        local = csv_fixture(manifest)
+        for field, value in [("case_index", "2"), ("method", "plain"),
+                             ("target", "local_tls13"), ("expected_outcome", "ok"),
+                             ("observation", "missing"), ("outcome", "ok"),
+                             ("applied_delta", "0"), ("skipped_delta", "1"),
+                             ("elapsed_ms", "-1"), ("verified", "false")]:
+            with self.subTest(field=field):
+                device = FakeDevice(raw)
+                with self.assertRaisesRegex(v.Mismatch, "case_not_verified"):
+                    v.verify(manifest, "165\n0.8.3-rc.9\n", command=device,
+                             local_csv=change_csv(local, field, value, row=3))
+                self.assertEqual(device.calls, [])
+        lines = local.splitlines()
+        for bad in ("\n".join(lines[:-1]), local + lines[-1] + "\n"):
+            with self.assertRaisesRegex(v.Mismatch, "unexpected_case_rows"):
+                v.verify(manifest, "165\n0.8.3-rc.9\n", command=FakeDevice(raw), local_csv=bad)
+
+    def test_local_csv_rejects_mixed_metadata(self):
+        raw, manifest = fixture()
+        local = change_csv(csv_fixture(manifest), "version", "0.8.3", row=2)
+        with self.assertRaisesRegex(v.Mismatch, "mixed_csv_metadata"):
+            v.verify(manifest, "165\n0.8.3-rc.9\n", command=FakeDevice(raw), local_csv=local)
+
     def test_mismatch_paths_size_hash_signer_and_version(self):
         raw, manifest = fixture()
         for field, value, reason in [
@@ -197,6 +282,22 @@ class VerifyBundleTest(unittest.TestCase):
             self.assertEqual(v.verify_bundle(directory, "a" * 40, command=device),
                              (165, "0.8.3-rc.9"))
             self.assertEqual([call[0] for call in device.calls], ["apksigner", "aapt"])
+
+    def test_bundle_and_csv_without_adb(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            raw, _ = self.make_bundle(directory)
+            manifest = v.read_text(directory / "NATIVE_CANDIDATE.txt")
+            local = csv_fixture(manifest)
+            device = FakeDevice(raw)
+            self.assertEqual(v.verify_bundle(directory, "a" * 40, command=device, local_csv=local),
+                             (165, "0.8.3-rc.9"))
+            self.assertEqual([call[0] for call in device.calls], ["apksigner", "aapt"])
+            bad = change_csv(local, "version", "0.8.3")
+            device = FakeDevice(raw)
+            with self.assertRaisesRegex(v.Mismatch, "candidate_version_mismatch"):
+                v.verify_bundle(directory, "a" * 40, command=device, local_csv=bad)
+            self.assertEqual(device.calls, [])
 
     def test_stable_bundle_metadata_verifies_the_same_installed_apk(self):
         with tempfile.TemporaryDirectory() as tmp:
