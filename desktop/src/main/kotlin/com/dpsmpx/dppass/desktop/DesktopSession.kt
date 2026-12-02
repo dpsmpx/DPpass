@@ -192,7 +192,6 @@ class DesktopSession(
     private var pin: ServerPin.Pin? = null
 
     /** Восстановление соединения (D-115). */
-    @Volatile
     private val recovery = RecoveryJobSlot()
 
     private val lock = Mutex()

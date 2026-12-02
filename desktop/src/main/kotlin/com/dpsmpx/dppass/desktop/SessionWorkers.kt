@@ -17,16 +17,19 @@ internal suspend fun drainSessionWorkers(vararg workers: Job?) = withContext(Non
 
 /** Main/session dispatcher ownership. Install before starting, release before watcher handoff. */
 internal class RecoveryJobSlot {
+    // shutdownNow() may cancel from the JVM shutdown hook, outside the session dispatcher.
+    @Volatile
     private var job: Job? = null
     val occupied: Boolean get() = job?.isCompleted == false
 
     fun owns(owner: Job?): Boolean = owner != null && job === owner
 
-    fun launch(scope: CoroutineScope, block: suspend CoroutineScope.() -> Unit) {
+    fun launch(scope: CoroutineScope, block: suspend CoroutineScope.() -> Unit): Job {
         check(!occupied)
         val next = scope.launch(start = CoroutineStart.LAZY, block = block)
         job = next
         next.start()
+        return next
     }
 
     fun release(owner: Job?): Boolean {

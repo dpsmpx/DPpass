@@ -22,19 +22,22 @@ class SessionWorkersTest {
         val slot = RecoveryJobSlot()
         val scope = CoroutineScope(coroutineContext + Dispatchers.Unconfined)
         val observed = mutableListOf<String>()
-        slot.launch(scope) {
+        val successor = CompletableDeferred<Job>()
+        val first = slot.launch(scope) {
             val owner = currentCoroutineContext()[Job]
             assertTrue(slot.owns(owner))
             assertTrue(slot.occupied)
             assertTrue(slot.release(owner))
             assertFalse(slot.occupied)
-            slot.launch(scope) {
+            successor.complete(slot.launch(scope) {
                 assertTrue(slot.owns(currentCoroutineContext()[Job]))
                 observed += "new"
                 assertFalse(slot.release(owner))
-            }
+            })
             observed += "old finished"
         }
+        first.join()
+        successor.await().join()
         assertEquals(setOf("new", "old finished"), observed.toSet())
         assertFalse(slot.occupied)
     }
@@ -56,6 +59,41 @@ class SessionWorkersTest {
             replacement.cancel()
             old.join()
             replacement.join()
+        }
+    }
+
+    @Test
+    fun cancelledRecoveryStaysOccupiedUntilCleanupCompletes() = runBlocking {
+        withTimeout(5000) {
+            val slot = RecoveryJobSlot()
+            val ready = CompletableDeferred<Unit>()
+            val cleaning = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val worker = slot.launch(this) {
+                try {
+                    ready.complete(Unit)
+                    awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) {
+                        cleaning.complete(Unit)
+                        release.await()
+                    }
+                }
+            }
+            ready.await()
+            try {
+                slot.cancel()
+                cleaning.await()
+                assertTrue(slot.occupied)
+                assertTrue(slot.owns(worker))
+            } finally {
+                release.complete(Unit)
+            }
+            worker.join()
+            assertFalse(slot.occupied)
+            val replacement = slot.launch(this) { }
+            replacement.join()
+            assertFalse(slot.occupied)
         }
     }
 
