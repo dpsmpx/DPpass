@@ -216,14 +216,15 @@ class DPpassCore(
      */
     suspend fun activateSubscription(base: ConfigIr, candidate: SubscriptionCandidate,
         expectedState: ActivationState? = null,
-        relatedCommit: (() -> Outcome<Unit>)? = null): Pair<Subscription, ActivationResult> {
+        relatedCommit: (() -> Outcome<Unit>)? = null,
+        relatedBookBytes: ByteArray? = null): Pair<Subscription, ActivationResult> {
         val ir = base.copy(
             profiles = candidate.profiles,
             routing = candidate.providerRouting ?: base.routing,
             dns = candidate.providerDns ?: base.dns,
         )
         val r = activation.activate(ir, "subscription:${candidate.subscription.id}#${candidate.revision.number}", candidate.revision.checksum,
-            expectedState = expectedState, relatedCommit = relatedCommit)
+            expectedState = expectedState, relatedCommit = relatedCommit, relatedBookBytes = relatedBookBytes)
         logActivation(r)
         val sub = when (r) {
             is ActivationResult.Activated -> candidate.subscription.recordSuccess(candidate.revision, candidate.metadata)

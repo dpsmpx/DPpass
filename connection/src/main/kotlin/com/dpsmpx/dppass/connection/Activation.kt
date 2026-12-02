@@ -162,6 +162,7 @@ class ActivationService(
         preCheck: PreActivationCheck? = null,
         expectedState: ActivationState? = null,
         relatedCommit: (() -> Outcome<Unit>)? = null,
+        relatedBookBytes: ByteArray? = null,
     ): ActivationResult {
         val started = timing.now()
         val result = mutations.withLock {
@@ -176,7 +177,7 @@ class ActivationService(
                     listOf(reason),
                 )
             }
-            activateLocked(ir, source, sourceChecksum, profileId, withTun, preCheck, relatedCommit)
+            activateLocked(ir, source, sourceChecksum, profileId, withTun, preCheck, relatedCommit, relatedBookBytes)
         }
         timing.record(ActivationTiming.Phase.TOTAL, started,
             if (result is ActivationResult.Activated) ActivationTiming.Outcome.ACTIVATED else ActivationTiming.Outcome.REJECTED)
@@ -191,6 +192,7 @@ class ActivationService(
         withTun: Boolean = true,
         preCheck: PreActivationCheck? = null,
         relatedCommit: (() -> Outcome<Unit>)? = null,
+        relatedBookBytes: ByteArray? = null,
     ): ActivationResult {
         val pid = profileId ?: ir.profiles.firstOrNull()?.id
         val readable = timing.measure(ActivationTiming.Phase.READ_STATE) { ensureReadable() }
@@ -253,7 +255,7 @@ class ActivationService(
             history = trim(state.history + listOfNotNull(superseded) + record),
             nextRevision = revision + 1,
         )
-        val saved = timing.measure(ActivationTiming.Phase.COMMIT) { commitWithRelated(next, relatedCommit) }
+        val saved = timing.measure(ActivationTiming.Phase.COMMIT) { commitWithRelated(next, relatedCommit, relatedBookBytes) }
         if (saved is Outcome.Failure) {
             // Не удалось сохранить — значит, не активировано: состояние в памяти не меняется.
             return ActivationResult.Rejected(record.copy(status = ActivationStatus.REJECTED, failedStep = ActivationStep.COMMIT), saved.diagnostics)
@@ -303,11 +305,16 @@ class ActivationService(
      * prior persisted state (including an empty state and rollback target).
      * This is compensation, not a crash-atomic multi-key transaction.
      */
-    private fun commitWithRelated(next: ActivationState, related: (() -> Outcome<Unit>)?): Outcome<Unit> {
+    private fun commitWithRelated(next: ActivationState, related: (() -> Outcome<Unit>)?, bookBytes: ByteArray?): Outcome<Unit> {
         if (related == null) return commit(next)
-        val previous = state
-        val written = store.save(next)
-        if (written is Outcome.Failure) return written
+        if (bookBytes == null) return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "нет снимка связанной записи")
+        val prepared = store.prepareRelated(next, bookBytes)
+        if (prepared is Outcome.Failure) return prepared
+        val written = store.saveRelated(next)
+        if (written is Outcome.Failure) {
+            store.recoverRelated()
+            return written
+        }
         val saved = try {
             related()
         } catch (_: Exception) {
@@ -315,9 +322,12 @@ class ActivationService(
         }
         if (saved is Outcome.Success) {
             state = next
-            return saved
+            val cleaned = store.finishRelated()
+            return if (cleaned is Outcome.Success) saved else Outcome.Success(Unit, saved.diagnostics + Diagnostic.warning(
+                DiagCode.STORAGE_WRITE_FAILED, "записи сохранены; журнал требует восстановления при перезапуске"
+            ).copy(causes = cleaned.diagnostics))
         }
-        val restored = store.save(previous)
+        val restored = store.recoverRelated()
         if (restored is Outcome.Success) return saved
         // Both writes failed: the first activation is still on disk.
         // Report the actual active configuration, never pretend it was restored.
@@ -342,7 +352,24 @@ class ActivationService(
  * на Android хранилище шифрованное (D-19).
  */
 class ActivationStore(private val blobs: BlobStore, private val quarantine: Quarantine) {
+    private val journal = SubscriptionCommitJournal(blobs)
+
     fun save(s: ActivationState): Outcome<Unit> {
+        val ready = journal.requireClear()
+        if (ready is Outcome.Failure) return ready
+        return saveRelated(s)
+    }
+
+    internal fun prepareRelated(s: ActivationState, bookBytes: ByteArray): Outcome<Unit> =
+        journal.prepare(encode(s), bookBytes)
+
+    internal fun saveRelated(s: ActivationState): Outcome<Unit> = blobs.write(KEY, encode(s))
+
+    internal fun recoverRelated(): Outcome<Unit> = journal.recover()
+
+    internal fun finishRelated(): Outcome<Unit> = journal.finish()
+
+    private fun encode(s: ActivationState): ByteArray {
         val doc = Json.obj(
             "format" to Json.str("dppass.activation"),
             "format_version" to Json.num(1),
@@ -353,10 +380,12 @@ class ActivationStore(private val blobs: BlobStore, private val quarantine: Quar
             "previous_config" to s.previousConfig?.let { ConfigWriter.toJson(it, ConfigWriter.Mode.FULL) },
             "history" to Json.arr(s.history.map(::record)),
         )
-        return blobs.write(KEY, Json.write(doc, pretty = false).toByteArray(Charsets.UTF_8))
+        return Json.write(doc, pretty = false).toByteArray(Charsets.UTF_8)
     }
 
     fun load(): Outcome<ActivationState> {
+        val recovered = journal.recover()
+        if (recovered is Outcome.Failure) return recovered
         val bytes = when (val r = blobs.read(KEY)) {
             is Outcome.Failure -> return r
             is Outcome.Success -> r.value ?: return Outcome.Success(ActivationState.EMPTY)
