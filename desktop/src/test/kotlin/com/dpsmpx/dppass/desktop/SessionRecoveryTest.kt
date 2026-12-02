@@ -33,6 +33,7 @@ class SessionRecoveryTest {
         val restartMillis: Long = 0,
         /** Длительность пробы: в этом окне сеть тоже может пропасть. */
         val probeMillis: Long = 0,
+        val generation: (Long) -> Long = { 0L },
     ) {
         var now = 0L
         val calls = mutableListOf<String>()
@@ -74,6 +75,7 @@ class SessionRecoveryTest {
                 }
             },
             events,
+            networkGeneration = { generation(now) },
         )
 
         /** До восстановления или до [limit] мс. true — восстановлено. */
@@ -190,6 +192,46 @@ class SessionRecoveryTest {
         assertTrue(restarts[1].substringAfter('@').toLong() >= 33_000L)
         assertTrue(w.failures.isEmpty())
         assertEquals(1, sink.snapshot().count { it.event == "recovery_done" })
+    }
+
+    @Test
+    fun liveRouteChangeDuringProbeDiscardsSuccessAndWaitsAgain() {
+        val w = World(probe = { Outcome.Success(Unit) }, restart = null, probeMillis = 2_000,
+            generation = { if (it < 4_000) 1L else 2L })
+        assertTrue(w.run())
+        assertEquals(listOf("probe@3000", "probe@8000"), w.calls.filter { it.startsWith("probe@") })
+        assertTrue(w.failures.isEmpty())
+        assertEquals(1, sink.snapshot().count { it.event == "recovery_done" })
+    }
+
+    @Test
+    fun mixedProbeFailureDoesNotTriggerRestartOnNewRoute() {
+        val w = World(probe = { if (it < 4_000) fail("old route") else Outcome.Success(Unit) },
+            probeMillis = 2_000, generation = { if (it < 4_000) 1L else 2L })
+        assertTrue(w.run())
+        assertTrue(w.calls.none { it.startsWith("restart") })
+        assertTrue(w.failures.isEmpty())
+        assertEquals(2, w.calls.count { it.startsWith("probe") })
+    }
+
+    @Test
+    fun liveRouteChangeDuringRestartDoesNotCompleteRecoveryLoop() {
+        val w = World(probe = { null }, restart = { Outcome.Success(Unit) }, restartMillis = 2_000,
+            generation = { if (it < 4_000) 1L else 2L })
+        assertTrue(w.run())
+        assertEquals(listOf("restart@3000", "restart@8000"), w.calls.filter { it.startsWith("restart@") })
+        assertTrue(w.failures.isEmpty())
+        assertEquals(1, sink.snapshot().count { it.event == "recovery_done" })
+    }
+
+    @Test
+    fun changeDuringBackoffStartsNewGenerationWithFreshBudget() {
+        val w = World(probe = { if (it >= 11_000) Outcome.Success(Unit) else fail("old route") },
+            restart = null, generation = { if (it < 5_000) 1L else 2L })
+        assertTrue(w.run())
+        assertEquals(listOf("attempt1@3000", "attempt1@11000"), w.calls.filter { it.startsWith("attempt") })
+        assertEquals(listOf(1), w.failures)
+        assertTrue(w.notified.isEmpty())
     }
 
     @Test

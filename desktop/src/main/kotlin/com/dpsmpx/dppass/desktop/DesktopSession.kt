@@ -744,7 +744,8 @@ class DesktopSession(
         } else {
             null
         }
-        val r = SessionRecovery(core.log, ::networkUp, ::probeNow, restart, events)
+        val r = SessionRecovery(core.log, ::networkUp, ::probeNow, restart, events,
+            networkGeneration = { graph.networkCheck.observeNetwork().generation })
         recovery = scope.launch {
             r.run({ delay(it) }, degraded, failedBefore)
             lock.withLock { resumeAfterRecovery() }
