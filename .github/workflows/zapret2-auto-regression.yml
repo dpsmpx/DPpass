@@ -161,7 +161,7 @@ jobs:
     # push event. The ordinary regression jobs still run on both events.
     if: >-
       (github.event_name == 'pull_request' &&
-       github.head_ref == 'integration/dppass-0.8.3' &&
+       (github.head_ref == 'integration/dppass-0.8.3' || github.head_ref == 'codex/dppass-debt-release') &&
        github.event.pull_request.head.repo.full_name == github.repository &&
        github.base_ref == 'main') ||
       (github.event_name == 'workflow_dispatch' &&
