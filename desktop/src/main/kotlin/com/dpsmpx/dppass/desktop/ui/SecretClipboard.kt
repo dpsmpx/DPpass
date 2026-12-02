@@ -44,8 +44,8 @@ object SecretClipboard {
         val map = SystemFlavorMap.getDefaultFlavorMap() as SystemFlavorMap
         WINDOWS_FORMATS.mapIndexed { i, native ->
             DataFlavor("application/x-dppass-clipboard-$i;class=java.io.InputStream", native).also {
-                map.addUnencodedNativeForFlavor(it, native)
-                map.addFlavorForUnencodedNative(native, it)
+                map.setNativesForFlavor(it, arrayOf(native))
+                map.setFlavorsForNative(native, arrayOf(it))
             }
         }
     }

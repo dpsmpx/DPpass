@@ -149,7 +149,7 @@ jobs:
           cache-dependency-path: tools/xray/go.sum
       - name: Test shared library and unavailable native stub on Windows
         working-directory: tools/xray
-        run: go test -count=1 ./localdpi ./localdpi/native
+        run: go test -count=1 ./localdpi ./localdpi/native ./zapret2
 
   full-hostcheck:
     if: github.event_name == 'push' && github.ref == 'refs/heads/integration/dppass-0.8.3'

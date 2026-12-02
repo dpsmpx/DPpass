@@ -547,8 +547,11 @@ def main():
             problems.append(f"dex: класс {desc.replace('/', '.')} — {test_only}, тестовая фикстура; в APK ей не место")
             continue
         root_ok = next((r for r in CODE_ROOTS if desc.startswith(r)), None)
-        if args.alpine and desc.startswith("com/dpsmpx/dpai/android/linux/"):
-            root_ok = "com/dpsmpx/dpai/android/linux/"
+        # The imported PTY JNI declaration is compiled in all variants; only
+        # Alpine packages its native implementation. Allow this exact own class,
+        # not arbitrary code under the historical DPai namespace.
+        if desc == "com/dpsmpx/dpai/android/linux/NativeCalls":
+            root_ok = "com/dpsmpx/dpai/android/linux/NativeCalls"
         if root_ok:
             by_root[root_ok] = by_root.get(root_ok, 0) + 1
         elif desc.startswith(SYNTHETIC_ONLY_ROOTS) and synthetic:
