@@ -7,6 +7,7 @@ import java.util.UUID
  * Ownership of a single snoozed reminder delivery. The reminder key alone
  * cannot distinguish a cancelled alarm from a newly scheduled alarm.
  */
+@ConsistentCopyVisibility
 data class ExpirySnoozeTicket private constructor(val key: String, val nonce: String) {
     val encoded: String get() = "$key|$nonce"
 
