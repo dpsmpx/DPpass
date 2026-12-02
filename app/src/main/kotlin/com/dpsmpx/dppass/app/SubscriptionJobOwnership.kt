@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.connection.Zapret2Backend
 import kotlinx.coroutines.CancellationException
+import java.util.UUID
 
 /** Main-thread-owned identity of a JobScheduler run. */
 internal class SubscriptionJobOwnership {
@@ -43,5 +44,29 @@ internal fun syncSubscriptionExpiry(sync: () -> Unit, onFailure: () -> Unit) {
         throw cancelled
     } catch (_: Exception) {
         onFailure()
+    }
+}
+
+/** One process-local command; a matching delivery consumes it even if no longer eligible. */
+internal class SubscriptionReconnectTickets<T : Any> {
+    private data class Pending<T>(val nonce: String, val revision: Long, val config: T)
+    private var pending: Pending<T>? = null
+
+    @Synchronized
+    fun issue(revision: Long, config: T): String = UUID.randomUUID().toString().also {
+        pending = Pending(it, revision, config)
+    }
+
+    @Synchronized
+    fun consume(nonce: String?, revision: Long, current: T?): Boolean {
+        val ticket = pending ?: return false
+        if (ticket.nonce != nonce) return false
+        pending = null
+        return ticket.revision == revision && ticket.config === current
+    }
+
+    @Synchronized
+    fun discard(nonce: String) {
+        if (pending?.nonce == nonce) pending = null
     }
 }

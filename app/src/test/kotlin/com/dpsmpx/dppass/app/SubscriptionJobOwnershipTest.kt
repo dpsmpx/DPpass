@@ -62,6 +62,45 @@ class SubscriptionJobOwnershipTest {
         assertEquals(0, failures)
     }
 
+    @Test fun reconnectTicketIsOneShotAndRequiresExactConfigIdentity() {
+        val tickets = SubscriptionReconnectTickets<String>()
+        val config = String(charArrayOf('a'))
+        val equal = String(charArrayOf('a'))
+        val stale = tickets.issue(7, config)
+        assertEquals(config, equal)
+        assertFalse(tickets.consume(stale, 7, equal))
+        assertFalse(tickets.consume(stale, 7, config))
+        val current = tickets.issue(7, config)
+        assertTrue(tickets.consume(current, 7, config))
+        assertFalse(tickets.consume(current, 7, config))
+    }
+
+    @Test fun replacementAndFailedDispatchCannotConsumeSuccessor() {
+        val tickets = SubscriptionReconnectTickets<Any>()
+        val config = Any()
+        val old = tickets.issue(7, config)
+        val next = tickets.issue(7, config)
+        tickets.discard(old)
+        assertFalse(tickets.consume(old, 7, config))
+        assertTrue(tickets.consume(next, 7, config))
+        val discarded = tickets.issue(7, config)
+        tickets.discard(discarded)
+        assertFalse(tickets.consume(discarded, 7, config))
+    }
+
+    @Test fun reconnectTicketRejectsWrongRevisionMissingConfigAndProcessRestart() {
+        val tickets = SubscriptionReconnectTickets<Any>()
+        val config = Any()
+        val first = tickets.issue(7, config)
+        assertFalse(tickets.consume(null, 7, config))
+        assertFalse(tickets.consume(first, 8, config))
+        assertFalse(tickets.consume(first, 7, config))
+        val second = tickets.issue(7, config)
+        assertFalse(SubscriptionReconnectTickets<Any>().consume(second, 7, config))
+        assertFalse(tickets.consume(second, 7, null))
+        assertFalse(tickets.consume(second, 7, config))
+    }
+
     @Test fun subscriptionReconnectRequiresCurrentConnectedNonLocalNonRelayState() {
         val connected = TunnelStatus.Connected(ProfileId("server"), "name", 1L)
         val snapshot = TunnelState.StatusSnapshot(connected, 7L)

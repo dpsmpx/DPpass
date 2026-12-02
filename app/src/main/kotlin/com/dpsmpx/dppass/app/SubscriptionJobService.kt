@@ -69,14 +69,15 @@ class SubscriptionJobService : JobService() {
                 val snapshot = TunnelState.snapshot()
                 val prefs = AppPrefs(this@SubscriptionJobService)
                 val connected = (snapshot.status as? TunnelStatus.Connected)?.profileId
+                val after = run?.after
                 // A local executor or relay is not a subscription session.
                 // Require membership in the previous applied configuration.
                 if (run != null && connected != null &&
-                    run.after != null && run.after === core.activation.state.activeConfig &&
+                    after != null && after === core.activation.state.activeConfig &&
                     run.before?.profile(connected) != null &&
                     SubscriptionReconnectGuard.eligible(snapshot, prefs.zapret2Backend, prefs.selectedRelay != null) &&
                     run.needsReconnect(connected)) {
-                    DPpassVpnService.reconnectAfterSubscriptionUpdate(this@SubscriptionJobService, snapshot.revision)
+                    DPpassVpnService.reconnectAfterSubscriptionUpdate(this@SubscriptionJobService, snapshot.revision, after)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

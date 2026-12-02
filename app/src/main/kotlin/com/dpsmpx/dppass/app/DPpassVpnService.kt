@@ -23,6 +23,7 @@ import com.dpsmpx.dppass.app.ui.Formats
 import com.dpsmpx.dppass.app.alpine.AlpineFiles
 import com.dpsmpx.dppass.app.alpine.AlpinePlannerSelection
 import com.dpsmpx.dppass.app.alpine.AlpineZapret2Runtime
+import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.connection.ConnectionReport
 import com.dpsmpx.dppass.connection.DPpassCore
 import com.dpsmpx.dppass.connection.Degradation
@@ -285,11 +286,17 @@ class DPpassVpnService : VpnService() {
             ACTION_RECONNECT -> {
                 // Переподключение по выбору пользователя (сервер, «Автоматически») — прежнее закрепление не действует (D-113).
                 val byUser = intent.getBooleanExtra(EXTRA_BY_USER, false)
-                if (intent.hasExtra(EXTRA_SUBSCRIPTION_REVISION)) {
+                if (intent.hasExtra(EXTRA_SUBSCRIPTION_REVISION) || intent.hasExtra(EXTRA_SUBSCRIPTION_TICKET)) {
                     val snapshot = TunnelState.snapshot()
-                    if (!freshRequest || byUser || !SubscriptionReconnectGuard.current(
-                            intent.getLongExtra(EXTRA_SUBSCRIPTION_REVISION, -1L), snapshot, backend,
-                            AppPrefs(this).selectedRelay != null)) {
+                    val revision = intent.getLongExtra(EXTRA_SUBSCRIPTION_REVISION, -1L)
+                    val nonce = intent.getStringExtra(EXTRA_SUBSCRIPTION_TICKET)
+                    val eligible = freshRequest && !byUser && SubscriptionReconnectGuard.current(
+                        revision, snapshot, backend, AppPrefs(this).selectedRelay != null,
+                    )
+                    // Consume only the matching command, even if the tunnel or
+                    // active configuration changed after dispatch.
+                    val config = if (eligible) AppGraph.core(this).activation.state.activeConfig else null
+                    if (!subscriptionReconnectTickets.consume(nonce, revision, config) || !eligible) {
                         DeviceLog.log.info("subscription_reconnect_stale")
                         // A delayed update must not start a new stopped session.
                         if (!snapshot.status.busy && snapshot.status != TunnelStatus.Stopping) {
@@ -2004,6 +2011,8 @@ class DPpassVpnService : VpnService() {
         private const val EXTRA_PROFILE = "profile"
         private const val EXTRA_BY_USER = "by_user"
         private const val EXTRA_SUBSCRIPTION_REVISION = "subscription_revision"
+        private const val EXTRA_SUBSCRIPTION_TICKET = "subscription_ticket"
+        private val subscriptionReconnectTickets = SubscriptionReconnectTickets<ConfigIr>()
         private const val EXTRA_ROOT_BACKEND = "root_backend"
         private const val CHANNEL = "tunnel"
         private const val NOTIFICATION_ID = 1
@@ -2045,10 +2054,17 @@ class DPpassVpnService : VpnService() {
                 .setAction(ACTION_RECONNECT).putExtra(EXTRA_BY_USER, byUser).putExtra(EXTRA_ROOT_BACKEND, rootBackend?.wire))
         }
 
-        internal fun reconnectAfterSubscriptionUpdate(context: Context, revision: Long) {
+        internal fun reconnectAfterSubscriptionUpdate(context: Context, revision: Long, config: ConfigIr) {
             if (AppGraph.storageRecovery.blocked()) return
-            context.startService(Intent(context, DPpassVpnService::class.java)
-                .setAction(ACTION_RECONNECT).putExtra(EXTRA_SUBSCRIPTION_REVISION, revision))
+            val nonce = subscriptionReconnectTickets.issue(revision, config)
+            try {
+                context.startService(Intent(context, DPpassVpnService::class.java)
+                    .setAction(ACTION_RECONNECT).putExtra(EXTRA_SUBSCRIPTION_REVISION, revision)
+                    .putExtra(EXTRA_SUBSCRIPTION_TICKET, nonce))
+            } catch (e: Exception) {
+                subscriptionReconnectTickets.discard(nonce)
+                throw e
+            }
         }
 
         /** Ответ «Перейти» (D-58): [to] становится выбранным сервером. */
