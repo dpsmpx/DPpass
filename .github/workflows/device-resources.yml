@@ -7,6 +7,7 @@ on:
       - 'tools/device/*summarize_performance_timing.py'
       - 'tools/device/*summarize_server_auto.py'
       - 'tools/device/*summarize_dpts_csv.py'
+      - 'tools/device/*read_dpts_archive.py'
       - 'tools/device/*verify_installed_candidate.py'
       - 'tools/localdpi/*verify_acceptance_report.py'
       - 'tools/localdpi/tests/verify_acceptance_report_test.py'
@@ -18,6 +19,7 @@ on:
       - 'tools/device/*summarize_performance_timing.py'
       - 'tools/device/*summarize_server_auto.py'
       - 'tools/device/*summarize_dpts_csv.py'
+      - 'tools/device/*read_dpts_archive.py'
       - 'tools/device/*verify_installed_candidate.py'
       - 'tools/localdpi/*verify_acceptance_report.py'
       - 'tools/localdpi/tests/verify_acceptance_report_test.py'
@@ -33,3 +35,4 @@ jobs:
       - run: python3 -m unittest discover -s tools/device -p 'test_summarize_*.py'
       - run: python3 -m unittest discover -s tools/device -p 'test_verify_installed_candidate.py'
       - run: python3 tools/localdpi/tests/verify_acceptance_report_test.py
+      - run: python3 -m unittest discover -s tools/device -p 'test_read_dpts_archive.py'
