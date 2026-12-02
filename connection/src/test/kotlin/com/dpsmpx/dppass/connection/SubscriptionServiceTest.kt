@@ -498,9 +498,12 @@ class SubscriptionFlowTest {
         val id = added(core)
         val fetcher = Fetcher(LINKS)
         assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
-        val prior = core.activation.state
-        val book = core.subscriptions.state().valueOrNull()!!
         fetcher.body = LINKS.substringBefore('\n')
+        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
+        val prior = core.activation.state
+        assertTrue(prior.previous != null && prior.previousConfig != null)
+        val book = core.subscriptions.state().valueOrNull()!!
+        fetcher.body = LINKS
         store.failBook = true
         assertIs<Outcome.Failure>(core.subscriptions.refresh(id, fetcher, "test"))
         assertTrue(core.activation.state === prior)
