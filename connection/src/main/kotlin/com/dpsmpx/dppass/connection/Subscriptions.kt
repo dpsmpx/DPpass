@@ -29,6 +29,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 
 /**
  * Хранение подписок одной записью `subscriptions/state` (D-36):
@@ -200,8 +201,15 @@ class SubscriptionService(
         if (current.items.size >= MAX_SUBSCRIPTIONS) {
             return Outcome.failure(DiagCode.LIMIT_EXCEEDED, "подписок больше $MAX_SUBSCRIPTIONS")
         }
-        val n = (current.items.mapNotNull { it.id.value.removePrefix("s").toIntOrNull() }.maxOrNull() ?: 0) + 1
-        val id = SubscriptionId("s$n").also { require(Ids.isValid(it.value)) }
+        // Never intentionally recycle a removed subscription's identity:
+        // activation history, profile IDs and reminder actions outlive deletion.
+        // Keep existing persisted IDs unchanged; the prefix plus UUID and the
+        // link-derived profile suffix fit the domain's 64-character limit.
+        val id = generateSequence { SubscriptionId("s-" + UUID.randomUUID()) }
+            .take(8)
+            .firstOrNull { candidate -> current.find(candidate) == null }
+            ?: return Outcome.failure(DiagCode.LIMIT_EXCEEDED, "не удалось назначить идентификатор подписки")
+        require(Ids.isValid(id.value))
         val base = Subscription(id, name, source, nameByUser = byUser)
         val sub = if (autoUpdate) base else base.copy(updatePolicy = base.updatePolicy.copy(intervalMinutes = null))
         return commit(current.copy(items = current.items + sub)).map { sub }

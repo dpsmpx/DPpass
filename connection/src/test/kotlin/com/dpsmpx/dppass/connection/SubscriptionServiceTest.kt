@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.core.ManualClock
+import com.dpsmpx.dppass.core.Ids
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
@@ -128,14 +129,19 @@ class SubscriptionFlowTest {
     fun removedAndRecreatedSubscriptionCannotReceiveOldResponse() = runBlocking {
         val core = core()
         val id = added(core)
+        var replacement: SubscriptionId? = null
         val fetcher = SubscriptionFetcher { _, _ ->
             assertTrue(core.subscriptions.remove(id).isSuccess)
-            assertEquals(id, added(core))
+            replacement = added(core)
+            assertNotEquals(id, replacement)
             Outcome.Success(FetchedPayload(LINKS.toByteArray(), emptyMap(), clock.nowMillis()))
         }
         assertIs<Outcome.Failure>(core.subscriptions.refresh(id, fetcher, "test"))
         assertNull(core.activation.state.activeConfig)
-        assertNull(core.subscriptions.state().valueOrNull()!!.find(id)!!.lastSuccessful)
+        val state = core.subscriptions.state().valueOrNull()!!
+        assertNull(state.find(id))
+        assertEquals(replacement, state.items.single().id)
+        assertNull(state.items.single().lastSuccessful)
     }
 
     private val clock = ManualClock(1_000_000)
@@ -150,6 +156,53 @@ class SubscriptionFlowTest {
     }
 
     private fun added(core: DPpassCore): SubscriptionId = core.subscriptions.add(URL, null).valueOrNull()!!.id
+
+    @Test
+    fun deletionAndRecreationAcrossProcessDoNotRecycleIdentity() = runBlocking {
+        val firstCore = core()
+        val old = added(firstCore)
+        val before = firstCore.subscriptions.refresh(old, Fetcher(LINKS), "test").valueOrNull()!!
+        assertTrue(before.applied)
+        val oldProfiles = firstCore.activation.state.activeConfig!!.profiles.map { it.id }.toSet()
+        assertTrue(firstCore.subscriptions.remove(old).isSuccess)
+        val nextCore = core()
+        val fresh = added(nextCore)
+        assertNotEquals(old, fresh)
+        assertTrue(Ids.isValid(fresh.value))
+        assertEquals(fresh, core().subscriptions.state().valueOrNull()!!.items.single().id)
+        val after = nextCore.subscriptions.refresh(fresh, Fetcher(LINKS), "test").valueOrNull()!!
+        assertTrue(after.applied)
+        val profiles = nextCore.activation.state.activeConfig!!.profiles.map { it.id }
+        assertTrue(profiles.all { Ids.isValid(it.value) && it.value.startsWith(fresh.value + ".") })
+        assertTrue(profiles.none { it in oldProfiles })
+    }
+
+    @Test
+    fun existingNumericIdentitySurvivesNewInsertionAndReload() {
+        val legacy = Subscription(SubscriptionId("s2147483647"), "Legacy", SubscriptionSource.Url(Secret(URL)))
+        val book = SubscriptionBook(blobs, Quarantine(blobs, clock))
+        assertTrue(book.save(SubscriptionsState(listOf(legacy), legacy.id)).isSuccess)
+        val first = core()
+        val fresh = added(first)
+        assertTrue(Ids.isValid(fresh.value))
+        assertNotEquals(legacy.id, fresh)
+        val state = core().subscriptions.state().valueOrNull()!!
+        assertEquals(legacy, state.find(legacy.id))
+        assertEquals(legacy.id, state.activeId)
+        assertEquals(fresh, state.items.last().id)
+    }
+
+    @Test
+    fun inlineAndUrlIdentitiesAreIndependentEvenForSameSource() {
+        val subs = core().subscriptions
+        val first = subs.addInline(LINKS, "A").valueOrNull()!!.id
+        val second = subs.addInline(LINKS, "A").valueOrNull()!!.id
+        val third = subs.add(URL, null).valueOrNull()!!.id
+        assertEquals(3, setOf(first, second, third).size)
+        assertTrue(subs.remove(second).isSuccess)
+        val replacement = subs.addInline(LINKS, "A").valueOrNull()!!.id
+        assertTrue(replacement !in setOf(first, second, third))
+    }
 
     @Test
     fun refreshAppliesServersWithDefaultPolicyWhenNoUserConfig() = runBlocking {
