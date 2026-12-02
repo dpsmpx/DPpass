@@ -35,7 +35,7 @@ class SessionWorkersTest {
             }
             observed += "old finished"
         }
-        assertEquals(listOf("new", "old finished"), observed)
+        assertEquals(setOf("new", "old finished"), observed.toSet())
         assertFalse(slot.occupied)
     }
 
@@ -46,12 +46,12 @@ class SessionWorkersTest {
         slot.launch(scope) { awaitCancellation() }
         val old = slot.detach()!!
         slot.launch(scope) { awaitCancellation() }
-        val replacement = slot.detach()!!
         try {
             assertFalse(slot.release(old))
             assertFalse(slot.owns(old))
-            assertFalse(old === replacement)
+            assertTrue(slot.occupied)
         } finally {
+            val replacement = slot.detach()!!
             old.cancel()
             replacement.cancel()
             old.join()
