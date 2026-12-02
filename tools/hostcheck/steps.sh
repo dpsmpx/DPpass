@@ -36,9 +36,12 @@ android_screens() {
   "$PY" tools/xray/native.py host || return 1
   # Экраны и пути — на каждом API отдельным прогоном (D-108): 36 — как targetSdk,
   # 26 и 29 — младшие ветки кода (D-104); ядро Xray грузится в JVM один раз.
+  # Образы Robolectric загружаются через Gradle; повторяем сбой разрешения
+  # зависимостей, сохраняя кеш при HTTP 429 и сразу возвращая ошибки тестов.
   local sdk
   for sdk in 36 26 29; do
-    "${GRADLE[@]}" -Pdppass.robolectric -Pdppass.robolectric.sdk="$sdk" \
+    bash tools/ci/gradle-resolution-retry.sh --warning-mode=summary \
+      -Pdppass.robolectric -Pdppass.robolectric.sdk="$sdk" \
       -Pdppass.xray.lib=build/xray/host/libdppassxray.so :app:testDebugUnitTest || return 1
   done
   echo "✓ экраны и ключевые пути на JVM: API 36, 26 и 29 (D-86, D-90, D-108)"
