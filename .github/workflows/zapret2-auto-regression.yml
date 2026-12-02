@@ -9,6 +9,7 @@ on:
       - 'feat/server-favorites-and-scoped-latency'
       - 'feat/dpts-preset-catalog-search'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'tools/xray/bridge/**'
       - 'tools/xray/zapret2/**'
@@ -155,7 +156,9 @@ jobs:
         run: go test -count=1 ./localdpi ./localdpi/native ./zapret2
 
   full-hostcheck:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/integration/dppass-0.8.3'
+    # Validate the merge candidate rather than relying solely on a branch
+    # push event. The ordinary regression jobs still run on both events.
+    if: github.event_name == 'pull_request' && github.head_ref == 'integration/dppass-0.8.3' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
