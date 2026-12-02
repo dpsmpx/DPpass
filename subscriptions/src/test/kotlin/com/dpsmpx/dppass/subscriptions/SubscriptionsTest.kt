@@ -20,11 +20,13 @@ import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Secret
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import java.lang.reflect.Modifier
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -464,6 +466,31 @@ class SubscriptionUpdaterTest {
         val updated = ready.candidate.subscription.recordSuccess(ready.candidate.revision, ready.candidate.metadata)
         val again = SubscriptionUpdater(fetcher(links), clock, "test").update(updated, passAll)
         assertTrue(again is UpdateResult.Unchanged, "ожидалось Unchanged, есть $again")
+    }
+
+    @Test
+    fun thrownFetchFailurePreservesRevisionAndMetadataWithoutLeakingException() = runBlocking {
+        val ready = assertIs<UpdateResult.Ready>(SubscriptionUpdater(fetcher(links), clock, "test").update(sub(), passAll)).candidate
+        val accepted = ready.subscription.recordSuccess(ready.revision, ready.metadata)
+        clock.advance(2000)
+        val failed = assertIs<UpdateResult.Failed>(SubscriptionUpdater(
+            SubscriptionFetcher { _, _ -> throw java.io.IOException("private-url-token") }, clock, "test",
+        ).update(accepted, ProfileFilter { _, _ -> error("must not filter after fetch failure") }))
+        assertEquals(accepted.lastSuccessful, failed.subscription.lastSuccessful)
+        assertEquals(accepted.metadata, failed.subscription.metadata)
+        assertEquals(accepted.revisionCounter, failed.subscription.revisionCounter)
+        assertEquals(clock.nowMillis(), failed.subscription.lastFailed?.failedAtMillis)
+        assertTrue(failed.diagnostics.any { it.code == DiagCode.SUBSCRIPTION_FETCH_FAILED })
+        assertFalse(failed.diagnostics.joinToString { it.render() }.contains("private-url-token"))
+    }
+
+    @Test
+    fun fetchCancellationIsNotRecordedAsProviderFailure() = runBlocking {
+        val updater = SubscriptionUpdater(
+            SubscriptionFetcher { _, _ -> throw CancellationException("cancel") }, clock, "test",
+        )
+        assertFailsWith<CancellationException> { updater.update(sub(), passAll) }
+        assertNull(sub().lastFailed)
     }
 
     @Test
