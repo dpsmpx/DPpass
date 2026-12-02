@@ -1,0 +1,24 @@
+name: Expiry reminder ownership tests
+on:
+  pull_request:
+    paths:
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ExpiryAlarms.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/AppPrefs.kt'
+      - 'subscriptions/src/main/kotlin/com/dpsmpx/dppass/subscriptions/Expiry*.kt'
+      - 'subscriptions/src/test/kotlin/com/dpsmpx/dppass/subscriptions/Expiry*.kt'
+      - '.github/workflows/expiry-reminders.yml'
+permissions:
+  contents: read
+jobs:
+  reminder:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Verify reminder and snooze ownership
+        run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test --tests 'com.dpsmpx.dppass.subscriptions.Expiry*Test' :app:compileDebugKotlin

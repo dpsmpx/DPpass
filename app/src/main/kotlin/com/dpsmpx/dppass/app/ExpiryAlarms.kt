@@ -25,6 +25,7 @@ import com.dpsmpx.dppass.diagnostics.Safe
 import com.dpsmpx.dppass.subscriptions.ExpiryReminder
 import com.dpsmpx.dppass.subscriptions.ExpiryReminderSettings
 import com.dpsmpx.dppass.subscriptions.ExpiryReminders
+import com.dpsmpx.dppass.subscriptions.ExpirySnoozeTicket
 import com.dpsmpx.dppass.subscriptions.Subscription
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -63,6 +64,7 @@ internal object ExpiryAlarms {
     const val ACTION_SNOOZED: String = "com.dpsmpx.dppass.action.EXPIRY_SNOOZED"
     const val ACTION_DISMISS: String = "com.dpsmpx.dppass.action.EXPIRY_DISMISS"
     private const val EXTRA_KEY = "key"
+    private const val EXTRA_TICKET = "ticket"
 
     private val lock = Any()
 
@@ -91,9 +93,13 @@ internal object ExpiryAlarms {
             cancelNext(context)
             pruneNotifications(context, emptySet())
         }
+        if (!settings.enabled || settings.way != ExpiryReminderSettings.Way.ALARM) {
+            replaceSnoozes(context, prefs, emptySet())
+        }
         val subs = subscriptions(core) ?: return
         val now = Clock.SYSTEM.nowMillis()
         val plan = ExpiryReminders.planned(subs, settings, ZoneId.systemDefault())
+        replaceSnoozes(context, prefs, ExpirySnoozeTicket.retained(prefs.expirySnoozes, plan, now))
         pruneNotifications(context, plan.filter { now < it.expireMillis }.mapTo(HashSet()) { it.key })
         val due = ExpiryReminders.due(plan, now, prefs.expiryDone)
         due.show.forEach { show(context, core, it.reminder, alarm = settings.way == ExpiryReminderSettings.Way.ALARM && !it.late) }
@@ -118,6 +124,7 @@ internal object ExpiryAlarms {
 
     private fun changeLocked(context: Context, core: DPpassCore, next: ExpiryReminderSettings) {
         val prefs = AppPrefs(context)
+        if (prefs.expiryReminders != next) replaceSnoozes(context, prefs, emptySet())
         prefs.expiryReminders = next
         context.packageManager.setComponentEnabledSetting(
             ComponentName(context, ExpiryBootReceiver::class.java),
@@ -161,15 +168,21 @@ internal object ExpiryAlarms {
     /** Нажатие кнопки будильника или срабатывание будильника Android. */
     fun handle(context: Context, intent: Intent) {
         synchronized(lock) {
-            val key = intent.getStringExtra(EXTRA_KEY)?.takeIf { subscriptionOf(it) != null &&
-                intent.data == identity(context, it) }
+            val rawKey = intent.getStringExtra(EXTRA_KEY)?.takeIf { subscriptionOf(it) != null }
+            if (intent.action == ACTION_SNOOZED) {
+                val ticket = intent.getStringExtra(EXTRA_TICKET)?.let { ExpirySnoozeTicket.decode(it) }
+                if (ticket != null && rawKey == ticket.key && intent.data == identity(context, ticket.encoded)) {
+                    snoozed(context, AppGraph.core(context), ticket)
+                }
+                return
+            }
+            val key = rawKey?.takeIf { intent.data == identity(context, it) }
             when (intent.action) {
                 ACTION_DISMISS -> key?.let {
                     cancel(context, it)
                     cancelSnooze(context, it)
                 }
                 ACTION_SNOOZE -> key?.let { snooze(context, AppGraph.core(context), it) }
-                ACTION_SNOOZED -> key?.let { snoozed(context, AppGraph.core(context), it) }
                 ACTION_NEXT -> syncLocked(context, AppGraph.core(context))
             }
         }
@@ -203,17 +216,33 @@ internal object ExpiryAlarms {
     private fun snooze(context: Context, core: DPpassCore, key: String) {
         val now = Clock.SYSTEM.nowMillis()
         val reminder = currentAlarm(context, core, key, now) ?: return
-        cancel(context, key)
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        if (nm.activeNotifications.none { it.id == NOTIFICATION_ID && it.tag == tag(key) &&
+                it.notification.channelId == CHANNEL_ALARM }) return
         val am = context.getSystemService(AlarmManager::class.java) ?: return
         val at = now + ExpiryReminders.SNOOZE_MILLIS
         if (at >= reminder.expireMillis) return
-        val pi = PendingIntent.getBroadcast(context, REQUEST_ACTION, action(context, ACTION_SNOOZED, key), FLAGS)
-        wake(context, am, exact = true, at, pi)
+        val prefs = AppPrefs(context)
+        val ticket = ExpirySnoozeTicket.issue(key)
+        val pending = prefs.expirySnoozes.filterTo(HashSet()) { ExpirySnoozeTicket.decode(it)?.key != key }
+        replaceSnoozes(context, prefs, pending + ticket.encoded)
+        val pi = PendingIntent.getBroadcast(context, REQUEST_ACTION, snoozeAction(context, ticket), FLAGS)
+        try {
+            wake(context, am, exact = true, at, pi)
+        } catch (e: Exception) {
+            replaceSnoozes(context, prefs, prefs.expirySnoozes - ticket.encoded)
+            core.log.warning("expiry_snooze_failed", "error" to Safe(e.javaClass.simpleName))
+            return
+        }
+        cancel(context, key)
     }
 
-    /** Отложенное — только если оно ещё в плане: подписку не удалили и не продлили, настройку не выключили. */
-    private fun snoozed(context: Context, core: DPpassCore, key: String) {
-        val r = currentAlarm(context, core, key, Clock.SYSTEM.nowMillis()) ?: return
+    /** Одноразовая доставка: отменённый или повторный broadcast не может разбудить новый будильник. */
+    private fun snoozed(context: Context, core: DPpassCore, ticket: ExpirySnoozeTicket) {
+        val prefs = AppPrefs(context)
+        val remaining = ExpirySnoozeTicket.consume(prefs.expirySnoozes, ticket) ?: return
+        replaceSnoozes(context, prefs, remaining)
+        val r = currentAlarm(context, core, ticket.key, Clock.SYSTEM.nowMillis()) ?: return
         show(context, core, r, alarm = true)
     }
 
@@ -322,13 +351,32 @@ internal object ExpiryAlarms {
     }
 
     private fun cancelSnooze(context: Context, key: String) {
-        val pi = PendingIntent.getBroadcast(context, REQUEST_ACTION, action(context, ACTION_SNOOZED, key),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE)
-        if (pi != null) {
-            context.getSystemService(AlarmManager::class.java)?.cancel(pi)
-            pi.cancel()
+        val prefs = AppPrefs(context)
+        replaceSnoozes(context, prefs, prefs.expirySnoozes.filterTo(HashSet()) {
+            ExpirySnoozeTicket.decode(it)?.key != key
+        })
+    }
+
+    /** Invalidate ownership before cancelling Android alarms: queued deliveries may still arrive. */
+    private fun replaceSnoozes(context: Context, prefs: AppPrefs, next: Set<String>) {
+        val previous = prefs.expirySnoozes
+        if (previous == next) return
+        prefs.expirySnoozes = next
+        for (value in previous - next) {
+            val ticket = ExpirySnoozeTicket.decode(value) ?: continue
+            val pi = PendingIntent.getBroadcast(context, REQUEST_ACTION, snoozeAction(context, ticket),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE)
+            if (pi != null) {
+                context.getSystemService(AlarmManager::class.java)?.cancel(pi)
+                pi.cancel()
+            }
         }
     }
+
+    private fun snoozeAction(context: Context, ticket: ExpirySnoozeTicket): Intent =
+        action(context, ACTION_SNOOZED, ticket.key)
+            .setData(identity(context, ticket.encoded))
+            .putExtra(EXTRA_TICKET, ticket.encoded)
 
     private fun pruneNotifications(context: Context, valid: Set<String>) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
