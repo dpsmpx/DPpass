@@ -63,7 +63,9 @@ class FakeDevice:
 
     def __init__(self, raw, code=165, version="0.8.3-rc.9"):
         self.raw = raw
-        self.paths = [self.path] * 3
+        self.paths = [self.path] * 4
+        self.digests = [hashlib.sha256(raw).hexdigest()] * 2
+        self.digest_output = None
         self.signer = "Signer #1 certificate SHA-256 digest: " + v.PIN
         self.badging = f"package: name='{v.PACKAGE}' versionCode='{code}' versionName='{version}'"
         self.size = len(raw)
@@ -85,6 +87,10 @@ class FakeDevice:
             return "package:" + self.paths.pop(0) + "\n"
         if cmd == ["shell", "stat", "-c", "%s", self.path]:
             return str(self.size)
+        if cmd == ["shell", "sha256sum", self.path]:
+            if self.digest_output is not None:
+                return self.digest_output
+            return self.digests.pop(0) + "  " + self.path + "\n"
         if cmd[:2] == ["pull", self.path]:
             self.local = Path(cmd[2])
             self.local.write_bytes(self.raw)
@@ -230,6 +236,54 @@ class VerifyInstalledTest(unittest.TestCase):
                     v.verify(manifest, "165\n0.8.3-rc.9\n", command=device)
                 if device.local is not None:
                     self.assertFalse(device.local.exists())
+
+    def test_expected_commit_rejects_wrong_candidate_before_adb(self):
+        raw, manifest = fixture()
+        for expected, error in (("b" * 40, v.Mismatch), ("bad", ValueError)):
+            device = FakeDevice(raw)
+            with self.assertRaises(error):
+                v.verify(manifest, "165\n0.8.3-rc.9\n", expected_commit=expected, command=device)
+            self.assertEqual(device.calls, [])
+        self.assertEqual(v.verify(manifest, "165\n0.8.3-rc.9\n", expected_commit="a" * 40,
+                                  command=FakeDevice(raw)), (165, "0.8.3-rc.9"))
+
+    def test_remote_digest_before_pull_and_after_verification(self):
+        raw, manifest = fixture()
+        correct = hashlib.sha256(raw).hexdigest()
+        for digests, reason, pulled in [
+            (["b" * 64], "installed_apk_digest_mismatch", False),
+            ([correct, "b" * 64], "installed_apk_changed_during_verification", True),
+        ]:
+            device = FakeDevice(raw)
+            device.digests = digests
+            with self.assertRaisesRegex(v.Mismatch, reason):
+                v.verify(manifest, "165\n0.8.3-rc.9\n", command=device)
+            self.assertEqual(any("pull" in call for call in device.calls), pulled)
+            if device.local is not None:
+                self.assertFalse(device.local.exists())
+
+    def test_remote_digest_output_must_refer_to_exact_path(self):
+        raw, manifest = fixture()
+        correct = hashlib.sha256(raw).hexdigest()
+        for output in ("", correct, correct + "  /data/app/other/base.apk",
+                       correct + "  " + FakeDevice.path + "\nextra"):
+            device = FakeDevice(raw)
+            device.digest_output = output
+            with self.assertRaisesRegex(v.Mismatch, "installed_apk_digest_unavailable"):
+                v.verify(manifest, "165\n0.8.3-rc.9\n", command=device)
+            self.assertFalse(any("pull" in call for call in device.calls))
+
+    def test_local_apk_same_size_mutation_during_badging_is_rejected(self):
+        raw, manifest = fixture()
+        device = FakeDevice(raw)
+        def mutate(args, timeout=30):
+            result = device(args, timeout)
+            if args[0] == "aapt":
+                device.local.write_bytes(b"x" * len(raw))
+            return result
+        with self.assertRaisesRegex(v.Mismatch, "apk_changed_during_verification"):
+            v.verify(manifest, "165\n0.8.3-rc.9\n", command=mutate)
+        self.assertFalse(device.local.exists())
 
     def test_jni_digest_mismatch(self):
         raw, manifest = fixture()

@@ -86,6 +86,13 @@ def check_badging(output, code, name):
     require(match is not None and match.groups() == (PACKAGE, str(code), name), "package_or_version_mismatch")
 
 
+def check_commit(manifest, expected_commit):
+    if expected_commit is not None:
+        if not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
+            raise ValueError("expected full commit SHA")
+        require(manifest["commit"] == expected_commit, "candidate_commit_mismatch")
+
+
 def verify_apk(apk, m, code, name, apksigner, aapt, command=run):
     require(not apk.is_symlink() and apk.is_file(), "regular_apk_required")
     size = apk.stat().st_size
@@ -103,7 +110,11 @@ def verify_apk(apk, m, code, name, apksigner, aapt, command=run):
     check_signer(command([apksigner, "verify", "--print-certs", str(apk)]))
     check_badging(command([aapt, "dump", "badging", str(apk)]), code, name)
 
+    require(not apk.is_symlink() and apk.is_file(), "regular_apk_required")
     require(apk.stat().st_size == size, "apk_size_changed")
+    with apk.open("rb") as stream:
+        final_digest, final_size = hash_stream(stream, MAX_APK)
+    require(final_size == size and final_digest == m["apk_sha256"], "apk_changed_during_verification")
 
 
 def check_reports(manifest, name, report=None, local_csv=None):
@@ -129,7 +140,7 @@ def verify_bundle(directory, expected_commit, apksigner="apksigner", aapt="aapt"
             "regular_bundle_files_required")
     manifest = read_text(entries["NATIVE_CANDIDATE.txt"])
     m = manifest_fields(manifest)
-    require(m["commit"] == expected_commit, "candidate_commit_mismatch")
+    check_commit(m, expected_commit)
     code, name = parse_version(read_text(entries["UPDATE_VERSION.txt"]))
     filename = f'DPpass-update-{code}-{m["apk_sha256"]}-arm64-v8a.apk'
     require(entries.keys() == metadata | {filename}, "bundle_members_mismatch")
@@ -150,8 +161,9 @@ def verify_bundle(directory, expected_commit, apksigner="apksigner", aapt="aapt"
 
 
 def verify(manifest, version, adb="adb", apksigner="apksigner", aapt="aapt", serial=None, command=run,
-           report=None, local_csv=None):
+           report=None, local_csv=None, expected_commit=None):
     m = manifest_fields(manifest)
+    check_commit(m, expected_commit)
     code, name = parse_version(version)
     check_reports(manifest, name, report, local_csv)
     # Resolve once: never let later adb calls silently select another device.
@@ -167,13 +179,28 @@ def verify(manifest, version, adb="adb", apksigner="apksigner", aapt="aapt", ser
         return base_path(command(prefix + ["shell", "pm", "path", PACKAGE]))
 
     path = installed_path()
+
+    def installed_digest():
+        output = command(prefix + ["shell", "sha256sum", path], timeout=180)
+        # Toybox/GNU sha256sum: exactly one digest and the requested path.
+        rows = output.splitlines()
+        require(len(rows) == 1, "installed_apk_digest_unavailable")
+        match = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", rows[0])
+        require(match is not None and match.group(2) == path, "installed_apk_digest_unavailable")
+        return match.group(1)
+
     size = apk_size(command(prefix + ["shell", "stat", "-c", "%s", path]))
+    require(installed_digest() == m["apk_sha256"], "installed_apk_digest_mismatch")
     with tempfile.TemporaryDirectory(prefix="dppass-candidate-") as directory:
         apk = Path(directory) / "candidate.apk"
         command(prefix + ["pull", path, str(apk)], timeout=180)
         require(apk.is_file() and apk.stat().st_size == size, "installed_apk_size_changed")
         require(installed_path() == path, "installed_package_changed")
         verify_apk(apk, m, code, name, apksigner, aapt, command)
+        require(installed_path() == path, "installed_package_changed")
+        require(apk_size(command(prefix + ["shell", "stat", "-c", "%s", path])) == size,
+                "installed_apk_size_changed")
+        require(installed_digest() == m["apk_sha256"], "installed_apk_changed_during_verification")
         require(installed_path() == path, "installed_package_changed")
     return code, name
 
@@ -183,7 +210,7 @@ def main():
     parser.add_argument("manifest", type=Path, nargs="?")
     parser.add_argument("version", type=Path, nargs="?")
     parser.add_argument("--bundle", type=Path, help="verify extracted updater artifact without adb")
-    parser.add_argument("--expected-commit", help="trusted full CI commit SHA for --bundle")
+    parser.add_argument("--expected-commit", help="trusted full CI commit SHA (required for --bundle, optional for installed mode)")
     parser.add_argument("--report", type=Path, help="also verify the combined local DPTS report")
     parser.add_argument("--local-csv", type=Path, help="also verify the combined local DPTS CSV")
     parser.add_argument("--serial")
@@ -194,7 +221,7 @@ def main():
     if args.bundle is not None:
         if args.manifest or args.version or not args.expected_commit or args.serial:
             parser.error("--bundle requires --expected-commit and no installed-device arguments")
-    elif not args.manifest or not args.version or args.expected_commit:
+    elif not args.manifest or not args.version:
         parser.error("provide manifest and version, or --bundle with --expected-commit")
     prefix = "BUNDLE_CANDIDATE" if args.bundle else "INSTALLED_CANDIDATE"
     try:
@@ -205,7 +232,8 @@ def main():
                                        **evidence)
         else:
             code, name = verify(read_text(args.manifest), read_text(args.version),
-                            args.adb, args.apksigner, args.aapt, args.serial, **evidence)
+                            args.adb, args.apksigner, args.aapt, args.serial,
+                            expected_commit=args.expected_commit, **evidence)
     except Mismatch as exc:
         print(prefix + "_MISMATCH: " + str(exc))
         return 1
