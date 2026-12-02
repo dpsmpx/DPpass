@@ -15,6 +15,19 @@ interface DeviceSuite {
  */
 object DeviceTests {
     val ALL: List<DeviceSuite> = listOf(LaunchTests, AccessibilityTests, NavigationTests, RootHotspotDeviceTests)
+
+    /** ROOT hotspot cases require real Wi-Fi, native descriptors and an explicit device selection. */
+    val AUTOMATIC: List<DeviceSuite> = ALL.filter { it !== RootHotspotDeviceTests }
+
+    fun select(filter: List<String>): List<Pair<String, DeviceCase>> = ALL.flatMap { suite ->
+        suite.cases.map { suite.name to it }
+    }.filter { (suite, case) ->
+        if (suite == RootHotspotDeviceTests.name) {
+            filter.contains("$suite.${case.name}")
+        } else {
+            filter.isEmpty() || filter.any { "$suite.${case.name}".contains(it) }
+        }
+    }
 }
 
 /** Условие теста; не выполнено — провал с [message]. */

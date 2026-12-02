@@ -5,6 +5,23 @@ package bridge
 import "errors"
 
 // Android-only optional model. Desktop keeps deterministic behavior.
+// Keep the shared JNI entry points linkable without accepting unsupported
+// configuration or reporting a model snapshot that never existed.
+func ConfigureZapret2AdaptiveHosts(text string) error {
+    if text == "" { return nil }
+    return errors.New("Zapret2 adaptive hosts are unavailable on Windows")
+}
+
+func ConfigureZapret2NeuralNetwork(kind string) error {
+    return errors.New("Zapret2 local neural network is unavailable on Windows")
+}
+
+func ExportZapret2NeuralModel() []byte { return nil }
+
+func AcknowledgeZapret2NeuralModel(saved []byte) error {
+    return errors.New("Zapret2 local neural model is unavailable on Windows")
+}
+
 func DPTSGeneration() int64 { return -1 }
 
 func TrainRootSocketModel(raw []byte, network string, batch []byte) ([]byte, error) {
