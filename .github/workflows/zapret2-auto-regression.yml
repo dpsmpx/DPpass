@@ -1,6 +1,7 @@
 name: Zapret2 AUTO regression tests
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - 'fix/zapret2-*'
@@ -158,7 +159,13 @@ jobs:
   full-hostcheck:
     # Validate the merge candidate rather than relying solely on a branch
     # push event. The ordinary regression jobs still run on both events.
-    if: github.event_name == 'pull_request' && github.head_ref == 'integration/dppass-0.8.3' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main'
+    if: >-
+      (github.event_name == 'pull_request' &&
+       github.head_ref == 'integration/dppass-0.8.3' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.base_ref == 'main') ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/integration/dppass-0.8.3')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:

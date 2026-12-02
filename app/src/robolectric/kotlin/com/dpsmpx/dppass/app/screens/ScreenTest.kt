@@ -36,6 +36,8 @@ class ScreenTest(private val name: String, private val language: String) {
 
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0} [{1}]")
-        fun cases(): List<Array<Any>> = DeviceTests.AUTOMATIC.flatMap { s -> s.cases.flatMap { c -> LANGUAGES.map { arrayOf<Any>("${s.name}.${c.name}", it) } } }
+        fun cases(): List<Array<Any>> = DeviceTests.AUTOMATIC.flatMap { s ->
+            s.cases.flatMap { c -> LANGUAGES.map { arrayOf<Any>("${s.name}.${c.name}", it) } }
+        }
     }
 }
