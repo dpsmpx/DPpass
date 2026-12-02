@@ -6,7 +6,10 @@ import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe
 import com.dpsmpx.dppass.subscriptions.SubscriptionFetcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -29,11 +32,11 @@ class SubscriptionAutoUpdate(
     private val fetcher: SubscriptionFetcher,
     private val version: String,
     /** Подключённый сервер; null — туннеля нет. */
-    private val connected: () -> ProfileId?,
+    private val connected: suspend () -> ProfileId?,
     /** Переподключить к новым серверам. */
-    private val reconnect: (SubscriptionRun) -> Unit,
+    private val reconnect: suspend (SubscriptionRun) -> Unit,
     /** Подписка проверена: окну перерисовать списки. */
-    private val changed: () -> Unit,
+    private val changed: suspend () -> Unit,
 ) {
     /** Одна проверка: обновить, если пора. null — обновлять было нечего или не прочитать подписки. */
     suspend fun runOnce(): SubscriptionRun? {
@@ -48,11 +51,19 @@ class SubscriptionAutoUpdate(
         core.log.info("subscription_auto_update", "applied" to run.applied, "update" to Safe(run.update::class.simpleName ?: "?"))
         // Окно журнала — главное место причин на ПК: отказ загрузки или активации — туда же (D-22).
         run.diagnostics.filter { it.isError }.forEach(core.log::diagnostic)
-        changed()
-        if (subscriptionUpdateNeedsReconnect(run, connected(), viaRelay = false)) {
-            core.log.info("subscription_auto_reconnect")
-            reconnect(run)
+        // Reconnection and presentation are independent consumers. A broken
+        // UI must not prevent recovery of the already activated subscription.
+        isolated("subscription_auto_reconnect_failed") {
+            val profile = connected()
+            currentCoroutineContext().ensureActive()
+            if (run.after != null && run.after === core.activation.state.activeConfig &&
+                subscriptionUpdateNeedsReconnect(run, profile, viaRelay = false)) {
+                core.log.info("subscription_auto_reconnect")
+                reconnect(run)
+            }
         }
+        currentCoroutineContext().ensureActive()
+        isolated("subscription_auto_changed_failed") { changed() }
         return run
     }
 
@@ -60,8 +71,30 @@ class SubscriptionAutoUpdate(
     fun start(scope: CoroutineScope, sleep: suspend (Long) -> Unit = { delay(it) }): Job = scope.launch {
         sleep(FIRST_CHECK_MILLIS)
         while (isActive) {
-            runOnce()
-            sleep(waitMillis(core.subscriptions.nextDueMillis()))
+            isolated("subscription_auto_cycle_failed") { runOnce() }
+            currentCoroutineContext().ensureActive()
+            val next = try {
+                waitMillis(core.subscriptions.nextDueMillis())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                core.log.warning("subscription_auto_schedule_failed")
+                MIN_WAIT_MILLIS
+            }
+            sleep(next)
+        }
+    }
+
+    private suspend fun isolated(event: String, block: suspend () -> Unit) {
+        currentCoroutineContext().ensureActive()
+        try {
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            // Exception text can contain subscription credentials.
+            core.log.warning(event)
         }
     }
 
