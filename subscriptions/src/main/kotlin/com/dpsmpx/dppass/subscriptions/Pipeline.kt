@@ -13,6 +13,9 @@ import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.routing.DnsPolicy
 import com.dpsmpx.dppass.routing.Layers
 import com.dpsmpx.dppass.routing.RoutingPolicy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.util.Base64
 
 /** Что извлечено из тела подписки до проверок. */
@@ -188,7 +191,19 @@ class SubscriptionUpdater(
             UpdateResult.Failed(subscription.recordFailure(FailedRevision(checksum, clock.nowMillis(), d)), notes + d)
 
         val request = SubscriptionRequest.of(subscription, appVersion)
-        val payload = when (val f = fetcher.fetch(request, subscription.fetchPolicy)) {
+        // A platform fetcher may throw instead of returning Outcome.Failure.
+        // Do not leak exception messages (they may contain a subscription URL).
+        currentCoroutineContext().ensureActive()
+        val fetched = try {
+            fetcher.fetch(request, subscription.fetchPolicy)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            return fail(Diagnostic.error(DiagCode.SUBSCRIPTION_FETCH_FAILED, "ошибка загрузчика подписки"))
+        }
+        currentCoroutineContext().ensureActive()
+        val payload = when (val f = fetched) {
             is Outcome.Failure -> return fail(
                 Diagnostic.error(DiagCode.SUBSCRIPTION_FETCH_FAILED, "подписка «${subscription.name}» не загружена").copy(causes = f.diagnostics),
             )

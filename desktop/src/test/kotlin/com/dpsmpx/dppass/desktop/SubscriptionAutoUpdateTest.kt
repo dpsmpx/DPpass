@@ -34,8 +34,10 @@ class SubscriptionAutoUpdateTest {
 
     private class Fetcher(var body: String?) : SubscriptionFetcher {
         var requests = 0
+        var exception: Exception? = null
         override suspend fun fetch(request: SubscriptionRequest, policy: FetchPolicy): Outcome<FetchedPayload> {
             requests++
+            exception?.let { throw it }
             val b = body ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "поставщик не ответил")
             return Outcome.Success(FetchedPayload(b.toByteArray(), emptyMap(), 0))
         }
@@ -127,6 +129,39 @@ class SubscriptionAutoUpdateTest {
         assertEquals(3, fetcher.requests)
         assertEquals(HALF_DAY, core.subscriptions.nextDueMillis())
         assertEquals(0, reconnects)
+    }
+
+    @Test
+    fun backgroundLoopRecoversAfterThrownFetchFailure() = runBlocking {
+        val id = core.subscriptions.add(URL, null).valueOrNull()!!.id
+        core.subscriptions.refresh(id, fetcher, "test")
+        val active = core.activation.state.activeConfig
+        connected = active!!.profiles.first().id
+        clock.advance(HALF_DAY)
+        fetcher.exception = java.io.IOException("private-url-token")
+        val sleeps = mutableListOf<Long>()
+        val job = auto.start(this) { duration ->
+            sleeps += duration
+            when (sleeps.size) {
+                2 -> {
+                    assertEquals(2, fetcher.requests)
+                    assertEquals(active, core.activation.state.activeConfig)
+                    assertEquals(30 * 60_000L, duration)
+                    fetcher.exception = null
+                    clock.advance(duration)
+                }
+                3 -> throw CancellationException("done")
+            }
+        }
+        job.join()
+        assertEquals(3, fetcher.requests)
+        assertEquals(listOf(60_000L, 30 * 60_000L, 60 * 60_000L), sleeps)
+        assertEquals(0, reconnects)
+        assertEquals(2, changes)
+        assertEquals(active, core.activation.state.activeConfig)
+        val events = (core.logSink as LogHistory).snapshot()
+        assertTrue(events.any { it.event == "diagnostic" && it.fields["code"] == DiagCode.SUBSCRIPTION_FETCH_FAILED.name })
+        assertFalse(events.toString().contains("private-url-token"))
     }
 
     @Test
