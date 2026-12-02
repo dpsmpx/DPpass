@@ -69,12 +69,16 @@ internal object RootCapabilitySurvey {
                 else -> return null
             }
         }
-        return Report(low and (1L shl 12) != 0L, low and (1L shl 13) != 0L,
-            available[0], available[1], available[2], available[3])
+        return Report(
+            low and (1L shl 12) != 0L, low and (1L shl 13) != 0L,
+            available[0], available[1], available[2], available[3],
+        )
     }
 
-    fun run(command: (List<String>, Long) -> RootCommandRunner.CompleteResult =
-        { args, timeout -> RootCommandRunner.runComplete(args, timeout) }): Report? {
+    fun run(
+        command: (List<String>, Long) -> RootCommandRunner.CompleteResult =
+            { args, timeout -> RootCommandRunner.runComplete(args, timeout) },
+    ): Report? {
         if (!running.compareAndSet(false, true)) return null
         return try {
             parse(command(listOf("su", "-c", script()), 15_000L))

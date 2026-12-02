@@ -21,14 +21,24 @@ class RootHotspotWifiReadinessTest {
         assertTrue(RootHotspotWifiReadiness.evaluate(legacy).failed.isEmpty())
         val report = RootHotspotWifiReadiness.evaluate(legacy.copy(granted = setOf(coarse), locationEnabled = false))
         assertEquals(setOf(fine), report.missingPermissions)
-        assertEquals(setOf(RootHotspotWifiReadiness.Check.WIFI_PERMISSION,
-            RootHotspotWifiReadiness.Check.LOCATION_ENABLED), report.failed)
+        assertEquals(
+            setOf(
+                RootHotspotWifiReadiness.Check.WIFI_PERMISSION,
+                RootHotspotWifiReadiness.Check.LOCATION_ENABLED,
+            ),
+            report.failed,
+        )
     }
 
     @Test fun missingHardwareAndServiceAreIndependentFailures() {
         val report = RootHotspotWifiReadiness.evaluate(modern.copy(hardware = false, service = false))
-        assertEquals(setOf(RootHotspotWifiReadiness.Check.WIFI_HARDWARE,
-            RootHotspotWifiReadiness.Check.WIFI_SERVICE), report.failed)
+        assertEquals(
+            setOf(
+                RootHotspotWifiReadiness.Check.WIFI_HARDWARE,
+                RootHotspotWifiReadiness.Check.WIFI_SERVICE,
+            ),
+            report.failed,
+        )
     }
 
     @Test fun legacyPermissionsCannotReplaceNearbyPermissionOnModernAndroid() {

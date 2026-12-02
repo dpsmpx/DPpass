@@ -35,8 +35,11 @@ internal class AppUpdates(private val activity: MainActivity) {
         private set
     val busy: Boolean get() = working || readyApk != null
     private var status = R.string.app_update_idle
-    val statusText: String get() = if (status == R.string.app_update_available)
-        activity.getString(status, available?.tag.orEmpty()) else activity.getString(status)
+    val statusText: String get() = if (status == R.string.app_update_available) {
+        activity.getString(status, available?.tag.orEmpty())
+    } else {
+        activity.getString(status)
+    }
     val visibleUpdate: ReleaseUpdate? get() = available?.takeUnless { prefs.getLong("hidden", -1L) == it.code }
 
     private fun supported() = activity.packageName == "com.dpsmpx.dppass" &&
@@ -204,8 +207,10 @@ internal class AppUpdates(private val activity: MainActivity) {
     }
 
     @Suppress("DEPRECATION")
-    private fun installed(): PackageInfo = pm.getPackageInfo(activity.packageName,
-        if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES)
+    private fun installed(): PackageInfo = pm.getPackageInfo(
+        activity.packageName,
+        if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES,
+    )
 
     @Suppress("DEPRECATION")
     private fun code(info: PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
@@ -228,8 +233,10 @@ internal class AppUpdates(private val activity: MainActivity) {
         }
     }
 
-    private fun releasePage(installed: Long, page: Int, budget: ReleaseUpdatePolicy.ListingBudget,
-        checkActive: () -> Unit): ReleaseUpdatePolicy.ReleasePage {
+    private fun releasePage(
+        installed: Long, page: Int, budget: ReleaseUpdatePolicy.ListingBudget,
+        checkActive: () -> Unit,
+    ): ReleaseUpdatePolicy.ReleasePage {
         val url = "https://api.github.com/repos/dpsmpx/DPpass/releases?per_page=${ReleaseUpdatePolicy.RELEASE_PAGE_SIZE}&page=$page"
         val data = request(url, api = true, checkActive = checkActive) { connection ->
             val out = ByteArrayOutputStream()
@@ -259,8 +266,10 @@ internal class AppUpdates(private val activity: MainActivity) {
                 checkActive()
                 val asset = assets.getJSONObject(j)
                 if (asset.optString("state") != "uploaded") continue
-                ReleaseUpdatePolicy.candidate(release.optString("tag_name"), asset.optString("name"),
-                    asset.optLong("size", -1L), asset.optString("browser_download_url"), installed)?.let(candidates::add)
+                ReleaseUpdatePolicy.candidate(
+                    release.optString("tag_name"), asset.optString("name"),
+                    asset.optLong("size", -1L), asset.optString("browser_download_url"), installed,
+                )?.let(candidates::add)
             }
         }
         checkActive()
@@ -284,8 +293,10 @@ internal class AppUpdates(private val activity: MainActivity) {
                 checkActive()
             }
         }
-        UpdateCache.reserve(requireNotNull(target.parentFile), update.sha256, update.size,
-            System.currentTimeMillis(), checkActive)
+        UpdateCache.reserve(
+            requireNotNull(target.parentFile), update.sha256, update.size,
+            System.currentTimeMillis(), checkActive,
+        )
         val temp = File.createTempFile("download-", ".apk", target.parentFile)
         try {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -333,8 +344,10 @@ internal class AppUpdates(private val activity: MainActivity) {
 
     @Suppress("DEPRECATION")
     private fun verifyArchive(file: File, expected: ReleaseUpdate?) {
-        val candidate = pm.getPackageArchiveInfo(file.absolutePath,
-            if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES)
+        val candidate = pm.getPackageArchiveInfo(
+            file.absolutePath,
+            if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES,
+        )
             ?: error("invalid APK")
         val current = installed()
         require(candidate.packageName == activity.packageName && code(candidate) > code(current))
@@ -351,7 +364,12 @@ internal class AppUpdates(private val activity: MainActivity) {
         repeat(5) {
             checkActive()
             require(url.scheme == "https" && url.userInfo == null && url.port in listOf(-1, 443))
-            require(url.host in if (api) setOf("api.github.com") else setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"))
+            val allowedHosts = if (api) {
+                setOf("api.github.com")
+            } else {
+                setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
+            }
+            require(url.host in allowedHosts)
             val c = url.toURL().openConnection() as HttpsURLConnection
             try {
                 c.instanceFollowRedirects = false

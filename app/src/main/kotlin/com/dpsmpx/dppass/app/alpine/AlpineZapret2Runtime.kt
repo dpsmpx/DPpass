@@ -33,7 +33,8 @@ internal class AlpineZapret2Runtime private constructor(
         // Do not unlink a live daemon's listening pathname after a
         // timed-out termination. A subsequent session uses a fresh name.
         if (!process.isAlive &&
-            (java.nio.file.Files.isSymbolicLink(socket.toPath()) || !socket.isDirectory)) {
+            (java.nio.file.Files.isSymbolicLink(socket.toPath()) || !socket.isDirectory)
+        ) {
             socket.delete()
         }
     }
@@ -53,8 +54,10 @@ internal class AlpineZapret2Runtime private constructor(
             val socket = File(guestDir, name)
             check(AlpinePlannerReadiness.validSocketPath(socket.path)) { "invalid private Unix socket path" }
             check(!socket.exists()) { "Alpine socket already exists" }
-            val argv = AlpineArgs.command(layout,
-                listOf("/usr/local/bin/dppass-zapret2", "--serve", "/root/" + name))
+            val argv = AlpineArgs.command(
+                layout,
+                listOf("/usr/local/bin/dppass-zapret2", "--serve", "/root/" + name),
+            )
             val spawned = ProcessBuilder(argv).apply {
                 directory(app.filesDir)
                 redirectErrorStream(true)

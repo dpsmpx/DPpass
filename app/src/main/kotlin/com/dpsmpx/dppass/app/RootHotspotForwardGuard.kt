@@ -17,6 +17,7 @@ internal class RootHotspotForwardGuard(downstream: String, tun: String, generati
     val install = listOf("iptables", "ip6tables").flatMap { tool ->
         drops.map { "$tool -t filter -I FORWARD 1 $it $marker -j DROP" }
     }
+
     // Только после проверки принадлежности TUN и допуска сессии.
     val attach = allowed.map { "iptables -t filter -I FORWARD 1 $it $marker -j ACCEPT" }
     val detach = allowed.map { "iptables -t filter -D FORWARD $it $marker -j ACCEPT" }

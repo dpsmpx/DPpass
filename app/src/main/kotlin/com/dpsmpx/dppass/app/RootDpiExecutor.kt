@@ -17,9 +17,10 @@ internal enum class RootDpiExecutor(
     SOCKET_AUTO(Zapret2Backend.ROOT_SOCKET_AUTO, R.string.local_backend_root_socket_tcp_plan, RootDpiPreflight.Kind.SOCKET),
     PACKET(Zapret2Backend.ROOT_PACKET, R.string.local_backend_root_packet, RootDpiPreflight.Kind.NFQUEUE),
     ZAPRET2(Zapret2Backend.ROOT, R.string.local_backend_root, RootDpiPreflight.Kind.PACKET, "zapret2-root"),
-    BYEDPI(Zapret2Backend.BYEDPI_ROOT, R.string.local_backend_byedpi_root, RootDpiPreflight.Kind.SOCKET);
+    BYEDPI(Zapret2Backend.BYEDPI_ROOT, R.string.local_backend_byedpi_root, RootDpiPreflight.Kind.SOCKET),
+    ;
 
-     fun unavailable(context: Context): Int? = when {
+    fun unavailable(context: Context): Int? = when {
         !RootDpiPreflight.permitsRoot(context.packageName) -> R.string.local_backend_root_unavailable
         this == SOCKET_AUTO && !experimentalAvailable(context) -> R.string.local_backend_root_socket_test_build
         this in setOf(SOCKET, SOCKET_AUTO) && !RootHelperDeployment.available(context, RootPackagedHelper.SOCKET) ->

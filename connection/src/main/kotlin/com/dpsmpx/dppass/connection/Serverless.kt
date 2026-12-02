@@ -1,13 +1,13 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.config.ConfigIr
-import com.dpsmpx.dppass.engine.ServerlessPlan
 import com.dpsmpx.dppass.engine.DesyncTrick
+import com.dpsmpx.dppass.engine.ServerlessPlan
 import com.dpsmpx.dppass.routing.AppPolicy
 import com.dpsmpx.dppass.routing.DnsPolicy
 import com.dpsmpx.dppass.routing.DnsRoute
-import com.dpsmpx.dppass.routing.DnsStrategy
 import com.dpsmpx.dppass.routing.DnsServer
+import com.dpsmpx.dppass.routing.DnsStrategy
 import com.dpsmpx.dppass.routing.DnsTransport
 import com.dpsmpx.dppass.routing.RouteAction
 import com.dpsmpx.dppass.routing.RoutingPolicy
@@ -82,7 +82,12 @@ object ServerlessMode {
             ServerlessSettings.Dns.DOH -> DnsTransport.Https(policy.dns.url)
             ServerlessSettings.Dns.SYSTEM -> DnsTransport.System
         }
-        return DnsPolicy(listOf(DnsServer(DNS_SERVER, transport, DnsRoute.DIRECT)), DNS_SERVER, strategy = if (ipv4Only) DnsStrategy.IPV4_ONLY else DnsStrategy.PREFER_IPV4, leakProtection = false)
+        return DnsPolicy(
+            listOf(DnsServer(DNS_SERVER, transport, DnsRoute.DIRECT)),
+            DNS_SERVER,
+            strategy = if (ipv4Only) DnsStrategy.IPV4_ONLY else DnsStrategy.PREFER_IPV4,
+            leakProtection = false,
+        )
     }
 
     fun config(s: ServerlessSettings, policy: UserPolicy, ipv4Only: Boolean = false): ConfigIr = ConfigIr(
@@ -92,8 +97,12 @@ object ServerlessMode {
         dns = dns(s, policy, ipv4Only),
     )
 
-    fun plan(s: ServerlessSettings, sites: SplitSites, policy: UserPolicy, desync: DesyncTrick? = null,
-        forceQuicTcp: Boolean = false, catchAllHttps: Boolean = false, byeDpiPort: Int? = null, byeDpiToken: String? = null, ipv4Only: Boolean = false): ServerlessPlan =
-        ServerlessPlan(dns(s, policy, ipv4Only), sites, splitRest = s.rest == ServerlessSettings.Rest.SPLIT,
-            desync = desync, forceQuicTcp = forceQuicTcp, catchAllHttps = catchAllHttps, byeDpiPort = byeDpiPort, byeDpiToken = byeDpiToken)
+    fun plan(
+        s: ServerlessSettings, sites: SplitSites, policy: UserPolicy, desync: DesyncTrick? = null,
+        forceQuicTcp: Boolean = false, catchAllHttps: Boolean = false, byeDpiPort: Int? = null, byeDpiToken: String? = null, ipv4Only: Boolean = false,
+    ): ServerlessPlan =
+        ServerlessPlan(
+            dns(s, policy, ipv4Only), sites, splitRest = s.rest == ServerlessSettings.Rest.SPLIT,
+            desync = desync, forceQuicTcp = forceQuicTcp, catchAllHttps = catchAllHttps, byeDpiPort = byeDpiPort, byeDpiToken = byeDpiToken,
+        )
 }

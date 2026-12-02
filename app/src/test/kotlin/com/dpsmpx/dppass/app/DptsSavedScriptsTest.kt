@@ -9,16 +9,20 @@ import org.junit.jupiter.api.Test
 class DptsSavedScriptsTest {
     @Test fun draftAdmissionMatchesRestoreAndAllowsUncompiledText() {
         val source = "unfinished draft"
-        val names = listOf("", " ", " padded", "padded ", "a\nb", "a\u007fb",
-            "a\u202eb", "a\u2028b", "a".repeat(81))
+        val names = listOf(
+            "", " ", " padded", "padded ", "a\nb", "a\u007fb",
+            "a\u202eb", "a\u2028b", "a".repeat(81),
+        )
         for (name in names) {
             assertFalse(DptsSavedScripts.validDraft(name, source))
             assertTrue(DptsSavedScripts.restore(mapOf("script.$name" to source)).isEmpty())
         }
         for (name in listOf("Мой черновик", "日本語", "a".repeat(80))) {
             assertTrue(DptsSavedScripts.validDraft(name, source))
-            assertEquals(mapOf(name to source),
-                DptsSavedScripts.restore(mapOf("script.$name" to source)))
+            assertEquals(
+                mapOf(name to source),
+                DptsSavedScripts.restore(mapOf("script.$name" to source)),
+            )
         }
         for (invalid in listOf("", " \n", "x".repeat(DptsScript.MAX_SOURCE_LENGTH + 1))) {
             assertFalse(DptsSavedScripts.validDraft("name", invalid))
@@ -33,8 +37,13 @@ class DptsSavedScriptsTest {
         val entries = DptsSavedScripts.catalog(builtIn, personal)
         val builtinId = DptsSavedScripts.ScriptId("Shared", false)
         val personalId = DptsSavedScripts.ScriptId("Shared", true)
-        assertEquals(listOf(builtinId, DptsSavedScripts.ScriptId("Мой: Shared", false),
-            DptsSavedScripts.ScriptId("A", true), personalId), entries.map { it.id })
+        assertEquals(
+            listOf(
+                builtinId, DptsSavedScripts.ScriptId("Мой: Shared", false),
+                DptsSavedScripts.ScriptId("A", true), personalId,
+            ),
+            entries.map { it.id },
+        )
         assertEquals("builtin", entries.single { it.id == builtinId }.source)
         assertEquals("personal", entries.single { it.id == personalId }.source)
     }
@@ -42,7 +51,8 @@ class DptsSavedScriptsTest {
     @Test fun catalogSearchPreservesIdentityOrderAndScope() {
         val entries = DptsSavedScripts.catalog(
             linkedMapOf("Google TLS" to "body", "YouTube API" to "tls only in source"),
-            linkedMapOf("Google TLS" to "private draft", "Мой ТЕСТ" to "private"))
+            linkedMapOf("Google TLS" to "private draft", "Мой ТЕСТ" to "private"),
+        )
         val all = DptsSavedScripts.CatalogScope.ALL
         val builtin = DptsSavedScripts.CatalogScope.BUILT_IN
         val personal = DptsSavedScripts.CatalogScope.PERSONAL
@@ -83,14 +93,10 @@ class DptsSavedScriptsTest {
     }
 
     @Test fun onlyValidPersonalIdentityCanAddressSavedPreference() {
-        assertEquals("script.Shared", DptsSavedScripts.preferenceKey(
-            DptsSavedScripts.ScriptId("Shared", true)))
-        assertEquals(null, DptsSavedScripts.preferenceKey(
-            DptsSavedScripts.ScriptId("Shared", false)))
-        assertEquals(null, DptsSavedScripts.preferenceKey(
-            DptsSavedScripts.ScriptId("bad\nname", true)))
-        assertEquals(null, DptsSavedScripts.preferenceKey(
-            DptsSavedScripts.ScriptId("", true)))
+        assertEquals("script.Shared", DptsSavedScripts.preferenceKey(DptsSavedScripts.ScriptId("Shared", true)))
+        assertEquals(null, DptsSavedScripts.preferenceKey(DptsSavedScripts.ScriptId("Shared", false)))
+        assertEquals(null, DptsSavedScripts.preferenceKey(DptsSavedScripts.ScriptId("bad\nname", true)))
+        assertEquals(null, DptsSavedScripts.preferenceKey(DptsSavedScripts.ScriptId("", true)))
     }
 
     @Test fun restorationIsTypedBoundedAndDeterministic() {
@@ -127,21 +133,35 @@ class DptsSavedScriptsTest {
         val ready = DptsSavedScripts.Edit.READY
         assertEquals(ready, DptsSavedScripts.copyAdmission(values, builtIn, personal, "copy"))
         assertEquals(ready, DptsSavedScripts.copyAdmission(values, builtIn, standard, "copy"))
-        assertEquals(DptsSavedScripts.Edit.OCCUPIED,
-            DptsSavedScripts.copyAdmission(values, builtIn, personal, "same"))
-        assertEquals(DptsSavedScripts.Edit.OCCUPIED,
-            DptsSavedScripts.copyAdmission(values, builtIn, standard, "hidden"))
-        assertEquals(DptsSavedScripts.Edit.CHANGED,
-            DptsSavedScripts.copyAdmission(values, builtIn, personal.copy(source = "old"), "copy"))
-        assertEquals(DptsSavedScripts.Edit.CHANGED,
-            DptsSavedScripts.copyAdmission(values, builtIn, standard.copy(source = "old"), "copy"))
-        assertEquals(DptsSavedScripts.Edit.CHANGED,
-            DptsSavedScripts.copyAdmission(emptyMap<String, String>(), builtIn, personal, "copy"))
-        assertEquals(DptsSavedScripts.Edit.INVALID,
-            DptsSavedScripts.copyAdmission(values, builtIn, standard, ""))
+        assertEquals(
+            DptsSavedScripts.Edit.OCCUPIED,
+            DptsSavedScripts.copyAdmission(values, builtIn, personal, "same"),
+        )
+        assertEquals(
+            DptsSavedScripts.Edit.OCCUPIED,
+            DptsSavedScripts.copyAdmission(values, builtIn, standard, "hidden"),
+        )
+        assertEquals(
+            DptsSavedScripts.Edit.CHANGED,
+            DptsSavedScripts.copyAdmission(values, builtIn, personal.copy(source = "old"), "copy"),
+        )
+        assertEquals(
+            DptsSavedScripts.Edit.CHANGED,
+            DptsSavedScripts.copyAdmission(values, builtIn, standard.copy(source = "old"), "copy"),
+        )
+        assertEquals(
+            DptsSavedScripts.Edit.CHANGED,
+            DptsSavedScripts.copyAdmission(emptyMap<String, String>(), builtIn, personal, "copy"),
+        )
+        assertEquals(
+            DptsSavedScripts.Edit.INVALID,
+            DptsSavedScripts.copyAdmission(values, builtIn, standard, ""),
+        )
         val full = (0 until DptsSavedScripts.MAX_SCRIPTS).associate { "script.$it" to 42 }
-        assertEquals(DptsSavedScripts.Edit.LIMIT,
-            DptsSavedScripts.copyAdmission(full, builtIn, standard, "copy"))
+        assertEquals(
+            DptsSavedScripts.Edit.LIMIT,
+            DptsSavedScripts.copyAdmission(full, builtIn, standard, "copy"),
+        )
     }
 
     @Test fun delayedImportSnapshotIncludesNameAsWellAsSource() {
@@ -184,8 +204,12 @@ class DptsSavedScriptsTest {
         assertTrue(confirm(blank.copy(source = " ")))
         assertTrue(confirm(DptsSavedScripts.EditorSnapshot("hidden", "text")))
         assertFalse(confirm(personal.copy(source = "changed"), personal.copy(source = "changed")))
-        assertTrue(DptsSavedScripts.replacementNeedsConfirmation(emptyMap<String, String>(),
-            builtin, personal, blank))
+        assertTrue(
+            DptsSavedScripts.replacementNeedsConfirmation(
+                emptyMap<String, String>(),
+                builtin, personal, blank,
+            ),
+        )
     }
 
     @Test fun renameCannotOverwriteOtherDraftOrUseBuiltInIdentity() {

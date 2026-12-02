@@ -22,8 +22,10 @@ class ExpirySnoozeTicketTest {
 
     @Test fun malformedTicketsAreRejected() {
         val nonce = ExpirySnoozeTicket.issue(a.key).nonce
-        for (bad in listOf("", a.key, "bad|$nonce", "a:0:5|$nonce", "a:100:61|$nonce",
-            "${a.key}|invalid", "${a.key}|$nonce|extra", "A:100:5|$nonce")) {
+        for (bad in listOf(
+            "", a.key, "bad|$nonce", "a:0:5|$nonce", "a:100:61|$nonce",
+            "${a.key}|invalid", "${a.key}|$nonce|extra", "A:100:5|$nonce",
+        )) {
             assertNull(ExpirySnoozeTicket.decode(bad))
         }
     }

@@ -5,8 +5,10 @@ import com.dpsmpx.dppass.engine.xray.Zapret2SiteSearch
 
 /** Conservative monotonic window, beginning before the DNS preparation. */
 internal class DptsRunWindow(private val startedAt: Long, dnsTimeoutMs: Int) {
-    private val limitMs = minOf(Zapret2SiteSearch.TTL_MS,
-        DptsScript.MAX_BUDGET_MS + dnsTimeoutMs.toLong())
+    private val limitMs = minOf(
+        Zapret2SiteSearch.TTL_MS,
+        DptsScript.MAX_BUDGET_MS + dnsTimeoutMs.toLong(),
+    )
 
     fun canFinish(now: Long): Boolean =
         startedAt >= 0 && now >= startedAt && now - startedAt < limitMs
@@ -16,9 +18,11 @@ internal class DptsRunWindow(private val startedAt: Long, dnsTimeoutMs: Int) {
             timeoutMs.toLong() < limitMs - (now - startedAt)
 
     companion object {
-        private val executionErrors = setOf("engine_off", "dns_not_prepared",
+        private val executionErrors = setOf(
+            "engine_off", "dns_not_prepared",
             "invalid_target", "invalid_strategy", "invalid_index", "invalid_timeout",
-            "unsupported", "contract_error")
+            "unsupported", "contract_error",
+        )
         fun invalidExecution(outcome: String): Boolean = outcome in executionErrors
     }
 }

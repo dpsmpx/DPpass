@@ -15,9 +15,14 @@ class DptsCompletedRunTest {
         val plan = DptsScript.compile(source)
         val prepared = Zapret2GoogleProbe("dns_ready", 200, 0, 10, 0, 0, "abcdef12", 1)
         val spec = plan.probes.single()
-        val row = Zapret2GoogleAttempt(spec.method, spec.attempt,
-            Zapret2GoogleProbe("ok", 200, 256, 10, 0, 0, "abcdef12", 1,
-                spec.ipIndex, spec.wireProtocol, "tls_verified", "http/1.1"), spec.target)
+        val row = Zapret2GoogleAttempt(
+            spec.method, spec.attempt,
+            Zapret2GoogleProbe(
+                "ok", 200, 256, 10, 0, 0, "abcdef12", 1,
+                spec.ipIndex, spec.wireProtocol, "tls_verified", "http/1.1",
+            ),
+            spec.target,
+        )
         val rows = mutableListOf(row)
         val run = DptsCompletedRun.capture(source, plan, prepared, rows, DptsSession.capture("MOBILE", 10L, 20L))
         assertNotNull(run)
@@ -25,8 +30,12 @@ class DptsCompletedRunTest {
         assertTrue(captured.matches(source, DptsSession.capture("MOBILE", 10L, 20L)))
         assertTrue(captured.trainingNetworkSupported)
         for (network in listOf("WIFI", "OTHER", "UNKNOWN")) {
-            val other = requireNotNull(DptsCompletedRun.capture(source, plan, prepared,
-                rows, DptsSession.capture(network, 10L, 20L)))
+            val other = requireNotNull(
+                DptsCompletedRun.capture(
+                    source, plan, prepared,
+                    rows, DptsSession.capture(network, 10L, 20L),
+                ),
+            )
             assertTrue(other.matches(source, DptsSession.capture(network, 10L, 20L)))
             assertTrue(other.trainingNetworkSupported == (network == "WIFI"))
         }

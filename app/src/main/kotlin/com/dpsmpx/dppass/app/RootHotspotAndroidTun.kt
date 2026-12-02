@@ -31,7 +31,8 @@ internal object RootHotspotAndroidTun {
             check(expected.present(inventory.stableInventory())) {
                 "ROOT hotspot TUN inventory does not match helper identity"
             }
-            return RootHotspotTunLifetime(expected,
+            return RootHotspotTunLifetime(
+                expected,
                 inputFactory = {
                     // EngineOwner already retains the exact descriptor here.
                     check(configure() && linkHealthy()) { "ROOT hotspot TUN setup unconfirmed" }

@@ -20,8 +20,10 @@ internal class RootHotspotBoundEgress<R : Any>(
         pending = claim
     }
 
-    override fun prepare(resource: R, identity: RootHotspotInterfaceEvidence.Identity,
-                         owned: (String) -> Boolean): RootHotspotAdmission.Evidence {
+    override fun prepare(
+        resource: R, identity: RootHotspotInterfaceEvidence.Identity,
+        owned: (String) -> Boolean,
+    ): RootHotspotAdmission.Evidence {
         check(!attempted)
         attempted = true
         require(request.matches(identity.session))

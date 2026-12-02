@@ -53,8 +53,12 @@ internal object RootOwnerStatus {
         return listOf(
             "test ! -L $owner && { test ! -e $owner || test -f $owner; } || $fail",
             "if test -z \"\$identity\"; then",
-            if (allowLegacyMissing) "if test ! -e $owner; then " +
-                "test ! -e $owner.\$generation.tmp && test ! -L $owner.\$generation.tmp || $fail; exit 0; fi" else ":",
+            if (allowLegacyMissing) {
+                "if test ! -e $owner; then " +
+                    "test ! -e $owner.\$generation.tmp && test ! -L $owner.\$generation.tmp || $fail; exit 0; fi"
+            } else {
+                ":"
+            },
             "identity=\$(cat $owner 2>/dev/null) || $fail",
             "fi",
             "set -- \$identity; test \"\$#\" -eq 4 || $fail",
@@ -109,7 +113,9 @@ internal object RootOwnerStatus {
             val helper = quote(nativeHelper)
             RootPidfdCleanup.helperAdmission(helper, "unknown") + "\n" +
                 "if $helper gone \"\$pid\" \"\$ticks\" \"\$saved_boot\"; then exit 0; else unknown; fi"
-        } else ":",
+        } else {
+            ":"
+        },
         "stat=\$(cat " + quote(procRoot) + "/\$pid/stat 2>/dev/null) || unknown",
         "case \"\$stat\" in \"\$pid (\"*) ;; *) unknown ;; esac",
         "rest=\${stat##*) }; test \"\$rest\" != \"\$stat\" || unknown",

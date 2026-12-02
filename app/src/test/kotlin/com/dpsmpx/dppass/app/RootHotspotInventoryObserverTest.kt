@@ -30,13 +30,20 @@ class RootHotspotInventoryObserverTest {
             RootCommandRunner.CompleteResult(0, if ("link" in args) loopLink else loopAddr)
         }
         assertNotNull(observer.stableInventory())
-        assertEquals(listOf(listOf("ip", "-o", "link", "show"), listOf("ip", "-4", "-o", "addr", "show"),
-            listOf("ip", "-o", "link", "show"), listOf("ip", "-4", "-o", "addr", "show")), commands)
+        assertEquals(
+            listOf(
+                listOf("ip", "-o", "link", "show"), listOf("ip", "-4", "-o", "addr", "show"),
+                listOf("ip", "-o", "link", "show"), listOf("ip", "-4", "-o", "addr", "show"),
+            ),
+            commands,
+        )
     }
 
     @Test fun changingTopologyCannotConfirmStop() {
-        assertFalse(observer(loopLink, loopAddr, "$loopLink\n$apLink", "$loopAddr\n$apAddr")
-            .stopped(identity) { absent })
+        assertFalse(
+            observer(loopLink, loopAddr, "$loopLink\n$apLink", "$loopAddr\n$apAddr")
+                .stopped(identity) { absent },
+        )
     }
 
     @Test fun failedCommandAndMalformedOutputRefuse() {
@@ -47,17 +54,23 @@ class RootHotspotInventoryObserverTest {
 
     @Test fun platformMustRemainRetiredAndSessionScoped() {
         var reads = 0
-        assertFalse(observer(loopLink, loopAddr, loopLink, loopAddr).stopped(identity) {
-            if (reads++ == 0) absent else absent.copy(requestRetired = false)
-        })
+        assertFalse(
+            observer(loopLink, loopAddr, loopLink, loopAddr).stopped(identity) {
+                if (reads++ == 0) absent else absent.copy(requestRetired = false)
+            },
+        )
         assertFalse(observer().stopped(identity) { absent.copy(session = session.copy(generation = 8)) })
         assertFalse(observer().stopped(identity) { absent.copy(state = PlatformState.UNKNOWN) })
     }
 
     @Test fun agreesWithConservativeStopEvidence() {
         assertTrue(observer(loopLink, loopAddr, loopLink, loopAddr).stopped(identity) { absent })
-        assertFalse(observer("$loopLink\n$apLink", "$loopAddr\n$apAddr",
-            "$loopLink\n$apLink", "$loopAddr\n$apAddr").stopped(identity) { absent })
+        assertFalse(
+            observer(
+                "$loopLink\n$apLink", "$loopAddr\n$apAddr",
+                "$loopLink\n$apLink", "$loopAddr\n$apAddr",
+            ).stopped(identity) { absent },
+        )
     }
 
     @Test fun interruptedObservationRestoresInterrupt() {

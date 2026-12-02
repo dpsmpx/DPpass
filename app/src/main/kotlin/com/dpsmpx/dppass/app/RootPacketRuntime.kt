@@ -47,9 +47,11 @@ internal class RootPacketRuntime(private val context: Context) : AdmittedRootDpi
         val read = RootCommandRunner.runComplete(listOf("su", "-c", lifecycle.readMetrics()), timeoutMillis = 2_000L)
         if (read.exitCode != 0) return
         for ((direction, counts) in metrics.update(read.stdout)) {
-            DeviceLog.log.info("root_packet_verdicts", "direction" to Safe(direction),
+            DeviceLog.log.info(
+                "root_packet_verdicts", "direction" to Safe(direction),
                 "sent_v4" to counts.accepted4, "sent_v6" to counts.accepted6,
-                "changed_v4" to counts.changed4, "changed_v6" to counts.changed6)
+                "changed_v4" to counts.changed4, "changed_v6" to counts.changed6,
+            )
         }
     }
 

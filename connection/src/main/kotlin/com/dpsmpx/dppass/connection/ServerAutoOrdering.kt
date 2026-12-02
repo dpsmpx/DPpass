@@ -18,7 +18,10 @@ object ServerAutoOrdering {
         val a = left.profile
         val b = right.profile
         if (a.id == b.id || a.id == lastGood || b.id == lastGood ||
-            a.transportClass != b.transportClass || a.hints.priority != b.hints.priority) return false
+            a.transportClass != b.transportClass || a.hints.priority != b.hints.priority
+        ) {
+            return false
+        }
         val ah = health(a.id).state
         return ah != HealthState.FAILED && ah == health(b.id).state
     }
@@ -39,12 +42,15 @@ object ServerAutoOrdering {
         while (i + 1 < ordered.size) {
             if (eligiblePair(original.attempts[i], original.attempts[i + 1], health, lastGood) &&
                 valid(scores[i]) && valid(scores[i + 1]) &&
-                scores[i + 1].probability - scores[i].probability > MIN_ADVANTAGE) {
+                scores[i + 1].probability - scores[i].probability > MIN_ADVANTAGE
+            ) {
                 ordered[i] = original.attempts[i + 1]
                 ordered[i + 1] = original.attempts[i]
                 changed = true
                 i += 2
-            } else i++
+            } else {
+                i++
+            }
         }
         return if (changed) original.copy(attempts = ordered) else original
     }
@@ -56,7 +62,10 @@ object ServerAutoOrdering {
     ): Boolean {
         if (original.attempts.size != candidate.attempts.size ||
             original.excluded != candidate.excluded || original.verdict != candidate.verdict ||
-            original.verdictMessage != candidate.verdictMessage) return false
+            original.verdictMessage != candidate.verdictMessage
+        ) {
+            return false
+        }
         var i = 0
         while (i < original.attempts.size) {
             if (original.attempts[i] == candidate.attempts[i]) {
@@ -66,8 +75,10 @@ object ServerAutoOrdering {
             if (i + 1 >= original.attempts.size ||
                 original.attempts[i] != candidate.attempts[i + 1] ||
                 original.attempts[i + 1] != candidate.attempts[i] ||
-                !eligiblePair(original.attempts[i], original.attempts[i + 1], health, lastGood))
+                !eligiblePair(original.attempts[i], original.attempts[i + 1], health, lastGood)
+            ) {
                 return false
+            }
             i += 2
         }
         return true

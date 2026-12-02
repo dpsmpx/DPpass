@@ -1,10 +1,10 @@
 package com.dpsmpx.dppass.app
 
-import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
 
 class RootHotspotCleanupEvidenceTest {
     private val evidence = RootHotspotCleanupEvidence(12000, 400)
@@ -25,8 +25,10 @@ class RootHotspotCleanupEvidenceTest {
     """.trimIndent()
 
     private fun run(override: String = ""): Int =
-        RootCommandRunner.run(listOf("/bin/sh", "-c", baseline + "\n" + override + "\n" + evidence.script()),
-            timeoutMillis = 5000).exitCode
+        RootCommandRunner.run(
+            listOf("/bin/sh", "-c", baseline + "\n" + override + "\n" + evidence.script()),
+            timeoutMillis = 5000,
+        ).exitCode
 
     @Test fun validCleanListsPassAndOnlyReadCommandsAreUsed() {
         if (!File("/bin/sh").canExecute()) return
@@ -47,9 +49,11 @@ class RootHotspotCleanupEvidenceTest {
 
     @Test fun unavailableOrMalformedFirewallListingFailsClosed() {
         if (!File("/bin/sh").canExecute()) return
-        for (stub in listOf("return 2", "return 0", "echo '-P OUTPUT ACCEPT'",
+        for (stub in listOf(
+            "return 2", "return 0", "echo '-P OUTPUT ACCEPT'",
             "echo \"-P \$4 UNKNOWN\"", "echo \"-P \$4 ACCEPT\"; echo \"-P \$4 DROP\"",
-            "echo \"-P \$4 ACCEPT\"; echo '-A OUTPUT -j DROP'")) {
+            "echo \"-P \$4 ACCEPT\"; echo '-A OUTPUT -j DROP'",
+        )) {
             assertFalse(run("ip6tables() { $stub; }") == 0)
         }
     }
@@ -64,8 +68,10 @@ class RootHotspotCleanupEvidenceTest {
 
     @Test fun numericTableQueriesMustSucceedAndBeEmptyForBothFamilies() {
         if (!File("/bin/sh").canExecute()) return
-        for (command in listOf("-4 rule show table 12000", "-6 rule show table 12000",
-            "-4 route show table 12000", "-6 route show table 12000")) {
+        for (command in listOf(
+            "-4 rule show table 12000", "-6 rule show table 12000",
+            "-4 route show table 12000", "-6 route show table 12000",
+        )) {
             for (result in listOf("return 2", "echo 'unreachable default'")) {
                 val stub = "ip() { case \"\$*\" in '$command') $result;; " +
                     "'-4 rule show'|'-6 rule show') echo '0: from all lookup local';; *) :;; esac; }"
@@ -76,8 +82,12 @@ class RootHotspotCleanupEvidenceTest {
 
     @Test fun secondPassCanRejectNewResidualAndUnsafeIdsAreRefused() {
         if (!File("/bin/sh").canExecute()) return
-        assertFalse(run("iptables() { echo \"-P \$4 ACCEPT\"; if test \"\$pass\" = 2; then " +
-            "echo \"-A \$4 -m comment --comment dppass-hotspot-residual -j DROP\"; fi; }") == 0)
+        assertFalse(
+            run(
+                "iptables() { echo \"-P \$4 ACCEPT\"; if test \"\$pass\" = 2; then " +
+                    "echo \"-A \$4 -m comment --comment dppass-hotspot-residual -j DROP\"; fi; }",
+            ) == 0,
+        )
         assertTrue(runCatching { RootHotspotCleanupEvidence(9999, 400) }.isFailure)
         assertTrue(runCatching { RootHotspotCleanupEvidence(12000, 1000) }.isFailure)
     }

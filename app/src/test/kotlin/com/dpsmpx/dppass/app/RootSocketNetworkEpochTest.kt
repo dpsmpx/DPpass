@@ -130,5 +130,4 @@ class RootSocketNetworkEpochTest {
             directory.deleteRecursively()
         }
     }
-
 }

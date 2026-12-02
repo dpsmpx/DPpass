@@ -6,9 +6,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class RootHotspotRoutingEvidenceTest {
-    private val plan = RootHotspotNetworkPlan(RootHotspotInterfaceEvidence.Identity(
-        RootHotspotAdmission.Session(9, 12, RootHotspotAdmission.Mode.VPN), "wlan1", "192.168.43.1"),
-        "dpgateway", RootHotspotNetworkFixture.slot, "0123456789abcdef")
+    private val plan = RootHotspotNetworkPlan(
+        RootHotspotInterfaceEvidence.Identity(RootHotspotAdmission.Session(9, 12, RootHotspotAdmission.Mode.VPN), "wlan1", "192.168.43.1"),
+        "dpgateway", RootHotspotNetworkFixture.slot, "0123456789abcdef",
+    )
     private val local = "0: from all lookup local\n"
     private val lookup = "400: from all iif wlan1 lookup 12000\n"
     private val terminal = "401: from all iif wlan1 unreachable\n"
@@ -21,28 +22,44 @@ class RootHotspotRoutingEvidenceTest {
     }
 
     @Test fun earlierPolicyRejectedEvenIfExpectedRulesRemain() {
-        assertFalse(RootHotspotRoutingEvidence.rules(plan, false,
-            local + "100: from all lookup main\n" + lookup + terminal, lookup))
+        assertFalse(
+            RootHotspotRoutingEvidence.rules(
+                plan, false,
+                local + "100: from all lookup main\n" + lookup + terminal, lookup,
+            ),
+        )
     }
 
     @Test fun missingDuplicateWrongInterfaceOrPriorityRejected() {
-        for (raw in listOf(local + lookup, local + lookup + lookup + terminal,
+        for (raw in listOf(
+            local + lookup, local + lookup + lookup + terminal,
             local + lookup.replace("wlan1", "wlan2") + terminal,
-            local + lookup + terminal.replace("401", "402"))) {
+            local + lookup + terminal.replace("401", "402"),
+        )) {
             assertFalse(RootHotspotRoutingEvidence.rules(plan, false, raw, lookup))
         }
     }
 
     @Test fun aliasesAndExtraTableReferencesRejected() {
-        assertFalse(RootHotspotRoutingEvidence.rules(plan, false, local + lookup + terminal,
-            lookup + "9000: from all lookup 12000\n"))
-        assertFalse(RootHotspotRoutingEvidence.rules(plan, false,
-            local + lookup.replace("12000", "guest") + terminal, lookup))
+        assertFalse(
+            RootHotspotRoutingEvidence.rules(
+                plan, false, local + lookup + terminal,
+                lookup + "9000: from all lookup 12000\n",
+            ),
+        )
+        assertFalse(
+            RootHotspotRoutingEvidence.rules(
+                plan, false,
+                local + lookup.replace("12000", "guest") + terminal, lookup,
+            ),
+        )
     }
 
     @Test fun invalidOrTruncatedRuleOutputRejected() {
-        for (raw in listOf("", local + lookup + terminal.dropLast(1), "error\n",
-            local + local + lookup + terminal, local + lookup + terminal + "bad\n")) {
+        for (raw in listOf(
+            "", local + lookup + terminal.dropLast(1), "error\n",
+            local + local + lookup + terminal, local + lookup + terminal + "bad\n",
+        )) {
             assertFalse(RootHotspotRoutingEvidence.rules(plan, false, raw, lookup))
         }
     }
@@ -64,10 +81,12 @@ class RootHotspotRoutingEvidenceTest {
     @Test fun onlyFixedReadOperationsAndCanonicalReservedTableAllowed() {
         assertTrue(RootHotspotRoutingEvidence.allowed(listOf("ip", "-4", "rule", "show")))
         assertTrue(RootHotspotRoutingEvidence.allowed(listOf("ip", "-6", "route", "show", "table", "12000")))
-        for (args in listOf(listOf("ip", "-4", "route", "flush", "table", "12000"),
+        for (args in listOf(
+            listOf("ip", "-4", "route", "flush", "table", "12000"),
             listOf("ip", "-4", "route", "show", "table", "012000"),
             listOf("ip", "-4", "route", "show", "table", "all"),
-            listOf("ip", "-4", "route", "show", "table", "20001"))) {
+            listOf("ip", "-4", "route", "show", "table", "20001"),
+        )) {
             assertFalse(RootHotspotRoutingEvidence.allowed(args))
         }
     }

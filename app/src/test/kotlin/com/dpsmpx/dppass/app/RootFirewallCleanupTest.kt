@@ -1,11 +1,11 @@
 package com.dpsmpx.dppass.app
 
-import java.io.File
-import java.nio.file.Files
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
 
 class RootFirewallCleanupTest {
     @Test fun optionalIPv6RequiresAValidTableBeforeAnyInstallation() {
@@ -17,10 +17,13 @@ class RootFirewallCleanupTest {
             for (kind in RootFirewallCleanup.Kind.entries) {
                 intent.delete()
                 launched.delete()
-                val script = RootFirewallCleanup.optionalIPv6(kind, intent.path, listOf(
-                    RootFirewallCleanup.markIntent(intent.path),
-                    "touch '" + launched.path + "'",
-                ))
+                val script = RootFirewallCleanup.optionalIPv6(
+                    kind, intent.path,
+                    listOf(
+                        RootFirewallCleanup.markIntent(intent.path),
+                        "touch '" + launched.path + "'",
+                    ),
+                )
                 fun run(prefix: String) = RootCommandRunner.run(
                     listOf("/bin/sh", "-c", "set -eu\n" + prefix + "\n" + script),
                     timeoutMillis = 5000,
@@ -86,14 +89,18 @@ class RootFirewallCleanupTest {
             assertFalse(run(stuck, cleanup).exitCode == 0)
 
             val unavailable = "ip6tables() { return 2; }\n"
-            val ipv6 = RootFirewallCleanup.remove(RootFirewallCleanup.Kind.PACKET, "ip6tables", listOf(rule),
-                optional = true, intentFile = intent.path)
+            val ipv6 = RootFirewallCleanup.remove(
+                RootFirewallCleanup.Kind.PACKET, "ip6tables", listOf(rule),
+                optional = true, intentFile = intent.path,
+            )
             assertEquals(0, run(unavailable, ipv6).exitCode)
             assertEquals(0, run("", RootFirewallCleanup.markIntent(intent.path)).exitCode)
             assertFalse(run(unavailable, ipv6).exitCode == 0)
             assertTrue(intent.exists())
-            for (malformed in listOf("", "$unrelated\n", "-P OUTPUT UNKNOWN\n",
-                "$policy\n$policy\n", "$policy\n-A INPUT -j ACCEPT\n")) {
+            for (malformed in listOf(
+                "", "$unrelated\n", "-P OUTPUT UNKNOWN\n",
+                "$policy\n$policy\n", "$policy\n-A INPUT -j ACCEPT\n",
+            )) {
                 state.writeText(malformed)
                 assertFalse(run(fixture, cleanup).exitCode == 0)
                 assertFalse(run(fixture.replace("iptables()", "ip6tables()"), ipv6).exitCode == 0)
@@ -104,7 +111,8 @@ class RootFirewallCleanupTest {
             state.writeText("$policy\n$owned\n")
             val invalidAfterDelete = fixture.replace(
                 "mv '" + state.path + ".tmp' '" + state.path + "'",
-                ": > '" + state.path + "'")
+                ": > '" + state.path + "'",
+            )
             assertFalse(run(invalidAfterDelete.replace("iptables()", "ip6tables()"), ipv6).exitCode == 0)
             assertTrue(intent.exists())
             state.writeText("$policy\n$unrelated\n")

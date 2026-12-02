@@ -27,8 +27,7 @@ class AlpineProcessOutputTest {
     @Test fun interruptedReadByConcurrentProcessCloseIsNotFatal() {
         val input = object : InputStream() {
             var closed = false
-            override fun read(): Int = throw InterruptedIOException(
-                "read interrupted by close() on another thread")
+            override fun read(): Int = throw InterruptedIOException("read interrupted by close() on another thread")
             override fun close() { closed = true }
         }
         // This exact Android 15 exception used to escape a daemon thread

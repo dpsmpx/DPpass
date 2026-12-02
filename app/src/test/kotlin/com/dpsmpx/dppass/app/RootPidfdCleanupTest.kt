@@ -1,11 +1,11 @@
 package com.dpsmpx.dppass.app
 
-import java.io.File
-import java.nio.file.Files
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
 
 class RootPidfdCleanupTest {
     @Test fun unpairedIdentityRequiresNoSignalGoneProofBeforeRetirement() {
@@ -20,11 +20,18 @@ class RootPidfdCleanupTest {
         val boot = "00000000-0000-0000-0000-000000000101"
         val record = "v1 owner 123 456 $boot\n"
         val stop = RootPidfdCleanup.stopExecutable(dir.path, "pid", "/fixture/daemon")
-        fun run() = RootCommandRunner.run(listOf("/bin/sh", "-c",
-            "kill() { exit 99; }\n" + stop), timeoutMillis = 5000).exitCode
+        fun run() = RootCommandRunner.run(
+            listOf(
+                "/bin/sh", "-c",
+                "kill() { exit 99; }\n" + stop,
+            ),
+            timeoutMillis = 5000,
+        ).exitCode
         fun install(result: Int) {
-            helper.writeText("#!/bin/sh\ncase \"\$1\" in --version) echo dppass-root-pidfd/1;; " +
-                "gone) printf '%s\\n' \"\$@\" > '${calls.path}'; exit $result;; *) exit 99;; esac\n")
+            helper.writeText(
+                "#!/bin/sh\ncase \"\$1\" in --version) echo dppass-root-pidfd/1;; " +
+                    "gone) printf '%s\\n' \"\$@\" > '${calls.path}'; exit $result;; *) exit 99;; esac\n",
+            )
             assertTrue(helper.setExecutable(true))
         }
         try {
@@ -76,11 +83,18 @@ class RootPidfdCleanupTest {
         }
         val boot = bootFile.readText().trim()
         val stop = RootPidfdCleanup.stopExecutable(dir.path, "pid", "/fixture/daemon")
-        fun run() = RootCommandRunner.run(listOf("/bin/sh", "-c",
-            "kill() { echo unexpected; exit 99; }\n" + stop), timeoutMillis = 5000)
+        fun run() = RootCommandRunner.run(
+            listOf(
+                "/bin/sh", "-c",
+                "kill() { echo unexpected; exit 99; }\n" + stop,
+            ),
+            timeoutMillis = 5000,
+        )
         fun install(result: Int) {
-            helper.writeText("#!/bin/sh\ncase \"\$1\" in --version) echo dppass-root-pidfd/1;; " +
-                "*) printf '%s\\n' \"\$@\" > '${calls.path}'; exit $result;; esac\n")
+            helper.writeText(
+                "#!/bin/sh\ncase \"\$1\" in --version) echo dppass-root-pidfd/1;; " +
+                    "*) printf '%s\\n' \"\$@\" > '${calls.path}'; exit $result;; esac\n",
+            )
             assertTrue(helper.setExecutable(true))
         }
         try {
@@ -114,11 +128,18 @@ class RootPidfdCleanupTest {
         val boot = "00000000-0000-0000-0000-000000000101"
         val saved = "v1 owner 123 456 $boot\n"
         val stop = RootPidfdCleanup.stopExecutable(dir.path, "pid", "/fixture/daemon")
-        fun run() = RootCommandRunner.run(listOf("/bin/sh", "-c",
-            "kill() { echo unexpected; exit 99; }\n" + stop), timeoutMillis = 5000)
+        fun run() = RootCommandRunner.run(
+            listOf(
+                "/bin/sh", "-c",
+                "kill() { echo unexpected; exit 99; }\n" + stop,
+            ),
+            timeoutMillis = 5000,
+        )
         fun install(result: Int) {
-            helper.writeText("#!/bin/sh\ncase \"\$1\" in --version) echo dppass-root-pidfd/1;; " +
-                "gone) exit 2;; stop-executable) printf '%s\\n' \"\$@\" > '${call.path}'; exit $result;; *) exit 2;; esac\n")
+            helper.writeText(
+                "#!/bin/sh\ncase \"\$1\" in --version) echo dppass-root-pidfd/1;; " +
+                    "gone) exit 2;; stop-executable) printf '%s\\n' \"\$@\" > '${call.path}'; exit $result;; *) exit 2;; esac\n",
+            )
             assertTrue(helper.setExecutable(true))
         }
         try {
@@ -160,10 +181,14 @@ class RootPidfdCleanupTest {
         val launch = RootPidfdCleanup.requireForLaunch(dir.path)
         fun run() = RootCommandRunner.run(listOf("/bin/sh", "-c", launch), timeoutMillis = 5000).exitCode
         fun install(version: String, probeResult: Int) {
-            helper.writeText("#!/bin/sh\ncase \"\$1\" in --version) echo $version;; " +
-                "probe) touch '" + calls.path + "'; exit $probeResult;; *) exit 99;; esac\n")
-            Files.setPosixFilePermissions(helper.toPath(),
-                java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+            helper.writeText(
+                "#!/bin/sh\ncase \"\$1\" in --version) echo $version;; " +
+                    "probe) touch '" + calls.path + "'; exit $probeResult;; *) exit 99;; esac\n",
+            )
+            Files.setPosixFilePermissions(
+                helper.toPath(),
+                java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"),
+            )
         }
         try {
             assertFalse(run() == 0)
@@ -172,8 +197,10 @@ class RootPidfdCleanupTest {
             assertFalse(run() == 0)
             assertFalse(calls.exists())
             install("dppass-root-pidfd/1", 0)
-            Files.setPosixFilePermissions(helper.toPath(),
-                java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwxrwx"))
+            Files.setPosixFilePermissions(
+                helper.toPath(),
+                java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwxrwx"),
+            )
             assertFalse(run() == 0)
             assertFalse(calls.exists())
             install("dppass-root-pidfd/1", 1)
@@ -216,8 +243,13 @@ class RootPidfdCleanupTest {
             pid.writeText("2147483647\n")
             identity.writeText(record)
             File(dir, "pidfd.required").writeText("v1\n")
-            val result = RootCommandRunner.run(listOf("/bin/sh", "-c",
-                "kill() { exit 99; }\n" + stop), timeoutMillis = 5000)
+            val result = RootCommandRunner.run(
+                listOf(
+                    "/bin/sh", "-c",
+                    "kill() { exit 99; }\n" + stop,
+                ),
+                timeoutMillis = 5000,
+            )
             assertFalse(result.exitCode == 0)
             assertEquals("2147483647\n", pid.readText())
             assertEquals(record, identity.readText())

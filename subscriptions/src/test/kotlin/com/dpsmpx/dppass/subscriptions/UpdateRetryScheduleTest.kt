@@ -49,16 +49,20 @@ class UpdateRetryScheduleTest {
 
     @Test
     fun equalTimestampRetainsConservativeCooldown() {
-        val s = base.copy(lastCheckedMillis = 1000, lastFailed = failure(1000),
-            updatePolicy = UpdatePolicy(intervalMinutes = 1))
+        val s = base.copy(
+            lastCheckedMillis = 1000, lastFailed = failure(1000),
+            updatePolicy = UpdatePolicy(intervalMinutes = 1),
+        )
         check(s, 1000, retry)
         check(s, 1000 + 60_000, retry - 60_000)
     }
 
     @Test
     fun legacyRevisionAndDisabledSchedule() {
-        val s = base.copy(lastSuccessful = SubscriptionRevision(1, "c", 1000, 2),
-            lastFailed = failure(1000 + interval))
+        val s = base.copy(
+            lastSuccessful = SubscriptionRevision(1, "c", 1000, 2),
+            lastFailed = failure(1000 + interval),
+        )
         check(s, 1000 + interval, retry)
         check(s.copy(updatePolicy = UpdatePolicy(null)), 1000 + interval, null)
     }

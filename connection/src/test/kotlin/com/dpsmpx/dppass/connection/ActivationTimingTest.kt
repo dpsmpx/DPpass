@@ -29,25 +29,42 @@ class ActivationTimingTest {
         val clock = ManualClock(0)
         val sink = MemoryLogSink()
         val blobs = InMemoryBlobStore()
-        val service = ActivationService(MockBackendCompiler(), MockProxyEngine(),
+        val service = ActivationService(
+            MockBackendCompiler(), MockProxyEngine(),
             ActivationStore(blobs, Quarantine(blobs, clock)), clock,
-            performanceLog = Logger("core", sink, clock::nowMillis), monotonic = clock)
+            performanceLog = Logger("core", sink, clock::nowMillis), monotonic = clock,
+        )
         val doc = ir("valid-minimal.json")
-        assertIs<ActivationResult.Activated>(service.activate(doc, "private", "private", preCheck = PreActivationCheck { _, _ ->
-            clock.advance(123)
-            Outcome.Success(Unit)
-        }))
+        assertIs<ActivationResult.Activated>(
+            service.activate(
+                doc, "private", "private",
+                preCheck = PreActivationCheck { _, _ ->
+                    clock.advance(123)
+                    Outcome.Success(Unit)
+                },
+            ),
+        )
         val first = sink.snapshot().filter { it.event == "activation_timing" }
-        assertEquals(listOf("WAIT_LOCK", "READ_STATE", "VALIDATION", "CAPABILITY", "COMPILE",
-            "BACKEND_VALIDATION", "HEALTH_CHECK", "COMMIT", "TOTAL"), first.map { it.fields["phase"] })
+        assertEquals(
+            listOf(
+                "WAIT_LOCK", "READ_STATE", "VALIDATION", "CAPABILITY", "COMPILE",
+                "BACKEND_VALIDATION", "HEALTH_CHECK", "COMMIT", "TOTAL",
+            ),
+            first.map { it.fields["phase"] },
+        )
         assertEquals("123", first.single { it.fields["phase"] == "HEALTH_CHECK" }.fields["elapsed_ms"])
         assertEquals("ACTIVATED", first.last().fields["outcome"])
         assertEquals("123", first.last().fields["elapsed_ms"])
         val before = service.state.activeConfig
-        assertIs<ActivationResult.Rejected>(service.activate(doc, "private", "private", preCheck = PreActivationCheck { _, _ ->
-            clock.advance(7)
-            Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "private")
-        }))
+        assertIs<ActivationResult.Rejected>(
+            service.activate(
+                doc, "private", "private",
+                preCheck = PreActivationCheck { _, _ ->
+                    clock.advance(7)
+                    Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "private")
+                },
+            ),
+        )
         val second = sink.snapshot().filter { it.event == "activation_timing" }.drop(first.size)
         assertEquals("REJECTED", second.last().fields["outcome"])
         assertEquals("7", second.last().fields["elapsed_ms"])
@@ -61,9 +78,11 @@ class ActivationTimingTest {
         val clock = ManualClock(0)
         val sink = MemoryLogSink()
         val blobs = InMemoryBlobStore()
-        val service = ActivationService(MockBackendCompiler(), MockProxyEngine(),
+        val service = ActivationService(
+            MockBackendCompiler(), MockProxyEngine(),
             ActivationStore(blobs, Quarantine(blobs, clock)), clock,
-            performanceLog = Logger("core", sink, clock::nowMillis), monotonic = clock)
+            performanceLog = Logger("core", sink, clock::nowMillis), monotonic = clock,
+        )
         val expected = service.state
         val doc = ir("valid-minimal.json")
         service.activate(doc, "test", "test")

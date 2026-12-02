@@ -9,15 +9,15 @@ import android.content.Context
 import android.content.Intent
 import com.dpsmpx.dppass.app.ui.MainThread
 import com.dpsmpx.dppass.diagnostics.Outcome
-import kotlinx.coroutines.CancellationException
 import com.dpsmpx.dppass.diagnostics.Safe
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -54,8 +54,10 @@ class SubscriptionJobService : JobService() {
                             null
                         }
                         is Outcome.Success -> result.value.also {
-                            core.log.info("subscription_auto_update", "applied" to it.applied,
-                                "update" to Safe(it.update::class.simpleName ?: "?"))
+                            core.log.info(
+                                "subscription_auto_update", "applied" to it.applied,
+                                "update" to Safe(it.update::class.simpleName ?: "?"),
+                            )
                         }
                     }
                     // A returned refresh outcome may have changed the expiry.
@@ -76,7 +78,8 @@ class SubscriptionJobService : JobService() {
                     after != null && after === core.activation.state.activeConfig &&
                     run.before?.profile(connected) != null &&
                     SubscriptionReconnectGuard.eligible(snapshot, prefs.zapret2Backend, prefs.selectedRelay != null) &&
-                    run.needsReconnect(connected)) {
+                    run.needsReconnect(connected)
+                ) {
                     DPpassVpnService.reconnectAfterSubscriptionUpdate(this@SubscriptionJobService, snapshot.revision, after)
                 }
             } catch (cancelled: CancellationException) {

@@ -56,8 +56,11 @@ internal object RootHelperDeployment {
 
     private fun candidates(helper: RootPackagedHelper, abis: List<String>, is64Bit: Boolean): List<String> {
         val known = abis.filter { it in supported }
-        return if (helper == RootPackagedHelper.PIDFD) known.take(1)
-        else known.filter { (it in bit64) == is64Bit }
+        return if (helper == RootPackagedHelper.PIDFD) {
+            known.take(1)
+        } else {
+            known.filter { (it in bit64) == is64Bit }
+        }
     }
 
     internal fun stage(

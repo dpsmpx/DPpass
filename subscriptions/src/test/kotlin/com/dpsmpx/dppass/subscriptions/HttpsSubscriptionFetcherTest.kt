@@ -83,9 +83,12 @@ class HttpsSubscriptionFetcherTest {
             200 to mapOf("Content-Range" to "bytes 0-5/100"),
             206 to mapOf("x-hwid-max-devices-reached" to "true"),
         )) {
-            val (result, _) = fetch(request(url.toString()), FakeConnection(url, status, headers) {
-                error("partial response body must not be read")
-            })
+            val (result, _) = fetch(
+                request(url.toString()),
+                FakeConnection(url, status, headers) {
+                    error("partial response body must not be read")
+                },
+            )
             assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, result.errors.single().code)
         }
     }
@@ -94,10 +97,15 @@ class HttpsSubscriptionFetcherTest {
     fun notModifiedAndOtherNonRedirectStatusesNeverFollowLocation() {
         val url = URL("https://sub.example.test/token")
         for (status in listOf(300, 304, 305, 306)) {
-            val (result, opened) = fetch(request(url.toString()), FakeConnection(url, status,
-                mapOf("Location" to "https://other.example.test/next", "x-hwid-max-devices-reached" to "true")) {
-                error("non-redirect body must not be read")
-            })
+            val (result, opened) = fetch(
+                request(url.toString()),
+                FakeConnection(
+                    url, status,
+                    mapOf("Location" to "https://other.example.test/next", "x-hwid-max-devices-reached" to "true"),
+                ) {
+                    error("non-redirect body must not be read")
+                },
+            )
             assertIs<Outcome.Failure>(result)
             assertEquals(listOf(url), opened)
         }
@@ -119,16 +127,19 @@ class HttpsSubscriptionFetcherTest {
     fun zeroProgressReadFailsRatherThanSpinning() {
         val url = URL("https://sub.example.test/token")
         var reads = 0
-        val (result, _) = fetch(request(url.toString()), FakeConnection(url, 200) {
-            object : InputStream() {
-                override fun read(): Int = error("bulk read required")
-                override fun read(bytes: ByteArray, off: Int, len: Int): Int {
-                    reads++
-                    check(reads == 1)
-                    return 0
+        val (result, _) = fetch(
+            request(url.toString()),
+            FakeConnection(url, 200) {
+                object : InputStream() {
+                    override fun read(): Int = error("bulk read required")
+                    override fun read(bytes: ByteArray, off: Int, len: Int): Int {
+                        reads++
+                        check(reads == 1)
+                        return 0
+                    }
                 }
-            }
-        })
+            },
+        )
         assertEquals(1, reads)
         assertEquals(DiagCode.ENDPOINT_UNREACHABLE, result.errors.single().code)
     }

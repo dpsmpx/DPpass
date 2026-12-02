@@ -1,11 +1,11 @@
 package com.dpsmpx.dppass.app
 
-import java.io.File
-import java.nio.file.Files
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
 
 class RootHotspotEnvironmentTest {
     private fun shell(script: String) = RootCommandRunner.run(listOf("/bin/sh", "-c", script), 10_000).exitCode
@@ -49,12 +49,16 @@ class RootHotspotEnvironmentTest {
 
     @Test fun initializationDoesNotInterpretExtraOutputAsSuccess() {
         for ((code, output) in listOf(0 to "", 1 to "environment_ready\n", 0 to "environment_ready\nextra")) {
-            assertFalse(RootHotspotRootAccess({ _, _ ->
-                RootCommandRunner.CompleteResult(code, output)
-            }).initialize())
+            assertFalse(
+                RootHotspotRootAccess({ _, _ ->
+                    RootCommandRunner.CompleteResult(code, output)
+                }).initialize(),
+            )
         }
-        assertTrue(RootHotspotRootAccess({ _, _ ->
-            RootCommandRunner.CompleteResult(0, "environment_ready\n")
-        }).initialize())
+        assertTrue(
+            RootHotspotRootAccess({ _, _ ->
+                RootCommandRunner.CompleteResult(0, "environment_ready\n")
+            }).initialize(),
+        )
     }
 }

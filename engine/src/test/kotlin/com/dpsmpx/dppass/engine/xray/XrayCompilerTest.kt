@@ -23,11 +23,11 @@ import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.DesyncTrick
-import com.dpsmpx.dppass.engine.Zapret2ProbeCatalog
 import com.dpsmpx.dppass.engine.LocalProxySpec
 import com.dpsmpx.dppass.engine.ServerlessPlan
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.SystemTun
+import com.dpsmpx.dppass.engine.Zapret2ProbeCatalog
 import com.dpsmpx.dppass.engine.capabilityDiff
 import com.dpsmpx.dppass.engine.mock.MockBackend
 import com.dpsmpx.dppass.routing.DnsPolicy
@@ -1002,6 +1002,7 @@ class XrayCompilerTest {
         val unknown = XrayCompiler(geodata = GeodataCodes.Installed(set)).compileServerless(ServerlessPlan(doh, sites, splitRest = false))
         assertEquals(DiagCode.GEO_CODE_UNKNOWN, unknown.errors.single().code)
     }
+
     @Test
     fun localVpnDesyncUsesDirectFreedomWithProtectedSocketTagWithoutRemoteServer() {
         val dns = DnsPolicy(
@@ -1018,41 +1019,56 @@ class XrayCompilerTest {
         val doc = Json.parse(local.valueOrNull()!!.payloadForEngine()) as JsonObject
         val tags = doc["outbounds"].items.map { it["tag"].text }
         assertEquals(
-            listOf(XrayBackend.TAG_PROXY, XrayBackend.TAG_DIRECT, "dppass:exp-fake-3",
-                XrayBackend.TAG_BLOCK, XrayBackend.TAG_DNS_OUT),
+            listOf(
+                XrayBackend.TAG_PROXY, XrayBackend.TAG_DIRECT, "dppass:exp-fake-3",
+                XrayBackend.TAG_BLOCK, XrayBackend.TAG_DNS_OUT,
+            ),
             tags.take(5),
             "existing primary routing order must not change",
         )
         val probeTags = Zapret2ProbeCatalog.allProbeStrategies.mapNotNull(Zapret2ProbeCatalog::tag)
         assertEquals(probeTags.toSet(), tags.toSet().intersect(probeTags.toSet()))
         assertEquals(tags.size, tags.toSet().size, "duplicate Xray outbound tags")
-        assertEquals(5 + (probeTags.size - 1) + probeTags.size * 2, tags.size,
-            "live and diagnostic adapters are distinct; regular and IPv4-only probes stay private")
+        assertEquals(
+            5 + (probeTags.size - 1) + probeTags.size * 2, tags.size,
+            "live and diagnostic adapters are distinct; regular and IPv4-only probes stay private",
+        )
         for (strategy in Zapret2ProbeCatalog.allProbeStrategies.filter { it != "plain" }) {
             val testTag = Zapret2ProbeCatalog.tag(strategy)!!
             val experimentTag = Zapret2ProbeCatalog.diagnosticDialerTag(strategy)!!
             assertTrue(experimentTag in tags)
             assertTrue(experimentTag != Zapret2ProbeCatalog.experimentTag(strategy))
-            assertEquals(experimentTag,
+            assertEquals(
+                experimentTag,
                 outbound(doc, testTag)["streamSettings"]["sockopt"]["dialerProxy"].text,
-                "test must use the real protected strategy dialer")
-            assertEquals(outbound(doc, XrayBackend.TAG_DIRECT)["streamSettings"]["sockopt"]["domainStrategy"],
+                "test must use the real protected strategy dialer",
+            )
+            assertEquals(
+                outbound(doc, XrayBackend.TAG_DIRECT)["streamSettings"]["sockopt"]["domainStrategy"],
                 outbound(doc, testTag)["streamSettings"]["sockopt"]["domainStrategy"],
-                "all regular strategies must use the same DNS policy")
-            assertEquals("ForceIPv4",
+                "all regular strategies must use the same DNS policy",
+            )
+            assertEquals(
+                "ForceIPv4",
                 outbound(doc, testTag + "-ipv4")["streamSettings"]["sockopt"]["domainStrategy"].text,
-                "only the optional private test control may force IPv4")
+                "only the optional private test control may force IPv4",
+            )
             if (strategy != "plain") {
-                assertEquals(experimentTag,
+                assertEquals(
+                    experimentTag,
                     outbound(doc, testTag + "-ipv4")["streamSettings"]["sockopt"]["dialerProxy"].text,
-                    "IPv4 control must use the same real protected strategy")
+                    "IPv4 control must use the same real protected strategy",
+                )
             }
         }
-        assertTrue(rules(doc).none {
-            it["outboundTag"].text in probeTags ||
-                it["outboundTag"].text in probeTags.map { tag -> tag + "-ipv4" } ||
-                it["outboundTag"].text.startsWith("dppass:diag-exp-")
-        }, "private regular/IPv4 test outbounds must never become a routing default")
+        assertTrue(
+            rules(doc).none {
+                it["outboundTag"].text in probeTags ||
+                    it["outboundTag"].text in probeTags.map { tag -> tag + "-ipv4" } ||
+                    it["outboundTag"].text.startsWith("dppass:diag-exp-")
+            },
+            "private regular/IPv4 test outbounds must never become a routing default",
+        )
         assertEquals("freedom", outbound(doc, XrayBackend.TAG_PROXY)["protocol"].text)
         assertEquals(
             "dppass:exp-fake-3",
@@ -1065,7 +1081,6 @@ class XrayCompilerTest {
         )
         assertTrue(doc["outbounds"].items.none { it["protocol"].text !in setOf("freedom", "blackhole", "dns") })
     }
-
 
     @Test
     fun localZapret2HostlistKeepsQuicOnLocalFakeDialer() {
@@ -1083,25 +1098,37 @@ class XrayCompilerTest {
         }
         val fake = compiled(DesyncTrick.Fake(3))
         val fakeQuic = rules(fake).single { it["ruleTag"].text == XrayBackend.RULE_SPLIT_QUIC }
-        assertEquals(XrayBackend.TAG_PROXY, fakeQuic["outboundTag"].text,
-            "Selected QUIC must reach local fake dialer, never a remote proxy")
-        assertEquals("dppass:exp-fake-3",
-            outbound(fake, XrayBackend.TAG_PROXY)["streamSettings"]["sockopt"]["dialerProxy"].text)
-        assertEquals(XrayBackend.TAG_DIRECT, fake["outbounds"].items.first()["tag"].text,
-            "Outside the allowlist, traffic stays direct")
+        assertEquals(
+            XrayBackend.TAG_PROXY, fakeQuic["outboundTag"].text,
+            "Selected QUIC must reach local fake dialer, never a remote proxy",
+        )
+        assertEquals(
+            "dppass:exp-fake-3",
+            outbound(fake, XrayBackend.TAG_PROXY)["streamSettings"]["sockopt"]["dialerProxy"].text,
+        )
+        assertEquals(
+            XrayBackend.TAG_DIRECT, fake["outbounds"].items.first()["tag"].text,
+            "Outside the allowlist, traffic stays direct",
+        )
         val disorder = compiled(DesyncTrick.Disorder)
         val disorderQuic = rules(disorder).single { it["ruleTag"].text == XrayBackend.RULE_SPLIT_QUIC }
-        assertEquals(XrayBackend.TAG_DIRECT, disorderQuic["outboundTag"].text,
-            "QUIC→TCP is off: a TCP-only strategy must not block HTTP/3")
+        assertEquals(
+            XrayBackend.TAG_DIRECT, disorderQuic["outboundTag"].text,
+            "QUIC→TCP is off: a TCP-only strategy must not block HTTP/3",
+        )
         val forced = XrayCompiler().compileServerless(
-            ServerlessPlan(dns, sites, splitRest = false, desync = DesyncTrick.Disorder,
-                forceQuicTcp = true),
+            ServerlessPlan(
+                dns, sites, splitRest = false, desync = DesyncTrick.Disorder,
+                forceQuicTcp = true,
+            ),
         )
         assertTrue(forced.diagnostics.none { it.isError }, "${forced.diagnostics}")
         val forcedDoc = Json.parse(forced.valueOrNull()!!.payloadForEngine()) as JsonObject
         val forcedQuic = rules(forcedDoc).single { it["ruleTag"].text == XrayBackend.RULE_SPLIT_QUIC }
-        assertEquals(XrayBackend.TAG_BLOCK, forcedQuic["outboundTag"].text,
-            "Explicit QUIC→TCP on still blocks UDP 443")
+        assertEquals(
+            XrayBackend.TAG_BLOCK, forcedQuic["outboundTag"].text,
+            "Explicit QUIC→TCP on still blocks UDP 443",
+        )
     }
 
     @Test
@@ -1116,8 +1143,12 @@ class XrayCompilerTest {
             assertTrue(result.diagnostics.none { it.isError }, "${result.diagnostics}")
             return Json.parse(result.valueOrNull()!!.payloadForEngine()) as JsonObject
         }
-        val enabled = doc(ServerlessPlan(dns, sites, splitRest = false,
-            desync = DesyncTrick.Fake(3), forceQuicTcp = true))
+        val enabled = doc(
+            ServerlessPlan(
+                dns, sites, splitRest = false,
+                desync = DesyncTrick.Fake(3), forceQuicTcp = true,
+            ),
+        )
         val ordered = rules(enabled)
         val quicIndex = ordered.indexOfFirst { it["ruleTag"].text == "dppass:zapret2-quic-tcp" }
         val domainIndex = ordered.indexOfFirst { it["ruleTag"].text == XrayBackend.RULE_SPLIT_QUIC }
@@ -1128,28 +1159,60 @@ class XrayCompilerTest {
         assertEquals(XrayBackend.TAG_BLOCK, forced["outboundTag"].text)
         assertEquals(listOf(XrayBackend.TAG_TUN_IN), forced["inboundTag"].items.map { it.text })
         assertNull((forced as JsonObject)["domain"], "works even if CDN domain cannot be sniffed")
-        assertTrue(rules(doc(ServerlessPlan(dns, sites, splitRest = false,
-            desync = DesyncTrick.Fake(3)))).none { it["ruleTag"].text == "dppass:zapret2-quic-tcp" })
-        assertTrue(rules(doc(ServerlessPlan(dns, SplitSites.NONE, splitRest = true,
-            desync = DesyncTrick.Split, forceQuicTcp = true))).any {
-            it["ruleTag"].text == "dppass:zapret2-quic-tcp"
-        }, "empty hostlist still forces QUIC TCP fallback")
-        assertTrue(rules(doc(ServerlessPlan(dns, SplitSites.NONE, splitRest = true,
-            withTun = false, forceQuicTcp = true))).none { it["ruleTag"].text == "dppass:zapret2-quic-tcp" },
-            "no TUN, no QUIC interception")
+        assertTrue(
+            rules(
+                doc(
+                    ServerlessPlan(
+                        dns, sites, splitRest = false,
+                        desync = DesyncTrick.Fake(3),
+                    ),
+                ),
+            ).none { it["ruleTag"].text == "dppass:zapret2-quic-tcp" },
+        )
+        assertTrue(
+            rules(
+                doc(
+                    ServerlessPlan(
+                        dns, SplitSites.NONE, splitRest = true,
+                        desync = DesyncTrick.Split, forceQuicTcp = true,
+                    ),
+                ),
+            ).any {
+                it["ruleTag"].text == "dppass:zapret2-quic-tcp"
+            },
+            "empty hostlist still forces QUIC TCP fallback",
+        )
+        assertTrue(
+            rules(
+                doc(
+                    ServerlessPlan(
+                        dns, SplitSites.NONE, splitRest = true,
+                        withTun = false, forceQuicTcp = true,
+                    ),
+                ),
+            ).none { it["ruleTag"].text == "dppass:zapret2-quic-tcp" },
+            "no TUN, no QUIC interception",
+        )
         val split = doc(ServerlessPlan(dns, SplitSites.NONE, splitRest = true, desync = DesyncTrick.Split))
-        assertEquals("dppass:exp-split",
-            outbound(split, XrayBackend.TAG_PROXY)["streamSettings"]["sockopt"]["dialerProxy"].text)
+        assertEquals(
+            "dppass:exp-split",
+            outbound(split, XrayBackend.TAG_PROXY)["streamSettings"]["sockopt"]["dialerProxy"].text,
+        )
     }
-
 
     @Test
     fun originalByeDpiUsesOnlyLoopbackSocksAndConfiguredDns() {
-        val dns = DnsPolicy(listOf(DnsServer("local", DnsTransport.System, DnsRoute.DIRECT)),
-            "local", leakProtection = false)
+        val dns = DnsPolicy(
+            listOf(DnsServer("local", DnsTransport.System, DnsRoute.DIRECT)),
+            "local", leakProtection = false,
+        )
         val sites = SplitSites.parse("youtube.com").valueOrNull()!!
-        val result = XrayCompiler().compileServerless(ServerlessPlan(dns, sites,
-            splitRest = false, byeDpiPort = 41000, byeDpiToken = "a".repeat(48)))
+        val result = XrayCompiler().compileServerless(
+            ServerlessPlan(
+                dns, sites,
+                splitRest = false, byeDpiPort = 41000, byeDpiToken = "a".repeat(48),
+            ),
+        )
         val doc = Json.parse(result.valueOrNull()!!.payloadForEngine()) as JsonObject
         val socks = outbound(doc, XrayBackend.TAG_PROXY)
         assertEquals("socks", socks["protocol"].text)
@@ -1159,23 +1222,39 @@ class XrayCompilerTest {
         assertEquals("a".repeat(48), socks["settings"]["pass"].text)
         assertTrue(socks["targetStrategy"].text.startsWith("Force"))
         assertTrue(doc["outbounds"].items.none { it["tag"].text.startsWith("dppass:exp-") })
-        assertEquals(XrayBackend.TAG_PROXY,
-            rules(doc).single { it["ruleTag"].text == XrayBackend.RULE_SPLIT_QUIC }["outboundTag"].text)
-        assertTrue(XrayCompiler().compileServerless(ServerlessPlan(dns, sites,
-            splitRest = false, byeDpiPort = 1)).diagnostics.any { it.isError })
+        assertEquals(
+            XrayBackend.TAG_PROXY,
+            rules(doc).single { it["ruleTag"].text == XrayBackend.RULE_SPLIT_QUIC }["outboundTag"].text,
+        )
+        assertTrue(
+            XrayCompiler().compileServerless(
+                ServerlessPlan(
+                    dns, sites,
+                    splitRest = false, byeDpiPort = 1,
+                ),
+            ).diagnostics.any { it.isError },
+        )
     }
 
     @Test
     fun autoForceTcpWithHostlistDoesNotBlockUnrelatedQuic() {
-        val dns = DnsPolicy(listOf(DnsServer("local", DnsTransport.System, DnsRoute.DIRECT)),
-            "local", leakProtection = false)
+        val dns = DnsPolicy(
+            listOf(DnsServer("local", DnsTransport.System, DnsRoute.DIRECT)),
+            "local", leakProtection = false,
+        )
         val sites = SplitSites.parse("youtube.com").valueOrNull()!!
-        val result = XrayCompiler().compileServerless(ServerlessPlan(dns, sites, splitRest = false,
-            desync = DesyncTrick.Auto, forceQuicTcp = true))
+        val result = XrayCompiler().compileServerless(
+            ServerlessPlan(
+                dns, sites, splitRest = false,
+                desync = DesyncTrick.Auto, forceQuicTcp = true,
+            ),
+        )
         val doc = Json.parse(result.valueOrNull()!!.payloadForEngine()) as JsonObject
         assertTrue(rules(doc).none { it["ruleTag"].text == "dppass:zapret2-quic-tcp" })
-        assertEquals(XrayBackend.TAG_BLOCK,
-            rules(doc).single { it["ruleTag"].text == XrayBackend.RULE_SPLIT_QUIC }["outboundTag"].text)
+        assertEquals(
+            XrayBackend.TAG_BLOCK,
+            rules(doc).single { it["ruleTag"].text == XrayBackend.RULE_SPLIT_QUIC }["outboundTag"].text,
+        )
     }
 
     @Test
@@ -1187,8 +1266,10 @@ class XrayCompilerTest {
         val sites = SplitSites.parse("googlevideo.com").valueOrNull()!!
         fun doc(forceTcp: Boolean, fallback: Boolean): JsonObject {
             val result = XrayCompiler().compileServerless(
-                ServerlessPlan(dns, sites, splitRest = false, desync = DesyncTrick.Fake(3),
-                    forceQuicTcp = forceTcp, catchAllHttps = fallback),
+                ServerlessPlan(
+                    dns, sites, splitRest = false, desync = DesyncTrick.Fake(3),
+                    forceQuicTcp = forceTcp, catchAllHttps = fallback,
+                ),
             )
             assertTrue(result.diagnostics.none { it.isError }, "${result.diagnostics}")
             return Json.parse(result.valueOrNull()!!.payloadForEngine()) as JsonObject
@@ -1201,12 +1282,18 @@ class XrayCompilerTest {
         assertEquals("udp", routed[opaque]["network"].text)
         assertEquals("443", routed[opaque]["port"].text)
         assertNull((routed[opaque] as JsonObject)["domain"])
-        assertTrue(rules(doc(forceTcp = true, fallback = true)).none {
-            it["ruleTag"].text == "dppass:zapret2-quic-unmatched"
-        }, "explicit QUIC-to-TCP blocks UDP 443 instead")
-        assertTrue(rules(doc(forceTcp = false, fallback = false)).none {
-            it["ruleTag"].text == "dppass:zapret2-quic-unmatched"
-        }, "strict domain mode must not match unlisted IPs")
+        assertTrue(
+            rules(doc(forceTcp = true, fallback = true)).none {
+                it["ruleTag"].text == "dppass:zapret2-quic-unmatched"
+            },
+            "explicit QUIC-to-TCP blocks UDP 443 instead",
+        )
+        assertTrue(
+            rules(doc(forceTcp = false, fallback = false)).none {
+                it["ruleTag"].text == "dppass:zapret2-quic-unmatched"
+            },
+            "strict domain mode must not match unlisted IPs",
+        )
     }
 
     @Test
@@ -1218,8 +1305,10 @@ class XrayCompilerTest {
         val sites = SplitSites.parse("youtube.com\ngooglevideo.com").valueOrNull()!!
         fun doc(catchAllHttps: Boolean, withTun: Boolean = true): JsonObject {
             val result = XrayCompiler().compileServerless(
-                ServerlessPlan(dns, sites, splitRest = false, withTun = withTun,
-                    desync = DesyncTrick.SplitFirst, catchAllHttps = catchAllHttps),
+                ServerlessPlan(
+                    dns, sites, splitRest = false, withTun = withTun,
+                    desync = DesyncTrick.SplitFirst, catchAllHttps = catchAllHttps,
+                ),
             )
             assertTrue(result.diagnostics.none { it.isError }, "${result.diagnostics}")
             return Json.parse(result.valueOrNull()!!.payloadForEngine()) as JsonObject
@@ -1234,10 +1323,11 @@ class XrayCompilerTest {
         assertEquals("443", ordered[opaque]["port"].text)
         assertEquals(listOf(XrayBackend.TAG_TUN_IN), ordered[opaque]["inboundTag"].items.map { it.text })
         assertNull((ordered[opaque] as JsonObject)["domain"], "fallback must include IP-only and ECH")
-        assertEquals("dppass:exp-split-1",
-            outbound(active, XrayBackend.TAG_PROXY)["streamSettings"]["sockopt"]["dialerProxy"].text)
+        assertEquals(
+            "dppass:exp-split-1",
+            outbound(active, XrayBackend.TAG_PROXY)["streamSettings"]["sockopt"]["dialerProxy"].text,
+        )
         assertTrue(rules(doc(false)).none { it["ruleTag"].text == "dppass:zapret2-https-unmatched" })
         assertTrue(rules(doc(true, withTun = false)).none { it["ruleTag"].text == "dppass:zapret2-https-unmatched" })
     }
-
 }

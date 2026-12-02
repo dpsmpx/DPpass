@@ -13,9 +13,10 @@ class DptsLearningTest {
         https protocols=h1 methods=plain,tlsrec-split ips=2 attempts=3 timeout_ms=5000
     """.trimIndent()
 
-    private fun observations(plan: DptsPlan, methodSuccess: Boolean = true,
-        plainSuccess: Boolean = false, candidateHTTP: Int = 200):
-        List<Zapret2GoogleAttempt> = plan.probes.map { spec ->
+    private fun observations(
+        plan: DptsPlan, methodSuccess: Boolean = true,
+        plainSuccess: Boolean = false, candidateHTTP: Int = 200,
+    ): List<Zapret2GoogleAttempt> = plan.probes.map { spec ->
         val good = if (spec.method == "plain") plainSuccess else methodSuccess
         val result = Zapret2GoogleProbe(
             outcome = if (good) "ok" else "timeout_tls_no_reply",
@@ -26,39 +27,79 @@ class DptsLearningTest {
             skippedDelta = 0, dnsFingerprint = "abcdef12",
             dnsAnswers = 8, ipIndex = spec.ipIndex, protocol = spec.wireProtocol,
             tlsStage = if (good) "tls_verified" else "clienthello_sent",
-            alpn = if (!good) "-" else if (spec.protocol == "h2") "h2" else "http/1.1"
+            alpn = if (!good) {
+                "-"
+            } else if (spec.protocol == "h2") {
+                "h2"
+            } else {
+                "http/1.1"
+            },
         )
         Zapret2GoogleAttempt(spec.method, spec.attempt, result, spec.target)
     }
 
     @Test fun completeThreeOfThreeOnTwoIPsWithFailedPlainYieldsOnlyProvenMethod() {
         val plan = DptsScript.compile(source)
-        assertEquals(listOf("tlsrec-split"),
-            DptsLearning.confirmedWinners(plan, observations(plan)))
+        assertEquals(
+            listOf("tlsrec-split"),
+            DptsLearning.confirmedWinners(plan, observations(plan)),
+        )
     }
 
     @Test fun noTrainingFromAPITimeoutsOrAnIncompleteOrDuplicatedSequence() {
         val plan = DptsScript.compile(source)
-        assertTrue(DptsLearning.confirmedWinners(plan,
-            observations(plan, methodSuccess = false)).isEmpty())
-        assertTrue(DptsLearning.confirmedWinners(plan,
-            observations(plan, plainSuccess = true)).isEmpty())
-        assertTrue(DptsLearning.confirmedWinners(plan,
-            observations(plan, candidateHTTP = 404)).isEmpty())
-        assertTrue(DptsLearning.confirmedWinners(plan,
-            observations(plan).dropLast(1)).isEmpty())
+        assertTrue(
+            DptsLearning.confirmedWinners(
+                plan,
+                observations(plan, methodSuccess = false),
+            ).isEmpty(),
+        )
+        assertTrue(
+            DptsLearning.confirmedWinners(
+                plan,
+                observations(plan, plainSuccess = true),
+            ).isEmpty(),
+        )
+        assertTrue(
+            DptsLearning.confirmedWinners(
+                plan,
+                observations(plan, candidateHTTP = 404),
+            ).isEmpty(),
+        )
+        assertTrue(
+            DptsLearning.confirmedWinners(
+                plan,
+                observations(plan).dropLast(1),
+            ).isEmpty(),
+        )
         val original = observations(plan)
-        assertTrue(DptsLearning.confirmedWinners(plan,
-            original.dropLast(1) + original.first()).isEmpty())
+        assertTrue(
+            DptsLearning.confirmedWinners(
+                plan,
+                original.dropLast(1) + original.first(),
+            ).isEmpty(),
+        )
 
         val disabled = DptsScript.compile(source.replace("learn observe", "learn off"))
-        assertTrue(DptsLearning.confirmedWinners(disabled,
-            observations(disabled)).isEmpty())
+        assertTrue(
+            DptsLearning.confirmedWinners(
+                disabled,
+                observations(disabled),
+            ).isEmpty(),
+        )
 
-        val api = DptsScript.compile(source.replace("www.youtube.com",
-            "youtubei.googleapis.com"))
-        assertTrue(DptsLearning.confirmedWinners(api,
-            observations(api)).isEmpty())
+        val api = DptsScript.compile(
+            source.replace(
+                "www.youtube.com",
+                "youtubei.googleapis.com",
+            ),
+        )
+        assertTrue(
+            DptsLearning.confirmedWinners(
+                api,
+                observations(api),
+            ).isEmpty(),
+        )
     }
 
     @Test fun http2ProofAndPartialAddressEvidenceStaySeparate() {
@@ -66,10 +107,16 @@ class DptsLearningTest {
         val rows = observations(plan)
         assertEquals(listOf("tlsrec-split"), DptsLearning.confirmedWinners(plan, rows))
         val partial = rows.mapIndexed { i, row ->
-            if (plan.probes[i].ipIndex == 0 && row.strategy != "plain")
-                row.copy(result = row.result.copy(outcome = "timeout_tls_no_reply", tlsStage = "clienthello_sent",
-                    httpStatus = 0, bodyBytes = 0, alpn = "-"))
-            else row
+            if (plan.probes[i].ipIndex == 0 && row.strategy != "plain") {
+                row.copy(
+                    result = row.result.copy(
+                        outcome = "timeout_tls_no_reply", tlsStage = "clienthello_sent",
+                        httpStatus = 0, bodyBytes = 0, alpn = "-",
+                    ),
+                )
+            } else {
+                row
+            }
         }
         val evidence = DptsLearning.analyze(plan, partial)
         assertEquals("verified_single_ip_only", evidence.reason)
@@ -130,8 +177,11 @@ class DptsLearningTest {
     @Test fun tlsOnlyAndVerifiedHttpUseDistinctEvidenceCounters() {
         val plan = DptsScript.compile(source)
         val rows = observations(plan).map { row ->
-            if (row.strategy == "plain") row else row.copy(result = row.result.copy(
-                outcome = "timeout_headers", httpStatus = 0, bodyBytes = 0))
+            if (row.strategy == "plain") {
+                row
+            } else {
+                row.copy(result = row.result.copy(outcome = "timeout_headers", httpStatus = 0, bodyBytes = 0))
+            }
         }
         val evidence = DptsLearning.analyze(plan, rows)
         assertEquals(6, evidence.tlsVerified)
@@ -148,7 +198,8 @@ class DptsLearningTest {
     @Test fun explicitLegacySuiteCannotTrainFromScript() {
         val plan = DptsScript.compile(
             "dpts 1\nname API sweep\nhost youtubei.googleapis.com\n" +
-                "learn observe\nsuite api_ipv4_sweep")
+                "learn observe\nsuite api_ipv4_sweep",
+        )
         assertTrue(DptsLearning.confirmedWinners(plan, emptyList()).isEmpty())
     }
 
@@ -157,8 +208,11 @@ class DptsLearningTest {
         val rows = observations(plan)
         for (size in listOf(-1L, 127L, 257L, Long.MAX_VALUE)) {
             val changed = rows.map { row ->
-                if (row.strategy == "plain") row
-                else row.copy(result = row.result.copy(bodyBytes = size))
+                if (row.strategy == "plain") {
+                    row
+                } else {
+                    row.copy(result = row.result.copy(bodyBytes = size))
+                }
             }
             val evidence = DptsLearning.analyze(plan, changed)
             assertEquals(0, evidence.htmlVerified)
@@ -166,8 +220,11 @@ class DptsLearningTest {
         }
         for (size in listOf(128L, 256L)) {
             val changed = rows.map { row ->
-                if (row.strategy == "plain") row
-                else row.copy(result = row.result.copy(bodyBytes = size))
+                if (row.strategy == "plain") {
+                    row
+                } else {
+                    row.copy(result = row.result.copy(bodyBytes = size))
+                }
             }
             assertEquals(listOf("tlsrec-split"), DptsLearning.confirmedWinners(plan, changed))
         }
@@ -177,7 +234,8 @@ class DptsLearningTest {
         val plan = DptsScript.compile(
             "dpts 1\nhost www.youtube.com\nlearn observe\n" +
                 "https methods=plain ips=2 attempts=3 timeout_ms=1000\n" +
-                "https methods=tlsrec-split ips=2 attempts=3 timeout_ms=12000")
+                "https methods=tlsrec-split ips=2 attempts=3 timeout_ms=12000",
+        )
         val rows = observations(plan)
         val evidence = DptsLearning.analyze(plan, rows)
         assertEquals(6, evidence.htmlVerified)
@@ -203,8 +261,11 @@ class DptsLearningTest {
         val rows = observations(plan)
         for ((applied, skipped) in listOf(0L to 0L, 0L to 1L, 1L to 1L, 2L to 0L)) {
             val changed = rows.map { row ->
-                if (row.strategy == "plain") row
-                else row.copy(result = row.result.copy(appliedDelta = applied, skippedDelta = skipped))
+                if (row.strategy == "plain") {
+                    row
+                } else {
+                    row.copy(result = row.result.copy(appliedDelta = applied, skippedDelta = skipped))
+                }
             }
             val evidence = DptsLearning.analyze(plan, changed)
             assertEquals(6, evidence.htmlVerified)

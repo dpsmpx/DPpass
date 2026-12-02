@@ -31,8 +31,10 @@ internal class RootByeDpi(private val context: Context) :
         try {
             val owner = RootOwnerIdentity(android.os.Process.myPid(), RootProcessIdentity.currentAppStartTime())
             val script = launchScript(binary, localHosts, hosts.isEmpty, owner, helper, admission.ipv6Output)
-            val startup = lifecycle.start(cleanup(), script, owner, preservePreviousOwner = true,
-                prepare = helper?.install(ROOT) ?: ":")
+            val startup = lifecycle.start(
+                cleanup(), script, owner, preservePreviousOwner = true,
+                prepare = helper?.install(ROOT) ?: ":",
+            )
             rootLaunchWithRollback(
                 launch = { execute(startup) },
                 rollback = { execute(lifecycle.stop(cleanup())) },
@@ -46,10 +48,17 @@ internal class RootByeDpi(private val context: Context) :
         binary: File, hosts: File, allHosts: Boolean, owner: RootOwnerIdentity,
         helper: RootHelperDeployment.Staged?, enableIPv6: Boolean,
     ): String {
-        val args = if (allHosts) ByeDpiRuntime.strategy
-            else ByeDpiRuntime.strategy + listOf("--hosts", "$ROOT/hosts", "--auto=none")
-        fun command(address: String) = (listOf("$ROOT/ciadpi", "--ip", address, "--port", PORT.toString(),
-            "--transparent", "--no-domain") + args).joinToString(" ") { quote(it) }
+        val args = if (allHosts) {
+            ByeDpiRuntime.strategy
+        } else {
+            ByeDpiRuntime.strategy + listOf("--hosts", "$ROOT/hosts", "--auto=none")
+        }
+        fun command(address: String) = (
+            listOf(
+                "$ROOT/ciadpi", "--ip", address, "--port", PORT.toString(),
+                "--transparent", "--no-domain",
+            ) + args
+            ).joinToString(" ") { quote(it) }
         val watchdog = lifecycle.watchdog(
             RootProcessIdentity.appAlive(owner.pid, owner.startTime) + " && " + healthy(),
             cleanup(false),
@@ -69,12 +78,15 @@ internal class RootByeDpi(private val context: Context) :
             "iptables -t nat -C OUTPUT " + RULE,
         )
         if (enableIPv6) {
-            lines += RootFirewallCleanup.optionalIPv6(RootFirewallCleanup.Kind.SOCKET, "$ROOT/ipv6.intent", listOf(
-                startListener(command("::1"), "pid6", "log6"),
-                RootFirewallCleanup.markIntent("$ROOT/ipv6.intent"),
-                "ip6tables -t nat -I OUTPUT " + RULE,
-                "ip6tables -t nat -C OUTPUT " + RULE,
-            ))
+            lines += RootFirewallCleanup.optionalIPv6(
+                RootFirewallCleanup.Kind.SOCKET, "$ROOT/ipv6.intent",
+                listOf(
+                    startListener(command("::1"), "pid6", "log6"),
+                    RootFirewallCleanup.markIntent("$ROOT/ipv6.intent"),
+                    "ip6tables -t nat -I OUTPUT " + RULE,
+                    "ip6tables -t nat -C OUTPUT " + RULE,
+                ),
+            )
         }
         return lines.joinToString("\n")
     }
@@ -117,6 +129,7 @@ internal class RootByeDpi(private val context: Context) :
     private companion object {
         const val ROOT = RootLifecycleTransaction.BYEDPI_DIRECTORY
         const val PORT = 40529
+
         // Exclude daemon's root-owned sockets and local destinations to avoid recursion.
         const val RULE = RootAdapterCleanup.BYEDPI_RULE
     }

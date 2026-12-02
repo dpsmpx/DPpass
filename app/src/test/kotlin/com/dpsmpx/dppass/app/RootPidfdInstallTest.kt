@@ -1,12 +1,12 @@
 package com.dpsmpx.dppass.app
 
-import java.io.File
-import java.nio.file.Files
-import java.security.MessageDigest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
+import java.security.MessageDigest
 
 class RootPidfdInstallTest {
     @Test fun socketPublicationRequiresItsOwnVersionAndOnlyRunsVersionCheck() {
@@ -21,9 +21,13 @@ class RootPidfdInstallTest {
             source.writeText(contents)
             val digest = MessageDigest.getInstance("SHA-256").digest(contents.encodeToByteArray())
                 .joinToString("") { "%02x".format(it) }
-            return RootCommandRunner.run(listOf("/bin/sh", "-c",
-                RootPidfdInstall.script(dir.path, source.path, digest, RootPackagedHelper.SOCKET)),
-                timeoutMillis = 5000).exitCode
+            return RootCommandRunner.run(
+                listOf(
+                    "/bin/sh", "-c",
+                    RootPidfdInstall.script(dir.path, source.path, digest, RootPackagedHelper.SOCKET),
+                ),
+                timeoutMillis = 5000,
+            ).exitCode
         }
         try {
             assertFalse(install("dppass-root-pidfd/1") == 0)
@@ -77,8 +81,13 @@ class RootPidfdInstallTest {
         val source = File(dir, "source")
         val target = File(dir, "root-pidfd").apply { writeText("old helper") }
         val digest = "0".repeat(64)
-        fun run() = RootCommandRunner.run(listOf("/bin/sh", "-c",
-            RootPidfdInstall.script(dir.path, source.path, digest)), timeoutMillis = 5000).exitCode
+        fun run() = RootCommandRunner.run(
+            listOf(
+                "/bin/sh", "-c",
+                RootPidfdInstall.script(dir.path, source.path, digest),
+            ),
+            timeoutMillis = 5000,
+        ).exitCode
         try {
             assertFalse(run() == 0)
             source.mkdir()

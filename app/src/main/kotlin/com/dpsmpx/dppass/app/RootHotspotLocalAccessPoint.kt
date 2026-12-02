@@ -22,25 +22,28 @@ internal object RootHotspotLocalAccessPoint {
         onFailed: () -> Unit = {},
     ) {
         try {
-            wifi.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
-                override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
-                    onStarted.invoke(reservation)
-                    pending.started(reservation)
-                }
-
-                override fun onStopped() {
-                    try {
-                        pending.failed(IllegalStateException("Точка доступа остановилась"))
-                    } finally {
-                        onStopped.invoke()
+            wifi.startLocalOnlyHotspot(
+                object : WifiManager.LocalOnlyHotspotCallback() {
+                    override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
+                        onStarted.invoke(reservation)
+                        pending.started(reservation)
                     }
-                }
 
-                override fun onFailed(reason: Int) {
-                    onFailed.invoke()
-                    pending.failed(IllegalStateException("Отказ Android: $reason"))
-                }
-            }, handler)
+                    override fun onStopped() {
+                        try {
+                            pending.failed(IllegalStateException("Точка доступа остановилась"))
+                        } finally {
+                            onStopped.invoke()
+                        }
+                    }
+
+                    override fun onFailed(reason: Int) {
+                        onFailed.invoke()
+                        pending.failed(IllegalStateException("Отказ Android: $reason"))
+                    }
+                },
+                handler,
+            )
         } catch (failure: Throwable) {
             try {
                 pending.failed(failure)

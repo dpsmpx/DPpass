@@ -40,18 +40,24 @@ internal object RootPidfdCleanup {
 
     fun stopExecutable(directory: String, name: String, executable: String, requirePidfd: Boolean = false): String {
         require(name in listOf("pid", "pid6"))
-        return stop(directory, name, "stop-executable", quote(executable),
-            RootProcessIdentity.stopExecutable("$directory/$name", executable), requirePidfd = requirePidfd)
+        return stop(
+            directory, name, "stop-executable", quote(executable),
+            RootProcessIdentity.stopExecutable("$directory/$name", executable), requirePidfd = requirePidfd,
+        )
     }
 
     fun stopWatchdog(
         directory: String, script: String, shell: String = "/system/bin/sh", requirePidfd: Boolean = false,
     ): String =
-        stop(directory, "watch.pid", "stop-script", "\"\$interpreter\" " + quote(script),
-            RootProcessIdentity.stopScript("$directory/watch.pid", script), shell, requirePidfd)
+        stop(
+            directory, "watch.pid", "stop-script", "\"\$interpreter\" " + quote(script),
+            RootProcessIdentity.stopScript("$directory/watch.pid", script), shell, requirePidfd,
+        )
 
-    private fun stop(directory: String, name: String, mode: String, arguments: String,
-                     legacy: String, watchdogShell: String? = null, requirePidfd: Boolean = false): String {
+    private fun stop(
+        directory: String, name: String, mode: String, arguments: String,
+        legacy: String, watchdogShell: String? = null, requirePidfd: Boolean = false,
+    ): String {
         val pidFile = quote("$directory/$name")
         val identity = quote("$directory/$name.identity")
         val marker = quote("$directory/pidfd.required")

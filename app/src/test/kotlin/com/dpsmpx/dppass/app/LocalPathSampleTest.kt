@@ -11,8 +11,10 @@ class LocalPathSampleTest {
 
     @Test fun subtractsStartupBaselineAndSeparatesOtherTraffic() {
         val base = sample(100, 200, 300, 400)
-        assertEquals(LocalPathDelta(10, 20, 40, 60),
-            sample(110, 220, 350, 480).deltaFrom(base))
+        assertEquals(
+            LocalPathDelta(10, 20, 40, 60),
+            sample(110, 220, 350, 480).deltaFrom(base),
+        )
     }
 
     @Test fun emptyIntervalIsNotAFailure() {

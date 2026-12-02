@@ -1,7 +1,7 @@
 package com.dpsmpx.dppass.app
 
-import org.json.JSONObject
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -19,9 +19,12 @@ class StrategyModelStatusTest {
         model.put("sparse", JSONObject().put("0", 0.2).put("9", -0.2).put("1", 0.1))
         model.put("context_observations", JSONArray("[4,2,0,0,0,0,0,0,0]"))
         model.put("observations", 6)
-        model.put("verified_html_bias", JSONArray().apply {
-            repeat(3) { put(JSONArray().apply { repeat(6) { put(0.0) } }) }
-        })
+        model.put(
+            "verified_html_bias",
+            JSONArray().apply {
+                repeat(3) { put(JSONArray().apply { repeat(6) { put(0.0) } }) }
+            },
+        )
         model.put("verified_html_observations", JSONArray("[1,0,0]"))
         val raw = model.toString().encodeToByteArray()
         val status = assertNotNull(Zapret2NeuralModel.strategyStatus(raw))
@@ -45,7 +48,7 @@ class StrategyModelStatusTest {
         val raw = model.toString().encodeToByteArray()
         val state = assertNotNull(Zapret2NeuralModel.strategyStatus(raw, kind))
         assertEquals(9, state.contexts.size)
-        assertEquals(listOf(2L,3L,0L,4L,5L,0L,1L,0L,0L), state.contexts.map { it.observations })
+        assertEquals(listOf(2L, 3L, 0L, 4L, 5L, 0L, 1L, 0L, 0L), state.contexts.map { it.observations })
         assertEquals(1, state.contexts[4].sparse)
         assertEquals(15L, state.observations)
         assertEquals(emptyList<Long>(), state.html)
@@ -62,8 +65,8 @@ class StrategyModelStatusTest {
         val raw = model.toString().encodeToByteArray()
         val state = assertNotNull(Zapret2NeuralModel.strategyStatus(raw, kind))
         assertEquals(6, state.contexts.size)
-        assertEquals(listOf(1L,2L,3L,4L,5L,6L), state.contexts.map { it.observations })
-        assertEquals(listOf(2,0,0,0,0,1), state.contexts.map { it.sparse })
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L, 6L), state.contexts.map { it.observations })
+        assertEquals(listOf(2, 0, 0, 0, 0, 1), state.contexts.map { it.sparse })
         assertEquals(Zapret2NeuralModel.denseCount(kind, state.hidden, state.deep), state.dense)
         assertEquals(minOf(10_000L - state.dense, 4096L), state.contexts.sumOf { it.quota })
         assertEquals(emptyList<Long>(), state.html)

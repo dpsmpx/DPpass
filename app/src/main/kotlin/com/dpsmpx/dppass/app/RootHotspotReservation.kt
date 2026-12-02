@@ -124,8 +124,12 @@ internal class RootHotspotReservation<R : Any>(private val release: (R) -> Unit)
         for (resource in work) releaseOne(resource)
         val problem = synchronized(monitor) {
             val unresolved = discarded.values.filter { it.state != ReleaseState.RELEASED }
-            if (unresolved.isEmpty()) null else CleanupUnconfirmed().also { error ->
-                unresolved.mapNotNull { it.failure }.forEach { if (it !== error) error.addSuppressed(it) }
+            if (unresolved.isEmpty()) {
+                null
+            } else {
+                CleanupUnconfirmed().also { error ->
+                    unresolved.mapNotNull { it.failure }.forEach { if (it !== error) error.addSuppressed(it) }
+                }
             }
         }
         if (problem != null) throw problem

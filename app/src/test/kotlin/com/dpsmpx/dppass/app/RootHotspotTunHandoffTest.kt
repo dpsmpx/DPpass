@@ -1,11 +1,11 @@
 package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.engine.TunInput
-import java.io.Closeable
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.Closeable
 
 class RootHotspotTunHandoffTest {
     private val session = RootHotspotAdmission.Session(9, 12, RootHotspotAdmission.Mode.VPN)

@@ -14,8 +14,8 @@ import com.dpsmpx.dppass.core.JsonString
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
-import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Logger
+import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.BackendCompiler
 import com.dpsmpx.dppass.engine.CapabilityChecker
 import com.dpsmpx.dppass.engine.CompilePlan
@@ -169,18 +169,24 @@ class ActivationService(
             timing.record(ActivationTiming.Phase.WAIT_LOCK, started)
             if (expectedState != null && state !== expectedState) {
                 // A background refresh must not replace a newer activation.
-                val reason = Diagnostic.error(DiagCode.ACTIVATION_REJECTED,
-                    "активная конфигурация изменилась во время фонового обновления; результат не применён")
+                val reason = Diagnostic.error(
+                    DiagCode.ACTIVATION_REJECTED,
+                    "активная конфигурация изменилась во время фонового обновления; результат не применён",
+                )
                 return@withLock ActivationResult.Rejected(
-                    ActivationRecord(state.nextRevision, clock.nowMillis(), source, sourceChecksum, null,
-                        profileId?.value, ActivationStatus.REJECTED, ActivationStep.COMMIT, reason.message),
+                    ActivationRecord(
+                        state.nextRevision, clock.nowMillis(), source, sourceChecksum, null,
+                        profileId?.value, ActivationStatus.REJECTED, ActivationStep.COMMIT, reason.message,
+                    ),
                     listOf(reason),
                 )
             }
             activateLocked(ir, source, sourceChecksum, profileId, withTun, preCheck, relatedCommit, relatedBookBytes)
         }
-        timing.record(ActivationTiming.Phase.TOTAL, started,
-            if (result is ActivationResult.Activated) ActivationTiming.Outcome.ACTIVATED else ActivationTiming.Outcome.REJECTED)
+        timing.record(
+            ActivationTiming.Phase.TOTAL, started,
+            if (result is ActivationResult.Activated) ActivationTiming.Outcome.ACTIVATED else ActivationTiming.Outcome.REJECTED,
+        )
         return result
     }
 
@@ -323,18 +329,30 @@ class ActivationService(
         if (saved is Outcome.Success) {
             state = next
             val cleaned = store.finishRelated()
-            return if (cleaned is Outcome.Success) saved else Outcome.Success(Unit, saved.diagnostics + Diagnostic.warning(
-                DiagCode.STORAGE_WRITE_FAILED, "записи сохранены; журнал требует восстановления при перезапуске"
-            ).copy(causes = cleaned.diagnostics))
+            return if (cleaned is Outcome.Success) {
+                saved
+            } else {
+                Outcome.Success(
+                    Unit,
+                    saved.diagnostics + Diagnostic.warning(
+                        DiagCode.STORAGE_WRITE_FAILED, "записи сохранены; журнал требует восстановления при перезапуске",
+                    ).copy(causes = cleaned.diagnostics),
+                )
+            }
         }
         val restored = store.recoverRelated()
         if (restored is Outcome.Success) return saved
         // Both writes failed: the first activation is still on disk.
         // Report the actual active configuration, never pretend it was restored.
         state = next
-        return Outcome.Success(Unit, listOf(Diagnostic.warning(
-            DiagCode.STORAGE_WRITE_FAILED, "конфигурация сохранена, но связанная запись и восстановление прежней конфигурации не удались"
-        ).copy(causes = saved.diagnostics + restored.diagnostics)))
+        return Outcome.Success(
+            Unit,
+            listOf(
+                Diagnostic.warning(
+                    DiagCode.STORAGE_WRITE_FAILED, "конфигурация сохранена, но связанная запись и восстановление прежней конфигурации не удались",
+                ).copy(causes = saved.diagnostics + restored.diagnostics),
+            ),
+        )
     }
 
     private fun trim(h: List<ActivationRecord>): List<ActivationRecord> = h.takeLast(historyLimit)

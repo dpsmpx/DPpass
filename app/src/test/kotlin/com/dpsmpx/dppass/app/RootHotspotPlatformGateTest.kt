@@ -10,10 +10,14 @@ class RootHotspotPlatformGateTest {
     private val request = RootHotspotLifecycle.Request(9, RootHotspotAdmission.Mode.VPN)
     private val session = RootHotspotAdmission.Session(9, 12, request.mode)
     private val identity = RootHotspotInterfaceEvidence.Identity(session, "wlan1", "192.168.43.1")
-    private val active = RootHotspotPlatformGate.Observation(request,
-        RootHotspotInterfaceEvidence.PlatformState.LOCAL_ONLY, setOf("wlan1"), "192.168.43.1", false)
-    private val absent = RootHotspotPlatformGate.Observation(request,
-        RootHotspotInterfaceEvidence.PlatformState.ABSENT, emptySet(), null, true)
+    private val active = RootHotspotPlatformGate.Observation(
+        request,
+        RootHotspotInterfaceEvidence.PlatformState.LOCAL_ONLY, setOf("wlan1"), "192.168.43.1", false,
+    )
+    private val absent = RootHotspotPlatformGate.Observation(
+        request,
+        RootHotspotInterfaceEvidence.PlatformState.ABSENT, emptySet(), null, true,
+    )
 
     private class Resource
     private inner class Fixture {
@@ -21,13 +25,16 @@ class RootHotspotPlatformGateTest {
         var observation: RootHotspotPlatformGate.Observation? = active
         var hasAp = true
         var onRead: () -> Unit = {}
-        val gate = RootHotspotPlatformGate<Resource>(request, RootHotspotInventoryObserver { args ->
-            val links = "1: lo: <LOOPBACK> mtu 65536\n" +
-                if (hasAp) "12: wlan1: <UP> mtu 1500\n" else ""
-            val addresses = "1: lo inet 127.0.0.1/8 scope host lo\n" +
-                if (hasAp) "12: wlan1 inet 192.168.43.1/24 scope global wlan1\n" else ""
-            RootCommandRunner.CompleteResult(0, if ("link" in args) links else addresses)
-        }) { onRead(); observation }
+        val gate = RootHotspotPlatformGate<Resource>(
+            request,
+            RootHotspotInventoryObserver { args ->
+                val links = "1: lo: <LOOPBACK> mtu 65536\n" +
+                    if (hasAp) "12: wlan1: <UP> mtu 1500\n" else ""
+                val addresses = "1: lo inet 127.0.0.1/8 scope host lo\n" +
+                    if (hasAp) "12: wlan1 inet 192.168.43.1/24 scope global wlan1\n" else ""
+                RootCommandRunner.CompleteResult(0, if ("link" in args) links else addresses)
+            },
+        ) { onRead(); observation }
         fun start() { gate.dispatched(); gate.started(resource) }
     }
 

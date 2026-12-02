@@ -20,17 +20,25 @@ class RootHotspotPlatformObservationSourceTest {
         var upstream = "null"
         var proof: RootHotspotPlatformObservationSource.OwnerEvidence? = active
         var afterRead: () -> Unit = {}
-        val source = RootHotspotPlatformObservationSource(request,
+        val source = RootHotspotPlatformObservationSource(
+            request,
             RootHotspotTetherObserver {
-                RootCommandRunner.CompleteResult(0, "Tethering:\n Tether state:\n" + row +
-                    "Upstream wanted: false\nCurrent upstream interface(s): $upstream\n" +
-                    "Hardware offload:\n fixture\nLog:\n<log removed for brevity>\n")
+                RootCommandRunner.CompleteResult(
+                    0,
+                    "Tethering:\n Tether state:\n" + row +
+                        "Upstream wanted: false\nCurrent upstream interface(s): $upstream\n" +
+                        "Hardware offload:\n fixture\nLog:\n<log removed for brevity>\n",
+                )
             },
             RootHotspotInventoryObserver { args ->
-                val output = if ("link" in args) "1: lo: <LOOPBACK> mtu 65536\n" + link
-                    else "1: lo inet 127.0.0.1/8 scope host lo\n" + address
+                val output = if ("link" in args) {
+                    "1: lo: <LOOPBACK> mtu 65536\n" + link
+                } else {
+                    "1: lo inet 127.0.0.1/8 scope host lo\n" + address
+                }
                 RootCommandRunner.CompleteResult(0, output)
-            }) { proof.also { afterRead() } }
+            },
+        ) { proof.also { afterRead() } }
         fun gone() { row = ""; link = ""; address = ""; proof = retired }
     }
 

@@ -1,8 +1,8 @@
 package com.dpsmpx.dppass.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class RootHotspotServiceHealthTest {
@@ -23,8 +23,10 @@ class RootHotspotServiceHealthTest {
             state = if (stopOk) RootHotspotLifecycle.State.IDLE else RootHotspotLifecycle.State.CLEANUP_PENDING
             return if (stopOk) RootHotspotLifecycle.StopResult.STOPPED else RootHotspotLifecycle.StopResult.CLEANUP_PENDING
         }
-        override fun snapshot() = RootHotspotLifecycle.Snapshot(state,
-            if (state == RootHotspotLifecycle.State.READY) RootHotspotAdmission.Session(request.generation, 12, request.mode) else null)
+        override fun snapshot() = RootHotspotLifecycle.Snapshot(
+            state,
+            if (state == RootHotspotLifecycle.State.READY) RootHotspotAdmission.Session(request.generation, 12, request.mode) else null,
+        )
         override fun verifyReady(): Boolean {
             checks++
             duringCheck()
@@ -37,9 +39,12 @@ class RootHotspotServiceHealthTest {
         lateinit var runtime: Runtime
         val request: RootHotspotLifecycle.Request
         init {
-            assertEquals(RootHotspotServiceOwner.Result.READY, owner.start(mode) {
-                Runtime(it).also { runtime = it }
-            })
+            assertEquals(
+                RootHotspotServiceOwner.Result.READY,
+                owner.start(mode) {
+                    Runtime(it).also { runtime = it }
+                },
+            )
             request = requireNotNull(owner.snapshot().request)
         }
         fun check() = owner.checkReady(request)

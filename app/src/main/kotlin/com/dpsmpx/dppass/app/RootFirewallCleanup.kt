@@ -30,9 +30,11 @@ internal object RootFirewallCleanup {
     // For an inaccessible optional IPv6 table, a persisted intent means
     // cleanup cannot be confirmed. Old installs lacking intent metadata
     // retain the legacy optional-table behavior, pending migration tests.
-    fun remove(kind: Kind, command: String, rules: List<String>, optional: Boolean = false,
-               intentFile: String? = null, chain: Chain = Chain.OUTPUT,
-               retireIntent: Boolean = true): String {
+    fun remove(
+        kind: Kind, command: String, rules: List<String>, optional: Boolean = false,
+        intentFile: String? = null, chain: Chain = Chain.OUTPUT,
+        retireIntent: Boolean = true,
+    ): String {
         require(command == "iptables" || command == "ip6tables")
         require(rules.isNotEmpty())
         require(!optional || intentFile != null)

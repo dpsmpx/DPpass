@@ -27,8 +27,10 @@ class UpdateCacheTest {
             Files.setLastModifiedTime(toPath(), FileTime.fromMillis(modified))
         }
 
-    private fun reserve(dir: File, incoming: Long = 1, limit: Long = 20,
-        check: () -> Unit = {}) =
+    private fun reserve(
+        dir: File, incoming: Long = 1, limit: Long = 20,
+        check: () -> Unit = {},
+    ) =
         UpdateCache.reserve(dir, keep, incoming, now, check, limit, grace)
 
     @Test fun staleManagedFilesRemovedAndSelectedRetained() = withCache { dir ->

@@ -27,14 +27,22 @@ class RootHotspotServiceOwnerTest {
         override fun stop(): RootHotspotLifecycle.StopResult {
             stops++
             beforeStop()
-            state = if (stopResult == RootHotspotLifecycle.StopResult.STOPPED)
-                RootHotspotLifecycle.State.IDLE else RootHotspotLifecycle.State.CLEANUP_PENDING
+            state = if (stopResult == RootHotspotLifecycle.StopResult.STOPPED) {
+                RootHotspotLifecycle.State.IDLE
+            } else {
+                RootHotspotLifecycle.State.CLEANUP_PENDING
+            }
             return stopResult
         }
-        override fun snapshot() = RootHotspotLifecycle.Snapshot(state,
-            if (state == RootHotspotLifecycle.State.READY)
-                RootHotspotAdmission.Session(request.generation, 12, request.mode) else null,
-            request = request.takeUnless { state == RootHotspotLifecycle.State.IDLE })
+        override fun snapshot() = RootHotspotLifecycle.Snapshot(
+            state,
+            if (state == RootHotspotLifecycle.State.READY) {
+                RootHotspotAdmission.Session(request.generation, 12, request.mode)
+            } else {
+                null
+            },
+            request = request.takeUnless { state == RootHotspotLifecycle.State.IDLE },
+        )
     }
 
     @Test fun staleCallbacksCannotStopReplacementSession() {
@@ -58,9 +66,12 @@ class RootHotspotServiceOwnerTest {
     @Test fun pendingCleanupBlocksNewServiceAndCanBeRetried() {
         val service = RootHotspotServiceOwner()
         lateinit var runtime: Runtime
-        assertEquals(RootHotspotServiceOwner.Result.READY, service.start(mode) {
-            Runtime(it).also { runtime = it }
-        })
+        assertEquals(
+            RootHotspotServiceOwner.Result.READY,
+            service.start(mode) {
+                Runtime(it).also { runtime = it }
+            },
+        )
         val request = requireNotNull(service.snapshot().request)
         runtime.stopResult = RootHotspotLifecycle.StopResult.CLEANUP_PENDING
         assertEquals(RootHotspotServiceOwner.Result.CLEANUP_PENDING, service.stop(request))
@@ -72,24 +83,30 @@ class RootHotspotServiceOwnerTest {
 
     @Test fun stopDuringFactoryPreventsRuntimeStart() {
         val service = RootHotspotServiceOwner()
-        assertEquals(RootHotspotServiceOwner.Result.STOPPED, service.start(mode) { request ->
-            assertEquals(RootHotspotServiceOwner.Result.CANCEL_REQUESTED, service.stop(request))
-            Runtime(request).apply { beforeStart = { error("cancelled") } }
-        })
+        assertEquals(
+            RootHotspotServiceOwner.Result.STOPPED,
+            service.start(mode) { request ->
+                assertEquals(RootHotspotServiceOwner.Result.CANCEL_REQUESTED, service.stop(request))
+                Runtime(request).apply { beforeStart = { error("cancelled") } }
+            },
+        )
         assertEquals(RootHotspotServiceOwner.State.IDLE, service.snapshot().state)
     }
 
     @Test fun stopDuringStartRollsBackBeforeReady() {
         val service = RootHotspotServiceOwner()
         lateinit var runtime: Runtime
-        assertEquals(RootHotspotServiceOwner.Result.STOPPED, service.start(mode) { request ->
-            Runtime(request).also {
-                runtime = it
-                it.beforeStart = {
-                    assertEquals(RootHotspotServiceOwner.Result.CANCEL_REQUESTED, service.stop(request))
+        assertEquals(
+            RootHotspotServiceOwner.Result.STOPPED,
+            service.start(mode) { request ->
+                Runtime(request).also {
+                    runtime = it
+                    it.beforeStart = {
+                        assertEquals(RootHotspotServiceOwner.Result.CANCEL_REQUESTED, service.stop(request))
+                    }
                 }
-            }
-        })
+            },
+        )
         assertEquals(1, runtime.stops)
         assertEquals(RootHotspotServiceOwner.State.IDLE, service.snapshot().state)
     }

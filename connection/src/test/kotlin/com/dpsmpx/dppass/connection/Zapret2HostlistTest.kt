@@ -16,9 +16,11 @@ class Zapret2HostlistTest {
     }
 
     @Test fun unsafeOrInvalidInputIsRejected() {
-        listOf("../etc/passwd", "--new", "example.org;id", "https://example.org",
+        listOf(
+            "../etc/passwd", "--new", "example.org;id", "https://example.org",
             "*.example.org", "exa mple.org", "localhost", "192.168.1.1",
-            "a..org", "bad_domain.org", "a".repeat(64) + ".org").forEach {
+            "a..org", "bad_domain.org", "a".repeat(64) + ".org",
+        ).forEach {
             assertTrue(Zapret2Hostlist.parse(it).isFailure, "Must reject: $it")
         }
     }

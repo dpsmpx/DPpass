@@ -126,9 +126,13 @@ internal class RootRuntimeCoordinator {
         mutex.withLock {
             val current = owner ?: return@withLock Result.success(Unit)
             if (!current.abandoned) {
-                return@withLock if (requireIdle) Result.failure(
-                    IllegalStateException("ROOT: another service still owns the resources"),
-                ) else Result.success(Unit)
+                return@withLock if (requireIdle) {
+                    Result.failure(
+                        IllegalStateException("ROOT: another service still owns the resources"),
+                    )
+                } else {
+                    Result.success(Unit)
+                }
             }
             val result = current.delegate.stopForCleanup()
             if (result.isSuccess) owner = null

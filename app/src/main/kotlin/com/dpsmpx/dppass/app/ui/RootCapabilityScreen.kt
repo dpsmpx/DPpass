@@ -4,8 +4,8 @@ import android.app.AlertDialog
 import android.os.Build
 import android.view.View
 import com.dpsmpx.dppass.R
-import com.dpsmpx.dppass.app.DptsDiagnosticJob
 import com.dpsmpx.dppass.app.AppGraph
+import com.dpsmpx.dppass.app.DptsDiagnosticJob
 import com.dpsmpx.dppass.app.DptsReportCopy
 import com.dpsmpx.dppass.app.RootCapabilitySurvey
 import com.dpsmpx.dppass.app.TunnelState
@@ -111,8 +111,7 @@ internal class RootCapabilityScreen(host: Host) : SubScreen(host, R.string.root_
                     R.string.root_capability_v6mangle to report.ipv6Mangle,
                 )
                 result.text = rows.joinToString("\n") { (label, available) ->
-                    context.getString(label) + ": " + context.getString(
-                        if (available) R.string.root_capability_yes else R.string.root_capability_no)
+                    context.getString(label) + ": " + context.getString(if (available) R.string.root_capability_yes else R.string.root_capability_no)
                 }
             }
         }

@@ -84,8 +84,10 @@ internal class DptsReportArchive(private val directory: File) {
     }
 
     private fun damaged(file: File, raw: ByteArray): Damaged =
-        Damaged(file.name.removeSuffix(".report"), raw.size,
-            MessageDigest.getInstance("SHA-256").digest(raw).joinToString("") { "%02x".format(it.toInt() and 255) })
+        Damaged(
+            file.name.removeSuffix(".report"), raw.size,
+            MessageDigest.getInstance("SHA-256").digest(raw).joinToString("") { "%02x".format(it.toInt() and 255) },
+        )
 
     fun inventory(): Inventory? = synchronized(lock) {
         runCatching {
@@ -100,11 +102,16 @@ internal class DptsReportArchive(private val directory: File) {
                     continue
                 }
                 val record = decode(file, raw)
-                if (record != null) records += record
-                else corrupt += damaged(file, raw)
+                if (record != null) {
+                    records += record
+                } else {
+                    corrupt += damaged(file, raw)
+                }
             }
-            Inventory(records.sortedWith(compareByDescending<Record> { it.time }.thenBy { it.id }),
-                corrupt.sortedBy { it.id }, blocked)
+            Inventory(
+                records.sortedWith(compareByDescending<Record> { it.time }.thenBy { it.id }),
+                corrupt.sortedBy { it.id }, blocked,
+            )
         }.getOrNull()
     }
 
@@ -152,7 +159,10 @@ internal class DptsReportArchive(private val directory: File) {
     fun save(report: String, csv: String?, time: Long = Clock.SYSTEM.nowMillis()): Boolean = synchronized(lock) {
         runCatching {
             if (report.isBlank() || time <= 0 || report.length > MAX_FIELD_BYTES ||
-                (csv != null && (csv.isBlank() || csv.length > MAX_FIELD_BYTES))) return@synchronized false
+                (csv != null && (csv.isBlank() || csv.length > MAX_FIELD_BYTES))
+            ) {
+                return@synchronized false
+            }
             val text = report.encodeToByteArray()
             val matrix = csv?.encodeToByteArray()
             if (text.size !in 1..MAX_FIELD_BYTES || (matrix != null && matrix.size !in 1..MAX_FIELD_BYTES)) return@synchronized false

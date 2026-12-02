@@ -2,9 +2,9 @@ package com.dpsmpx.dppass.desktop
 
 import com.dpsmpx.dppass.connection.RegimeMemory
 import com.dpsmpx.dppass.core.Clock
-import com.dpsmpx.dppass.diagnostics.Logger
-import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Diagnostic
+import com.dpsmpx.dppass.diagnostics.Logger
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe
 import com.dpsmpx.dppass.network.NetworkAssessment
@@ -109,15 +109,19 @@ class DesktopNetworkCheck(
     internal suspend fun runForNetwork(snapshot: NetworkSnapshot): Outcome<NetworkAssessment>? =
         runInternal(Trigger.NETWORK_CHANGE, {}, snapshot)
 
-    private suspend fun runInternal(trigger: Trigger, onResult: (ProbeResult) -> Unit,
-                                    expected: NetworkSnapshot?): Outcome<NetworkAssessment>? = withContext(Dispatchers.IO) {
+    private suspend fun runInternal(
+        trigger: Trigger, onResult: (ProbeResult) -> Unit,
+        expected: NetworkSnapshot?,
+    ): Outcome<NetworkAssessment>? = withContext(Dispatchers.IO) {
         if (!checking.compareAndSet(false, true)) return@withContext null
         quiet.begin()
         try {
             assess(trigger, onResult, expected)
         } catch (_: ChangedNetwork) {
-            val diagnostic = Diagnostic.error(DiagCode.NETWORK_CHECK_UNAVAILABLE,
-                "Сеть изменилась во время проверки; результат не применён.")
+            val diagnostic = Diagnostic.error(
+                DiagCode.NETWORK_CHECK_UNAVAILABLE,
+                "Сеть изменилась во время проверки; результат не применён.",
+            )
             log.info("network_check_skipped", "reason" to Safe("network_changed"))
             log.diagnostic(diagnostic)
             Outcome.failure(diagnostic)
@@ -127,8 +131,10 @@ class DesktopNetworkCheck(
         }
     }
 
-    private suspend fun assess(trigger: Trigger, onResult: (ProbeResult) -> Unit,
-                               expected: NetworkSnapshot?): Outcome<NetworkAssessment> {
+    private suspend fun assess(
+        trigger: Trigger, onResult: (ProbeResult) -> Unit,
+        expected: NetworkSnapshot?,
+    ): Outcome<NetworkAssessment> {
         val snapshot = expected ?: observeNetwork()
         requireCurrent(snapshot)
         probeNetwork.ready()?.let {
@@ -137,8 +143,11 @@ class DesktopNetworkCheck(
         }
         requireCurrent(snapshot)
         val type = snapshot.type
-        val underlying = if (snapshot.key == null) Prober { ProbeResult(it, ProbeOutcome.UNREACHABLE) }
-            else prober(probeNetwork)
+        val underlying = if (snapshot.key == null) {
+            Prober { ProbeResult(it, ProbeOutcome.UNREACHABLE) }
+        } else {
+            prober(probeNetwork)
+        }
         val probes = Prober { request ->
             requireCurrent(snapshot)
             underlying.probe(request).also { requireCurrent(snapshot) }

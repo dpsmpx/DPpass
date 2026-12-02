@@ -2,14 +2,14 @@ package com.dpsmpx.dppass.app
 
 import android.content.Context
 import com.dpsmpx.dppass.engine.Zapret2ProbeCatalog
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlin.math.sqrt
-import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * On-device MLP with optional sparse, lazily materialized parameter capacity.
@@ -25,10 +25,15 @@ object Zapret2NeuralModel {
     ) {
         STRATEGY("strategy-v5.json", Zapret2ProbeCatalog.modelFormat, Zapret2ProbeCatalog.modelOutputs, 9),
         SERVER("server-v1.json", "dppass-server-mlp-v4", 1, ServerContextHead.CONTEXTS),
-        ROOT_SOCKET("strategy-root-socket-v6.json", Zapret2ProbeCatalog.rootSocketModelFormat,
-            Zapret2ProbeCatalog.modelOutputs, 9),
-        ROOT_PACKET("strategy-root-packet-v5.json", Zapret2ProbeCatalog.rootPacketModelFormat,
-            Zapret2ProbeCatalog.modelOutputs, 9);
+        ROOT_SOCKET(
+            "strategy-root-socket-v6.json", Zapret2ProbeCatalog.rootSocketModelFormat,
+            Zapret2ProbeCatalog.modelOutputs, 9,
+        ),
+        ROOT_PACKET(
+            "strategy-root-packet-v5.json", Zapret2ProbeCatalog.rootPacketModelFormat,
+            Zapret2ProbeCatalog.modelOutputs, 9,
+        ),
+        ;
 
         val outputRows: Int get() = if (this == SERVER) contexts else outputs
         val contextHeadWidth: Int get() = if (this == SERVER) 0 else outputs * 9
@@ -77,8 +82,10 @@ object Zapret2NeuralModel {
         require(parameters in minParameters(kind)..MAX_PARAMETERS) { "Unsupported parameter budget" }
         if (parameters >= 1_000_000) return 128 to 64
         if (parameters >= 50_000) return 96 to 48
-        val maxFirst = (parameters - kind.outputRows -
-            kind.extraContextBiases) / (INPUTS + 1 + kind.outputRows)
+        val maxFirst = (
+            parameters - kind.outputRows -
+                kind.extraContextBiases
+            ) / (INPUTS + 1 + kind.outputRows)
         return maxFirst.coerceIn(8L, 128L).toInt() to 0
     }
 
@@ -96,9 +103,13 @@ object Zapret2NeuralModel {
                 val width = if (second > 0) second else first
                 // ROOT TCP pass has a neutral initial prior, independent
                 // of the randomly generated strategy outputs.
-                rows.put(if (kind == Kind.ROOT_SOCKET && index == kind.outputs - 1)
-                    JSONArray().apply { repeat(width) { put(0.0) } }
-                else vector(width, width))
+                rows.put(
+                    if (kind == Kind.ROOT_SOCKET && index == kind.outputs - 1) {
+                        JSONArray().apply { repeat(width) { put(0.0) } }
+                    } else {
+                        vector(width, width)
+                    },
+                )
             }
         }
         val obj = JSONObject()
@@ -111,11 +122,14 @@ object Zapret2NeuralModel {
             .put("deep_bias", JSONArray().apply { repeat(second) { put(0.0) } })
             .put("output", output)
             .put("output_bias", JSONArray().apply { repeat(kind.outputRows) { put(0.0) } })
-            .put("context_bias", JSONArray().apply {
-                repeat(if (kind == Kind.SERVER) 0 else kind.contexts) {
-                    put(JSONArray().apply { repeat(kind.contextHeadWidth) { put(0.0) } })
-                }
-            })
+            .put(
+                "context_bias",
+                JSONArray().apply {
+                    repeat(if (kind == Kind.SERVER) 0 else kind.contexts) {
+                        put(JSONArray().apply { repeat(kind.contextHeadWidth) { put(0.0) } })
+                    }
+                },
+            )
             .put("context_observations", JSONArray().apply { repeat(kind.contexts) { put(0) } })
             .put("sparse", JSONObject())
             .put("observations", 0)
@@ -147,38 +161,51 @@ object Zapret2NeuralModel {
             val o = obj.getJSONArray("output")
             val ob = obj.getJSONArray("output_bias")
             if (h.length() !in 8..1024 || b.length() != h.length() ||
-                o.length() != kind.outputRows || ob.length() != kind.outputRows) return@runCatching false
+                o.length() != kind.outputRows || ob.length() != kind.outputRows
+            ) {
+                return@runCatching false
+            }
             fun valid(row: JSONArray, count: Int): Boolean {
                 if (row.length() != count) return false
                 for (i in 0 until count) if (!ModelNumericFields.weight(row.get(i))) return false
                 return true
             }
             if (!valid(b, h.length()) || !valid(ob, kind.outputRows) ||
-                !(0 until h.length()).all { valid(h.getJSONArray(it), INPUTS) })
+                !(0 until h.length()).all { valid(h.getJSONArray(it), INPUTS) }
+            ) {
                 return@runCatching false
+            }
             val deep = obj.getJSONArray("deep_hidden")
             val deepBias = obj.getJSONArray("deep_bias")
             if (deep.length() > 512 || deepBias.length() != deep.length() ||
                 !valid(deepBias, deep.length()) ||
-                !(0 until deep.length()).all { valid(deep.getJSONArray(it), h.length()) })
+                !(0 until deep.length()).all { valid(deep.getJSONArray(it), h.length()) }
+            ) {
                 return@runCatching false
+            }
             val last = if (deep.length() > 0) deep.length() else h.length()
-            if (!(0 until kind.outputRows).all { valid(o.getJSONArray(it), last) })
+            if (!(0 until kind.outputRows).all { valid(o.getJSONArray(it), last) }) {
                 return@runCatching false
-            if (obj.has("observations") && !ModelNumericFields.observation(obj.get("observations")))
+            }
+            if (obj.has("observations") && !ModelNumericFields.observation(obj.get("observations"))) {
                 return@runCatching false
+            }
             val budget = ModelNumericFields.integer(obj.get("parameters")) ?: return@runCatching false
             val used = denseCount(kind, h.length(), deep.length())
             if (budget !in used..MAX_PARAMETERS ||
-                !obj.getString("seed").matches(Regex("[0-9a-f]{16}")))
+                !obj.getString("seed").matches(Regex("[0-9a-f]{16}"))
+            ) {
                 return@runCatching false
+            }
             val context = obj.getJSONArray("context_bias")
             val counts = obj.getJSONArray("context_observations")
             val contextRows = if (kind == Kind.SERVER) 0 else kind.contexts
             if (context.length() != contextRows || counts.length() != kind.contexts ||
                 !(0 until contextRows).all { i -> valid(context.getJSONArray(i), kind.contextHeadWidth) } ||
-                !(0 until kind.contexts).all { i -> ModelNumericFields.observation(counts.get(i)) })
+                !(0 until kind.contexts).all { i -> ModelNumericFields.observation(counts.get(i)) }
+            ) {
                 return@runCatching false
+            }
             // The optional, fixed 3×6 HTML calibration is separate from the
             // MLP parameter budget.
             if (obj.has("verified_html_bias") || obj.has("verified_html_observations")) {
@@ -189,7 +216,10 @@ object Zapret2NeuralModel {
                     !(0 until 3).all { i ->
                         valid(html.getJSONArray(i), Zapret2ProbeCatalog.verifiedHtmlMethods.size) &&
                             ModelNumericFields.observation(htmlCounts.get(i))
-                    }) return@runCatching false
+                    }
+                ) {
+                    return@runCatching false
+                }
             }
             val sparse = obj.getJSONObject("sparse")
             if (sparse.length() > MAX_SPARSE_ENTRIES) return@runCatching false
@@ -215,8 +245,9 @@ object Zapret2NeuralModel {
                     val index = ModelNumericFields.integer(recency.get(i)) ?: return@runCatching false
                     if (!seen.add(index) || !sparse.has(index.toString())) return@runCatching false
                     val context = ServerContextHead.sparseContext(index)
-                    if (++perContext[context] > ServerSparseWeights.quota(context, capacity))
+                    if (++perContext[context] > ServerSparseWeights.quota(context, capacity)) {
                         return@runCatching false
+                    }
                 }
             }
             true
@@ -255,11 +286,14 @@ object Zapret2NeuralModel {
             for (key in model.getJSONObject("sparse").keys()) occupied[(key.toLong() % count).toInt()]++
             val observed = model.getJSONArray("context_observations")
             val html = model.optJSONArray("verified_html_observations")
-            StrategyStatus(budget, dense, raw.size, model.optLong("observations", 0), hidden, deep,
+            StrategyStatus(
+                budget, dense, raw.size, model.optLong("observations", 0), hidden, deep,
                 List(count) { i ->
                     val quota = if (cap <= i) 0L else 1L + (cap - 1L - i) / count
                     ContextStatus(observed.getLong(i), occupied[i], quota)
-                }, if (kind == Kind.STRATEGY) List(3) { i -> html?.getLong(i) ?: 0L } else emptyList())
+                },
+                if (kind == Kind.STRATEGY) List(3) { i -> html?.getLong(i) ?: 0L } else emptyList(),
+            )
         }.getOrNull()
     }
 
@@ -320,8 +354,10 @@ object Zapret2NeuralModel {
         val snapshot = JSONObject(raw.decodeToString())
         if (latest.optString("format") != kind.format ||
             snapshot.optString("format") != kind.format ||
-            !stamp(latest).canReplaceWith(stamp(snapshot)))
+            !stamp(latest).canReplaceWith(stamp(snapshot))
+        ) {
             return@synchronized false
+        }
         ModelSnapshotFile.replaceIfUnchanged(file(directory, kind), expected, raw, MAX_BYTES)
     }
 
@@ -354,8 +390,10 @@ object Zapret2NeuralModel {
             val raw = ModelSnapshotFile.readBounded(source, MAX_BYTES) ?: return@synchronized null
             if (verify(raw, kind)) {
                 val obj = JSONObject(raw.decodeToString())
-                EditToken(kind, "seed:" + obj.getString("seed"), true,
-                    obj.getJSONArray("hidden").length(), obj.getLong("parameters"))
+                EditToken(
+                    kind, "seed:" + obj.getString("seed"), true,
+                    obj.getJSONArray("hidden").length(), obj.getLong("parameters"),
+                )
             } else {
                 // An invalid bounded file can be replaced only after explicit confirmation.
                 val digest = MessageDigest.getInstance("SHA-256").digest(raw)

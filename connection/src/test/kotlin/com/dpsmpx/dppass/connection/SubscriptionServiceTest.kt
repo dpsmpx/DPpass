@@ -1,7 +1,7 @@
 package com.dpsmpx.dppass.connection
 
-import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.core.Ids
+import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
@@ -413,9 +413,12 @@ class SubscriptionFlowTest {
         assertTrue(core.subscriptions.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!.applied)
         val active = core.activation.state
         clock.advance(12 * 60 * 60_000L)
-        val failed = core.subscriptions.refreshDue(SubscriptionFetcher { _, _ ->
-            Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "test")
-        }, "test")!!.valueOrNull()!!
+        val failed = core.subscriptions.refreshDue(
+            SubscriptionFetcher { _, _ ->
+                Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "test")
+            },
+            "test",
+        )!!.valueOrNull()!!
         assertIs<UpdateResult.Failed>(failed.update)
         assertNull(core.subscriptions.refreshDue(Fetcher(LINKS), "test"))
         clock.advance(30 * 60_000L)
@@ -433,8 +436,10 @@ class SubscriptionFlowTest {
         val connected = core.activation.state.activeConfig!!.profiles.first().id
         val accepted = core.subscriptions.state().valueOrNull()!!.find(id)!!
         clock.advance(12 * 60 * 60_000L)
-        fetcher.headers = mapOf("subscription-userinfo" to "download=7; total=100; expire=500",
-            "profile-title" to "Updated")
+        fetcher.headers = mapOf(
+            "subscription-userinfo" to "download=7; total=100; expire=500",
+            "profile-title" to "Updated",
+        )
         val run = core.subscriptions.refreshDue(fetcher, "test")!!.valueOrNull()!!
         assertIs<UpdateResult.Unchanged>(run.update)
         assertFalse(run.applied)
@@ -477,8 +482,11 @@ class SubscriptionFlowTest {
         var failJournalDelete = false
 
         override fun delete(key: String): Outcome<Unit> =
-            if (key == SubscriptionCommitJournal.KEY && failJournalDelete) Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "test journal cleanup")
-            else delegate.delete(key)
+            if (key == SubscriptionCommitJournal.KEY && failJournalDelete) {
+                Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "test journal cleanup")
+            } else {
+                delegate.delete(key)
+            }
 
         override fun write(key: String, bytes: ByteArray): Outcome<Unit> {
             if (key == SubscriptionBook.KEY) {

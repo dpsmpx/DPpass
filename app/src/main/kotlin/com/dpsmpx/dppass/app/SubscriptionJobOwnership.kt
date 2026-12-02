@@ -27,12 +27,16 @@ internal class SubscriptionJobOwnership {
 }
 
 internal object SubscriptionReconnectGuard {
-    fun eligible(snapshot: TunnelState.StatusSnapshot, backend: Zapret2Backend,
-        relaySelected: Boolean): Boolean =
+    fun eligible(
+        snapshot: TunnelState.StatusSnapshot, backend: Zapret2Backend,
+        relaySelected: Boolean,
+    ): Boolean =
         snapshot.status is TunnelStatus.Connected && backend == Zapret2Backend.OFF && !relaySelected
 
-    fun current(expectedRevision: Long, snapshot: TunnelState.StatusSnapshot,
-        backend: Zapret2Backend, relaySelected: Boolean): Boolean =
+    fun current(
+        expectedRevision: Long, snapshot: TunnelState.StatusSnapshot,
+        backend: Zapret2Backend, relaySelected: Boolean,
+    ): Boolean =
         snapshot.revision == expectedRevision && eligible(snapshot, backend, relaySelected)
 }
 

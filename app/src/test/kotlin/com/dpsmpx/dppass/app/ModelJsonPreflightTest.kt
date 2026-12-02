@@ -15,7 +15,9 @@ class ModelJsonPreflightTest {
             """{"format":"dppass-zapret2-mlp-v2","sparse":null}""",
             """{"\u0066ormat":"test","bias":[0.0,1E+2]}""",
             " \n{}\t",
-        )) assertTrue(accepts(json), json)
+        )) {
+            assertTrue(accepts(json), json)
+        }
     }
 
     @Test
@@ -41,7 +43,9 @@ class ModelJsonPreflightTest {
             """{"format":/*comment*/"test"}""",
             "[]",
             "{\"format\":\"a\nb\"}",
-        )) assertFalse(accepts(json), json)
+        )) {
+            assertFalse(accepts(json), json)
+        }
         assertFalse(ModelJsonPreflight.accepts(byteArrayOf(0xff.toByte()), 4096))
         assertFalse(ModelJsonPreflight.accepts("{}".encodeToByteArray(), 1))
     }

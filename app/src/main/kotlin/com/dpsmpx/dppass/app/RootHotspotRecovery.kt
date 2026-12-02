@@ -28,8 +28,11 @@ internal class RootHotspotRecovery(
                         ?: return Outcome.EVIDENCE_REQUIRED
                     if (inspect() != state) return Outcome.CLEANUP_PENDING
                     if (!execute(claim.recoverAfter(body, helperPath))) return Outcome.CLEANUP_PENDING
-                    if (inspect() == RootHotspotRootAccess.ClaimState.Absent) Outcome.RECOVERED
-                    else Outcome.CLEANUP_PENDING
+                    if (inspect() == RootHotspotRootAccess.ClaimState.Absent) {
+                        Outcome.RECOVERED
+                    } else {
+                        Outcome.CLEANUP_PENDING
+                    }
                 }
             }
         } catch (_: InterruptedException) {

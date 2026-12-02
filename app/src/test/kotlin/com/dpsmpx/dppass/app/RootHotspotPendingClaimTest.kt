@@ -1,20 +1,25 @@
 package com.dpsmpx.dppass.app
 
-import java.io.File
-import java.nio.file.Files
-import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.UUID
 
 class RootHotspotPendingClaimTest {
     private val session = RootHotspotAdmission.Session(9, 12, RootHotspotAdmission.Mode.VPN)
     private val slot = RootHotspotNetworkFixture.slot
 
-    private fun run(script: String) = RootCommandRunner.run(listOf("/bin/sh", "-c",
-        RootHotspotNetworkFixture.clean + script), 10_000).exitCode
+    private fun run(script: String) = RootCommandRunner.run(
+        listOf(
+            "/bin/sh", "-c",
+            RootHotspotNetworkFixture.clean + script,
+        ),
+        10_000,
+    ).exitCode
 
     private fun fixture(test: (File, RootHotspotClaim) -> Unit) {
         if (!File("/bin/sh").canExecute() || run("command -v flock >/dev/null") != 0) return
@@ -24,8 +29,10 @@ class RootHotspotPendingClaimTest {
                 RootOwnerIdentity(ProcessHandle.current().pid().toInt(), RootProcessIdentity.currentAppStartTime()),
                 UUID.fromString(File("/proc/sys/kernel/random/boot_id").readText().trim()),
             )
-            val claim = RootHotspotClaim.pending(session.generation, session.mode, owner, slot,
-                dir.path, adapterDirectories = emptyList())
+            val claim = RootHotspotClaim.pending(
+                session.generation, session.mode, owner, slot,
+                dir.path, adapterDirectories = emptyList(),
+            )
             test(dir, claim)
         } finally {
             dir.deleteRecursively()

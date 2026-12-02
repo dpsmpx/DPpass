@@ -13,25 +13,33 @@ import android.os.Process
  * start Xray, install forwarding or register a service.
  */
 internal object RootHotspotTunAcquirer {
-    fun acquire(context: Context, root: RootHotspotRootAccess, claim: RootHotspotClaim,
-                session: RootHotspotAdmission.Session, physicalNetwork: Network,
-                connectivity: ConnectivityManager, mtu: Int): RootHotspotTunLifetime {
+    fun acquire(
+        context: Context, root: RootHotspotRootAccess, claim: RootHotspotClaim,
+        session: RootHotspotAdmission.Session, physicalNetwork: Network,
+        connectivity: ConnectivityManager, mtu: Int,
+    ): RootHotspotTunLifetime {
         require(mtu in 576..1500)
         val staged = checkNotNull(RootPidfdDeployment.stage(context)) { "ROOT hotspot helper unavailable" }
         val handoff = RootHotspotTunHandoff(
             open = { RootHotspotTunSocket.open(context) },
             launch = { endpoint ->
-                root.launchTun(claim.tunLaunch(endpoint.path.absolutePath, Process.myUid(),
-                    staged.file.absolutePath, staged.digest))
+                root.launchTun(
+                    claim.tunLaunch(
+                        endpoint.path.absolutePath, Process.myUid(),
+                        staged.file.absolutePath, staged.digest,
+                    ),
+                )
             },
             receive = { endpoint, receipt ->
                 endpoint.accept().use { peer ->
                     check(root.execute(claim.tunHelperRetired(receipt))) { "ROOT hotspot helper retirement unconfirmed" }
-                    RootHotspotAndroidTun.receive(peer, receipt, mtu, physicalNetwork, connectivity,
+                    RootHotspotAndroidTun.receive(
+                        peer, receipt, mtu, physicalNetwork, connectivity,
                         root.inventory(),
                         helperRetired = { root.execute(claim.tunHelperRetired(receipt)) },
                         configure = { root.execute(claim.tunSetup(receipt, mtu, true)) },
-                        linkHealthy = { root.execute(claim.tunSetup(receipt, mtu, false)) })
+                        linkHealthy = { root.execute(claim.tunSetup(receipt, mtu, false)) },
+                    )
                 }
             },
             discard = staged::discard,

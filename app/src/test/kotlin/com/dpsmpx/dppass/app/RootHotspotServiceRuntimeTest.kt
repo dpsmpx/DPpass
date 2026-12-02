@@ -38,8 +38,10 @@ class RootHotspotServiceRuntimeTest {
             override fun verifyStopped(identity: RootHotspotInterfaceEvidence.Identity?) = true
         }
         val egress = object : RootHotspotServiceRuntime.Egress<Resource> {
-            override fun prepare(resource: Resource, identity: RootHotspotInterfaceEvidence.Identity,
-                                 owned: (String) -> Boolean): RootHotspotAdmission.Evidence {
+            override fun prepare(
+                resource: Resource, identity: RootHotspotInterfaceEvidence.Identity,
+                owned: (String) -> Boolean,
+            ): RootHotspotAdmission.Evidence {
                 calls += "prepare"
                 return RootHotspotAdmission.Evidence(true, session, session, session, session, session, session)
             }
@@ -53,8 +55,10 @@ class RootHotspotServiceRuntimeTest {
             }
             override fun cleanup(identity: RootHotspotInterfaceEvidence.Identity) = ":"
         }
-        val runtime = RootHotspotServiceRuntime(request, root, { RootOwnerIdentity(123, "456") },
-            RootHotspotNetworkFixture.slot, ap, egress)
+        val runtime = RootHotspotServiceRuntime(
+            request, root, { RootOwnerIdentity(123, "456") },
+            RootHotspotNetworkFixture.slot, ap, egress,
+        )
     }
 
     @Test fun constructionDoesNotTouchRootOrPlatform() {
@@ -105,7 +109,9 @@ class RootHotspotServiceRuntimeTest {
         assertEquals(session, f.runtime.snapshot().session)
         assertEquals(RootHotspotLifecycle.StopResult.STOPPED, f.runtime.stop())
         assertEquals(RootHotspotLifecycle.State.IDLE, f.runtime.snapshot().state)
-        assertEquals(listOf("dispatch", "prepare", "attach", "stop", "release"),
-            f.calls.filter { it in setOf("dispatch", "prepare", "attach", "stop", "release") })
+        assertEquals(
+            listOf("dispatch", "prepare", "attach", "stop", "release"),
+            f.calls.filter { it in setOf("dispatch", "prepare", "attach", "stop", "release") },
+        )
     }
 }

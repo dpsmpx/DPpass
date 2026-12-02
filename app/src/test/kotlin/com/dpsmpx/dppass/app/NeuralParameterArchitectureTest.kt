@@ -43,14 +43,18 @@ class NeuralParameterArchitectureTest {
     fun unsafeNumbersAreRefusedBeforeModelAllocation() {
         for (kind in Zapret2NeuralModel.Kind.entries) {
             assertFailsWith<IllegalArgumentException> {
-                Zapret2NeuralModel.architecture(kind,
-                    Zapret2NeuralModel.minParameters(kind) - 1)
+                Zapret2NeuralModel.architecture(
+                    kind,
+                    Zapret2NeuralModel.minParameters(kind) - 1,
+                )
             }
             assertFailsWith<IllegalArgumentException> {
                 Zapret2NeuralModel.architecture(kind, 1_000_000_001L)
             }
-            assertEquals(128 to 64,
-                Zapret2NeuralModel.architecture(kind, 100_000_000L))
+            assertEquals(
+                128 to 64,
+                Zapret2NeuralModel.architecture(kind, 100_000_000L),
+            )
         }
     }
 }

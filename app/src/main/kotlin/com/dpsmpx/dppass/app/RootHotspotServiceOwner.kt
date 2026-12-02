@@ -32,8 +32,10 @@ internal class RootHotspotServiceOwner {
 
     /** Factory must not acquire resources. The runtime start owns all side
      * effects and must publish cleanup pending if rollback is uncertain. */
-    fun start(mode: RootHotspotAdmission.Mode,
-              factory: (RootHotspotLifecycle.Request) -> Runtime): Result {
+    fun start(
+        mode: RootHotspotAdmission.Mode,
+        factory: (RootHotspotLifecycle.Request) -> Runtime,
+    ): Result {
         val operation = synchronized(monitor) {
             if (owner != null) return Result.BUSY
             check(generation < Long.MAX_VALUE)
@@ -62,8 +64,10 @@ internal class RootHotspotServiceOwner {
             when (started) {
                 RootHotspotLifecycle.StartResult.READY -> {
                     val actual = runtime.snapshot()
-                    check(actual.state == RootHotspotLifecycle.State.READY &&
-                        actual.request == operation.request && actual.session?.let(operation.request::matches) == true) {
+                    check(
+                        actual.state == RootHotspotLifecycle.State.READY &&
+                            actual.request == operation.request && actual.session?.let(operation.request::matches) == true,
+                    ) {
                         "ROOT hotspot runtime reported READY without matching bound session"
                     }
                 }
@@ -123,15 +127,16 @@ internal class RootHotspotServiceOwner {
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
-        } catch (_: Exception) { false }
-        catch (failure: Error) {
+        } catch (_: Exception) { false } catch (failure: Error) {
             fatal = failure
             false
         }
         val keep = synchronized(monitor) {
             check(owner === operation && state == State.READY && operation.checking)
             operation.checking = false
-            if (healthy && !operation.cancel) true else {
+            if (healthy && !operation.cancel) {
+                true
+            } else {
                 state = State.STOPPING
                 false
             }
@@ -154,8 +159,10 @@ internal class RootHotspotServiceOwner {
     fun cancelInFlight(request: RootHotspotLifecycle.Request): Boolean = synchronized(monitor) {
         val current = owner
         if (current == null || current.request != request ||
-            (state != State.STARTING && !current.checking)) false
-        else {
+            (state != State.STARTING && !current.checking)
+        ) {
+            false
+        } else {
             current.cancel = true
             true
         }

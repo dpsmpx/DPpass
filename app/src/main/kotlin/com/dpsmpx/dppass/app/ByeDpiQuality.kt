@@ -20,7 +20,8 @@ internal class ByeDpiQuality {
                         val variation = match.groupValues[3].toLongOrNull()
                         if (measured != null && measured > at && measured in 0..now &&
                             now - measured <= FRESH_MILLIS && rtt != null && variation != null &&
-                            rtt in 1..60_000_000L && variation in 0..60_000_000L) {
+                            rtt in 1..60_000_000L && variation in 0..60_000_000L
+                        ) {
                             sample = longArrayOf(rtt, variation)
                             at = measured
                         }
@@ -32,7 +33,9 @@ internal class ByeDpiQuality {
                 if (line.length >= 96 || ch !in 32..126) {
                     overflow = true
                     line.setLength(0)
-                } else line.append(ch.toChar())
+                } else {
+                    line.append(ch.toChar())
+                }
             }
         }
     }

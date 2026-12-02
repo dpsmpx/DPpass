@@ -7,13 +7,13 @@ import com.dpsmpx.dppass.diagnostics.Outcome
 import java.io.File
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
 import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.SecureRandom
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -130,8 +130,13 @@ class FileBlobStore(private val root: File) : BlobStore {
         StorageKeys.check(key)?.let { return Outcome.failure(it) }
         return guarded(DiagCode.STORAGE_READ_FAILED, "не прочитан ключ «$key»") {
             val path = target(key, false)
-            Outcome.Success(if (path != null && regular(path))
-                Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readBytes() } else null)
+            Outcome.Success(
+                if (path != null && regular(path)) {
+                    Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readBytes() }
+                } else {
+                    null
+                },
+            )
         }
     }
 
@@ -150,8 +155,12 @@ class FileBlobStore(private val root: File) : BlobStore {
                 try {
                     Files.move(temporary.toPath(), path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                 } catch (e: AtomicMoveNotSupportedException) {
-                    return@guarded Outcome.failure(Diagnostic.fromThrowable(DiagCode.STORAGE_WRITE_FAILED,
-                        "файловая система не умеет атомарную замену", e))
+                    return@guarded Outcome.failure(
+                        Diagnostic.fromThrowable(
+                            DiagCode.STORAGE_WRITE_FAILED,
+                            "файловая система не умеет атомарную замену", e,
+                        ),
+                    )
                 }
                 Outcome.Success(Unit)
             } finally {

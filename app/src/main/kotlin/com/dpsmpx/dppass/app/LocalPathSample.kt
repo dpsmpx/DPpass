@@ -15,5 +15,7 @@ internal data class LocalPathSample(val proxy: TrafficStats, val all: TrafficSta
         return LocalPathDelta(pu, pd, au - pu, ad - pd)
     }
 }
-internal data class LocalPathDelta(val proxyUp: Long, val proxyDown: Long,
-    val otherUp: Long, val otherDown: Long)
+internal data class LocalPathDelta(
+    val proxyUp: Long, val proxyDown: Long,
+    val otherUp: Long, val otherDown: Long,
+)

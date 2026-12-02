@@ -29,7 +29,9 @@ class ModelSnapshotStampTest {
             initial.copy(observations = 19L),
             initial.copy(observations = 21L, contextCounts = listOf(9L, 7L, 5L)),
             initial.copy(contextCounts = emptyList()),
-        )) assertFalse(initial.canReplaceWith(next))
+        )) {
+            assertFalse(initial.canReplaceWith(next))
+        }
         val calibrated = initial.copy(calibrationCounts = listOf(1L, 2L, 3L))
         assertFalse(calibrated.canReplaceWith(initial))
         assertFalse(calibrated.canReplaceWith(calibrated.copy(calibrationCounts = listOf(2L, 1L, 3L))))

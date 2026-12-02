@@ -79,24 +79,32 @@ object Zapret2H3Report {
         appendLine("Normal VPN routing, global DNS, AUTO and neural weights are never changed.")
         appendLine()
         val prep = rows.firstOrNull { it.target == "youtube_api_h3_prepare" }?.result
-        appendLine("DNS: outcome=" + (prep?.outcome ?: "not_run") +
-            " doh_http=" + (prep?.httpStatus ?: 0) +
-            " ipv4_count=" + (prep?.dnsAnswers ?: 0) +
-            " address_set_fingerprint=" + (prep?.dnsFingerprint?.ifBlank { "-" } ?: "-"))
+        appendLine(
+            "DNS: outcome=" + (prep?.outcome ?: "not_run") +
+                " doh_http=" + (prep?.httpStatus ?: 0) +
+                " ipv4_count=" + (prep?.dnsAnswers ?: 0) +
+                " address_set_fingerprint=" + (prep?.dnsFingerprint?.ifBlank { "-" } ?: "-"),
+        )
         val googlePreparation = rows.firstOrNull { it.target == "google_control_prepare" }?.result
         val googleChecks = rows.filter { it.target == "google_control_ip00_quic" }
         val before = googleChecks.firstOrNull { it.attempt == 1 }?.result
         val after = googleChecks.firstOrNull { it.attempt == 2 }?.result
         fun controlStatus(result: Zapret2GoogleProbe?): String =
-            if (result == null) "not_run" else
+            if (result == null) {
+                "not_run"
+            } else {
                 result.outcome + " stage=" + result.tlsStage + " alpn=" + result.alpn
-        appendLine("Google QUIC control: doh=" +
-            (googlePreparation?.outcome ?: "not_run") +
-            " before=" + controlStatus(before) +
-            " after=" + controlStatus(after))
+            }
+        appendLine(
+            "Google QUIC control: doh=" +
+                (googlePreparation?.outcome ?: "not_run") +
+                " before=" + controlStatus(before) +
+                " after=" + controlStatus(after),
+        )
         if (before?.outcome == "quic_verified" && after?.outcome == "quic_verified" &&
             before.tlsStage == "quic_tls_verified" && after.tlsStage == "quic_tls_verified" &&
-            before.alpn == "h3" && after.alpn == "h3") {
+            before.alpn == "h3" && after.alpn == "h3"
+        ) {
             appendLine("CONTROL: Google protected QUIC worked before and after the YouTube scan; this does not establish the reason for YouTube failures.")
         } else {
             appendLine("CONTROL: Google protected QUIC was not verified at both endpoints of this scan; YouTube-specific filtering is NOT established.")
@@ -104,20 +112,25 @@ object Zapret2H3Report {
         val googleV2 = rows.filter { it.target == "google_control_ip00_quicv2" }
         val v2Before = googleV2.firstOrNull { it.attempt == 1 }?.result
         val v2After = googleV2.firstOrNull { it.attempt == 2 }?.result
-        appendLine("Google QUIC v2 control: before=" + controlStatus(v2Before) +
-            " after=" + controlStatus(v2After))
+        appendLine(
+            "Google QUIC v2 control: before=" + controlStatus(v2Before) +
+                " after=" + controlStatus(v2After),
+        )
         if (v2Before != null || v2After != null) {
             if (v2Before?.outcome == "quic_verified" && v2After?.outcome == "quic_verified" &&
-                v2Before.alpn == "h3" && v2After.alpn == "h3") {
+                v2Before.alpn == "h3" && v2After.alpn == "h3"
+            ) {
                 appendLine("CONTROL: Google QUIC v2 verified twice; compare YouTube v2 outcomes without inferring the cause.")
             } else {
                 appendLine("CONTROL: QUIC v2 baseline not verified at both ends; negative YouTube v2 outcomes are inconclusive.")
             }
         }
-        if (v2Before != null && !Zapret2H3Policy.verifiedV2Control(
-                googleV2.first { it.attempt == 1 }) &&
-            rows.none { it.target.startsWith("youtube_api_h3_ip") &&
-                it.result.protocol == "quicv2" }) {
+        if (v2Before != null && !Zapret2H3Policy.verifiedV2Control(googleV2.first { it.attempt == 1 }) &&
+            rows.none {
+                it.target.startsWith("youtube_api_h3_ip") &&
+                    it.result.protocol == "quicv2"
+            }
+        ) {
             appendLine("QUIC v2 YouTube matrix skipped: Google v2 pre-control did not verify TLS+ALPN h3.")
         }
         appendLine("Indexed IPv4 trials:")
@@ -125,29 +138,35 @@ object Zapret2H3Report {
         val perIndex = trials.groupBy { it.result.ipIndex }
         for ((index, group) in perIndex.toSortedMap()) {
             val quic = group.filter { it.result.protocol == "quic" }
-            appendLine("  ipv4_index=$index quic_successes=" +
-                quic.count { it.result.outcome == "quic_verified" } +
-                "/" + quic.size +
-                " stable=" + Zapret2H3Policy.stable(quic))
+            appendLine(
+                "  ipv4_index=$index quic_successes=" +
+                    quic.count { it.result.outcome == "quic_verified" } +
+                    "/" + quic.size +
+                    " stable=" + Zapret2H3Policy.stable(quic),
+            )
             for (row in group) {
                 val r = row.result
-                appendLine("    " + r.protocol + " attempt=" + row.attempt +
-                    " outcome=" + r.outcome + " stage=" + r.tlsStage +
-                    " alpn=" + r.alpn + " http=" + r.httpStatus +
-                    " body_bytes_bounded=" + r.bodyBytes +
-                    " elapsed_ms=" + r.elapsedMillis)
+                appendLine(
+                    "    " + r.protocol + " attempt=" + row.attempt +
+                        " outcome=" + r.outcome + " stage=" + r.tlsStage +
+                        " alpn=" + r.alpn + " http=" + r.httpStatus +
+                        " body_bytes_bounded=" + r.bodyBytes +
+                        " elapsed_ms=" + r.elapsedMillis,
+                )
             }
         }
         val stable = perIndex.filter { (_, group) ->
             Zapret2H3Policy.stable(group.filter { it.result.protocol == "quic" })
         }.keys.sorted()
         val v2Trials = trials.filter { it.result.protocol == "quicv2" }
-        appendLine("Experimental QUIC v2: tested_ipv4=" +
-            v2Trials.map { it.result.ipIndex }.distinct().size +
-            " tls_verified=" + v2Trials.count {
-                it.result.outcome == "quic_verified" &&
-                    it.result.tlsStage == "quic_tls_verified" && it.result.alpn == "h3"
-            } + "; HTTP/3 v2 NOT attempted.")
+        appendLine(
+            "Experimental QUIC v2: tested_ipv4=" +
+                v2Trials.map { it.result.ipIndex }.distinct().size +
+                " tls_verified=" + v2Trials.count {
+                    it.result.outcome == "quic_verified" &&
+                        it.result.tlsStage == "quic_tls_verified" && it.result.alpn == "h3"
+                } + "; HTTP/3 v2 NOT attempted.",
+        )
         val intermittentV1 = perIndex.count { (_, group) ->
             val quic = group.filter { it.result.protocol == "quic" }
             quic.any { it.result.outcome == "quic_verified" } &&
@@ -160,18 +179,24 @@ object Zapret2H3Report {
         val appJSON = trials.firstOrNull {
             it.result.protocol == "h3api" && it.result.outcome == "h3_api_json_valid"
         }
-        appendLine("Totals: tested_ipv4=" + perIndex.size +
-            " stable_quic_indices=" + stable.size +
-            " h3_get_http_reachable=" + trials.count {
-                it.result.protocol == "h3" && it.result.httpReachable
-            } +
-            " api_valid_json=" + trials.count {
-                it.result.protocol == "h3api" && it.result.outcome == "h3_api_json_valid"
-            })
-        appendLine("Selected experimental HTTP/3 transport: ipv4_index=" +
-            (h3Reply?.result?.ipIndex?.toString() ?: "-"))
-        appendLine("Anonymous API JSON response: ipv4_index=" +
-            (appJSON?.result?.ipIndex?.toString() ?: "-"))
+        appendLine(
+            "Totals: tested_ipv4=" + perIndex.size +
+                " stable_quic_indices=" + stable.size +
+                " h3_get_http_reachable=" + trials.count {
+                    it.result.protocol == "h3" && it.result.httpReachable
+                } +
+                " api_valid_json=" + trials.count {
+                    it.result.protocol == "h3api" && it.result.outcome == "h3_api_json_valid"
+                },
+        )
+        appendLine(
+            "Selected experimental HTTP/3 transport: ipv4_index=" +
+                (h3Reply?.result?.ipIndex?.toString() ?: "-"),
+        )
+        appendLine(
+            "Anonymous API JSON response: ipv4_index=" +
+                (appJSON?.result?.ipIndex?.toString() ?: "-"),
+        )
         if (prep?.outcome != "dns_ready") {
             appendLine("No IP was tested: verified DoH preparation failed.")
         } else if (stable.isEmpty()) {

@@ -16,8 +16,10 @@ internal class StartupFrameObserver private constructor(
     private var registered = false
     private val listener = Window.OnFrameMetricsAvailableListener { _, metrics, dropped ->
         if (registered) {
-            val sample = timing.observe(metrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 1L,
-                dropped, metrics.getMetric(FrameMetrics.TOTAL_DURATION), SystemClock.elapsedRealtime())
+            val sample = timing.observe(
+                metrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 1L,
+                dropped, metrics.getMetric(FrameMetrics.TOTAL_DURATION), SystemClock.elapsedRealtime(),
+            )
             if (timing.finished) close()
             if (sample != null) {
                 StartupPerformance.recordDuration(StartupPerformance.Phase.ACTIVITY_FIRST_FRAME_CALLBACK, sample.callbackMs)

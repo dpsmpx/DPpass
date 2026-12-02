@@ -7,6 +7,7 @@ internal class RootHotspotReadiness(private val root: RootHotspotRootAccess) {
     enum class ClaimStatus { ABSENT, PRESENT, UNKNOWN }
     data class Report(val passed: Set<Check>, val failed: Set<Check>, val claim: ClaimStatus) {
         val observationsReady: Boolean get() = failed.isEmpty()
+
         // Independent ownership/offload and physical acceptance are not
         // provided by this diagnostic.
         val activationAllowed: Boolean get() = false

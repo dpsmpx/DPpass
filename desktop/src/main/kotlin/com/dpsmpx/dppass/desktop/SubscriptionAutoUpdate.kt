@@ -8,11 +8,11 @@ import com.dpsmpx.dppass.diagnostics.Safe
 import com.dpsmpx.dppass.subscriptions.SubscriptionFetcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,7 +57,8 @@ class SubscriptionAutoUpdate(
             val profile = connected()
             currentCoroutineContext().ensureActive()
             if (run.after != null && run.after === core.activation.state.activeConfig &&
-                subscriptionUpdateNeedsReconnect(run, profile, viaRelay = false)) {
+                subscriptionUpdateNeedsReconnect(run, profile, viaRelay = false)
+            ) {
                 core.log.info("subscription_auto_reconnect")
                 reconnect(run)
             }

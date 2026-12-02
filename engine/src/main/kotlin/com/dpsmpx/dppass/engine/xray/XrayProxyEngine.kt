@@ -5,7 +5,6 @@ import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.DesyncCounters
-import com.dpsmpx.dppass.engine.Zapret2Stages
 import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.EngineSession
@@ -13,6 +12,7 @@ import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ProxyEngine
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.engine.TunInput
+import com.dpsmpx.dppass.engine.Zapret2Stages
 import com.dpsmpx.dppass.routing.DnsPolicy
 import com.dpsmpx.dppass.routing.RouteDecision
 import com.dpsmpx.dppass.routing.RouteEvaluator
@@ -81,8 +81,11 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
      * The same AppGraph engine instance must be used by both callers.
      * No JNI calls, config changes, or automatic takeover here. */
     fun reserveHotspot(): HotspotLease? = synchronized(lock) {
-        if (current != null || hotspot != null || runtime !is Outcome.Success) null
-        else HotspotLease(runtime.value).also { hotspot = it }
+        if (current != null || hotspot != null || runtime !is Outcome.Success) {
+            null
+        } else {
+            HotspotLease(runtime.value).also { hotspot = it }
+        }
     }
 
     enum class HotspotState { RESERVED, RUNNING, STOPPED, QUARANTINED, RELEASED }
@@ -144,8 +147,9 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
                 HotspotState.STOPPED -> true
                 HotspotState.RUNNING -> {
                     phase = HotspotState.QUARANTINED
-                    if (rt.stop() != XrayResult.Ok || rt.traffic() != null) false
-                    else {
+                    if (rt.stop() != XrayResult.Ok || rt.traffic() != null) {
+                        false
+                    } else {
                         phase = HotspotState.STOPPED
                         true
                     }

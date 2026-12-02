@@ -21,19 +21,22 @@ internal object RootHotspotTunInput {
         fun isPhysical() = isPhysical(physicalNetwork, connectivity)
         check(isPhysical()) { "ROOT: физическая сеть недоступна" }
         require(mtu in 576..1500)
-        return TunInput(tun.fd, mtu, SocketProtector { socketFd ->
-            try {
-                if (!isPhysical()) return@SocketProtector false
-                // Дубликат не забирает fd у ядра; привязка действует на общий сокет.
-                ParcelFileDescriptor.fromFd(socketFd).use { socket ->
-                    physicalNetwork.bindSocket(socket.fileDescriptor)
+        return TunInput(
+            tun.fd, mtu,
+            SocketProtector { socketFd ->
+                try {
+                    if (!isPhysical()) return@SocketProtector false
+                    // Дубликат не забирает fd у ядра; привязка действует на общий сокет.
+                    ParcelFileDescriptor.fromFd(socketFd).use { socket ->
+                        physicalNetwork.bindSocket(socket.fileDescriptor)
+                    }
+                    true
+                } catch (_: IOException) {
+                    false
+                } catch (_: SecurityException) {
+                    false
                 }
-                true
-            } catch (_: IOException) {
-                false
-            } catch (_: SecurityException) {
-                false
-            }
-        })
+            },
+        )
     }
 }

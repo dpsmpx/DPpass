@@ -11,16 +11,25 @@ class DptsScriptTest {
     @Test fun diagnosticsUseOriginalSourceLineNumbers() {
         val source = "# introductory comment\r\n\r\ndpts 1\r\n# host\r\n" +
             "host www.google.com\r\n\r\nhttps attempts=4"
-        assertEquals(7, assertFailsWith<DptsCompileException> {
-            DptsScript.compile(source)
-        }.line)
-        assertEquals(3, assertFailsWith<DptsCompileException> {
-            DptsScript.compile("# comment\n\ndpts 2\nhost www.google.com\nhttps")
-        }.line)
+        assertEquals(
+            7,
+            assertFailsWith<DptsCompileException> {
+                DptsScript.compile(source)
+            }.line,
+        )
+        assertEquals(
+            3,
+            assertFailsWith<DptsCompileException> {
+                DptsScript.compile("# comment\n\ndpts 2\nhost www.google.com\nhttps")
+            }.line,
+        )
         val tooMany = "dpts 1\n" + List(40) { "\n# comment\nhttps" }.joinToString("\n")
-        assertEquals(121, assertFailsWith<DptsCompileException> {
-            DptsScript.compile(tooMany)
-        }.line)
+        assertEquals(
+            121,
+            assertFailsWith<DptsCompileException> {
+                DptsScript.compile(tooMany)
+            }.line,
+        )
     }
 
     @Test fun titlesAcceptUnicodeButRejectUnbalancedQuotesAndHiddenControlCharacters() {
@@ -28,8 +37,10 @@ class DptsScriptTest {
             DptsScript.compile("dpts 1\nname $title\nhost www.google.com\nhttps ips=1 attempts=1")
         assertEquals("Проверка HTTPS", compile("\"Проверка HTTPS\"").title)
         assertEquals("Проверка HTTPS", compile("Проверка HTTPS").title)
-        for (title in listOf("\"unclosed", "unopened\"", "\"a\"b\"", "\"\"",
-            "a\u007fb", "a\u0085b", "a\u202eb", "a\u2028b", "a\u2029b")) {
+        for (title in listOf(
+            "\"unclosed", "unopened\"", "\"a\"b\"", "\"\"",
+            "a\u007fb", "a\u0085b", "a\u202eb", "a\u2028b", "a\u2029b",
+        )) {
             assertEquals(2, assertFailsWith<DptsCompileException> { compile(title) }.line)
         }
     }
@@ -40,11 +51,15 @@ class DptsScriptTest {
             val plan = DptsScript.compile("dpts 1\nhost $host\n$operation ips=1 attempts=1")
             val spec = plan.probes.single()
             val protocol = if (spec.protocol == "tls12") "h1" else spec.protocol
-            val r = Zapret2GoogleProbe("ok", 200, 256, 10, 0, 0,
+            val r = Zapret2GoogleProbe(
+                "ok", 200, 256, 10, 0, 0,
                 "abcdef12", 8, spec.ipIndex, protocol, "tls_verified",
-                if (protocol == "h2") "h2" else "http/1.1")
-            return DptsScript.report(plan, "MOBILE", prepared,
-                listOf(alter(Zapret2GoogleAttempt(spec.method, spec.attempt, r, spec.target))))
+                if (protocol == "h2") "h2" else "http/1.1",
+            )
+            return DptsScript.report(
+                plan, "MOBILE", prepared,
+                listOf(alter(Zapret2GoogleAttempt(spec.method, spec.attempt, r, spec.target))),
+            )
         }
         val generic = report("example.org", "https")
         assertTrue(generic.contains("bounded_http_success=1/1"))
@@ -95,10 +110,12 @@ class DptsScriptTest {
             }
             assertEquals(4, failure.line)
         }
-        val distinct = DptsScript.compile(header +
-            "https methods=plain ips=1 attempts=1\n" +
-            "https methods=tlsrec-split ips=1 attempts=1\n" +
-            "https protocols=h2 ips=1 attempts=1")
+        val distinct = DptsScript.compile(
+            header +
+                "https methods=plain ips=1 attempts=1\n" +
+                "https methods=tlsrec-split ips=1 attempts=1\n" +
+                "https protocols=h2 ips=1 attempts=1",
+        )
         assertEquals(3, distinct.probes.size)
     }
 
@@ -106,9 +123,14 @@ class DptsScriptTest {
         val plan = DptsScript.compile("dpts 1\nhost www.youtube.com\nhttps ips=2 attempts=1")
         val prepared = Zapret2GoogleProbe("dns_ready", 200, 0, 10, 0, 0, "abcdef12", 2)
         val spec = plan.probes.first()
-        val row = Zapret2GoogleAttempt(spec.method, spec.attempt,
-            Zapret2GoogleProbe("ok", 200, 256, 10, 0, 0, "abcdef12", 2,
-                spec.ipIndex, "h1", "tls_verified", "http/1.1"), spec.target)
+        val row = Zapret2GoogleAttempt(
+            spec.method, spec.attempt,
+            Zapret2GoogleProbe(
+                "ok", 200, 256, 10, 0, 0, "abcdef12", 2,
+                spec.ipIndex, "h1", "tls_verified", "http/1.1",
+            ),
+            spec.target,
+        )
         val partial = DptsScript.report(plan, "MOBILE", prepared, listOf(row))
         assertTrue(partial.contains("content_verified=1/2; matched=1/2"))
         assertTrue(partial.contains("missing_rows=1; extra_rows=0"))
@@ -122,9 +144,14 @@ class DptsScriptTest {
         val plan = DptsScript.compile("dpts 1\nhost www.youtube.com\nlearn observe\nhttps ips=1 attempts=1")
         val prepared = Zapret2GoogleProbe("dns_ready", 200, 0, 10, 0, 0, "abcdef12", 1)
         val spec = plan.probes.single()
-        val row = Zapret2GoogleAttempt(spec.method, spec.attempt,
-            Zapret2GoogleProbe("ok", 200, 256, 10, 0, 0, "abcdef12", 1,
-                spec.ipIndex, spec.wireProtocol, "tls_verified", "http/1.1"), spec.target)
+        val row = Zapret2GoogleAttempt(
+            spec.method, spec.attempt,
+            Zapret2GoogleProbe(
+                "ok", 200, 256, 10, 0, 0, "abcdef12", 1,
+                spec.ipIndex, spec.wireProtocol, "tls_verified", "http/1.1",
+            ),
+            spec.target,
+        )
         assertTrue(DptsScript.completeEvidence(plan, prepared, listOf(row)))
         for (reason in DptsInterruption.entries) {
             val report = DptsScript.report(plan, "MOBILE", prepared, listOf(row), reason)
@@ -134,12 +161,16 @@ class DptsScriptTest {
             assertTrue(report.contains("LEARNING: disabled_for_interrupted_run; model_weights_unchanged."))
             assertFalse(report.contains("complete_evidence=true"))
         }
-        val empty = DptsScript.report(plan, "MOBILE", prepared, emptyList(),
-            DptsInterruption.BUDGET_EXPIRED)
+        val empty = DptsScript.report(
+            plan, "MOBILE", prepared, emptyList(),
+            DptsInterruption.BUDGET_EXPIRED,
+        )
         assertTrue(empty.contains("missing_rows=1"))
         assertTrue(empty.contains("content_verified=0/1"))
-        val failed = DptsScript.report(plan, "MOBILE", prepared.copy(outcome = "timeout"),
-            emptyList(), DptsInterruption.DNS_PREPARATION_FAILED)
+        val failed = DptsScript.report(
+            plan, "MOBILE", prepared.copy(outcome = "timeout"),
+            emptyList(), DptsInterruption.DNS_PREPARATION_FAILED,
+        )
         assertTrue(failed.contains("dns_preparation_valid=false; complete_evidence=false"))
     }
 
@@ -147,8 +178,10 @@ class DptsScriptTest {
         val plan = DptsScript.compile("dpts 1\nhost www.youtube.com\nhttps ips=2 attempts=1")
         val valid = Zapret2GoogleProbe("dns_ready", 200, 0, 10, 0, 0, "abcdef12", 2)
         assertTrue(DptsScript.preparationValid(plan, valid))
-        for (invalid in listOf(valid.copy(dnsAnswers = 1), valid.copy(dnsAnswers = 9),
-            valid.copy(dnsFingerprint = "-"), valid.copy(outcome = "timeout"))) {
+        for (invalid in listOf(
+            valid.copy(dnsAnswers = 1), valid.copy(dnsAnswers = 9),
+            valid.copy(dnsFingerprint = "-"), valid.copy(outcome = "timeout"),
+        )) {
             assertFalse(DptsScript.preparationValid(plan, invalid))
             assertFalse(DptsScript.completeEvidence(plan, invalid, emptyList()))
         }
@@ -159,14 +192,21 @@ class DptsScriptTest {
         val plan = DptsScript.compile("dpts 1\nhost www.youtube.com\nhttps ips=1 attempts=1")
         val prepared = Zapret2GoogleProbe("dns_ready", 200, 0, 10, 0, 0, "abcdef12", 1)
         val spec = plan.probes.single()
-        val row = Zapret2GoogleAttempt(spec.method, spec.attempt,
-            Zapret2GoogleProbe("ok", 200, 256, 10, 0, 0, "abcdef12", 1,
-                spec.ipIndex, spec.wireProtocol, "tls_verified", "http/1.1"), spec.target)
+        val row = Zapret2GoogleAttempt(
+            spec.method, spec.attempt,
+            Zapret2GoogleProbe(
+                "ok", 200, 256, 10, 0, 0, "abcdef12", 1,
+                spec.ipIndex, spec.wireProtocol, "tls_verified", "http/1.1",
+            ),
+            spec.target,
+        )
         assertTrue(DptsScript.completeEvidence(plan, prepared, listOf(row)))
-        for (invalid in listOf(plan.copy(budgetMs = 1),
+        for (invalid in listOf(
+            plan.copy(budgetMs = 1),
             plan.copy(probes = listOf(spec, spec), budgetMs = plan.budgetMs * 2),
             plan.copy(probes = listOf(spec.copy(timeoutMs = 999)), budgetMs = 999),
-            plan.copy(suite = "site_https"))) {
+            plan.copy(suite = "site_https"),
+        )) {
             val rows = List(invalid.probes.size) { row }
             assertFalse(DptsScript.completeEvidence(invalid, prepared, rows))
             val report = DptsScript.report(invalid, "MOBILE", prepared, rows)
@@ -187,8 +227,11 @@ class DptsScriptTest {
         assertEquals(catalog.siteTcpMethods.drop(1), catalog.modelTcpMethods)
         assertEquals(catalog.siteQuicMethods.drop(1) + "pass", catalog.modelQuicMethods)
         assertEquals(catalog.modelTcpMethods.size + catalog.modelQuicMethods.size, catalog.modelOutputs)
-        assertEquals("dppass-strategy-mlp-v5:tcp=" + catalog.modelTcpMethods.joinToString(",") +
-            ";quic=" + catalog.modelQuicMethods.joinToString(","), catalog.modelFormat)
+        assertEquals(
+            "dppass-strategy-mlp-v5:tcp=" + catalog.modelTcpMethods.joinToString(",") +
+                ";quic=" + catalog.modelQuicMethods.joinToString(","),
+            catalog.modelFormat,
+        )
         assertEquals(setOf("split-2", "fake-2", "fake-4", "fake-8", "multisplit"), catalog.scriptOnlyStrategies.toSet())
         assertEquals(setOf("fake-2", "fake-4", "fake-8"), catalog.scriptOnlyQuicStrategies.toSet())
         for ((kind, methods) in listOf("https" to catalog.scriptTcpMethods, "quic" to catalog.scriptQuicMethods)) {
@@ -230,9 +273,11 @@ class DptsScriptTest {
                 assertTrue(probe.ipIndex in 0..7)
                 assertTrue(probe.attempt in 1..3)
                 assertTrue(probe.timeoutMs in 1000..12000)
-                assertTrue(probe.method in Zapret2SiteSearch.tcpMethods ||
-                    probe.method in Zapret2SiteSearch.quicMethods ||
-                    probe.method in com.dpsmpx.dppass.engine.Zapret2ProbeCatalog.scriptOnlyStrategies)
+                assertTrue(
+                    probe.method in Zapret2SiteSearch.tcpMethods ||
+                        probe.method in Zapret2SiteSearch.quicMethods ||
+                        probe.method in com.dpsmpx.dppass.engine.Zapret2ProbeCatalog.scriptOnlyStrategies,
+                )
             }
         }
     }
@@ -244,8 +289,10 @@ class DptsScriptTest {
         assertEquals(60_000L, plan.budgetMs)
         assertFalse(plan.observeLearning)
         assertTrue(plan.probes.isEmpty())
-        for (invalid in listOf(source.replace("example.com", "example.org"),
-            source.replace("learn off", "learn observe"), source + "\nhttps")) {
+        for (invalid in listOf(
+            source.replace("example.com", "example.org"),
+            source.replace("learn off", "learn observe"), source + "\nhttps",
+        )) {
             assertFailsWith<DptsCompileException> { DptsScript.compile(invalid) }
         }
     }
@@ -257,8 +304,10 @@ class DptsScriptTest {
         assertEquals(10000L, plan.budgetMs)
         assertFalse(plan.observeLearning)
         assertTrue(plan.probes.isEmpty())
-        for (invalid in listOf(source.replace("example.com", "example.org"),
-            source.replace("learn off", "learn observe"), source + "\nhttps")) {
+        for (invalid in listOf(
+            source.replace("example.com", "example.org"),
+            source.replace("learn off", "learn observe"), source + "\nhttps",
+        )) {
             assertFailsWith<DptsCompileException> { DptsScript.compile(invalid) }
         }
     }
@@ -300,44 +349,58 @@ class DptsScriptTest {
     }
 
     @Test fun matrixExpandsDeterministicallyAndStaysDiagnosticOnly() {
-        val plan = DptsScript.compile("""
+        val plan = DptsScript.compile(
+            """
             dpts 1
             name Test method matrix
             host youtubei.googleapis.com
             learn observe
             https protocols=h1,h2 methods=plain,fake-5 ips=2 attempts=2 timeout_ms=2500
-        """.trimIndent())
+            """.trimIndent(),
+        )
         assertEquals(16, plan.probes.size)
         assertEquals(40_000L, plan.budgetMs)
         assertTrue(plan.observeLearning)
-        assertEquals("site_script_h1_ip00_a1_:youtubei.googleapis.com",
-            plan.probes[0].target)
-        assertEquals("site_script_h2_ip01_a2_:youtubei.googleapis.com",
-            plan.probes.last().target)
-        val report = DptsScript.report(plan, "MOBILE",
-            Zapret2GoogleProbe("dns_ready", 200, 0, 10, 0, 0,
-                "abcdef12", 8), emptyList())
+        assertEquals(
+            "site_script_h1_ip00_a1_:youtubei.googleapis.com",
+            plan.probes[0].target,
+        )
+        assertEquals(
+            "site_script_h2_ip01_a2_:youtubei.googleapis.com",
+            plan.probes.last().target,
+        )
+        val report = DptsScript.report(
+            plan, "MOBILE",
+            Zapret2GoogleProbe(
+                "dns_ready", 200, 0, 10, 0, 0,
+                "abcdef12", 8,
+            ),
+            emptyList(),
+        )
         assertTrue(report.contains("LEARNING: observations_exported_only"))
         assertTrue(report.contains("AUTO: not_applied"))
         assertFalse(report.contains("8.8.8.8"))
     }
 
     @Test fun sameIPAndTLSControlsUseNativeFixedSafeGrammar() {
-        val sni = DptsScript.compile(DptsPresets.scripts.getValue(
-            "YouTube API · SNI on same IP"))
+        val sni = DptsScript.compile(DptsPresets.scripts.getValue("YouTube API · SNI on same IP"))
         assertEquals(12, sni.probes.size)
-        assertEquals("site_sni_google_ip00_a1_:youtubei.googleapis.com",
-            sni.probes[1].target)
-        val tls = DptsScript.compile(DptsPresets.scripts.getValue(
-            "YouTube API · TLS 1.2 / 1.3"))
+        assertEquals(
+            "site_sni_google_ip00_a1_:youtubei.googleapis.com",
+            sni.probes[1].target,
+        )
+        val tls = DptsScript.compile(DptsPresets.scripts.getValue("YouTube API · TLS 1.2 / 1.3"))
         assertEquals(24, tls.probes.size)
         assertTrue(tls.probes.any { it.target.startsWith("site_script_tls12_ip") })
         assertTrue(tls.probes.any { it.target.startsWith("site_tls13_google_ip") })
     }
 
     @Test fun migratedLegacySuiteIsNotExecutableCode() {
-        assertEquals(DptsScript.suites, DptsPresets.scripts.values
-            .map { DptsScript.compile(it).suite }.filterNotNull().toSet())
+        assertEquals(
+            DptsScript.suites,
+            DptsPresets.scripts.values
+                .map { DptsScript.compile(it).suite }.filterNotNull().toSet(),
+        )
         for (id in DptsScript.suites) {
             val host = when (id) {
                 "google_youtube" -> "www.google.com"
@@ -413,11 +476,19 @@ class DptsScriptTest {
         val prepared = Zapret2GoogleProbe("dns_ready", 200, 0, 10, 0, 0, "abcdef12", 1)
         val rows = plan.probes.map { p ->
             val good = p.method != "plain"
-            val probe = Zapret2GoogleProbe(if (good) "ok" else "timeout_tls_no_reply",
+            val probe = Zapret2GoogleProbe(
+                if (good) "ok" else "timeout_tls_no_reply",
                 if (good) 200 else 0, if (good) 256 else 0,
                 if (p.attempt == 1) 100 else 300, 0, 0, "abcdef12", 1, p.ipIndex,
                 p.protocol, if (good) "tls_verified" else "clienthello_sent",
-                if (!good) "-" else if (p.protocol == "h1") "http/1.1" else "h2")
+                if (!good) {
+                    "-"
+                } else if (p.protocol == "h1") {
+                    "http/1.1"
+                } else {
+                    "h2"
+                },
+            )
             Zapret2GoogleAttempt(p.method, p.attempt, probe, p.target)
         }
         fun line(report: String, protocol: String, method: String) =
@@ -431,8 +502,13 @@ class DptsScriptTest {
         val partial = DptsScript.report(plan, "MOBILE", prepared, rows.take(4))
         assertTrue(line(partial, "h2", "tlsrec-split").contains("matched=1/2"))
         assertTrue(line(partial, "h2", "tlsrec-split").endsWith("verified_reply_median_ms=100"))
-        val wrong = rows.map { row -> if (row.strategy == "tlsrec-split")
-            row.copy(result = row.result.copy(dnsFingerprint = "12345678")) else row }
+        val wrong = rows.map { row ->
+            if (row.strategy == "tlsrec-split") {
+                row.copy(result = row.result.copy(dnsFingerprint = "12345678"))
+            } else {
+                row
+            }
+        }
         val mismatch = DptsScript.report(plan, "MOBILE", prepared, wrong)
         assertTrue(line(mismatch, "h1", "tlsrec-split").contains("matched=0/2"))
         assertTrue(line(mismatch, "h1", "tlsrec-split").endsWith("verified_reply_median_ms=-"))
@@ -445,9 +521,11 @@ class DptsScriptTest {
         assertTrue(plan.probes.isEmpty())
         assertFalse(plan.observeLearning)
         assertTrue(DptsLearning.confirmedWinners(plan, emptyList()).isEmpty())
-        for (invalid in listOf(source.replace("learn off", "learn observe"),
+        for (invalid in listOf(
+            source.replace("learn off", "learn observe"),
             source.replace("example.com", "example.org"),
-            source + "\nhttps", source + "\nsuite local_http_hostcase")) {
+            source + "\nhttps", source + "\nsuite local_http_hostcase",
+        )) {
             assertFailsWith<DptsCompileException> { DptsScript.compile(invalid) }
         }
     }

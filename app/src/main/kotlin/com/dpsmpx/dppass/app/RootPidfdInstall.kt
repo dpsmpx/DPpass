@@ -33,8 +33,11 @@ internal object RootPidfdInstall {
             "mv -f \"\$tmp\" $target || exit 1",
             // Availability is diagnostic until strict ownership migration
             // is integrated. No signals or firewall mutations here.
-            if (helper == RootPackagedHelper.PIDFD)
-                "if $target probe; then :; else echo 'ROOT: pidfd unavailable'; fi" else ":",
+            if (helper == RootPackagedHelper.PIDFD) {
+                "if $target probe; then :; else echo 'ROOT: pidfd unavailable'; fi"
+            } else {
+                ":"
+            },
             ") || exit 1",
         ).joinToString("\n")
     }

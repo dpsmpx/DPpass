@@ -473,9 +473,11 @@ class SubscriptionUpdaterTest {
         val ready = assertIs<UpdateResult.Ready>(SubscriptionUpdater(fetcher(links), clock, "test").update(sub(), passAll)).candidate
         val accepted = ready.subscription.recordSuccess(ready.revision, ready.metadata)
         clock.advance(2000)
-        val failed = assertIs<UpdateResult.Failed>(SubscriptionUpdater(
-            SubscriptionFetcher { _, _ -> throw java.io.IOException("private-url-token") }, clock, "test",
-        ).update(accepted, ProfileFilter { _, _ -> error("must not filter after fetch failure") }))
+        val failed = assertIs<UpdateResult.Failed>(
+            SubscriptionUpdater(
+                SubscriptionFetcher { _, _ -> throw java.io.IOException("private-url-token") }, clock, "test",
+            ).update(accepted, ProfileFilter { _, _ -> error("must not filter after fetch failure") }),
+        )
         assertEquals(accepted.lastSuccessful, failed.subscription.lastSuccessful)
         assertEquals(accepted.metadata, failed.subscription.metadata)
         assertEquals(accepted.revisionCounter, failed.subscription.revisionCounter)
@@ -503,9 +505,14 @@ class SubscriptionUpdaterTest {
         val ready = assertIs<UpdateResult.Ready>(updater.update(sub(), passAll)).candidate
         val accepted = ready.subscription.recordSuccess(ready.revision, ready.metadata)
         headers = mapOf("profile-title" to "Second", "subscription-userinfo" to "upload=3; download=4; total=100; expire=500")
-        val unchanged = assertIs<UpdateResult.Unchanged>(updater.update(accepted, ProfileFilter { _, _ ->
-            error("unchanged revision must not filter or activate servers")
-        }))
+        val unchanged = assertIs<UpdateResult.Unchanged>(
+            updater.update(
+                accepted,
+                ProfileFilter { _, _ ->
+                    error("unchanged revision must not filter or activate servers")
+                },
+            ),
+        )
         assertEquals(accepted.lastSuccessful, unchanged.subscription.lastSuccessful)
         assertEquals(accepted.revisionCounter, unchanged.subscription.revisionCounter)
         assertEquals("Second", unchanged.subscription.metadata.title)

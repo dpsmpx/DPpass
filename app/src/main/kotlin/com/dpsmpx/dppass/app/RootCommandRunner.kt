@@ -1,9 +1,9 @@
 package com.dpsmpx.dppass.app
 
 import java.io.ByteArrayOutputStream
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.FutureTask
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /**
@@ -57,9 +57,7 @@ internal object RootCommandRunner {
 
     // Caller owns this immediate child only, not an arbitrary descendant tree.
     // Exposed internally to exercise termination and stream failures without su.
-    internal fun runProcess(process: Process, timeoutMillis: Long): Result {
-        return runCaptured(process, timeoutMillis, complete = false)
-    }
+    internal fun runProcess(process: Process, timeoutMillis: Long): Result = runCaptured(process, timeoutMillis, complete = false)
 
     private fun runCaptured(
         process: Process, timeoutMillis: Long, complete: Boolean, script: ByteArray? = null,
@@ -68,16 +66,20 @@ internal object RootCommandRunner {
         val full = ByteArrayOutputStream()
         var overflow = false
         var stderrPresent = false
-        val errorDrain = if (complete) FutureTask<Unit> {
-            process.errorStream.use { input ->
-                val buffer = ByteArray(4096)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    if (count > 0) stderrPresent = true
+        val errorDrain = if (complete) {
+            FutureTask<Unit> {
+                process.errorStream.use { input ->
+                    val buffer = ByteArray(4096)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (count > 0) stderrPresent = true
+                    }
                 }
             }
-        } else null
+        } else {
+            null
+        }
         val drain = FutureTask<Unit> {
             process.inputStream.use { input ->
                 val buffer = ByteArray(4096)
@@ -85,9 +87,13 @@ internal object RootCommandRunner {
                     val count = input.read(buffer)
                     if (count < 0) break
                     if (count > 0) {
-                        if (!complete) tail.append(buffer, count)
-                        else if (count <= COMPLETE_LIMIT - full.size()) full.write(buffer, 0, count)
-                        else overflow = true
+                        if (!complete) {
+                            tail.append(buffer, count)
+                        } else if (count <= COMPLETE_LIMIT - full.size()) {
+                            full.write(buffer, 0, count)
+                        } else {
+                            overflow = true
+                        }
                     }
                 }
             }
@@ -99,8 +105,11 @@ internal object RootCommandRunner {
             reader.start()
             errorDrain?.let { task -> Thread(task, "dppass-root-stderr").apply { isDaemon = true }.start() }
             // su commands are noninteractive after the external root grant.
-            if (writer == null) process.outputStream.close()
-            else Thread(writer, "dppass-root-script").apply { isDaemon = true }.start()
+            if (writer == null) {
+                process.outputStream.close()
+            } else {
+                Thread(writer, "dppass-root-script").apply { isDaemon = true }.start()
+            }
             if (!process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)) {
                 error("su: timeout")
             }
@@ -129,7 +138,9 @@ internal object RootCommandRunner {
                 check(!overflow) { "su: complete output limit exceeded" }
                 check(!stderrPresent) { "su: unexpected stderr" }
                 full.toByteArray().decodeToString(throwOnInvalidSequence = true)
-            } else tail.text()
+            } else {
+                tail.text()
+            }
             return Result(process.exitValue(), output)
         } catch (failure: Throwable) {
             primary = failure

@@ -1,7 +1,7 @@
 package com.dpsmpx.dppass.app
 
-import java.nio.ByteBuffer
 import org.json.JSONObject
+import java.nio.ByteBuffer
 
 /** Дельта принятых записей журнала, не число всех соединений и не проверка контента. */
 internal data class RootSocketObservationKey(val family: Int, val transport: String, val method: String)
@@ -68,16 +68,22 @@ internal class RootSocketModelLearning(initial: ByteArray?) {
                 val method = entry.get("method") as? String
                 val downstream = entry.integer("downstream_bytes")
                 val timeout = entry.get("first_reply_timeout") as? Boolean
-                require(sequence > previous && transport in 1L..2L && method != null && method in methods &&
-                    timeout != null && (if (timeout) downstream == 0L else downstream > 0L))
+                require(
+                    sequence > previous && transport in 1L..2L && method != null && method in methods &&
+                        timeout != null && (if (timeout) downstream == 0L else downstream > 0L),
+                )
                 previous = sequence
                 if (report != null && sequence > reported[family]) {
-                    val key = RootSocketObservationKey(if (family == 0) 4 else 6,
-                        if (transport == 1L) "TLS" else "HTTP", requireNotNull(method))
+                    val key = RootSocketObservationKey(
+                        if (family == 0) 4 else 6,
+                        if (transport == 1L) "TLS" else "HTTP", requireNotNull(method),
+                    )
                     val previousCounts = counts[key] ?: RootSocketObservationCounts()
-                    counts[key] = if (timeout == true)
+                    counts[key] = if (timeout == true) {
                         previousCounts.copy(firstReplyTimeouts = previousCounts.firstReplyTimeouts + 1)
-                    else previousCounts.copy(delivered = previousCounts.delivered + 1)
+                    } else {
+                        previousCounts.copy(delivered = previousCounts.delivered + 1)
+                    }
                 }
                 if (expected != null && sequence > consumed[family]) {
                     batch.put(transport.toByte())
@@ -93,8 +99,11 @@ internal class RootSocketModelLearning(initial: ByteArray?) {
         // storage commits must not duplicate the diagnostic counters.
         if (report != null && counts.isNotEmpty() && report(counts)) nextReported.copyInto(reported)
         if (expected == null || next.contentEquals(consumed)) return
-        val update = if (batch.position() == 0) byteArrayOf()
-            else train(expected, epoch.network, batch.array().copyOf(batch.position()))
+        val update = if (batch.position() == 0) {
+            byteArrayOf()
+        } else {
+            train(expected, epoch.network, batch.array().copyOf(batch.position()))
+        }
         if (commit(expected, update)) {
             if (update.isNotEmpty()) model = update
             next.copyInto(consumed)

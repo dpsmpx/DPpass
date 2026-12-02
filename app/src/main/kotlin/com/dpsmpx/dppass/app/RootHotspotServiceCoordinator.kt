@@ -23,8 +23,10 @@ internal class RootHotspotServiceCoordinator(
     fun snapshot(): RootHotspotServiceOwner.Snapshot = owner.snapshot()
 
     /** Accept one explicit command, never store a factory for restoration. */
-    fun start(mode: RootHotspotAdmission.Mode,
-              factory: (RootHotspotLifecycle.Request) -> RootHotspotServiceOwner.Runtime): Boolean {
+    fun start(
+        mode: RootHotspotAdmission.Mode,
+        factory: (RootHotspotLifecycle.Request) -> RootHotspotServiceOwner.Runtime,
+    ): Boolean {
         synchronized(monitor) {
             if (queuedStart || owner.snapshot().state != RootHotspotServiceOwner.State.IDLE) return false
             queuedStart = true

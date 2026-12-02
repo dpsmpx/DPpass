@@ -6,9 +6,16 @@ import com.dpsmpx.dppass.diagnostics.Safe
 /** Monotonic elapsed time for a completed local phase, not a network or first-frame measurement. */
 internal object StartupPerformance {
     enum class Phase {
-        ACTIVITY_SHELL, GRAPH_BUILD, GEODATA_PREPARE, ENGINE_LOAD,
-        ACTIVITY_GRAPH_WAIT, ACTIVITY_RESTORE, ACTIVITY_GRAPH_RENDER,
-        APPLICATION_CREATE, ACTIVITY_FIRST_FRAME_CALLBACK, ACTIVITY_FIRST_FRAME_DURATION,
+        ACTIVITY_SHELL,
+        GRAPH_BUILD,
+        GEODATA_PREPARE,
+        ENGINE_LOAD,
+        ACTIVITY_GRAPH_WAIT,
+        ACTIVITY_RESTORE,
+        ACTIVITY_GRAPH_RENDER,
+        APPLICATION_CREATE,
+        ACTIVITY_FIRST_FRAME_CALLBACK,
+        ACTIVITY_FIRST_FRAME_DURATION,
         PROCESS_FIRST_ACTIVITY_FRAME_CALLBACK,
     }
 
@@ -22,7 +29,9 @@ internal object StartupPerformance {
 
     fun recordDuration(phase: Phase, millis: Long, restored: Boolean? = null) {
         if (millis !in 0..3_600_000L) return
-        DeviceLog.log.info("startup_phase", "phase" to Safe(phase.name), "elapsed_ms" to millis,
-            "restore_requested" to restored)
+        DeviceLog.log.info(
+            "startup_phase", "phase" to Safe(phase.name), "elapsed_ms" to millis,
+            "restore_requested" to restored,
+        )
     }
 }

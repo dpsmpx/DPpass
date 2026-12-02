@@ -48,8 +48,13 @@ class RootHelperDeploymentTest {
         assertEquals(input.decodeToString(), staged.file.readText())
         assertEquals(digest, staged.digest)
         assertEquals(helper, staged.helper)
-        assertEquals(listOf("root-socket/arm64-v8a/helper.sha256", "root-socket/x86_64/helper.sha256",
-            "root-socket/x86_64/helper.bin"), opened)
+        assertEquals(
+            listOf(
+                "root-socket/arm64-v8a/helper.sha256", "root-socket/x86_64/helper.sha256",
+                "root-socket/x86_64/helper.bin",
+            ),
+            opened,
+        )
         staged.discard()
         opened.clear()
         assertNull(stage(false))

@@ -20,6 +20,7 @@ internal class RootHotspotEngineOwner(private val reserve: () -> Lease?) {
 
     interface Tun {
         val input: TunInput
+
         /** Must be idempotent for this exact resource, including a failed close response. */
         fun close()
         fun verifyClosed(): Boolean

@@ -4,7 +4,8 @@ package com.dpsmpx.dppass.app
 internal enum class ServerAutoMode(val preferenceValue: String) {
     ADAPTIVE("adaptive"),
     PLANNER("planner"),
-    FROZEN("frozen");
+    FROZEN("frozen"),
+    ;
 
     companion object {
         fun fromPreference(value: String?): ServerAutoMode =

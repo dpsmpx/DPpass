@@ -38,9 +38,13 @@ class StartupPerformanceTest {
         assertNull(FirstFrameTiming(100, 10).observe(true, 0, -1, 120))
         assertNull(FirstFrameTiming(100, 10).observe(true, 0, 3_600_000_000_001L, 120))
         assertNull(FirstFrameTiming(100, 10).observe(true, 0, 10_000_000, 99))
-        assertEquals(FirstFrameTiming.Sample(20, 10, null),
-            FirstFrameTiming(100, 101).observe(true, 0, 10_000_000, 120))
-        assertEquals(FirstFrameTiming.Sample(20, 10, null),
-            FirstFrameTiming(100, null).observe(true, 0, 10_000_000, 120))
+        assertEquals(
+            FirstFrameTiming.Sample(20, 10, null),
+            FirstFrameTiming(100, 101).observe(true, 0, 10_000_000, 120),
+        )
+        assertEquals(
+            FirstFrameTiming.Sample(20, 10, null),
+            FirstFrameTiming(100, null).observe(true, 0, 10_000_000, 120),
+        )
     }
 }

@@ -41,6 +41,7 @@ class ModelSnapshotFileTest {
             root.deleteRecursively()
         }
     }
+
     @Test
     fun boundedReadRejectsMissingEmptyOversizedAndNonRegularFiles() {
         val root = Files.createTempDirectory("model-read-test").toFile()
@@ -98,5 +99,4 @@ class ModelSnapshotFileTest {
             root.deleteRecursively()
         }
     }
-
 }

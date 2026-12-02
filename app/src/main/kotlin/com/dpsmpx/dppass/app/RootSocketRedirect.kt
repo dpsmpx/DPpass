@@ -49,8 +49,10 @@ internal class RootSocketRedirect(directory: String, port: Int) {
     /** Пока снятие правила не подтверждено, слушатели остаются доступны. */
     fun remove(): String = listOf(
         RootFirewallCleanup.remove(RootFirewallCleanup.Kind.ROOT_SOCKET, "iptables", listOf(ipv4)),
-        RootFirewallCleanup.remove(RootFirewallCleanup.Kind.ROOT_SOCKET, "ip6tables", listOf(ipv6),
-            optional = true, intentFile = intent),
+        RootFirewallCleanup.remove(
+            RootFirewallCleanup.Kind.ROOT_SOCKET, "ip6tables", listOf(ipv6),
+            optional = true, intentFile = intent,
+        ),
     ).joinToString("\n")
 
     companion object {

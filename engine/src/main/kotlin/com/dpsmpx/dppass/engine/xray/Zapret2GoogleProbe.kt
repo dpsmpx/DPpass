@@ -23,6 +23,7 @@ data class Zapret2GoogleProbe(
 ) {
     /** An HTTP 3xx proves reachability, not final content. */
     val success: Boolean get() = outcome == "ok"
+
     /** Only proof of a TLS-verified HTTP reply, not authorized API content. */
     val httpReachable: Boolean get() = success || outcome == "http_reachable"
 
@@ -61,18 +62,26 @@ data class Zapret2GoogleProbe(
         fun fromWire(bytes: ByteArray): Zapret2GoogleProbe {
             val fields = bytes.decodeToString().split('\t')
             val matrix = fields[0] == "v3" && fields.size == 13
-            val enhanced = fields[0] == "v2" && fields.size == 9 || matrix
-            if (!(enhanced || fields[0] == "v1" && fields.size == 7) ||
-                fields[1] !in outcomes) return unavailable()
+            val enhanced = (fields[0] == "v2" && fields.size == 9) || matrix
+            if (!(enhanced || (fields[0] == "v1" && fields.size == 7)) ||
+                fields[1] !in outcomes
+            ) {
+                return unavailable()
+            }
             val http = fields[2].toIntOrNull()?.takeIf { it in 0..599 } ?: return unavailable()
             val numbers = fields.subList(3, 7).map {
                 it.toLongOrNull()?.takeIf { value -> value >= 0 } ?: return unavailable()
             }
-            if (!enhanced) return Zapret2GoogleProbe(fields[1], http,
-                numbers[0], numbers[1], numbers[2], numbers[3])
+            if (!enhanced) {
+                return Zapret2GoogleProbe(
+                    fields[1], http,
+                    numbers[0], numbers[1], numbers[2], numbers[3],
+                )
+            }
             val fingerprint = fields[7]
-            if (fingerprint != "-" && !Regex("[0-9a-f]{8}").matches(fingerprint))
+            if (fingerprint != "-" && !Regex("[0-9a-f]{8}").matches(fingerprint)) {
                 return unavailable()
+            }
             val answers = fields[8].toIntOrNull()?.takeIf { it in 0..16 } ?: return unavailable()
             if ((fingerprint == "-") != (answers == 0)) return unavailable()
             if (matrix) {
@@ -80,13 +89,16 @@ data class Zapret2GoogleProbe(
                     ?: return unavailable()
                 val protocol = fields[10].takeIf { it in setOf("dns", "h1", "h2", "quic", "quicv2", "h3", "h3api") }
                     ?: return unavailable()
-                val stage = fields[11].takeIf { it in setOf(
-                    "none", "tcp_connected", "clienthello_sent", "server_reply_seen", "serverhello_seen",
-                    "tls_verified", "udp_connected", "quic_initial_sent",
-                    "quic_peer_reply", "quic_peer_short_header", "quic_peer_vn_header",
-                    "quic_peer_retry_header", "quic_peer_initial_header",
-                    "quic_peer_handshake_header", "quic_peer_long_other",
-                    "quic_peer_unrecognized", "quic_tls_verified") } ?: return unavailable()
+                val stage = fields[11].takeIf {
+                    it in setOf(
+                        "none", "tcp_connected", "clienthello_sent", "server_reply_seen", "serverhello_seen",
+                        "tls_verified", "udp_connected", "quic_initial_sent",
+                        "quic_peer_reply", "quic_peer_short_header", "quic_peer_vn_header",
+                        "quic_peer_retry_header", "quic_peer_initial_header",
+                        "quic_peer_handshake_header", "quic_peer_long_other",
+                        "quic_peer_unrecognized", "quic_tls_verified",
+                    )
+                } ?: return unavailable()
                 val alpn = fields[12].takeIf { it in setOf("-", "http/1.1", "h2", "h3") }
                     ?: return unavailable()
                 if (answers > 0 && protocol != "dns" && index >= answers) return unavailable()
@@ -98,26 +110,45 @@ data class Zapret2GoogleProbe(
                         "quic_peer_vn_header", "quic_peer_retry_header",
                         "quic_peer_initial_header", "quic_peer_handshake_header",
                         "quic_peer_long_other", "quic_peer_unrecognized",
-                        "quic_tls_verified")) return unavailable()
+                        "quic_tls_verified",
+                    )
+                ) {
+                    return unavailable()
+                }
                 // An HTTP/3 request must traverse QUIC states, never a TCP
                 // tls_verified/clienthello_sent stage. Preserve the original
                 // strict v3 contract while recognizing the two new H3 modes.
                 if (protocol in setOf("h3", "h3api") &&
-                    stage !in setOf("none", "udp_connected", "quic_initial_sent",
+                    stage !in setOf(
+                        "none", "udp_connected", "quic_initial_sent",
                         "quic_peer_reply", "quic_peer_short_header", "quic_peer_vn_header",
-                    "quic_peer_retry_header", "quic_peer_initial_header",
-                    "quic_peer_handshake_header", "quic_peer_long_other",
-                    "quic_peer_unrecognized", "quic_tls_verified")) return unavailable()
+                        "quic_peer_retry_header", "quic_peer_initial_header",
+                        "quic_peer_handshake_header", "quic_peer_long_other",
+                        "quic_peer_unrecognized", "quic_tls_verified",
+                    )
+                ) {
+                    return unavailable()
+                }
                 if (protocol in setOf("h3", "h3api") &&
-                    alpn !in setOf("-", "h3")) return unavailable()
+                    alpn !in setOf("-", "h3")
+                ) {
+                    return unavailable()
+                }
                 if (protocol in setOf("h3", "h3api") &&
                     stage == "quic_tls_verified" && alpn != "h3" &&
-                    fields[1] != "quic_alpn_mismatch") return unavailable()
-                return Zapret2GoogleProbe(fields[1], http, numbers[0], numbers[1],
-                    numbers[2], numbers[3], fingerprint, answers, index, protocol, stage, alpn)
+                    fields[1] != "quic_alpn_mismatch"
+                ) {
+                    return unavailable()
+                }
+                return Zapret2GoogleProbe(
+                    fields[1], http, numbers[0], numbers[1],
+                    numbers[2], numbers[3], fingerprint, answers, index, protocol, stage, alpn,
+                )
             }
-            return Zapret2GoogleProbe(fields[1], http,
-                numbers[0], numbers[1], numbers[2], numbers[3], fingerprint, answers)
+            return Zapret2GoogleProbe(
+                fields[1], http,
+                numbers[0], numbers[1], numbers[2], numbers[3], fingerprint, answers,
+            )
         }
     }
 }
@@ -156,13 +187,18 @@ object Zapret2GoogleReport {
         if (plain.size != 2 || !plain.all {
                 it.result.outcome in setOf("timeout", "dial_failed", "tls_failed") ||
                     it.result.outcome.startsWith("timeout_")
-            }) return null
+            }
+        ) {
+            return null
+        }
         return Zapret2ProbeCatalog.strategies.filter { it != "auto" && it != "plain" }
             .mapNotNull { strategy ->
                 val attemptsForMode = rows.filter { it.strategy == strategy }
                 if (attemptsForMode.size == 2 && attemptsForMode.all { reached(it.result) }) {
                     strategy to attemptsForMode.sumOf { it.result.elapsedMillis }
-                } else null
+                } else {
+                    null
+                }
             }.minByOrNull { it.second }?.first
     }
 
@@ -189,12 +225,14 @@ object Zapret2GoogleReport {
         appendLine("Network: $network")
         appendLine("Mode: active experimental VpnService; AUTO primary; QUIC->TCP=$quicForceTcp")
         appendLine("Transport: certificate-verified TLS, HTTP/1.1 (not HTTP/2), fixed GET, max 8 KiB")
-        appendLine("Targets: google_final=www.google.com/ (HTML); " +
-            "google_search=www.google.com/search?q=site%3Aexample.com (HTML only); " +
-            "youtube_home=www.youtube.com/ (HTML); " +
-            "youtube_api_transport=youtubei.googleapis.com/youtubei/v1/browse (configured DNS); " +
-            "youtube_api_ipv4=youtubei.googleapis.com/youtubei/v1/browse (private IPv4-only control); " +
-            "youtube_thumbnail=i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg (JPEG)")
+        appendLine(
+            "Targets: google_final=www.google.com/ (HTML); " +
+                "google_search=www.google.com/search?q=site%3Aexample.com (HTML only); " +
+                "youtube_home=www.youtube.com/ (HTML); " +
+                "youtube_api_transport=youtubei.googleapis.com/youtubei/v1/browse (configured DNS); " +
+                "youtube_api_ipv4=youtubei.googleapis.com/youtubei/v1/browse (private IPv4-only control); " +
+                "youtube_thumbnail=i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg (JPEG)",
+        )
         appendLine("API transport: HTTP 2xx/4xx may prove TLS and HTTP reachability, not usable YouTube API or feed.")
         appendLine("Redirects are NOT followed; a redirect is not a verified content success.")
         appendLine("HTTP 200 alone is not success: HTML/JPEG signatures checked.")
@@ -212,8 +250,10 @@ object Zapret2GoogleReport {
                 val rows = attempts.filter { it.target == target && it.strategy == strategy }
                 val transport = target == "youtube_api_transport" || target == "youtube_api_ipv4"
                 val ok = rows.count { if (transport) it.result.httpReachable else it.result.success }
-                val median = medianMillis(rows.filter { if (transport) it.result.httpReachable else it.result.success }
-                    .map { it.result.elapsedMillis })
+                val median = medianMillis(
+                    rows.filter { if (transport) it.result.httpReachable else it.result.success }
+                        .map { it.result.elapsedMillis },
+                )
                 val outcomes = rows.map { it.result.outcome }.joinToString(",").ifEmpty { "not_run" }
                 val unit = when {
                     transport -> "HTTP transport (not API content)"
@@ -227,15 +267,19 @@ object Zapret2GoogleReport {
         appendLine("Every attempt:")
         attempts.forEachIndexed { index, a ->
             val r = a.result
-            appendLine("${index + 1}. target=${a.target} strategy=${a.strategy} #${a.attempt}: " +
-                "outcome=${r.outcome} http=${r.httpStatus} body_bytes=${r.bodyBytes} " +
-                "elapsed_ms=${r.elapsedMillis} applied_delta=${r.appliedDelta} skipped_delta=${r.skippedDelta}")
+            appendLine(
+                "${index + 1}. target=${a.target} strategy=${a.strategy} #${a.attempt}: " +
+                    "outcome=${r.outcome} http=${r.httpStatus} body_bytes=${r.bodyBytes} " +
+                    "elapsed_ms=${r.elapsedMillis} applied_delta=${r.appliedDelta} skipped_delta=${r.skippedDelta}",
+            )
         }
         appendLine()
         appendLine("All modes run through private test outbounds; ordinary VPN strategy is unchanged.")
         appendLine("Applied/skipped counters are process-wide and may include unrelated apps.")
-        appendLine("A Google reply does NOT prove YouTube works; a YouTube HTML/thumbnail " +
-            "reply does NOT prove the app API or video streams work.")
+        appendLine(
+            "A Google reply does NOT prove YouTube works; a YouTube HTML/thumbnail " +
+                "reply does NOT prove the app API or video streams work.",
+        )
         appendLine("i.ytimg.com is thumbnail CDN, NOT the googlevideo.com media stream.")
         val hint = provisionalYouTubeHint(attempts)
         if (hint != null) {
@@ -271,27 +315,36 @@ object Zapret2GoogleReport {
         if (stageDelta == null) {
             appendLine("Stage counters unavailable (no address-family conclusion).")
         } else {
-            appendLine("tcp_dial_ok=${stageDelta.tcpDialOk} " +
-                "tcp_dial_timeout=${stageDelta.tcpDialTimeout} " +
-                "tcp_dial_unreachable=${stageDelta.tcpDialUnreachable}")
-            appendLine("tcp_dial_ok_ipv4=${stageDelta.tcpDialOkV4} " +
-                "tcp_dial_ok_ipv6=${stageDelta.tcpDialOkV6} " +
-                "tcp_dial_ok_unknown=${stageDelta.tcpDialOkUnknown}")
-            appendLine("tcp_unreachable_ipv4=${stageDelta.tcpDialUnreachableV4} " +
-                "tcp_unreachable_ipv6=${stageDelta.tcpDialUnreachableV6} " +
-                "tcp_unreachable_unknown=${stageDelta.tcpDialUnreachableUnknown}")
-            appendLine("tcp_clienthello_sent=${stageDelta.tcpHelloSent} " +
-                "tcp_first_reply=${stageDelta.tcpFirstReply} " +
-                "tcp_closed_no_reply=${stageDelta.tcpClosedNoReply} " +
-                "tcp_read_timeout=${stageDelta.tcpReadTimeout}")
-            appendLine("quic_initial_sent=${stageDelta.udpInitialSent} " +
-                "udp_first_reply=${stageDelta.udpFirstReply}")
+            appendLine(
+                "tcp_dial_ok=${stageDelta.tcpDialOk} " +
+                    "tcp_dial_timeout=${stageDelta.tcpDialTimeout} " +
+                    "tcp_dial_unreachable=${stageDelta.tcpDialUnreachable}",
+            )
+            appendLine(
+                "tcp_dial_ok_ipv4=${stageDelta.tcpDialOkV4} " +
+                    "tcp_dial_ok_ipv6=${stageDelta.tcpDialOkV6} " +
+                    "tcp_dial_ok_unknown=${stageDelta.tcpDialOkUnknown}",
+            )
+            appendLine(
+                "tcp_unreachable_ipv4=${stageDelta.tcpDialUnreachableV4} " +
+                    "tcp_unreachable_ipv6=${stageDelta.tcpDialUnreachableV6} " +
+                    "tcp_unreachable_unknown=${stageDelta.tcpDialUnreachableUnknown}",
+            )
+            appendLine(
+                "tcp_clienthello_sent=${stageDelta.tcpHelloSent} " +
+                    "tcp_first_reply=${stageDelta.tcpFirstReply} " +
+                    "tcp_closed_no_reply=${stageDelta.tcpClosedNoReply} " +
+                    "tcp_read_timeout=${stageDelta.tcpReadTimeout}",
+            )
+            appendLine(
+                "quic_initial_sent=${stageDelta.udpInitialSent} " +
+                    "udp_first_reply=${stageDelta.udpFirstReply}",
+            )
         }
         appendLine("These Xray counters include background apps; not attributable to any test or site.")
         appendLine("IPv4/IPv6 unknown means the address family could not be determined, not IPv4.")
     }
 }
-
 
 /**
  * Separate DNS/RRset differential test. Every query has the same public
@@ -299,8 +352,10 @@ object Zapret2GoogleReport {
  * is copied. DoH controls use pinned provider IPv4 bootstrap, not UDP/53.
  */
 object Zapret2DNSComparisonReport {
-    fun render(timestamp: String, network: String,
-        attempts: List<Zapret2GoogleAttempt>): String = buildString {
+    fun render(
+        timestamp: String, network: String,
+        attempts: List<Zapret2GoogleAttempt>,
+    ): String = buildString {
         appendLine("=== DPpass — protected DoH / YouTube TLS comparison ===")
         appendLine("Time: $timestamp")
         appendLine("Network: $network")
@@ -320,8 +375,10 @@ object Zapret2DNSComparisonReport {
             for (strategy in Zapret2ProbeCatalog.dnsStrategies) {
                 val filtered = rows.filter { it.strategy == strategy }
                 val ok = filtered.count { it.result.httpReachable }
-                appendLine("  $strategy: $ok/${filtered.size} HTTP transport; outcomes=" +
-                    filtered.joinToString(",") { it.result.outcome })
+                appendLine(
+                    "  $strategy: $ok/${filtered.size} HTTP transport; outcomes=" +
+                        filtered.joinToString(",") { it.result.outcome },
+                )
             }
             val digests = rows.map { it.result.dnsFingerprint }
                 .filter { it.matches(Regex("[0-9a-f]{8}")) }.distinct()
@@ -331,21 +388,25 @@ object Zapret2DNSComparisonReport {
         appendLine("Every attempt:")
         attempts.forEachIndexed { index, a ->
             val r = a.result
-            appendLine("${index + 1}. target=${a.target} strategy=${a.strategy} #${a.attempt}: " +
-                "outcome=${r.outcome} http=${r.httpStatus} elapsed_ms=${r.elapsedMillis} " +
-                "dns_answers=${r.dnsAnswers} dns_fingerprint=${r.dnsFingerprint.ifBlank { "-" }}")
+            appendLine(
+                "${index + 1}. target=${a.target} strategy=${a.strategy} #${a.attempt}: " +
+                    "outcome=${r.outcome} http=${r.httpStatus} elapsed_ms=${r.elapsedMillis} " +
+                    "dns_answers=${r.dnsAnswers} dns_fingerprint=${r.dnsFingerprint.ifBlank { "-" }}",
+            )
         }
         val verified = attempts.filter { it.result.dnsAnswers > 0 }
         val uniqueSets = verified.map { it.result.dnsFingerprint }.distinct()
         appendLine()
-        if (verified.isEmpty()) appendLine(
-            "No authenticated DoH A responses: compare resolver reachability, not CDN IP quality.")
-        else if (uniqueSets.size == 1) appendLine(
-            "All received DoH A-answer sets were equal (fingerprint).")
-        else appendLine(
-            "Multiple DoH A-answer sets observed (possibly also within one provider); CDN/IP choice may differ.")
-        if (verified.isNotEmpty() && verified.none { it.result.httpReachable })
+        if (verified.isEmpty()) {
+            appendLine("No authenticated DoH A responses: compare resolver reachability, not CDN IP quality.")
+        } else if (uniqueSets.size == 1) {
+            appendLine("All received DoH A-answer sets were equal (fingerprint).")
+        } else {
+            appendLine("Multiple DoH A-answer sets observed (possibly also within one provider); CDN/IP choice may differ.")
+        }
+        if (verified.isNotEmpty() && verified.none { it.result.httpReachable }) {
             appendLine("All resolved-IP HTTPS controls still failed: DNS alone did not restore HTTP reachability.")
+        }
         appendLine("A successful DoH reply can coexist with SNI/TLS blocking on the requested site.")
         appendLine("Different DNS fingerprints do not prove interception: legitimate CDN geo steering is possible.")
         appendLine("Only one resolved IPv4 per DoH trial is tested; other A addresses may behave differently.")

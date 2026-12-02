@@ -8,7 +8,8 @@ package com.dpsmpx.dppass.app.alpine
 internal enum class AlpinePlannerSelection {
     IN_PROCESS,
     ALPINE,
-    UNAVAILABLE;
+    UNAVAILABLE,
+    ;
 
     companion object {
         fun choose(bundled: Boolean, supported: Boolean): AlpinePlannerSelection =

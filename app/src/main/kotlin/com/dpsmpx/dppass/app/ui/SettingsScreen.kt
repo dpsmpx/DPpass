@@ -10,26 +10,26 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import com.dpsmpx.dppass.R
-import com.dpsmpx.dppass.app.ServerAutoMode
 import com.dpsmpx.dppass.app.MainActivity
-import com.dpsmpx.dppass.app.RootDpiExecutor
-import com.dpsmpx.dppass.app.TunnelStatus
-import com.dpsmpx.dppass.app.TunnelState
-import com.dpsmpx.dppass.app.Zapret2NeuralModel
 import com.dpsmpx.dppass.app.ObsoleteModelFiles
-import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
-import com.dpsmpx.dppass.engine.xray.XrayResult
+import com.dpsmpx.dppass.app.RootDpiExecutor
+import com.dpsmpx.dppass.app.ServerAutoMode
+import com.dpsmpx.dppass.app.TunnelState
+import com.dpsmpx.dppass.app.TunnelStatus
+import com.dpsmpx.dppass.app.Zapret2NeuralModel
 import com.dpsmpx.dppass.connection.ActivationResult
 import com.dpsmpx.dppass.connection.AppMode
 import com.dpsmpx.dppass.connection.DnsProvider
 import com.dpsmpx.dppass.connection.PolicyService
 import com.dpsmpx.dppass.connection.RoutingMode
 import com.dpsmpx.dppass.connection.ServerlessSettings
+import com.dpsmpx.dppass.connection.UserPolicy
 import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.connection.Zapret2Hostlist
-import com.dpsmpx.dppass.connection.UserPolicy
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe
+import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
+import com.dpsmpx.dppass.engine.xray.XrayResult
 import com.dpsmpx.dppass.network.NetworkChangeChecks
 import com.dpsmpx.dppass.routing.SplitSites
 import kotlinx.coroutines.Dispatchers
@@ -66,17 +66,28 @@ class SettingsScreen(host: Host) : Screen(host) {
         body.removeAllViews()
         (context as? MainActivity)?.updates?.let { updates ->
             body.addView(Ui.section(context, context.getString(R.string.app_update_title)))
-            body.addView(Ui.card(context).apply {
-                addView(Ui.text(context, R.style.Text_DPpass_Secondary, updates.statusText), Ui.matchWidth())
-                addView(Ui.button(context, R.string.app_update_check, Ui.Style.OUTLINE).apply {
-                    isEnabled = !updates.busy
-                    setOnClickListener { updates.check(manual = true) }
-                }, Ui.matchWidth())
-                if (updates.available != null) addView(Ui.button(context, R.string.app_update_install, Ui.Style.PRIMARY).apply {
-                    isEnabled = !updates.busy
-                    setOnClickListener { updates.install() }
-                }, Ui.matchWidth())
-            }, Ui.matchWidth())
+            body.addView(
+                Ui.card(context).apply {
+                    addView(Ui.text(context, R.style.Text_DPpass_Secondary, updates.statusText), Ui.matchWidth())
+                    addView(
+                        Ui.button(context, R.string.app_update_check, Ui.Style.OUTLINE).apply {
+                            isEnabled = !updates.busy
+                            setOnClickListener { updates.check(manual = true) }
+                        },
+                        Ui.matchWidth(),
+                    )
+                    if (updates.available != null) {
+                        addView(
+                            Ui.button(context, R.string.app_update_install, Ui.Style.PRIMARY).apply {
+                                isEnabled = !updates.busy
+                                setOnClickListener { updates.install() }
+                            },
+                            Ui.matchWidth(),
+                        )
+                    }
+                },
+                Ui.matchWidth(),
+            )
         }
 
         // ---- маршрутизация ----
@@ -312,7 +323,13 @@ class SettingsScreen(host: Host) : Screen(host) {
                         .onClick { LocalBackendChoice.show(host, includeProvider = true) },
                     Ui.matchWidth(),
                 )
-                if (host.prefs.zapret2Backend !in setOf(Zapret2Backend.OFF, Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_SOCKET_AUTO, Zapret2Backend.ROOT_PACKET)) {
+                if (host.prefs.zapret2Backend !in setOf(
+                        Zapret2Backend.OFF,
+                        Zapret2Backend.ROOT_SOCKET,
+                        Zapret2Backend.ROOT_SOCKET_AUTO,
+                        Zapret2Backend.ROOT_PACKET,
+                    )
+                ) {
                     addView(Ui.divider(context))
                     addView(
                         Ui.ListRow(context, R.drawable.ic_route, context.getString(R.string.zapret2_hostlist_title))
@@ -325,7 +342,8 @@ class SettingsScreen(host: Host) : Screen(host) {
                 if (host.prefs.zapret2Backend == Zapret2Backend.ROOT) {
                     addView(Ui.divider(context))
                     addView(
-                        Ui.switchRow(context, R.drawable.ic_shield,
+                        Ui.switchRow(
+                            context, R.drawable.ic_shield,
                             context.getString(R.string.zapret2_root_quic_title),
                             context.getString(R.string.zapret2_root_quic_note),
                             host.prefs.zapret2RootQuic,
@@ -333,20 +351,24 @@ class SettingsScreen(host: Host) : Screen(host) {
                             host.prefs.zapret2RootQuic = enabled
                             host.reconnectIfBusy(rootBackend = Zapret2Backend.ROOT)
                             host.changed()
-                        }, Ui.matchWidth(),
+                        },
+                        Ui.matchWidth(),
                     )
                 }
                 if (host.prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE) {
                     addView(Ui.divider(context))
                     addView(
-                        Ui.ListRow(context, R.drawable.ic_shield,
-                            context.getString(R.string.zapret2_auto_primary_title))
+                        Ui.ListRow(
+                            context, R.drawable.ic_shield,
+                            context.getString(R.string.zapret2_auto_primary_title),
+                        )
                             .subtitle(context.getString(R.string.zapret2_auto_primary_note)),
                         Ui.matchWidth(),
                     )
                     addView(Ui.divider(context))
                     addView(
-                        Ui.switchRow(context, R.drawable.ic_route,
+                        Ui.switchRow(
+                            context, R.drawable.ic_route,
                             context.getString(R.string.zapret2_vpn_force_tcp_title),
                             context.getString(R.string.zapret2_vpn_force_tcp_note),
                             host.prefs.zapret2VpnForceTcp,
@@ -354,15 +376,22 @@ class SettingsScreen(host: Host) : Screen(host) {
                             host.prefs.zapret2VpnForceTcp = enabled
                             host.reconnectIfBusy()
                             host.changed()
-                        }, Ui.matchWidth(),
+                        },
+                        Ui.matchWidth(),
                     )
                     if (host.prefs.zapret2VpnForceTcp) {
-                        addView(Ui.text(context, R.style.Text_DPpass_Caption,
-                            context.getString(R.string.zapret2_auto_quic_blocked_note)), Ui.matchWidth())
+                        addView(
+                            Ui.text(
+                                context, R.style.Text_DPpass_Caption,
+                                context.getString(R.string.zapret2_auto_quic_blocked_note),
+                            ),
+                            Ui.matchWidth(),
+                        )
                     }
                     addView(Ui.divider(context))
                     addView(
-                        Ui.switchRow(context, R.drawable.ic_route,
+                        Ui.switchRow(
+                            context, R.drawable.ic_route,
                             context.getString(R.string.zapret2_vpn_fallback_title),
                             context.getString(R.string.zapret2_vpn_fallback_note),
                             host.prefs.zapret2VpnCatchAllHttps,
@@ -370,7 +399,8 @@ class SettingsScreen(host: Host) : Screen(host) {
                             host.prefs.zapret2VpnCatchAllHttps = enabled
                             host.reconnectIfBusy()
                             host.changed()
-                        }, Ui.matchWidth(),
+                        },
+                        Ui.matchWidth(),
                     )
                     addView(Ui.divider(context))
                     addView(modelRow(Zapret2NeuralModel.Kind.STRATEGY), Ui.matchWidth())
@@ -378,7 +408,8 @@ class SettingsScreen(host: Host) : Screen(host) {
                     addView(modelStatusRow(Zapret2NeuralModel.Kind.STRATEGY), Ui.matchWidth())
                 }
                 if (host.prefs.zapret2Backend == Zapret2Backend.ROOT_SOCKET_AUTO &&
-                    RootDpiExecutor.SOCKET_AUTO.unavailable(context) == null) {
+                    RootDpiExecutor.SOCKET_AUTO.unavailable(context) == null
+                ) {
                     addView(Ui.divider(context))
                     addView(modelRow(Zapret2NeuralModel.Kind.ROOT_SOCKET), Ui.matchWidth())
                     addView(Ui.divider(context))
@@ -388,8 +419,10 @@ class SettingsScreen(host: Host) : Screen(host) {
                 // irrespective of the selected backend.
                 addView(Ui.divider(context))
                 addView(
-                    Ui.ListRow(context, R.drawable.ic_speed,
-                        context.getString(R.string.zapret2_autotest_title))
+                    Ui.ListRow(
+                        context, R.drawable.ic_speed,
+                        context.getString(R.string.zapret2_autotest_title),
+                    )
                         .subtitle(context.getString(R.string.zapret2_autotest_subtitle))
                         .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
                         .onClick { host.push(Zapret2AutoTestScreen(host)) },
@@ -397,8 +430,10 @@ class SettingsScreen(host: Host) : Screen(host) {
                 )
                 addView(Ui.divider(context))
                 addView(
-                    Ui.ListRow(context, R.drawable.ic_shield,
-                        context.getString(R.string.root_capability_title))
+                    Ui.ListRow(
+                        context, R.drawable.ic_shield,
+                        context.getString(R.string.root_capability_title),
+                    )
                         .subtitle(context.getString(R.string.root_capability_summary))
                         .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
                         .onClick { host.push(RootCapabilityScreen(host)) },
@@ -407,59 +442,74 @@ class SettingsScreen(host: Host) : Screen(host) {
             },
             Ui.matchWidth(),
         )
-        body.addView(Ui.text(context, R.style.Text_DPpass_Caption,
-            context.getString(R.string.local_backend_note)))
+        body.addView(
+            Ui.text(
+                context, R.style.Text_DPpass_Caption,
+                context.getString(R.string.local_backend_note),
+            ),
+        )
         // The provider model can be generated even when currently using
         // local strategies; the two models do not share training examples.
         body.addView(Ui.section(context, context.getString(R.string.model_server_section)))
-        body.addView(Ui.listCard(context).apply {
-            addView(modelRow(Zapret2NeuralModel.Kind.SERVER), Ui.matchWidth())
-            addView(Ui.divider(context))
-            addView(modelStatusRow(Zapret2NeuralModel.Kind.SERVER), Ui.matchWidth())
-            addView(Ui.divider(context))
-            addView(
-                Ui.ListRow(context, R.drawable.ic_speed, context.getString(R.string.model_cleanup_title))
-                    .subtitle(context.getString(R.string.model_cleanup_summary))
-                    .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
-                    .onClick { previewObsoleteModels() },
-                Ui.matchWidth(),
-            )
-            addView(Ui.divider(context))
-            val options = ServerAutoMode.entries.map {
-                when (it) {
-                    ServerAutoMode.ADAPTIVE -> R.string.model_server_mode_adaptive
-                    ServerAutoMode.PLANNER -> R.string.model_server_mode_planner
-                    ServerAutoMode.FROZEN -> R.string.model_server_mode_frozen
-                }
-            }
-            val mode = host.prefs.serverAutoMode
-            addView(
-                choiceRow(R.drawable.ic_route, R.string.model_server_mode_title, options, mode.ordinal,
-                    context.getString(R.string.model_server_mode_summary, context.getString(options[mode.ordinal])),
-                ) { index ->
-                    val selected = ServerAutoMode.entries[index]
-                    if (host.prefs.serverAutoMode != selected) {
-                        host.prefs.serverAutoMode = selected
-                        host.changed()
+        body.addView(
+            Ui.listCard(context).apply {
+                addView(modelRow(Zapret2NeuralModel.Kind.SERVER), Ui.matchWidth())
+                addView(Ui.divider(context))
+                addView(modelStatusRow(Zapret2NeuralModel.Kind.SERVER), Ui.matchWidth())
+                addView(Ui.divider(context))
+                addView(
+                    Ui.ListRow(context, R.drawable.ic_speed, context.getString(R.string.model_cleanup_title))
+                        .subtitle(context.getString(R.string.model_cleanup_summary))
+                        .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
+                        .onClick { previewObsoleteModels() },
+                    Ui.matchWidth(),
+                )
+                addView(Ui.divider(context))
+                val options = ServerAutoMode.entries.map {
+                    when (it) {
+                        ServerAutoMode.ADAPTIVE -> R.string.model_server_mode_adaptive
+                        ServerAutoMode.PLANNER -> R.string.model_server_mode_planner
+                        ServerAutoMode.FROZEN -> R.string.model_server_mode_frozen
                     }
-                },
-                Ui.matchWidth(),
-            )
-        }, Ui.matchWidth())
-        body.addView(Ui.text(context, R.style.Text_DPpass_Caption,
-            context.getString(R.string.zapret2_experimental_note)))
+                }
+                val mode = host.prefs.serverAutoMode
+                addView(
+                    choiceRow(
+                        R.drawable.ic_route, R.string.model_server_mode_title, options, mode.ordinal,
+                        context.getString(R.string.model_server_mode_summary, context.getString(options[mode.ordinal])),
+                    ) { index ->
+                        val selected = ServerAutoMode.entries[index]
+                        if (host.prefs.serverAutoMode != selected) {
+                            host.prefs.serverAutoMode = selected
+                            host.changed()
+                        }
+                    },
+                    Ui.matchWidth(),
+                )
+            },
+            Ui.matchWidth(),
+        )
+        body.addView(
+            Ui.text(
+                context, R.style.Text_DPpass_Caption,
+                context.getString(R.string.zapret2_experimental_note),
+            ),
+        )
 
         // ---- без сервера (D-73) ----
         // Separate optional user-space Alpine terminal from the VPN packet path.
-        body.addView(Ui.listCard(context).apply {
-            addView(
-                Ui.ListRow(context, R.drawable.ic_route, context.getString(R.string.alpine_title))
-                    .subtitle(context.getString(R.string.alpine_settings_note))
-                    .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
-                    .onClick { context.startActivity(Intent(context, com.dpsmpx.dppass.app.alpine.AlpineTerminalActivity::class.java)) },
-                Ui.matchWidth(),
-            )
-        }, Ui.matchWidth())
+        body.addView(
+            Ui.listCard(context).apply {
+                addView(
+                    Ui.ListRow(context, R.drawable.ic_route, context.getString(R.string.alpine_title))
+                        .subtitle(context.getString(R.string.alpine_settings_note))
+                        .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
+                        .onClick { context.startActivity(Intent(context, com.dpsmpx.dppass.app.alpine.AlpineTerminalActivity::class.java)) },
+                    Ui.matchWidth(),
+                )
+            },
+            Ui.matchWidth(),
+        )
 
         body.addView(Ui.section(context, context.getString(R.string.settings_serverless)))
         val serverless = host.prefs.serverless
@@ -671,7 +721,10 @@ class SettingsScreen(host: Host) : Screen(host) {
         core?.log?.info("serverless_set", "rest" to Safe(next.rest.wire), "dns" to Safe(next.dns.wire), "apps" to Safe(next.apps.wire))
         if (core?.activation?.state?.activeConfig == null ||
             host.prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE ||
-            host.prefs.zapret2Backend == Zapret2Backend.BYEDPI_VPN) host.reconnectIfBusy()
+            host.prefs.zapret2Backend == Zapret2Backend.BYEDPI_VPN
+        ) {
+            host.reconnectIfBusy()
+        }
         host.changed()
     }
 
@@ -734,13 +787,17 @@ class SettingsScreen(host: Host) : Screen(host) {
     private fun zapret2HostlistSummary(): String {
         val count = Zapret2Hostlist.parse(host.prefs.zapret2HostlistText)
             .getOrNull()?.domains?.size ?: 0
-        return if (count == 0) context.getString(R.string.zapret2_hostlist_all)
-        else context.getString(R.string.zapret2_hostlist_count, count)
+        return if (count == 0) {
+            context.getString(R.string.zapret2_hostlist_all)
+        } else {
+            context.getString(R.string.zapret2_hostlist_count, count)
+        }
     }
 
     /** Shared root/VpnService domain filter; no raw shell arguments. */
     private fun editZapret2Hostlist() {
-        val field = Ui.field(context, R.string.zapret2_hostlist_hint,
+        val field = Ui.field(
+            context, R.string.zapret2_hostlist_hint,
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
         ).apply {
             isSingleLine = false
@@ -754,8 +811,13 @@ class SettingsScreen(host: Host) : Screen(host) {
         val form = Ui.column(context, 8).apply {
             val p = Ui.dp(context, 24)
             setPadding(p, Ui.dp(context, 8), p, 0)
-            addView(Ui.text(context, R.style.Text_DPpass_Secondary,
-                context.getString(R.string.zapret2_hostlist_note)), Ui.matchWidth())
+            addView(
+                Ui.text(
+                    context, R.style.Text_DPpass_Secondary,
+                    context.getString(R.string.zapret2_hostlist_note),
+                ),
+                Ui.matchWidth(),
+            )
             addView(field, Ui.matchWidth())
         }
         val dialog = AlertDialog.Builder(context)
@@ -778,16 +840,19 @@ class SettingsScreen(host: Host) : Screen(host) {
                 return@setOnClickListener
             }
             if (host.prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE &&
-                hosts.domains.size > SplitSites.MAX_ENTRIES) {
+                hosts.domains.size > SplitSites.MAX_ENTRIES
+            ) {
                 field.error = context.getString(R.string.zapret2_hostlist_vpn_limit, SplitSites.MAX_ENTRIES)
                 return@setOnClickListener
             }
             host.prefs.zapret2HostlistText = hosts.format()
             host.graph?.core?.log?.info("zapret2_hostlist_set", "n" to hosts.domains.size)
             dialog.dismiss()
-            host.reconnectIfBusy(rootBackend = host.prefs.zapret2Backend.takeIf {
-                it == Zapret2Backend.ROOT || it == Zapret2Backend.BYEDPI_ROOT
-            })
+            host.reconnectIfBusy(
+                rootBackend = host.prefs.zapret2Backend.takeIf {
+                    it == Zapret2Backend.ROOT || it == Zapret2Backend.BYEDPI_ROOT
+                },
+            )
             host.changed()
         }
     }
@@ -817,11 +882,13 @@ class SettingsScreen(host: Host) : Screen(host) {
                 val details = cleanupLines(entries) + "\n\n" +
                     context.getString(R.string.model_cleanup_total, entries.size, entries.sumOf { it.bytes }) +
                     "\n\n" + context.getString(R.string.model_cleanup_warning)
-                Ui.secure(AlertDialog.Builder(context)
-                    .setTitle(R.string.model_cleanup_title).setMessage(details)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(R.string.model_cleanup_action) { _, _ -> cleanObsoleteModels(entries) }
-                    .show())
+                Ui.secure(
+                    AlertDialog.Builder(context)
+                        .setTitle(R.string.model_cleanup_title).setMessage(details)
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(R.string.model_cleanup_action) { _, _ -> cleanObsoleteModels(entries) }
+                        .show(),
+                )
             } finally {
                 cleanupBusy = false
             }
@@ -836,18 +903,27 @@ class SettingsScreen(host: Host) : Screen(host) {
                 val result = withContext(Dispatchers.IO) {
                     Zapret2NeuralModel.cleanObsolete(context.applicationContext, entries)
                 }
-                val message = if (result.changed) context.getString(R.string.model_cleanup_changed)
-                else buildString {
-                    append(context.getString(R.string.model_cleanup_done, result.removed.size,
-                        result.removed.sumOf { it.bytes }, result.failed.size))
-                    if (result.removed.isNotEmpty()) append("\n\n").append(cleanupLines(result.removed))
-                    if (result.failed.isNotEmpty()) {
-                        append("\n\n").append(context.getString(R.string.model_cleanup_failed_files))
-                        append("\n").append(cleanupLines(result.failed))
+                val message = if (result.changed) {
+                    context.getString(R.string.model_cleanup_changed)
+                } else {
+                    buildString {
+                        append(
+                            context.getString(
+                                R.string.model_cleanup_done, result.removed.size,
+                                result.removed.sumOf { it.bytes }, result.failed.size,
+                            ),
+                        )
+                        if (result.removed.isNotEmpty()) append("\n\n").append(cleanupLines(result.removed))
+                        if (result.failed.isNotEmpty()) {
+                            append("\n\n").append(context.getString(R.string.model_cleanup_failed_files))
+                            append("\n").append(cleanupLines(result.failed))
+                        }
                     }
                 }
-                Ui.secure(AlertDialog.Builder(context).setTitle(R.string.model_cleanup_title)
-                    .setMessage(message).setPositiveButton(android.R.string.ok, null).show())
+                Ui.secure(
+                    AlertDialog.Builder(context).setTitle(R.string.model_cleanup_title)
+                        .setMessage(message).setPositiveButton(android.R.string.ok, null).show(),
+                )
                 host.changed()
             } finally {
                 cleanupBusy = false
@@ -877,38 +953,51 @@ class SettingsScreen(host: Host) : Screen(host) {
                 val state = withContext(Dispatchers.IO) {
                     Zapret2NeuralModel.strategyStatus(context.applicationContext, kind)
                 }
-                val message = if (state == null) context.getString(R.string.model_not_generated)
-                else buildString {
-                    append(context.getString(R.string.strategy_status_counts,
-                        state.parameters, state.dense, state.bytes, state.observations))
-                    append("\n").append(context.getString(R.string.strategy_status_architecture, state.hidden, state.deep))
-                    val networks = listOf(R.string.strategy_status_mobile, R.string.strategy_status_wifi, R.string.strategy_status_other)
-                    val protocols = when (kind) {
-                        Zapret2NeuralModel.Kind.SERVER -> listOf("TCP", "QUIC")
-                        Zapret2NeuralModel.Kind.ROOT_SOCKET -> listOf("TLS", "HTTP", context.getString(R.string.root_socket_status_reserved))
-                        else -> listOf("TLS", "HTTP", "QUIC")
-                    }
-                    for ((network, name) in networks.withIndex()) {
-                        append("\n\n").append(context.getString(name))
-                        for ((protocol, label) in protocols.withIndex()) {
-                            val head = state.contexts[network * protocols.size + protocol]
-                            append("\n").append(context.getString(R.string.strategy_status_head,
-                                label, head.observations, head.sparse, head.quota))
+                val message = if (state == null) {
+                    context.getString(R.string.model_not_generated)
+                } else {
+                    buildString {
+                        append(
+                            context.getString(
+                                R.string.strategy_status_counts,
+                                state.parameters, state.dense, state.bytes, state.observations,
+                            ),
+                        )
+                        append("\n").append(context.getString(R.string.strategy_status_architecture, state.hidden, state.deep))
+                        val networks = listOf(R.string.strategy_status_mobile, R.string.strategy_status_wifi, R.string.strategy_status_other)
+                        val protocols = when (kind) {
+                            Zapret2NeuralModel.Kind.SERVER -> listOf("TCP", "QUIC")
+                            Zapret2NeuralModel.Kind.ROOT_SOCKET -> listOf("TLS", "HTTP", context.getString(R.string.root_socket_status_reserved))
+                            else -> listOf("TLS", "HTTP", "QUIC")
                         }
-                        if (kind == Zapret2NeuralModel.Kind.STRATEGY) {
-                            append("\n").append(context.getString(R.string.strategy_status_html, state.html[network]))
+                        for ((network, name) in networks.withIndex()) {
+                            append("\n\n").append(context.getString(name))
+                            for ((protocol, label) in protocols.withIndex()) {
+                                val head = state.contexts[network * protocols.size + protocol]
+                                append("\n").append(
+                                    context.getString(
+                                        R.string.strategy_status_head,
+                                        label, head.observations, head.sparse, head.quota,
+                                    ),
+                                )
+                            }
+                            if (kind == Zapret2NeuralModel.Kind.STRATEGY) {
+                                append("\n").append(context.getString(R.string.strategy_status_html, state.html[network]))
+                            }
                         }
+                        if (kind == Zapret2NeuralModel.Kind.ROOT_SOCKET) {
+                            append("\n\n").append(context.getString(R.string.root_socket_status_note))
+                        }
+                        if (kind == Zapret2NeuralModel.Kind.SERVER) {
+                            append("\n\n").append(context.getString(R.string.server_model_status_note))
+                        }
+                        append("\n\n").append(context.getString(R.string.strategy_status_note))
                     }
-                    if (kind == Zapret2NeuralModel.Kind.ROOT_SOCKET) {
-                        append("\n\n").append(context.getString(R.string.root_socket_status_note))
-                    }
-                    if (kind == Zapret2NeuralModel.Kind.SERVER) {
-                        append("\n\n").append(context.getString(R.string.server_model_status_note))
-                    }
-                    append("\n\n").append(context.getString(R.string.strategy_status_note))
                 }
-                Ui.secure(AlertDialog.Builder(context).setTitle(modelStatusTitle(kind))
-                    .setMessage(message).setPositiveButton(android.R.string.ok, null).show())
+                Ui.secure(
+                    AlertDialog.Builder(context).setTitle(modelStatusTitle(kind))
+                        .setMessage(message).setPositiveButton(android.R.string.ok, null).show(),
+                )
             } finally { strategyStatusBusy = false }
         }
     }
@@ -956,25 +1045,35 @@ class SettingsScreen(host: Host) : Screen(host) {
         val sizes = Zapret2NeuralModel.SIZES
         var index = sizes.indexOf(token.hidden)
             .takeIf { it >= 0 } ?: sizes.indexOf(Zapret2NeuralModel.DEFAULT_HIDDEN)
-        val names = (sizes.map { size ->
-            context.getString(R.string.model_size_choice, size) +
-                if (size == Zapret2NeuralModel.DEFAULT_HIDDEN)
-                    context.getString(R.string.model_recommended) else ""
-        } + context.getString(R.string.model_manual_parameters)).toTypedArray()
+        val names = (
+            sizes.map { size ->
+                context.getString(R.string.model_size_choice, size) +
+                    if (size == Zapret2NeuralModel.DEFAULT_HIDDEN) {
+                        context.getString(R.string.model_recommended)
+                    } else {
+                        ""
+                    }
+            } + context.getString(R.string.model_manual_parameters)
+            ).toTypedArray()
         val dialog = AlertDialog.Builder(context)
             .setTitle(modelTitle(kind))
             .setSingleChoiceItems(names, index) { _, selected -> index = selected }
             .setPositiveButton(R.string.model_generate_action) { _, _ ->
-                if (index == sizes.size) chooseParameterBudget(token)
-                else confirmModelGeneration(token, hidden = sizes[index])
+                if (index == sizes.size) {
+                    chooseParameterBudget(token)
+                } else {
+                    confirmModelGeneration(token, hidden = sizes[index])
+                }
             }
             .setNegativeButton(android.R.string.cancel, null)
         if (token.present) {
             dialog.setNeutralButton(R.string.model_remove_action) { _, _ ->
-                Ui.secure(AlertDialog.Builder(context).setTitle(modelTitle(kind))
-                    .setMessage(R.string.model_delete_confirm)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(R.string.model_remove_action) { _, _ -> removeModel(token) }.show())
+                Ui.secure(
+                    AlertDialog.Builder(context).setTitle(modelTitle(kind))
+                        .setMessage(R.string.model_delete_confirm)
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(R.string.model_remove_action) { _, _ -> removeModel(token) }.show(),
+                )
             }
         }
         Ui.secure(dialog.show())
@@ -985,12 +1084,14 @@ class SettingsScreen(host: Host) : Screen(host) {
             generateModel(token, hidden, parameters)
             return
         }
-        Ui.secure(AlertDialog.Builder(context).setTitle(modelTitle(token.kind))
-            .setMessage(R.string.model_replace_confirm)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.model_generate_action) { _, _ ->
-                generateModel(token, hidden, parameters)
-            }.show())
+        Ui.secure(
+            AlertDialog.Builder(context).setTitle(modelTitle(token.kind))
+                .setMessage(R.string.model_replace_confirm)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.model_generate_action) { _, _ ->
+                    generateModel(token, hidden, parameters)
+                }.show(),
+        )
     }
 
     private fun removeModel(token: Zapret2NeuralModel.EditToken) {
@@ -1005,12 +1106,15 @@ class SettingsScreen(host: Host) : Screen(host) {
                     val kind = token.kind
                     if (kind == Zapret2NeuralModel.Kind.STRATEGY &&
                         host.prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE &&
-                        TunnelState.status.value is TunnelStatus.Connected) {
+                        TunnelState.status.value is TunnelStatus.Connected
+                    ) {
                         runCatching { JniXrayRuntime.configureZapret2NeuralModel(ByteArray(0)) }
                     }
                     if (kind == Zapret2NeuralModel.Kind.SERVER) com.dpsmpx.dppass.app.ServerAutoModel.resetTransient()
                     host.toast(context.getString(R.string.model_removed))
-                } else host.toast(context.getString(R.string.model_edit_unavailable))
+                } else {
+                    host.toast(context.getString(R.string.model_edit_unavailable))
+                }
                 host.changed()
             } finally { modelEditBusy = false }
         }
@@ -1032,10 +1136,13 @@ class SettingsScreen(host: Host) : Screen(host) {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val value = input.text.toString().trim().toLongOrNull()
                 if (value == null ||
-                    value !in Zapret2NeuralModel.minParameters(kind)..Zapret2NeuralModel.MAX_PARAMETERS) {
-                    input.error = context.getString(R.string.model_parameters_invalid,
+                    value !in Zapret2NeuralModel.minParameters(kind)..Zapret2NeuralModel.MAX_PARAMETERS
+                ) {
+                    input.error = context.getString(
+                        R.string.model_parameters_invalid,
                         Zapret2NeuralModel.minParameters(kind),
-                        Zapret2NeuralModel.MAX_PARAMETERS)
+                        Zapret2NeuralModel.MAX_PARAMETERS,
+                    )
                 } else {
                     dialog.dismiss()
                     confirmModelGeneration(token, parameters = value)
@@ -1063,15 +1170,26 @@ class SettingsScreen(host: Host) : Screen(host) {
                     if (kind == Zapret2NeuralModel.Kind.SERVER) com.dpsmpx.dppass.app.ServerAutoModel.resetTransient()
                     if (kind == Zapret2NeuralModel.Kind.STRATEGY &&
                         host.prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE &&
-                        TunnelState.status.value is TunnelStatus.Connected) {
+                        TunnelState.status.value is TunnelStatus.Connected
+                    ) {
                         val status = runCatching {
                             JniXrayRuntime.configureZapret2NeuralModel(result.getOrThrow())
                         }.getOrNull()
-                        host.toast(context.getString(
-                            if (status is XrayResult.Failed || status == null)
-                                R.string.model_ready_reconnect else R.string.model_created))
-                    } else host.toast(context.getString(R.string.model_created))
-                } else host.toast(context.getString(R.string.model_edit_unavailable))
+                        host.toast(
+                            context.getString(
+                                if (status is XrayResult.Failed || status == null) {
+                                    R.string.model_ready_reconnect
+                                } else {
+                                    R.string.model_created
+                                },
+                            ),
+                        )
+                    } else {
+                        host.toast(context.getString(R.string.model_created))
+                    }
+                } else {
+                    host.toast(context.getString(R.string.model_edit_unavailable))
+                }
                 host.changed()
             } finally { modelEditBusy = false }
         }

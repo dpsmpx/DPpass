@@ -104,8 +104,10 @@ internal class RootLifecycleTransaction(
         }
         return listOf(
             "test -d " + quote(peer) + " && test ! -L " + quote(peer) + " || exit 1",
-            metadataCheck("$peer/generation", "$peer/owner.identity", "$peer/pidfd.required",
-                "$peer/ipv6.intent", *(pids + childIdentityRecords(peer)).toTypedArray()),
+            metadataCheck(
+                "$peer/generation", "$peer/owner.identity", "$peer/pidfd.required",
+                "$peer/ipv6.intent", *(pids + childIdentityRecords(peer)).toTypedArray(),
+            ),
             "test -f $strict && test \"\$(cat $strict)\" = v1 || exit 1",
             RootOwnerStatus.sameBootOrphanedWithPidfd(peer, procRoot) +
                 " || { echo 'ROOT: peer orphan ownership unproven'; exit 1; }",
@@ -130,8 +132,10 @@ internal class RootLifecycleTransaction(
             }
 
     private fun retirePreviousBootRecords(dir: String): String =
-        "rm -f " + (childPidRecords(dir) + childIdentityRecords(dir) +
-            listOf("$dir/ipv6.intent", "$dir/pidfd.required")).joinToString(" ") { quote(it) } + " || exit 1"
+        "rm -f " + (
+            childPidRecords(dir) + childIdentityRecords(dir) +
+                listOf("$dir/ipv6.intent", "$dir/pidfd.required")
+            ).joinToString(" ") { quote(it) } + " || exit 1"
 
     private fun peerAdmissionCheck(peer: String, cleanup: String? = null): String {
         // Older adapters did not publish a generation. An outstanding PID
@@ -141,7 +145,9 @@ internal class RootLifecycleTransaction(
             val path = quote("$peer/$name")
             return "test ! -e $path && test ! -L $path"
         }
-        val noPidRecords = (childPidRecords(peer) + childIdentityRecords(peer) + listOf("$peer/ipv6.intent", "$peer/pidfd.required")).joinToString(" && ") { absent(it.substringAfterLast('/')) }
+        val noPidRecords = (childPidRecords(peer) + childIdentityRecords(peer) + listOf("$peer/ipv6.intent", "$peer/pidfd.required")).joinToString(" && ") {
+            absent(it.substringAfterLast('/'))
+        }
         // A confirmed reboot invalidates prior-boot process ownership.
         // Validate all remaining PID records before deleting any. Do not
         // signal processes or touch firewall rules in that branch.
@@ -154,10 +160,13 @@ internal class RootLifecycleTransaction(
             "rm -f " + quote("$peer/generation") + " || exit 1",
             "echo 'ROOT: retired previous-boot owner metadata'",
             "else",
-            if (cleanup != null) "(\n" + recoverStrictPeer(peer, cleanup) + "\n) || { " +
-                "echo 'ROOT: other adapter cleanup pending or active'; exit 1; }"
-            else "echo 'ROOT: other adapter cleanup pending or active'\n" +
-                RootOwnerStatus.inspect(peer, procRoot) + "\nexit 1",
+            if (cleanup != null) {
+                "(\n" + recoverStrictPeer(peer, cleanup) + "\n) || { " +
+                    "echo 'ROOT: other adapter cleanup pending or active'; exit 1; }"
+            } else {
+                "echo 'ROOT: other adapter cleanup pending or active'\n" +
+                    RootOwnerStatus.inspect(peer, procRoot) + "\nexit 1"
+            },
             "fi",
             "fi",
             absent("owner.identity") +
@@ -183,7 +192,6 @@ internal class RootLifecycleTransaction(
     private fun metadataCheck(vararg paths: String): String =
         paths.joinToString(" && ") { regularOrAbsent(it) } +
             " || { echo 'ROOT: invalid lifecycle metadata file type'; exit 1; }"
-
 
     private fun childPidRecords(dir: String = directory): List<String> =
         listOf("pid", "pid6", "watch.pid").map { "$dir/$it" }
@@ -243,8 +251,10 @@ internal class RootLifecycleTransaction(
         val strictCheck = "if test -e $strictMarker; then " +
             childPidRecords(dir).joinToString(" && ") { "test ! -e " + quote(it) + " && test ! -L " + quote(it) } +
             " || exit 1; fi"
-        return (listOf(metadataCheck(*identities.toTypedArray(), "$dir/pidfd.required")) + checks + strictCheck +
-            ("rm -f " + (identities + "$dir/pidfd.required").joinToString(" ") { quote(it) } + " || exit 1"))
+        return (
+            listOf(metadataCheck(*identities.toTypedArray(), "$dir/pidfd.required")) + checks + strictCheck +
+                ("rm -f " + (identities + "$dir/pidfd.required").joinToString(" ") { quote(it) } + " || exit 1")
+            )
             .joinToString("\n")
     }
 
@@ -260,8 +270,10 @@ internal class RootLifecycleTransaction(
         ).joinToString("\n")
     }
 
-    fun start(cleanup: String, launch: String, owner: RootOwnerIdentity? = null,
-              preservePreviousOwner: Boolean = false, prepare: String = ":"): String {
+    fun start(
+        cleanup: String, launch: String, owner: RootOwnerIdentity? = null,
+        preservePreviousOwner: Boolean = false, prepare: String = ":",
+    ): String {
         val temporary = "$record.$generation.tmp"
         val publish = "mv -f " + quote(temporary) + " " + quote(record)
         val cleanupBody = "(\n$cleanup\n) || exit 1"
@@ -277,24 +289,28 @@ internal class RootLifecycleTransaction(
                 " || { echo 'ROOT: previous strict owner active or unproven'; exit 1; }",
             "fi",
         ).joinToString("\n")
-        val handover = if (preservePreviousOwner) listOf(
-            "if test -e " + quote(record) + "; then",
-            RootOwnerStatus.consistent(directory) + " || { echo 'ROOT: previous owner metadata inconsistent'; exit 1; }",
-            reconcilePrevious,
-            // Keep the previous generation authoritative until the cleanup
-            // callback and all child retirement postconditions succeed.
-            cleanupBody,
-            retireChildIdentities(),
-            publish,
-            "else",
-            (listOf(ownerRecord, "$directory/pidfd.required") + childIdentityRecords()).joinToString(" && ") {
-                "test ! -e " + quote(it) + " && test ! -L " + quote(it)
-            } + " || { echo 'ROOT: unmatched owner metadata remains'; exit 1; }",
-            publish,
-            cleanupBody,
-            retireChildIdentities(),
-            "fi",
-        ).joinToString("\n") else listOf(publish, cleanupBody, retireChildIdentities()).joinToString("\n")
+        val handover = if (preservePreviousOwner) {
+            listOf(
+                "if test -e " + quote(record) + "; then",
+                RootOwnerStatus.consistent(directory) + " || { echo 'ROOT: previous owner metadata inconsistent'; exit 1; }",
+                reconcilePrevious,
+                // Keep the previous generation authoritative until the cleanup
+                // callback and all child retirement postconditions succeed.
+                cleanupBody,
+                retireChildIdentities(),
+                publish,
+                "else",
+                (listOf(ownerRecord, "$directory/pidfd.required") + childIdentityRecords()).joinToString(" && ") {
+                    "test ! -e " + quote(it) + " && test ! -L " + quote(it)
+                } + " || { echo 'ROOT: unmatched owner metadata remains'; exit 1; }",
+                publish,
+                cleanupBody,
+                retireChildIdentities(),
+                "fi",
+            ).joinToString("\n")
+        } else {
+            listOf(publish, cleanupBody, retireChildIdentities()).joinToString("\n")
+        }
         return listOf(
             "set -eu",
             "umask 077",
@@ -302,25 +318,31 @@ internal class RootLifecycleTransaction(
             "mkdir -p " + quote(lockDirectory),
             directoryOrAbsent(lockDirectory),
             "chmod 700 " + quote(lockDirectory),
-            transaction(listOf(
-                "set -eu",
-                // Reconcile only peers for which the available ownership
-                // proof authorizes cleanup or retirement.
-                RootHotspotInterlock.noClaim(lockDirectory),
-                peerDirectory?.let { peerAdmissionCheck(it, peerCleanup) } ?: ":",
-                additionalPeerDirectories.joinToString("\n") { peerAdmissionCheck(it) },
-                "mkdir -p " + quote(directory),
-                directoryOrAbsent(directory),
-                "chmod 700 " + quote(directory),
-                migrationStartup(listOf(
-                    metadataCheck(record, ownerRecord, temporary, "$ownerRecord.$generation.tmp", "$directory/pidfd.required",
-                        "$directory/ipv6.intent", *childIdentityRecords().toTypedArray()),
-                    stageGeneration(temporary, owner),
-                    prepare,
-                    handover,
-                    launch,
-                ).joinToString("\n")),
-            ).joinToString("\n")),
+            transaction(
+                listOf(
+                    "set -eu",
+                    // Reconcile only peers for which the available ownership
+                    // proof authorizes cleanup or retirement.
+                    RootHotspotInterlock.noClaim(lockDirectory),
+                    peerDirectory?.let { peerAdmissionCheck(it, peerCleanup) } ?: ":",
+                    additionalPeerDirectories.joinToString("\n") { peerAdmissionCheck(it) },
+                    "mkdir -p " + quote(directory),
+                    directoryOrAbsent(directory),
+                    "chmod 700 " + quote(directory),
+                    migrationStartup(
+                        listOf(
+                            metadataCheck(
+                                record, ownerRecord, temporary, "$ownerRecord.$generation.tmp", "$directory/pidfd.required",
+                                "$directory/ipv6.intent", *childIdentityRecords().toTypedArray(),
+                            ),
+                            stageGeneration(temporary, owner),
+                            prepare,
+                            handover,
+                            launch,
+                        ).joinToString("\n"),
+                    ),
+                ).joinToString("\n"),
+            ),
         ).joinToString("\n")
     }
 
@@ -340,27 +362,31 @@ internal class RootLifecycleTransaction(
         return listOf(
             directoryOrAbsent(directory),
             "test -d " + quote(directory) + " || exit 1",
-            transaction(migrationStartup(listOf(
-                metadataCheck(record, ownerRecord, *(pidRecords + childIdentityRecords()).toTypedArray()),
-                RootHotspotInterlock.noClaim(lockDirectory),
-                RootOwnerStatus.sameBootOrphaned(directory, procRoot) +
-                    " || { echo 'ROOT: orphan ownership not proven'; exit 1; }",
-                // Validate PID data before handing control to a cleanup
-                // implementation. This is not proof of daemon identity.
-                "for file in " + pidRecords.joinToString(" ") { quote(it) } + "; do",
-                "if test ! -e \"\$file\"; then continue; fi",
-                "pid=\$(cat \"\$file\" 2>/dev/null) || exit 1",
-                "case \"\$pid\" in ''|0*|*[!0-9]*) exit 1 ;; esac",
-                "test \"\$pid\" -gt 1 2>/dev/null && test \"\$pid\" -le 2147483647 2>/dev/null || exit 1",
-                "done",
-                // A cleanup callback must not return success with remaining
-                // PID records. Do not discard the canonical ownership proof.
-                "(\n$cleanup\n) || exit 1",
-                absent + " || { echo 'ROOT: orphan PID records remain'; exit 1; }",
-                retireChildIdentities(),
-                "rm -f " + quote(ownerRecord) + " || exit 1",
-                "rm -f " + quote(record) + " || exit 1",
-            ).joinToString("\n"))),
+            transaction(
+                migrationStartup(
+                    listOf(
+                        metadataCheck(record, ownerRecord, *(pidRecords + childIdentityRecords()).toTypedArray()),
+                        RootHotspotInterlock.noClaim(lockDirectory),
+                        RootOwnerStatus.sameBootOrphaned(directory, procRoot) +
+                            " || { echo 'ROOT: orphan ownership not proven'; exit 1; }",
+                        // Validate PID data before handing control to a cleanup
+                        // implementation. This is not proof of daemon identity.
+                        "for file in " + pidRecords.joinToString(" ") { quote(it) } + "; do",
+                        "if test ! -e \"\$file\"; then continue; fi",
+                        "pid=\$(cat \"\$file\" 2>/dev/null) || exit 1",
+                        "case \"\$pid\" in ''|0*|*[!0-9]*) exit 1 ;; esac",
+                        "test \"\$pid\" -gt 1 2>/dev/null && test \"\$pid\" -le 2147483647 2>/dev/null || exit 1",
+                        "done",
+                        // A cleanup callback must not return success with remaining
+                        // PID records. Do not discard the canonical ownership proof.
+                        "(\n$cleanup\n) || exit 1",
+                        absent + " || { echo 'ROOT: orphan PID records remain'; exit 1; }",
+                        retireChildIdentities(),
+                        "rm -f " + quote(ownerRecord) + " || exit 1",
+                        "rm -f " + quote(record) + " || exit 1",
+                    ).joinToString("\n"),
+                ),
+            ),
         ).joinToString("\n")
     }
 
@@ -376,32 +402,34 @@ internal class RootLifecycleTransaction(
         // Do not create an absent ROOT directory during a stop.
         directoryOrAbsent(directory),
         "test -d " + quote(directory) + " || exit 0",
-        transaction(listOf(
-            metadataCheck(record),
-            // A missing generation with leftover owner metadata is ambiguous,
-            // not proof that cleanup finished. Preserve it for reconciliation.
-            "if ! test -e " + quote(record) + "; then",
-            (listOf(ownerRecord, "$directory/ipv6.intent", "$directory/pidfd.required") + childIdentityRecords() + childPidRecords()).joinToString(" && ") {
-                "test ! -e " + quote(it) + " && test ! -L " + quote(it)
-            } + " || { echo 'ROOT: unmatched owner metadata remains'; exit 1; }",
-            "exit 0",
-            "fi",
-            "current=\$( " + RootOwnerStatus.generation(directory) + " ) || exit 1",
-            "test \"\$current\" = " + quote(generation) + " || exit 0",
-            metadataCheck(ownerRecord, "$directory/pidfd.required", *childIdentityRecords().toTypedArray()),
-            RootOwnerStatus.consistent(directory) + " || { echo 'ROOT: inconsistent owner metadata'; exit 1; }",
-            RootHotspotInterlock.noClaim(lockDirectory),
-            // A healthy owner must not be cleaned based on a stale probe.
-            condition?.let { "if (\n$it\n); then exit 75; fi" } ?: ":",
-            "(\n$cleanup\n) || exit 1",
-            // A watchdog cannot stop itself in its cleanup body. Retire its
-            // PID record only after successful cleanup, before releasing
-            // generation ownership. A failed removal remains retryable.
-            if (condition != null) "rm -f " + quote("$directory/watch.pid") + " || exit 1" else ":",
-            retireChildIdentities(),
-            "rm -f " + quote(ownerRecord) + " || exit 1",
-            "rm -f " + quote(record) + " || exit 1",
-        ).joinToString("\n")),
+        transaction(
+            listOf(
+                metadataCheck(record),
+                // A missing generation with leftover owner metadata is ambiguous,
+                // not proof that cleanup finished. Preserve it for reconciliation.
+                "if ! test -e " + quote(record) + "; then",
+                (listOf(ownerRecord, "$directory/ipv6.intent", "$directory/pidfd.required") + childIdentityRecords() + childPidRecords()).joinToString(" && ") {
+                    "test ! -e " + quote(it) + " && test ! -L " + quote(it)
+                } + " || { echo 'ROOT: unmatched owner metadata remains'; exit 1; }",
+                "exit 0",
+                "fi",
+                "current=\$( " + RootOwnerStatus.generation(directory) + " ) || exit 1",
+                "test \"\$current\" = " + quote(generation) + " || exit 0",
+                metadataCheck(ownerRecord, "$directory/pidfd.required", *childIdentityRecords().toTypedArray()),
+                RootOwnerStatus.consistent(directory) + " || { echo 'ROOT: inconsistent owner metadata'; exit 1; }",
+                RootHotspotInterlock.noClaim(lockDirectory),
+                // A healthy owner must not be cleaned based on a stale probe.
+                condition?.let { "if (\n$it\n); then exit 75; fi" } ?: ":",
+                "(\n$cleanup\n) || exit 1",
+                // A watchdog cannot stop itself in its cleanup body. Retire its
+                // PID record only after successful cleanup, before releasing
+                // generation ownership. A failed removal remains retryable.
+                if (condition != null) "rm -f " + quote("$directory/watch.pid") + " || exit 1" else ":",
+                retireChildIdentities(),
+                "rm -f " + quote(ownerRecord) + " || exit 1",
+                "rm -f " + quote(record) + " || exit 1",
+            ).joinToString("\n"),
+        ),
     ).joinToString("\n")
 
     /** Foreground and watchdog use identical generation-bound child health.
@@ -414,8 +442,11 @@ internal class RootLifecycleTransaction(
         val pid = quote(pidPath)
         val identity = quote("$pidPath.identity")
         val strict = quote("$directory/pidfd.required")
-        val legacy = if (optional) RootProcessIdentity.optionalExecutableAlive(pidPath, executable)
-            else RootProcessIdentity.executableAlive(pidPath, executable)
+        val legacy = if (optional) {
+            RootProcessIdentity.optionalExecutableAlive(pidPath, executable)
+        } else {
+            RootProcessIdentity.executableAlive(pidPath, executable)
+        }
         return listOf(
             "(",
             metadataCheck("$directory/pidfd.required", pidPath, "$pidPath.identity"),

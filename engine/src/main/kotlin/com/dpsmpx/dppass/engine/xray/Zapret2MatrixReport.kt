@@ -27,26 +27,36 @@ object Zapret2MatrixReport {
         appendLine()
         appendLine("Google control DoH preparation:")
         val controlDNS = rows.firstOrNull { it.target == "google_control_prepare" }?.result
-        appendLine("control=www.google.com resolver=google outcome=" + (controlDNS?.outcome ?: "not_run") +
-            " doh_http=" + (controlDNS?.httpStatus ?: 0) +
-            " ipv4_count=" + (controlDNS?.dnsAnswers ?: 0) +
-            " address_set_fingerprint=" + (controlDNS?.dnsFingerprint?.ifBlank { "-" } ?: "-"))
+        appendLine(
+            "control=www.google.com resolver=google outcome=" + (controlDNS?.outcome ?: "not_run") +
+                " doh_http=" + (controlDNS?.httpStatus ?: 0) +
+                " ipv4_count=" + (controlDNS?.dnsAnswers ?: 0) +
+                " address_set_fingerprint=" + (controlDNS?.dnsFingerprint?.ifBlank { "-" } ?: "-"),
+        )
         appendLine("Verified YouTube API DoH preparation:")
         for (provider in providers) {
             val row = rows.firstOrNull { it.target == "youtube_api_matrix_" + provider + "_prepare" }
             val r = row?.result
-            appendLine("resolver=" + provider + " outcome=" + (r?.outcome ?: "not_run") +
-                " doh_http=" + (r?.httpStatus ?: 0) +
-                " ipv4_count=" + (r?.dnsAnswers ?: 0) +
-                " address_set_fingerprint=" + (r?.dnsFingerprint?.ifBlank { "-" } ?: "-"))
+            appendLine(
+                "resolver=" + provider + " outcome=" + (r?.outcome ?: "not_run") +
+                    " doh_http=" + (r?.httpStatus ?: 0) +
+                    " ipv4_count=" + (r?.dnsAnswers ?: 0) +
+                    " address_set_fingerprint=" + (r?.dnsFingerprint?.ifBlank { "-" } ?: "-"),
+            )
         }
-        val prepared = rows.filter { it.target.startsWith("youtube_api_matrix_") &&
-            it.target.endsWith("_prepare") && it.result.outcome == "dns_ready" }
+        val prepared = rows.filter {
+            it.target.startsWith("youtube_api_matrix_") &&
+                it.target.endsWith("_prepare") && it.result.outcome == "dns_ready"
+        }
         val equalFingerprints = prepared.groupBy { it.result.dnsFingerprint + "/" + it.result.dnsAnswers }
         for (group in equalFingerprints.values) {
-            if (group.size > 1) appendLine("Duplicate short RRset fingerprint: " +
-                group.joinToString(",") { it.target.removePrefix("youtube_api_matrix_").removeSuffix("_prepare") } +
-                " (only the first provider was probed per IP to avoid duplicates).")
+            if (group.size > 1) {
+                appendLine(
+                    "Duplicate short RRset fingerprint: " +
+                        group.joinToString(",") { it.target.removePrefix("youtube_api_matrix_").removeSuffix("_prepare") } +
+                        " (only the first provider was probed per IP to avoid duplicates).",
+                )
+            }
         }
         appendLine("A short fingerprint match is not cryptographic proof of identical addresses; CDN geo steering is possible.")
         appendLine()
@@ -59,12 +69,14 @@ object Zapret2MatrixReport {
                 appendLine("  ipv4_index=" + index)
                 for (row in group.filter { it.result.ipIndex == index }) {
                     val r = row.result
-                    appendLine("    " + r.protocol + "/" + row.strategy +
-                        ": outcome=" + r.outcome +
-                        " stage=" + r.tlsStage +
-                        " alpn=" + r.alpn +
-                        " http=" + r.httpStatus +
-                        " elapsed_ms=" + r.elapsedMillis)
+                    appendLine(
+                        "    " + r.protocol + "/" + row.strategy +
+                            ": outcome=" + r.outcome +
+                            " stage=" + r.tlsStage +
+                            " alpn=" + r.alpn +
+                            " http=" + r.httpStatus +
+                            " elapsed_ms=" + r.elapsedMillis,
+                    )
                 }
             }
         }
@@ -72,13 +84,17 @@ object Zapret2MatrixReport {
         appendLine()
         val control = tested.filter { it.target.startsWith("google_control_") }
         val youtube = tested.filter { it.target.startsWith("youtube_api_matrix_") }
-        appendLine("Google control totals: ipv4_trials=" + control.size +
-            " http_reachable=" + control.count { it.result.httpReachable } +
-            " quic_verified=" + control.count { it.result.outcome == "quic_verified" })
-        appendLine("YouTube API totals: prepared=" + prepared.size +
-            " ipv4_trials=" + youtube.size +
-            " http_reachable=" + youtube.count { it.result.httpReachable } +
-            " quic_verified=" + youtube.count { it.result.outcome == "quic_verified" })
+        appendLine(
+            "Google control totals: ipv4_trials=" + control.size +
+                " http_reachable=" + control.count { it.result.httpReachable } +
+                " quic_verified=" + control.count { it.result.outcome == "quic_verified" },
+        )
+        appendLine(
+            "YouTube API totals: prepared=" + prepared.size +
+                " ipv4_trials=" + youtube.size +
+                " http_reachable=" + youtube.count { it.result.httpReachable } +
+                " quic_verified=" + youtube.count { it.result.outcome == "quic_verified" },
+        )
         val controlHTTP = control.any { it.result.httpReachable }
         val apiHTTP = youtube.any { it.result.httpReachable }
         val controlQUIC = control.any { it.result.outcome == "quic_verified" }

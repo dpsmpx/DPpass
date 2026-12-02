@@ -123,9 +123,13 @@ internal class RootHotspotLifecycle {
                         true
                     }
                 }
-                if (published) StartResult.READY
-                else if (completeStop(operation) == StopResult.STOPPED) StartResult.CANCELLED
-                else StartResult.CLEANUP_PENDING
+                if (published) {
+                    StartResult.READY
+                } else if (completeStop(operation) == StopResult.STOPPED) {
+                    StartResult.CANCELLED
+                } else {
+                    StartResult.CLEANUP_PENDING
+                }
             }
             RootHotspotStart.Result.REFUSED -> {
                 val cancelled = synchronized(monitor) {

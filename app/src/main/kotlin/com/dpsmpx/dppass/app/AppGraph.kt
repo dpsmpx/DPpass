@@ -114,7 +114,15 @@ object AppGraph {
         // Учёт соединений — у ядра процесса: после запуска процесса включается по сохранённой настройке (D-106).
         core.analyzer.applyToEngine()
         core.analyzer.loadNotes.forEach(DeviceLog.log::diagnostic)
-        return Graph(core, engine, HttpsSubscriptionFetcher(Clock.SYSTEM), appVersion(context), geodataSummary, AppOwners(context.applicationContext), recovery).also {
+        return Graph(
+            core,
+            engine,
+            HttpsSubscriptionFetcher(Clock.SYSTEM),
+            appVersion(context),
+            geodataSummary,
+            AppOwners(context.applicationContext),
+            recovery,
+        ).also {
             StartupPerformance.record(StartupPerformance.Phase.GRAPH_BUILD, buildStarted)
         }
     }

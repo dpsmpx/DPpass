@@ -1,17 +1,20 @@
 package com.dpsmpx.dppass.app
 
-import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.UUID
 
 class RootHotspotTunLaunchTest {
     private val session = RootHotspotAdmission.Session(9, 12, RootHotspotAdmission.Mode.VPN)
-    private val claim = RootHotspotClaim(session, owner = RootHotspotOwner(
-        RootOwnerIdentity(123, "456"), UUID.randomUUID()), networkSlot = RootHotspotNetworkFixture.slot)
+    private val claim = RootHotspotClaim(
+        session,
+        owner = RootHotspotOwner(RootOwnerIdentity(123, "456"), UUID.randomUUID()),
+        networkSlot = RootHotspotNetworkFixture.slot,
+    )
     private val socket = "/data/user/0/com.dpsmpx.dppass/cache/root-tun.sock"
     private val source = "/data/user/0/com.dpsmpx.dppass/no_backup/root-helper.bin"
     private val digest = "a".repeat(64)
@@ -23,10 +26,12 @@ class RootHotspotTunLaunchTest {
     }
 
     @Test fun rejectsAmbiguousOrMalformedReceipt() {
-        for (raw in listOf("", "tun_sent\n", "tun_unconfirmed\n", "tun_sent 1234 42",
+        for (raw in listOf(
+            "", "tun_sent\n", "tun_unconfirmed\n", "tun_sent 1234 42",
             "tun_sent 1234 42\n\n", "tun_sent 1234 42\nextra\n", "tun_sent 01234 42\n",
             "tun_sent 1 42\n", "tun_sent 1234 0\n", "tun_sent 1234 12\n",
-            "tun_sent 1234 +42\n", "tun_sent 1234 2147483648\n", "tun_sent 1234 42\r\n")) {
+            "tun_sent 1234 +42\n", "tun_sent 1234 2147483648\n", "tun_sent 1234 42\r\n",
+        )) {
             assertNull(RootHotspotTunLaunch.parse(session, raw), raw)
         }
     }
@@ -44,8 +49,10 @@ class RootHotspotTunLaunchTest {
     }
 
     @Test fun pendingClaimCannotLaunchHelper() {
-        val pending = RootHotspotClaim.pending(session.generation, session.mode,
-            RootHotspotOwner(RootOwnerIdentity(123, "456"), UUID.randomUUID()), RootHotspotNetworkFixture.slot)
+        val pending = RootHotspotClaim.pending(
+            session.generation, session.mode,
+            RootHotspotOwner(RootOwnerIdentity(123, "456"), UUID.randomUUID()), RootHotspotNetworkFixture.slot,
+        )
         assertThrows(IllegalStateException::class.java) { pending.tunLaunch(socket, 10000, source, digest) }
     }
 

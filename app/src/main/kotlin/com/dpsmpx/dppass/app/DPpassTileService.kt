@@ -8,8 +8,8 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.dpsmpx.dppass.R
-import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.app.ui.MainThread
+import com.dpsmpx.dppass.connection.Zapret2Backend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -104,7 +104,9 @@ class DPpassTileService : TileService() {
             }
             if (canConnect) {
                 DPpassVpnService.start(this@DPpassTileService, rootBackend = backend.takeIf { it.rooted })
-            } else openApp()
+            } else {
+                openApp()
+            }
         }
     }
 

@@ -19,8 +19,10 @@ internal class RootHotspotClaimLease<R : Any>(
 
     /** Mark ambiguous before execution so a thrown timeout cannot be retried
      * as a fresh request. No AP dispatch unless acquisition returned success. */
-    fun reserveAndRequest(reservation: RootHotspotReservation<R>,
-                          dispatch: (RootHotspotReservation<R>) -> Unit): Boolean {
+    fun reserveAndRequest(
+        reservation: RootHotspotReservation<R>,
+        dispatch: (RootHotspotReservation<R>) -> Unit,
+    ): Boolean {
         check(state == State.NEW)
         state = State.UNCONFIRMED
         if (!execute(pending.acquire())) return false

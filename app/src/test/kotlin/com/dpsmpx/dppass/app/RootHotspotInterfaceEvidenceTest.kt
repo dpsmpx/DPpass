@@ -27,20 +27,28 @@ class RootHotspotInterfaceEvidenceTest {
             (listOf(loopAddr) + addresses).joinToString("\n", postfix = "\n"),
         )
 
-    private fun identity() = checkNotNull(RootHotspotInterfaceEvidence.discover(
-        session, inventory(apLink, otherLink, addresses = listOf(apAddr, otherAddr)),
-        setOf("wlan1"), gateway,
-    ))
+    private fun identity() = checkNotNull(
+        RootHotspotInterfaceEvidence.discover(
+            session, inventory(apLink, otherLink, addresses = listOf(apAddr, otherAddr)),
+            setOf("wlan1"), gateway,
+        ),
+    )
 
     @Test fun discoversExactIndexAndUniquePrivateGateway() {
         val inventory = inventory(apLink, otherLink, addresses = listOf(apAddr, otherAddr))
         assertEquals(12, inventory?.indexOf("wlan1"))
         assertEquals("wlan1", inventory?.nameOf(12))
         assertEquals(setOf(gateway), inventory?.ipv4("wlan1"))
-        assertEquals(RootHotspotInterfaceEvidence.Identity(session, "wlan1", gateway),
-            RootHotspotInterfaceEvidence.discover(session, inventory, setOf("wlan1"), gateway))
-        assertNull(RootHotspotInterfaceEvidence.discover(session.copy(downstreamIndex = 19),
-            inventory, setOf("wlan1"), gateway))
+        assertEquals(
+            RootHotspotInterfaceEvidence.Identity(session, "wlan1", gateway),
+            RootHotspotInterfaceEvidence.discover(session, inventory, setOf("wlan1"), gateway),
+        )
+        assertNull(
+            RootHotspotInterfaceEvidence.discover(
+                session.copy(downstreamIndex = 19),
+                inventory, setOf("wlan1"), gateway,
+            ),
+        )
     }
 
     @Test fun rejectsAmbiguousPlatformAndGatewayOwnership() {
@@ -56,22 +64,28 @@ class RootHotspotInterfaceEvidenceTest {
     }
 
     @Test fun malformedOrInconsistentInventoryIsNotEvidence() {
-        for (links in listOf(null, "", apLink, "$loopLink\n$apLink\n$apLink",
+        for (links in listOf(
+            null, "", apLink, "$loopLink\n$apLink\n$apLink",
             "$loopLink\n$apLink\n12: wlan0: <UP> mtu 1500", "$loopLink\n12: wlan1;: <UP>",
-            "$loopLink\n2147483648: wlan1: <UP>", "$loopLink\n" + "x".repeat(256 * 1024))) {
+            "$loopLink\n2147483648: wlan1: <UP>", "$loopLink\n" + "x".repeat(256 * 1024),
+        )) {
             assertNull(RootHotspotInterfaceEvidence.parse(links, "$loopAddr\n$apAddr"))
         }
-        for (addresses in listOf(null, "", apAddr, "$loopAddr\n$apAddr\nunknown",
+        for (addresses in listOf(
+            null, "", apAddr, "$loopAddr\n$apAddr\nunknown",
             "$loopAddr\n" + apAddr.replace("12:", "19:"),
             "$loopAddr\n" + apAddr.replace("/24", "/33"),
-            "$loopAddr\n" + apAddr.replace(gateway, "192.168.43.999"))) {
+            "$loopAddr\n" + apAddr.replace(gateway, "192.168.43.999"),
+        )) {
             assertNull(RootHotspotInterfaceEvidence.parse("$loopLink\n$apLink", addresses))
         }
     }
 
     @Test fun acceptsLinkedInterfaceSuffixWithoutConfusingIdentity() {
-        val inventory = inventory("12: wlan1@if9: <BROADCAST,UP> mtu 1500",
-            addresses = listOf(apAddr.replace("wlan1    ", "wlan1@if9    ")))
+        val inventory = inventory(
+            "12: wlan1@if9: <BROADCAST,UP> mtu 1500",
+            addresses = listOf(apAddr.replace("wlan1    ", "wlan1@if9    ")),
+        )
         assertNotNull(inventory)
         assertEquals(12, inventory?.indexOf("wlan1"))
         assertEquals(setOf(gateway), inventory?.ipv4("wlan1"))
@@ -106,8 +120,10 @@ class RootHotspotInterfaceEvidenceTest {
             inventory("19: wlan1: <UP> mtu 1500", "12: wlan2: <UP> mtu 1500", addresses = emptyList()),
             inventory(otherLink, addresses = listOf(otherAddr.replace("10.0.0.2", gateway))),
         )
-        for (inventory in cases) for (state in listOf(PlatformState.INACTIVE, PlatformState.ABSENT)) {
-            assertFalse(RootHotspotInterfaceEvidence.stopped(identity, StopObservation(session, true, state, inventory)))
+        for (inventory in cases) {
+            for (state in listOf(PlatformState.INACTIVE, PlatformState.ABSENT)) {
+                assertFalse(RootHotspotInterfaceEvidence.stopped(identity, StopObservation(session, true, state, inventory)))
+            }
         }
     }
 

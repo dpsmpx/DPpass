@@ -29,19 +29,25 @@ class RootHotspotEgressCoordinatorTest {
         val firewall = RootHotspotFirewallEvidence.Observer { args ->
             val chain = RootHotspotFirewallEvidence.Chain.entries.single { it.command == args }
             val rules = plan.firewallExpected(firewallAttached).getValue(chain)
-            RootCommandRunner.CompleteResult(if (firewallAvailable) 0 else 1,
-                (listOf("-P " + chain.chain + " ACCEPT") + rules).joinToString("\n", postfix = "\n"))
+            RootCommandRunner.CompleteResult(
+                if (firewallAvailable) 0 else 1,
+                (listOf("-P " + chain.chain + " ACCEPT") + rules).joinToString("\n", postfix = "\n"),
+            )
         }
         var routingAvailable = true
         val routing = RootHotspotRoutingEvidence.Observer { args ->
             val lookup = "400: from all iif wlan1 lookup 12000\n"
             val terminal = "401: from all iif wlan1 unreachable\n"
             val result = when {
-                args[2] == "route" -> if (args[1] == "-6") "" else
+                args[2] == "route" -> if (args[1] == "-6") {
+                    ""
+                } else {
                     (if (firewallAttached) "default dev dpgateway scope link metric 100\n" else "") +
                         "unreachable default metric 32767\n"
-                args.size == 4 -> "0: from all lookup local\n" +
-                    (if (args[1] == "-4") lookup else "") + terminal
+                }
+                args.size == 4 ->
+                    "0: from all lookup local\n" +
+                        (if (args[1] == "-4") lookup else "") + terminal
                 else -> if (args[1] == "-4") lookup else ""
             }
             RootCommandRunner.CompleteResult(if (routingAvailable) 0 else 1, result)
@@ -104,9 +110,14 @@ class RootHotspotEgressCoordinatorTest {
         assertTrue(f.attach())
         assertTrue(f.stop())
         assertEquals(plan.retire(), f.coordinator.cleanup(identity))
-        assertEquals(listOf("platform", "vacancy", "guard-script", "verify-guard", "engine", "evidence",
-            "platform", "verify-guard", "evidence", "attach-script", "verify-attach",
-            "detach-script", "stop-engine", "verify-stop"), f.calls)
+        assertEquals(
+            listOf(
+                "platform", "vacancy", "guard-script", "verify-guard", "engine", "evidence",
+                "platform", "verify-guard", "evidence", "attach-script", "verify-attach",
+                "detach-script", "stop-engine", "verify-stop",
+            ),
+            f.calls,
+        )
     }
 
     @Test fun unknownPlatformDoesNotInstallGuardOrStartEngine() {

@@ -1,5 +1,9 @@
 package com.dpsmpx.dppass.app
 
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.Callable
 import java.util.concurrent.Delayed
@@ -7,10 +11,6 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
 
 class RootHotspotServiceCoordinatorTest {
     private class Timer(val task: Runnable) : ScheduledFuture<Unit> {
@@ -70,8 +70,10 @@ class RootHotspotServiceCoordinatorTest {
             state = if (stopOk) RootHotspotLifecycle.State.IDLE else RootHotspotLifecycle.State.CLEANUP_PENDING
             return if (stopOk) RootHotspotLifecycle.StopResult.STOPPED else RootHotspotLifecycle.StopResult.CLEANUP_PENDING
         }
-        override fun snapshot() = RootHotspotLifecycle.Snapshot(state,
-            if (state == RootHotspotLifecycle.State.READY) RootHotspotAdmission.Session(request.generation, 12, request.mode) else null)
+        override fun snapshot() = RootHotspotLifecycle.Snapshot(
+            state,
+            if (state == RootHotspotLifecycle.State.READY) RootHotspotAdmission.Session(request.generation, 12, request.mode) else null,
+        )
         override fun verifyReady() = healthy
     }
 
@@ -149,12 +151,14 @@ class RootHotspotServiceCoordinatorTest {
 
     @Test fun callbackDuringStartCancelsBeforeReadyAndNoTimerIsArmed() {
         val f = Fixture()
-        assertTrue(f.host.start(RootHotspotAdmission.Mode.VPN) { request ->
-            Runtime(request).also { r ->
-                f.runtime = r
-                r.duringStart = { assertTrue(f.host.stop(request)) }
-            }
-        })
+        assertTrue(
+            f.host.start(RootHotspotAdmission.Mode.VPN) { request ->
+                Runtime(request).also { r ->
+                    f.runtime = r
+                    r.duringStart = { assertTrue(f.host.stop(request)) }
+                }
+            },
+        )
         f.worker.next()
         assertEquals(1, f.runtime.stops)
         assertTrue(f.worker.timers.isEmpty())

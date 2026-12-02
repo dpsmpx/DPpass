@@ -1,12 +1,12 @@
 package com.dpsmpx.dppass.app
 
-import java.io.File
-import java.nio.file.Files
-import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.UUID
 
 class RootHotspotInterlockTest {
     private fun owner() = RootHotspotOwner(
@@ -29,7 +29,13 @@ class RootHotspotInterlockTest {
 
     @Test fun claimRefusesActiveAdapterAndAllowsAfterStop() = fixture { shared, zapret, bye ->
         val tx = RootLifecycleTransaction(zapret.path, "first", shared.path, bye.path)
-        val claim = RootHotspotClaim(session, shared.path, adapterDirectories = listOf(zapret.path, bye.path), owner = owner(), networkSlot = RootHotspotNetworkFixture.slot)
+        val claim = RootHotspotClaim(
+            session,
+            shared.path,
+            adapterDirectories = listOf(zapret.path, bye.path),
+            owner = owner(),
+            networkSlot = RootHotspotNetworkFixture.slot,
+        )
         assertEquals(0, run(tx.start(":", ":")))
         assertFalse(run(claim.acquire()) == 0)
         assertFalse(File(shared, "hotspot.owner").exists())
@@ -39,7 +45,13 @@ class RootHotspotInterlockTest {
     }
 
     @Test fun claimBlocksBothAdapterStartsBeforePrepareOrCleanup() = fixture { shared, zapret, bye ->
-        val claim = RootHotspotClaim(session, shared.path, adapterDirectories = listOf(zapret.path, bye.path), owner = owner(), networkSlot = RootHotspotNetworkFixture.slot)
+        val claim = RootHotspotClaim(
+            session,
+            shared.path,
+            adapterDirectories = listOf(zapret.path, bye.path),
+            owner = owner(),
+            networkSlot = RootHotspotNetworkFixture.slot,
+        )
         val action = File(shared, "action")
         val touch = "touch '" + action.path + "'"
         assertEquals(0, run(claim.acquire()))
@@ -57,11 +69,19 @@ class RootHotspotInterlockTest {
     }
 
     @Test fun incompleteAdapterMetadataBlocksClaimWithoutModification() = fixture { shared, zapret, bye ->
-        val claim = RootHotspotClaim(session, shared.path, adapterDirectories = listOf(zapret.path, bye.path), owner = owner(), networkSlot = RootHotspotNetworkFixture.slot)
+        val claim = RootHotspotClaim(
+            session,
+            shared.path,
+            adapterDirectories = listOf(zapret.path, bye.path),
+            owner = owner(),
+            networkSlot = RootHotspotNetworkFixture.slot,
+        )
         assertTrue(bye.mkdir())
-        for (name in listOf("generation", "owner.identity", "pid", "pid6", "watch.pid",
+        for (name in listOf(
+            "generation", "owner.identity", "pid", "pid6", "watch.pid",
             "pid.identity", "pid6.identity", "watch.pid.identity", "ipv6.intent", "pidfd.required",
-            "generation.next.tmp", "owner.identity.next.tmp")) {
+            "generation.next.tmp", "owner.identity.next.tmp",
+        )) {
             val file = File(bye, name).apply { writeText("unresolved") }
             assertFalse(run(claim.acquire()) == 0)
             assertEquals("unresolved", file.readText())
@@ -71,7 +91,13 @@ class RootHotspotInterlockTest {
     }
 
     @Test fun ambiguousAdapterPathsAreRejected() = fixture { shared, zapret, bye ->
-        val claim = RootHotspotClaim(session, shared.path, adapterDirectories = listOf(zapret.path, bye.path), owner = owner(), networkSlot = RootHotspotNetworkFixture.slot)
+        val claim = RootHotspotClaim(
+            session,
+            shared.path,
+            adapterDirectories = listOf(zapret.path, bye.path),
+            owner = owner(),
+            networkSlot = RootHotspotNetworkFixture.slot,
+        )
         zapret.writeText("not a directory")
         assertFalse(run(claim.acquire()) == 0)
         assertTrue(zapret.delete())

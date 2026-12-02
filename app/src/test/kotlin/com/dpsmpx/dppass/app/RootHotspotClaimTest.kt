@@ -1,12 +1,12 @@
 package com.dpsmpx.dppass.app
 
-import java.io.File
-import java.nio.file.Files
-import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.UUID
 
 class RootHotspotClaimTest {
     private fun owner() = RootHotspotOwner(
@@ -132,8 +132,10 @@ class RootHotspotClaimTest {
     @Test fun lockContentionCannotCreateClaim() = fixture { dir ->
         val claim = RootHotspotClaim(session, dir.path, waitSeconds = 1, owner = owner(), networkSlot = RootHotspotNetworkFixture.slot)
         val lock = File(dir, "lifecycle.lock")
-        val holder = ProcessBuilder("/bin/sh", "-c",
-            "exec 9>>\"\$1\"; flock -x 9 || exit 1; echo ready; read line", "fixture", lock.path)
+        val holder = ProcessBuilder(
+            "/bin/sh", "-c",
+            "exec 9>>\"\$1\"; flock -x 9 || exit 1; echo ready; read line", "fixture", lock.path,
+        )
             .redirectErrorStream(true).start()
         try {
             assertEquals("ready", holder.inputStream.bufferedReader().readLine())

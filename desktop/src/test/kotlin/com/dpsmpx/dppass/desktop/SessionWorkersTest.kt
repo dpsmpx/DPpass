@@ -4,16 +4,16 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
-import kotlin.test.assertFalse
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SessionWorkersTest {
@@ -29,11 +29,13 @@ class SessionWorkersTest {
             assertTrue(slot.occupied)
             assertTrue(slot.release(owner))
             assertFalse(slot.occupied)
-            successor.complete(slot.launch(scope) {
-                assertTrue(slot.owns(currentCoroutineContext()[Job]))
-                observed += "new"
-                assertFalse(slot.release(owner))
-            })
+            successor.complete(
+                slot.launch(scope) {
+                    assertTrue(slot.owns(currentCoroutineContext()[Job]))
+                    observed += "new"
+                    assertFalse(slot.release(owner))
+                },
+            )
             observed += "old finished"
         }
         first.join()

@@ -23,27 +23,42 @@ internal enum class DptsLocalSuite(
     val reportLabel: String,
     val cases: List<DptsLocalCase>,
 ) {
-    HTTP("DPpass local HTTP", listOf("plain", "http-hostcase", "http-hostows").map {
-        DptsLocalCase("HTTP / $it", it, "local_http_hostcase", "local_http_verified")
-    }),
-    HTTP_COMBINED("DPpass combined local HTTP", listOf("plain", "http-host-combined").map {
-        DptsLocalCase("HTTP / $it", it, "local_http_hostcase", "local_http_verified")
-    }),
-    TLS("DPpass local TLS", listOf("1.2" to "local_tls12", "1.3" to "local_tls13").flatMap { (version, target) ->
-        listOf("plain", "multisplit", "tlsrec-split").map {
-            DptsLocalCase("TLS $version / $it", it, target, "local_tls_verified")
-        }
-    }),
-    TLS_CHAIN("DPpass local TLS chain", listOf("1.2" to "local_tls12", "1.3" to "local_tls13").flatMap { (version, target) ->
-        listOf("plain", "tlsrec-chain").map {
-            DptsLocalCase("TLS $version / $it", it, target, "local_tls_verified")
-        }
-    }),
-    ACCEPTANCE("DPpass local HTTP/TLS",
+    HTTP(
+        "DPpass local HTTP",
+        listOf("plain", "http-hostcase", "http-hostows").map {
+            DptsLocalCase("HTTP / $it", it, "local_http_hostcase", "local_http_verified")
+        },
+    ),
+    HTTP_COMBINED(
+        "DPpass combined local HTTP",
+        listOf("plain", "http-host-combined").map {
+            DptsLocalCase("HTTP / $it", it, "local_http_hostcase", "local_http_verified")
+        },
+    ),
+    TLS(
+        "DPpass local TLS",
+        listOf("1.2" to "local_tls12", "1.3" to "local_tls13").flatMap { (version, target) ->
+            listOf("plain", "multisplit", "tlsrec-split").map {
+                DptsLocalCase("TLS $version / $it", it, target, "local_tls_verified")
+            }
+        },
+    ),
+    TLS_CHAIN(
+        "DPpass local TLS chain",
+        listOf("1.2" to "local_tls12", "1.3" to "local_tls13").flatMap { (version, target) ->
+            listOf("plain", "tlsrec-chain").map {
+                DptsLocalCase("TLS $version / $it", it, target, "local_tls_verified")
+            }
+        },
+    ),
+    ACCEPTANCE(
+        "DPpass local HTTP/TLS",
         (HTTP.cases + HTTP_COMBINED.cases).distinct() +
             listOf("local_tls12", "local_tls13").flatMap { target ->
                 (TLS.cases + TLS_CHAIN.cases).filter { it.target == target }.distinct()
-            });
+            },
+    ),
+    ;
 
     companion object {
         fun fromScript(source: String): DptsLocalSuite? {
@@ -69,8 +84,10 @@ internal enum class DptsLocalSuite(
     val budgetMs: Long get() = cases.size * 5000L
 
     /** Separate schema from network matrices: local fixtures are never live evidence. */
-    fun csv(rows: List<Zapret2GoogleProbe>, interruption: DptsInterruption? = null,
-        buildIdentity: DptsBuildIdentity? = null): String = buildString {
+    fun csv(
+        rows: List<Zapret2GoogleProbe>, interruption: DptsInterruption? = null,
+        buildIdentity: DptsBuildIdentity? = null,
+    ): String = buildString {
         val completed = interruption == null && rows.size == cases.size
         val state = if (completed) "completed" else "interrupted"
         val reason = if (completed) "" else interruption?.wire ?: "incomplete_rows"
@@ -87,7 +104,8 @@ internal enum class DptsLocalSuite(
         for ((index, case) in cases.withIndex()) {
             val row = rows.getOrNull(index)
             val verified = row?.let(case::verified)
-            val fields = listOf("dpts_local1", name, state, reason, budgetMs.toString(),
+            val fields = listOf(
+                "dpts_local1", name, state, reason, budgetMs.toString(),
                 extra.toString(), if (acceptance) "PASS" else "NOT_VERIFIED",
                 "false", "not_measured", buildIdentity?.version.orEmpty(),
                 buildIdentity?.splitCount?.toString().orEmpty(),
@@ -97,13 +115,16 @@ internal enum class DptsLocalSuite(
                 if (row == null) "missing" else "observed",
                 row?.outcome?.takeIf { safeOutcome.matches(it) }.orEmpty(),
                 row?.appliedDelta?.toString().orEmpty(), row?.skippedDelta?.toString().orEmpty(),
-                row?.elapsedMillis?.toString().orEmpty(), verified?.toString().orEmpty())
+                row?.elapsedMillis?.toString().orEmpty(), verified?.toString().orEmpty(),
+            )
             append(fields.joinToString(",")).append("\r\n")
         }
     }
 
-    fun report(rows: List<Zapret2GoogleProbe>, interruption: DptsInterruption? = null,
-        buildIdentity: DptsBuildIdentity? = null): String =
+    fun report(
+        rows: List<Zapret2GoogleProbe>, interruption: DptsInterruption? = null,
+        buildIdentity: DptsBuildIdentity? = null,
+    ): String =
         buildString {
             appendLine("=== $reportLabel self-test ===")
             appendLine(buildIdentity?.report() ?: "BUILD: identity_unavailable")
@@ -112,17 +133,26 @@ internal enum class DptsLocalSuite(
             if (cases.any { it.target.startsWith("local_tls") }) appendLine("Fresh private trust anchor, fixed TLS versions and application bytes.")
             appendLine("budget_ms=$budgetMs")
             val completed = interruption == null && rows.size == cases.size
-            appendLine(if (completed) "RUN: completed; training_eligible=false"
-                else "RUN: interrupted; reason=${interruption?.wire ?: "incomplete_rows"}; training_eligible=false")
-            appendLine("Executed: ${minOf(rows.size, cases.size)}/${cases.size};" +
-                " missing=${(cases.size - rows.size).coerceAtLeast(0)};" +
-                " extra=${(rows.size - cases.size).coerceAtLeast(0)}")
+            appendLine(
+                if (completed) {
+                    "RUN: completed; training_eligible=false"
+                } else {
+                    "RUN: interrupted; reason=${interruption?.wire ?: "incomplete_rows"}; training_eligible=false"
+                },
+            )
+            appendLine(
+                "Executed: ${minOf(rows.size, cases.size)}/${cases.size};" +
+                    " missing=${(cases.size - rows.size).coerceAtLeast(0)};" +
+                    " extra=${(rows.size - cases.size).coerceAtLeast(0)}",
+            )
             var verified = 0
             for ((case, row) in cases.zip(rows)) {
                 val ok = case.verified(row)
                 if (ok) verified++
-                appendLine("${case.label}: ${if (ok) "verified" else row.outcome + " / unconfirmed"};" +
-                    " applied=${row.appliedDelta}; skipped=${row.skippedDelta}; elapsed_ms=${row.elapsedMillis}")
+                appendLine(
+                    "${case.label}: ${if (ok) "verified" else row.outcome + " / unconfirmed"};" +
+                        " applied=${row.appliedDelta}; skipped=${row.skippedDelta}; elapsed_ms=${row.elapsedMillis}",
+                )
             }
             appendLine("Verified: $verified/${cases.size}")
             for (group in cases.map { it.label.substringBefore(" / ") }.distinct()) {

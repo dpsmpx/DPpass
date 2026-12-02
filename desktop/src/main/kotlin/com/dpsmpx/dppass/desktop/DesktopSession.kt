@@ -229,9 +229,11 @@ class DesktopSession(
 
     fun connect(preferred: ProfileId?) {
         if (disconnectRequested.get() || job?.isActive == true) return
-        job = scope.launch { lock.withLock {
-            if (!disconnectRequested.get()) connectNow(preferred)
-        } }
+        job = scope.launch {
+            lock.withLock {
+                if (!disconnectRequested.get()) connectNow(preferred)
+            }
+        }
     }
 
     /** Сервер сеанса; null — туннеля нет. Пока туннель стоит без соединения (D-115) — тоже он. */
@@ -532,8 +534,10 @@ class DesktopSession(
                     localState.value = local
                     val profile = ir.profiles.firstOrNull { it.id == report.profileId }
                     val name = profile?.name ?: report.profileId.value
-                    core.log.info(if (recovering) "recovery_engine_ready" else "connected",
-                        "profile" to Safe(report.profileId.value), "attempts" to report.attempts.size, "recovering" to recovering)
+                    core.log.info(
+                        if (recovering) "recovery_engine_ready" else "connected",
+                        "profile" to Safe(report.profileId.value), "attempts" to report.attempts.size, "recovering" to recovering,
+                    )
                     // Автопереключение выключено: держим именно этот сервер, пока пользователь не выберет другой (D-115).
                     if (relay == null && !prefs.autoSwitch) pin = ServerPin.Pin(report.profileId, prefs.selectedServer)
                     // Восстановление с согласием на замену (автопереключение включено) подключило другой сервер — сказать (D-58).
@@ -554,9 +558,14 @@ class DesktopSession(
                     sessionRegime = if (contradicted) null else regime
                     val ctx = Current(ir, report.profileId, profile, name, probeTimeout, viaRelay = relay != null)
                     current = ctx
-                    if (!recovering) state.value = SessionStatus.Connected(report.profileId, name, core.clock.nowMillis())
-                    else state.value = SessionStatus.Blocked(report.profileId, name, BlockReason.RECONNECTING,
-                        (state.value as? SessionStatus.Blocked)?.attempts ?: 0)
+                    if (!recovering) {
+                        state.value = SessionStatus.Connected(report.profileId, name, core.clock.nowMillis())
+                    } else {
+                        state.value = SessionStatus.Blocked(
+                            report.profileId, name, BlockReason.RECONNECTING,
+                            (state.value as? SessionStatus.Blocked)?.attempts ?: 0,
+                        )
+                    }
                     startUsage(report.session)
                     if (!recovering) startWatch(ctx)
                     // Через устройство раздачи режим сети не берётся (D-55): смена сети ПК ему не повод; пропала
@@ -755,8 +764,10 @@ class DesktopSession(
             override fun evidenceReset() {
                 val ctx = current ?: return
                 clearUnreachableNotice()
-                state.value = SessionStatus.Blocked(ctx.profileId, ctx.name,
-                    if (networkUp()) BlockReason.RECONNECTING else BlockReason.NO_NETWORK)
+                state.value = SessionStatus.Blocked(
+                    ctx.profileId, ctx.name,
+                    if (networkUp()) BlockReason.RECONNECTING else BlockReason.NO_NETWORK,
+                )
             }
 
             override fun attempting(attempt: Int) {
@@ -780,26 +791,30 @@ class DesktopSession(
         } else {
             null
         }
-        val r = SessionRecovery(core.log, ::networkUp, ::probeNow, restart, events,
+        val r = SessionRecovery(
+            core.log, ::networkUp, ::probeNow, restart, events,
             networkGeneration = { graph.networkCheck.observeNetwork().generation },
-            confirm = { generation -> lock.withLock {
-                currentCoroutineContext().ensureActive()
-                val owner = currentCoroutineContext()[Job]
-                if (!recovery.owns(owner)) return@withLock false
-                resumeAfterRecovery(generation) { ctx ->
-                    // Hand off before the new watcher can deliver its first event.
-                    // The old coroutine has no more session-side effects.
-                    recovery.release(owner)
-                    if (told) {
-                        try {
-                            val shown = notify.show(RESTORED_TITLE, "Сервер «${ctx.name}»: трафик снова идёт через VPN.")
-                            core.log.info("recovery_notified", "desktop_notification" to shown)
-                        } catch (_: Exception) {
-                            core.log.warning("recovery_notification_failed")
+            confirm = { generation ->
+                lock.withLock {
+                    currentCoroutineContext().ensureActive()
+                    val owner = currentCoroutineContext()[Job]
+                    if (!recovery.owns(owner)) return@withLock false
+                    resumeAfterRecovery(generation) { ctx ->
+                        // Hand off before the new watcher can deliver its first event.
+                        // The old coroutine has no more session-side effects.
+                        recovery.release(owner)
+                        if (told) {
+                            try {
+                                val shown = notify.show(RESTORED_TITLE, "Сервер «${ctx.name}»: трафик снова идёт через VPN.")
+                                core.log.info("recovery_notified", "desktop_notification" to shown)
+                            } catch (_: Exception) {
+                                core.log.warning("recovery_notification_failed")
+                            }
                         }
                     }
                 }
-            } })
+            },
+        )
         recovery.launch(scope) {
             r.run({ delay(it) }, degraded, failedBefore)
         }
@@ -929,9 +944,11 @@ class DesktopSession(
         // must finish before the final counter read, flush and engine stop.
         drainSessionWorkers(*workers)
         withContext(Dispatchers.IO) {
-            session?.let { s -> meter?.let { m ->
-                stopAccounting("session_final_usage_failed") { recordUsage(s, m) }
-            } }
+            session?.let { s ->
+                meter?.let { m ->
+                    stopAccounting("session_final_usage_failed") { recordUsage(s, m) }
+                }
+            }
             stopAccounting("session_usage_flush_failed") {
                 graph.core.usage.flush().diagnostics.forEach(graph.core.log::diagnostic)
             }

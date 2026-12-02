@@ -53,16 +53,20 @@ internal class RootPacketRules(directory: String) {
         val base = commands(false, "-C")
         if (!enableIpv6) return base.joinToString(" && ")
         val marker = "'" + intent.replace("'", "'\\''") + "'"
-        return (base + listOf("test ! -L $marker", "test -f $marker", "test \"\$(cat $marker)\" = v1") +
-            commands(true, "-C")).joinToString(" && ")
+        return (
+            base + listOf("test ! -L $marker", "test -f $marker", "test \"\$(cat $marker)\" = v1") +
+                commands(true, "-C")
+            ).joinToString(" && ")
     }
 
     // Both chains must be proven clean before the listeners can stop. Keep
     // the IPv6 intent until both IPv6 listings have confirmed absence.
     fun remove(): String = listOf(
         RootFirewallCleanup.remove(kind, "iptables", input4, chain = RootFirewallCleanup.Chain.INPUT),
-        RootFirewallCleanup.remove(kind, "ip6tables", input6, optional = true, intentFile = intent,
-            chain = RootFirewallCleanup.Chain.INPUT, retireIntent = false),
+        RootFirewallCleanup.remove(
+            kind, "ip6tables", input6, optional = true, intentFile = intent,
+            chain = RootFirewallCleanup.Chain.INPUT, retireIntent = false,
+        ),
         RootFirewallCleanup.remove(kind, "iptables", output4),
         RootFirewallCleanup.remove(kind, "ip6tables", output6, optional = true, intentFile = intent),
     ).joinToString("\n")

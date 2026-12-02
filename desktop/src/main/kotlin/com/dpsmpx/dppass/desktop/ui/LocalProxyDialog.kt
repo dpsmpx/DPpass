@@ -84,9 +84,12 @@ object LocalProxyDialog {
                 add(Widgets.button("Скопировать") { SecretClipboard.copyForUser(parent, copy()) }, cell(2, i))
                 if (value === password) add(reveal, cell(3, i))
             }
-            add(Widgets.button("Скопировать ссылку socks5://") {
-                SecretClipboard.copyForUser(parent, settings.link())
-            }, cell(1, rows.size))
+            add(
+                Widgets.button("Скопировать ссылку socks5://") {
+                    SecretClipboard.copyForUser(parent, settings.link())
+                },
+                cell(1, rows.size),
+            )
             add(
                 Widgets.button("Сменить порт и пароль…") {
                     val answer = JOptionPane.showConfirmDialog(

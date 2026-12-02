@@ -19,8 +19,10 @@ import java.net.InetAddress
  * TunnelSpec → `VpnService.Builder` один к одному (D-17). Решений здесь
  * нет: что маршрутизировать и кого исключить, уже решил `tunnel/`.
  */
-class AndroidTunnelProvider(private val service: VpnService,
-    private val initialUnderlying: Network? = null) : TunnelProvider {
+class AndroidTunnelProvider(
+    private val service: VpnService,
+    private val initialUnderlying: Network? = null,
+) : TunnelProvider {
     override suspend fun establish(spec: TunnelSpec): Outcome<TunnelHandle> {
         // Отказы Builder и establish() — ожидаемые (D-22): исключение мимо этого места
         // оставило бы «Подключение…» без причины (D-90: тест пути на JVM нашёл).

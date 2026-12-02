@@ -7,12 +7,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class RootHotspotOffloadEvidenceTest {
-    private val identity = RootHotspotInterfaceEvidence.Identity(
-        RootHotspotAdmission.Session(9, 12, RootHotspotAdmission.Mode.VPN), "wlan1", "192.168.43.1")
-    private fun dump(hardware: String = "Offload disabled",
-                     bpf: String? = "mIsBpfEnabled: false\nPolling not started\nStats provider not registered",
-                     iface: String = "wlan1 - LocalHotspotState - lastError = 0",
-                     upstream: String = "null"): String =
+    private val identity = RootHotspotInterfaceEvidence.Identity(RootHotspotAdmission.Session(9, 12, RootHotspotAdmission.Mode.VPN), "wlan1", "192.168.43.1")
+    private fun dump(
+        hardware: String = "Offload disabled",
+        bpf: String? = "mIsBpfEnabled: false\nPolling not started\nStats provider not registered",
+        iface: String = "wlan1 - LocalHotspotState - lastError = 0",
+        upstream: String = "null",
+    ): String =
         "Tethering:\n Tether state:\n $iface\n Upstream wanted: false\n" +
             " Current upstream interface(s): $upstream\n Hardware offload:\n $hardware\n" +
             (bpf?.let { " BPF offload:\n $it\n" } ?: "") +
@@ -27,23 +28,22 @@ class RootHotspotOffloadEvidenceTest {
     }
 
     @Test fun stoppedHalIsNotExplicitlyDisabled() {
-        val snapshot = checkNotNull(RootHotspotOffloadEvidence.parse(
-            dump(hardware = "Offload HALs not started\nCurrent upstream: null")))
+        val snapshot = checkNotNull(RootHotspotOffloadEvidence.parse(dump(hardware = "Offload HALs not started\nCurrent upstream: null")))
         assertEquals(RootHotspotOffloadEvidence.Hardware.STOPPED, snapshot.hardware)
         assertFalse(snapshot.explicitlyDisabled)
     }
 
     @Test fun enabledHardwareOrBpfVetoes() {
-        assertFalse(checkNotNull(RootHotspotOffloadEvidence.parse(
-            dump(hardware = "Offload HALs started"))).allowsObservation(identity))
-        assertFalse(checkNotNull(RootHotspotOffloadEvidence.parse(
-            dump(bpf = "mIsBpfEnabled: true\nPolling not started"))).allowsObservation(identity))
+        assertFalse(checkNotNull(RootHotspotOffloadEvidence.parse(dump(hardware = "Offload HALs started"))).allowsObservation(identity))
+        assertFalse(checkNotNull(RootHotspotOffloadEvidence.parse(dump(bpf = "mIsBpfEnabled: true\nPolling not started"))).allowsObservation(identity))
     }
 
     @Test fun missingAndUnknownVendorFieldsNeverConfirmDisabled() {
-        for (raw in listOf(dump(bpf = null), dump(hardware = "Disabled"),
+        for (raw in listOf(
+            dump(bpf = null), dump(hardware = "Disabled"),
             dump(bpf = "BPF disabled"), dump(bpf = "mIsBpfEnabled: false"),
-            dump(bpf = "mIsBpfEnabled: false\nPolling started"))) {
+            dump(bpf = "mIsBpfEnabled: false\nPolling started"),
+        )) {
             assertFalse(checkNotNull(RootHotspotOffloadEvidence.parse(raw)).explicitlyDisabled)
         }
     }
@@ -56,15 +56,23 @@ class RootHotspotOffloadEvidenceTest {
 
     @Test fun incompleteAndErrorOutputNeverConfirms() {
         assertNull(RootHotspotOffloadEvidence.parse(dump().substringBefore(" Log:")))
-        assertNull(RootHotspotOffloadEvidence.parse(dump(bpf =
-            "mIsBpfEnabled: false\nPolling not started\nError dumping BPF stats map: unavailable")))
+        assertNull(
+            RootHotspotOffloadEvidence.parse(
+                dump(
+                    bpf =
+                    "mIsBpfEnabled: false\nPolling not started\nError dumping BPF stats map: unavailable",
+                ),
+            ),
+        )
         assertNull(RootHotspotOffloadEvidence.parse(dump().replace("\n", "\r\n")))
     }
 
     @Test fun globalTetherOrUpstreamPreventsObservation() {
-        for (raw in listOf(dump(iface = "wlan1 - TetheredState - lastError = 0"),
+        for (raw in listOf(
+            dump(iface = "wlan1 - TetheredState - lastError = 0"),
             dump(upstream = "rmnet0"),
-            dump(iface = "wlan1 - LocalHotspotState - lastError = 0\nwlan2 - LocalHotspotState - lastError = 0"))) {
+            dump(iface = "wlan1 - LocalHotspotState - lastError = 0\nwlan2 - LocalHotspotState - lastError = 0"),
+        )) {
             assertFalse(checkNotNull(RootHotspotOffloadEvidence.parse(raw)).allowsObservation(identity))
         }
     }
@@ -77,12 +85,16 @@ class RootHotspotOffloadEvidenceTest {
         }
         assertFalse(observer.allows(identity))
         assertEquals(2, count)
-        assertTrue(RootHotspotOffloadEvidence.Observer {
-            RootCommandRunner.CompleteResult(0, dump())
-        }.allows(identity))
-        assertFalse(RootHotspotOffloadEvidence.Observer {
-            RootCommandRunner.CompleteResult(1, dump())
-        }.allows(identity))
+        assertTrue(
+            RootHotspotOffloadEvidence.Observer {
+                RootCommandRunner.CompleteResult(0, dump())
+            }.allows(identity),
+        )
+        assertFalse(
+            RootHotspotOffloadEvidence.Observer {
+                RootCommandRunner.CompleteResult(1, dump())
+            }.allows(identity),
+        )
     }
 
     @Test fun interruptedObservationPreservesInterrupt() {

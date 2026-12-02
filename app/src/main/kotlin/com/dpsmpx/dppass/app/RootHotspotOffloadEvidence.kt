@@ -25,14 +25,22 @@ internal object RootHotspotOffloadEvidence {
     fun parse(raw: String): Snapshot? {
         val tether = RootHotspotTetherState.parse(raw) ?: return null
         val lines = raw.lines().map { it.trim() }
-        if (lines.any { it.startsWith("Error dumping") || it.startsWith("Dump timeout") ||
-                it.startsWith("Permission Denial") }) return null
+        if (lines.any {
+                it.startsWith("Error dumping") || it.startsWith("Dump timeout") ||
+                    it.startsWith("Permission Denial")
+            }
+        ) {
+            return null
+        }
         val hardwareAt = lines.indexOf("Hardware offload:")
         val bpfAt = lines.indexOf("BPF offload:")
         val logAt = lines.indexOf("Log:")
         if (hardwareAt < 0 || logAt <= hardwareAt ||
             lines.count { it == "Hardware offload:" } != 1 ||
-            lines.count { it == "BPF offload:" } > 1) return null
+            lines.count { it == "BPF offload:" } > 1
+        ) {
+            return null
+        }
         if (bpfAt >= 0 && (bpfAt <= hardwareAt || bpfAt >= logAt)) return null
         val hw = lines.subList(hardwareAt + 1, if (bpfAt >= 0) bpfAt else logAt)
             .filter { it.isNotEmpty() }
@@ -43,7 +51,9 @@ internal object RootHotspotOffloadEvidence {
             hw.firstOrNull() == "Offload HALs started" -> Hardware.STARTED
             else -> Hardware.UNKNOWN
         }
-        val bpf = if (bpfAt < 0) Bpf.UNKNOWN else {
+        val bpf = if (bpfAt < 0) {
+            Bpf.UNKNOWN
+        } else {
             val rows = lines.subList(bpfAt + 1, logAt).filter { it.isNotEmpty() }
             val flag = rows.filter { it.startsWith("mIsBpfEnabled:") }
             val polling = rows.filter { it.startsWith("Polling ") && !it.startsWith("Polling interval:") }

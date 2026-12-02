@@ -5,8 +5,18 @@ import com.dpsmpx.dppass.diagnostics.Logger
 
 /** Fixed, local-only durations. A returned stage is not necessarily successful. */
 internal class ActivationTiming(private val log: Logger?, private val clock: Clock) {
-    enum class Phase { WAIT_LOCK, READ_STATE, VALIDATION, CAPABILITY, COMPILE,
-        BACKEND_VALIDATION, HEALTH_CHECK, COMMIT, REJECTION_HISTORY, TOTAL }
+    enum class Phase {
+        WAIT_LOCK,
+        READ_STATE,
+        VALIDATION,
+        CAPABILITY,
+        COMPILE,
+        BACKEND_VALIDATION,
+        HEALTH_CHECK,
+        COMMIT,
+        REJECTION_HISTORY,
+        TOTAL,
+    }
     enum class Outcome { RETURNED, ACTIVATED, REJECTED }
 
     fun now(): Long? = if (log == null) null else clock.nowMillis()

@@ -13,7 +13,9 @@ internal object RootHotspotProcessHost {
     private val state = MutableStateFlow(processRootHotspotServiceOwner.snapshot())
     val status: StateFlow<RootHotspotServiceOwner.Snapshot> = state.asStateFlow()
     val coordinator by lazy {
-        RootHotspotServiceCoordinator(processRootHotspotServiceOwner,
-            RootHotspotServiceCoordinator.processWorker(), { state.value = it })
+        RootHotspotServiceCoordinator(
+            processRootHotspotServiceOwner,
+            RootHotspotServiceCoordinator.processWorker(), { state.value = it },
+        )
     }
 }

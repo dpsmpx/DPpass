@@ -74,29 +74,41 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
                 Ui.matchWidth(),
             )
         }
-        body.addView(Ui.button(context, R.string.root_share_permissions, Ui.Style.OUTLINE).apply {
-            setOnClickListener {
-                val required = RootHotspotWifiReadiness.requiredPermissions(Build.VERSION.SDK_INT).toTypedArray()
-                if (required.all { context.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
-                    host.toast(context.getString(R.string.root_share_permissions_ready))
-                } else {
-                    host.activity.requestPermissions(required, 120)
+        body.addView(
+            Ui.button(context, R.string.root_share_permissions, Ui.Style.OUTLINE).apply {
+                setOnClickListener {
+                    val required = RootHotspotWifiReadiness.requiredPermissions(Build.VERSION.SDK_INT).toTypedArray()
+                    if (required.all { context.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
+                        host.toast(context.getString(R.string.root_share_permissions_ready))
+                    } else {
+                        host.activity.requestPermissions(required, 120)
+                    }
                 }
-            }
-        }, Ui.matchWidth())
+            },
+            Ui.matchWidth(),
+        )
         body.addView(note(R.string.root_share_check_note))
-        body.addView(Ui.button(context, R.string.root_share_check, Ui.Style.OUTLINE).apply {
-            isEnabled = !rootChecking
-            setOnClickListener { inspectRootRouter() }
-        }, Ui.matchWidth())
+        body.addView(
+            Ui.button(context, R.string.root_share_check, Ui.Style.OUTLINE).apply {
+                isEnabled = !rootChecking
+                setOnClickListener { inspectRootRouter() }
+            },
+            Ui.matchWidth(),
+        )
         if (rootChecking) body.addView(note(R.string.root_share_check_running))
         rootReport?.let { report ->
-            body.addView(Ui.card(context).apply {
-                addView(Ui.text(context, R.style.Text_DPpass_Secondary, report))
-                addView(Ui.button(context, R.string.root_share_copy_report, Ui.Style.OUTLINE).apply {
-                    setOnClickListener { copy(report, sensitive = false) }
-                }, Ui.matchWidth())
-            }, Ui.matchWidth())
+            body.addView(
+                Ui.card(context).apply {
+                    addView(Ui.text(context, R.style.Text_DPpass_Secondary, report))
+                    addView(
+                        Ui.button(context, R.string.root_share_copy_report, Ui.Style.OUTLINE).apply {
+                            setOnClickListener { copy(report, sensitive = false) }
+                        },
+                        Ui.matchWidth(),
+                    )
+                },
+                Ui.matchWidth(),
+            )
         }
         val s = settings ?: return
         body.addView(
@@ -346,24 +358,41 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
                     fun line(id: Int, ok: Boolean) {
                         append(context.getString(id))
                         append(": ")
-                        appendLine(context.getString(if (ok) R.string.root_share_check_ok
-                            else R.string.root_share_check_unconfirmed))
+                        appendLine(
+                            context.getString(
+                                if (ok) {
+                                    R.string.root_share_check_ok
+                                } else {
+                                    R.string.root_share_check_unconfirmed
+                                },
+                            ),
+                        )
                     }
                     for ((check, label) in listOf(
                         RootHotspotWifiReadiness.Check.WIFI_HARDWARE to R.string.root_share_wifi_hardware,
                         RootHotspotWifiReadiness.Check.WIFI_SERVICE to R.string.root_share_wifi_service,
                         RootHotspotWifiReadiness.Check.WIFI_PERMISSION to R.string.root_share_permissions_check,
-                    )) line(label, check !in wifi.failed)
-                    if (Build.VERSION.SDK_INT < 33) line(R.string.root_share_location_check,
-                        RootHotspotWifiReadiness.Check.LOCATION_ENABLED !in wifi.failed)
+                    )) {
+                        line(label, check !in wifi.failed)
+                    }
+                    if (Build.VERSION.SDK_INT < 33) {
+                        line(
+                            R.string.root_share_location_check,
+                            RootHotspotWifiReadiness.Check.LOCATION_ENABLED !in wifi.failed,
+                        )
+                    }
                     line(R.string.root_share_root_check, RootHotspotReadiness.Check.ROOT_BASELINE in root.passed)
                     append(context.getString(R.string.root_share_claim_check))
                     append(": ")
-                    appendLine(context.getString(when (root.claim) {
-                        RootHotspotReadiness.ClaimStatus.ABSENT -> R.string.root_share_claim_absent
-                        RootHotspotReadiness.ClaimStatus.PRESENT -> R.string.root_share_claim_present
-                        RootHotspotReadiness.ClaimStatus.UNKNOWN -> R.string.root_share_check_unconfirmed
-                    }))
+                    appendLine(
+                        context.getString(
+                            when (root.claim) {
+                                RootHotspotReadiness.ClaimStatus.ABSENT -> R.string.root_share_claim_absent
+                                RootHotspotReadiness.ClaimStatus.PRESENT -> R.string.root_share_claim_present
+                                RootHotspotReadiness.ClaimStatus.UNKNOWN -> R.string.root_share_check_unconfirmed
+                            },
+                        ),
+                    )
                     line(R.string.root_share_tether_check, RootHotspotReadiness.Check.TETHER_IDLE in root.passed)
                     line(R.string.root_share_inventory_check, RootHotspotReadiness.Check.INVENTORY in root.passed)
                     append(context.getString(R.string.root_share_activation_blocked))

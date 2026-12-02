@@ -1,8 +1,8 @@
 package com.dpsmpx.dppass.app
 
 import java.io.File
-import java.io.InputStream
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
@@ -24,8 +24,10 @@ internal class DptsBuildIdentity private constructor(
         private const val JNI = "lib/arm64-v8a/libdppassxray.so"
         private val versionPattern = Regex("[A-Za-z0-9._+\\-]{1,80}")
 
-        fun capture(baseApk: File, splitCount: Int, version: String,
-            checkActive: () -> Unit = {}): DptsBuildIdentity {
+        fun capture(
+            baseApk: File, splitCount: Int, version: String,
+            checkActive: () -> Unit = {},
+        ): DptsBuildIdentity {
             val safeVersion = version.takeIf { versionPattern.matches(it) } ?: "unknown"
             checkActive()
             val base = readable {

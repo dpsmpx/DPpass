@@ -88,8 +88,10 @@ class ObsoleteModelFilesTest {
     }
 
     @Test fun onlyExactRetiredRootSocketFormatCanBeRemoved() = withDirectory { root ->
-        val retired = model(root, "strategy-root-socket-v5.json",
-            "dppass-strategy-mlp-v5:tcp=split-1,split,fake-3,fake-5,disorder,tlsrec-split;quic=fake-3,fake-5,pass;executor=root-socket")
+        val retired = model(
+            root, "strategy-root-socket-v5.json",
+            "dppass-strategy-mlp-v5:tcp=split-1,split,fake-3,fake-5,disorder,tlsrec-split;quic=fake-3,fake-5,pass;executor=root-socket",
+        )
         val active = Zapret2NeuralModel.Kind.ROOT_SOCKET
         val current = model(root, active.filename, active.format)
         val preview = requireNotNull(ObsoleteModelFiles.scan(root))

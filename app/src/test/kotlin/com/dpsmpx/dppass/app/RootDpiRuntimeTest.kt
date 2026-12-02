@@ -167,9 +167,13 @@ class RootDpiRuntimeTest {
 
     @Test fun coordinatorRetainsInitialCleanupFailureForExplicitRetry() = runBlocking {
         val coordinator = RootRuntimeCoordinator()
-        val first = Fake(startResult = Result.failure(RootInitialCleanupFailure(
-            IllegalStateException("cleanup failed"),
-        )))
+        val first = Fake(
+            startResult = Result.failure(
+                RootInitialCleanupFailure(
+                    IllegalStateException("cleanup failed"),
+                ),
+            ),
+        )
         val second = Fake()
         val a = coordinator.bind(first)
         val b = coordinator.bind(second)
