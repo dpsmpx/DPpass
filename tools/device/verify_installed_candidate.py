@@ -9,6 +9,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from read_dpts_archive import MAX_ARCHIVE_BYTES, parse as parse_archive, extract as extract_record
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "localdpi"))
 from verify_acceptance_report import manifest_fields, read_text, verify as verify_report, verify_csv
 
@@ -117,6 +119,14 @@ def verify_apk(apk, m, code, name, apksigner, aapt, command=run):
     require(final_size == size and final_digest == m["apk_sha256"], "apk_changed_during_verification")
 
 
+def archive_evidence(path, record):
+    """Read both fields of one exact archived record without writing files."""
+    with path.open("rb") as stream:
+        archive = parse_archive(stream.read(MAX_ARCHIVE_BYTES + 1))
+    return dict(report=extract_record(archive, record, "report").decode("utf-8"),
+                local_csv=extract_record(archive, record, "csv").decode("utf-8"))
+
+
 def check_reports(manifest, name, report=None, local_csv=None):
     if report is not None:
         matched, reason = verify_report(manifest, report, expected_version=name)
@@ -213,11 +223,17 @@ def main():
     parser.add_argument("--expected-commit", help="trusted full CI commit SHA (required for --bundle, optional for installed mode)")
     parser.add_argument("--report", type=Path, help="also verify the combined local DPTS report")
     parser.add_argument("--local-csv", type=Path, help="also verify the combined local DPTS CSV")
+    parser.add_argument("--archive", type=Path, help="verify both fields from a saved DPTS archive record")
+    parser.add_argument("--record", help="exact UUID of the archived local acceptance record")
     parser.add_argument("--serial")
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--apksigner", default="apksigner")
     parser.add_argument("--aapt", default="aapt")
     args = parser.parse_args()
+    if (args.archive is None) != (args.record is None):
+        parser.error("--archive and --record must be provided together")
+    if args.archive is not None and (args.report is not None or args.local_csv is not None):
+        parser.error("archive evidence cannot be combined with standalone report or CSV")
     if args.bundle is not None:
         if args.manifest or args.version or not args.expected_commit or args.serial:
             parser.error("--bundle requires --expected-commit and no installed-device arguments")
@@ -225,8 +241,9 @@ def main():
         parser.error("provide manifest and version, or --bundle with --expected-commit")
     prefix = "BUNDLE_CANDIDATE" if args.bundle else "INSTALLED_CANDIDATE"
     try:
-        evidence = dict(report=read_text(args.report) if args.report else None,
-                        local_csv=read_text(args.local_csv) if args.local_csv else None)
+        evidence = (archive_evidence(args.archive, args.record) if args.archive is not None else
+                    dict(report=read_text(args.report) if args.report else None,
+                         local_csv=read_text(args.local_csv) if args.local_csv else None))
         if args.bundle:
             code, name = verify_bundle(args.bundle, args.expected_commit, args.apksigner, args.aapt,
                                        **evidence)
@@ -241,10 +258,12 @@ def main():
         print(prefix + "_ERROR: invalid input, unavailable device or tool failure")
         return 2
     print(f"{prefix}_MATCH: version={name}; versionCode={code}")
-    if args.report:
+    if evidence["report"] is not None:
         print("LOCAL_REPORT_MATCH: reported_local_fixtures_match_candidate; text_authenticity=not_verified")
-    if args.local_csv:
+    if evidence["local_csv"] is not None:
         print("LOCAL_CSV_MATCH: reported_local_fixtures_match_candidate; text_authenticity=not_verified")
+    if args.archive is not None:
+        print("ARCHIVE_RECORD_MATCH: report_and_csv_checked; archive_authenticity=not_verified")
     print("physical_network_acceptance=not_measured; updater_origin=not_verified; subscription_preservation=not_verified")
     return 0
 

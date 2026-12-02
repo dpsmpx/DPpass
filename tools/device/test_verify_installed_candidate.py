@@ -47,6 +47,33 @@ def csv_fixture(manifest, version="0.8.3-rc.9"):
     return stream.getvalue()
 
 
+def report_fixture(manifest):
+    from verify_acceptance_report import CASES, manifest_fields
+    m = manifest_fields(manifest)
+    return "\n".join([
+        "=== DPpass local HTTP/TLS self-test ===",
+        "BUILD: version=0.8.3-rc.9; split_count=0; base_apk_sha256=" + m["apk_sha256"] +
+        "; apk_arm64_jni_sha256=" + m["jni_sha256"] +
+        "; single_apk_identity=true; physical_network_acceptance=not_measured",
+        "budget_ms=60000", "RUN: completed; training_eligible=false",
+        "Executed: 12/12; missing=0; extra=0",
+        *[f"{label}: verified; applied={applied}; skipped=0; elapsed_ms=10"
+          for label, applied in CASES],
+        "Verified: 12/12", "HTTP: 4/4", "TLS 1.2: 4/4", "TLS 1.3: 4/4",
+        "ACCEPTANCE: PASS",
+    ])
+
+ARCHIVE_ID = "00000000-0000-4000-8000-000000000001"
+
+
+def archive_fixture(report, matrix):
+    from read_dpts_archive import HEADER, NOTICE
+    report, matrix = report.encode("utf-8"), matrix.encode("utf-8")
+    return (HEADER + b"records=1 damaged=0 blocked=0\n" + NOTICE +
+            f"\n=== RECORD {ARCHIVE_ID} saved_epoch_ms=1 ===\nreport_utf8_bytes={len(report)}\n".encode() +
+            report + f"\ncsv_utf8_bytes={len(matrix)}\n".encode() + matrix + b"\n=== END RECORD ===\n")
+
+
 def change_csv(text, field, value, row=None):
     rows = list(csv.reader(io.StringIO(text)))
     column = rows[0].index(field)
@@ -129,21 +156,10 @@ class VerifyInstalledTest(unittest.TestCase):
             self.assertEqual(calls, [["adb", "get-serialno"]])
 
     def test_combined_report_and_installed_identity(self):
-        from verify_acceptance_report import CASES, manifest_fields
+        from verify_acceptance_report import manifest_fields
         raw, manifest = fixture()
         m = manifest_fields(manifest)
-        report = "\n".join([
-            "=== DPpass local HTTP/TLS self-test ===",
-            "BUILD: version=0.8.3-rc.9; split_count=0; base_apk_sha256=" + m["apk_sha256"] +
-            "; apk_arm64_jni_sha256=" + m["jni_sha256"] +
-            "; single_apk_identity=true; physical_network_acceptance=not_measured",
-            "budget_ms=60000", "RUN: completed; training_eligible=false",
-            "Executed: 12/12; missing=0; extra=0",
-            *[f"{label}: verified; applied={applied}; skipped=0; elapsed_ms=10"
-              for label, applied in CASES],
-            "Verified: 12/12", "HTTP: 4/4", "TLS 1.2: 4/4", "TLS 1.3: 4/4",
-            "ACCEPTANCE: PASS",
-        ])
+        report = report_fixture(manifest)
         version = "165\n0.8.3-rc.9\n"
         self.assertEqual(v.verify(manifest, version, command=FakeDevice(raw), report=report),
                          (165, "0.8.3-rc.9"))
@@ -327,6 +343,43 @@ class VerifyBundleTest(unittest.TestCase):
         }.items():
             (directory / file).write_text(value, encoding="utf-8")
         return raw, name
+
+    def test_archive_record_checks_both_fields_before_external_tools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            bundle = directory / "bundle"
+            bundle.mkdir()
+            raw, _ = self.make_bundle(bundle)
+            manifest = v.read_text(bundle / "NATIVE_CANDIDATE.txt")
+            path = directory / "archive.txt"
+            report = report_fixture(manifest)
+            matrix = csv_fixture(manifest)
+            path.write_bytes(archive_fixture(report, matrix))
+            evidence = v.archive_evidence(path, ARCHIVE_ID)
+            self.assertEqual(evidence, dict(report=report, local_csv=matrix))
+            device = FakeDevice(raw)
+            self.assertEqual(v.verify_bundle(bundle, "a" * 40, command=device, **evidence),
+                             (165, "0.8.3-rc.9"))
+            self.assertEqual([call[0] for call in device.calls], ["apksigner", "aapt"])
+            for bad_report, bad_csv in [(report.replace("ACCEPTANCE: PASS", "ACCEPTANCE: NOT_VERIFIED"), matrix),
+                                        (report, change_csv(matrix, "version", "0.8.3"))]:
+                path.write_bytes(archive_fixture(bad_report, bad_csv))
+                device = FakeDevice(raw)
+                with self.assertRaises(v.Mismatch):
+                    v.verify_bundle(bundle, "a" * 40, command=device, **v.archive_evidence(path, ARCHIVE_ID))
+                self.assertEqual(device.calls, [])
+
+    def test_archive_requires_exact_record_and_both_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "archive.txt"
+            path.write_bytes(archive_fixture("report", "csv"))
+            with self.assertRaises(ValueError):
+                v.archive_evidence(path, "missing")
+            for raw in (archive_fixture("report", ""), archive_fixture("report", "csv") + b"tail",
+                        b"invalid archive"):
+                path.write_bytes(raw)
+                with self.assertRaises(ValueError):
+                    v.archive_evidence(path, ARCHIVE_ID)
 
     def test_bundle_without_adb(self):
         with tempfile.TemporaryDirectory() as tmp:
