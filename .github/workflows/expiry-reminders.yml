@@ -4,6 +4,8 @@ on:
     paths:
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ExpiryAlarms.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/AppPrefs.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/SubscriptionJob*.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/SubscriptionJobOwnershipTest.kt'
       - 'subscriptions/src/main/kotlin/com/dpsmpx/dppass/subscriptions/Expiry*.kt'
       - 'subscriptions/src/test/kotlin/com/dpsmpx/dppass/subscriptions/Expiry*.kt'
       - '.github/workflows/expiry-reminders.yml'
@@ -21,4 +23,4 @@ jobs:
           java-version: '21'
           cache: gradle
       - name: Verify reminder and snooze ownership
-        run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test --tests 'com.dpsmpx.dppass.subscriptions.Expiry*Test' :app:compileDebugKotlin
+        run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test --tests 'com.dpsmpx.dppass.subscriptions.Expiry*Test' :app:testDebugUnitTest --tests com.dpsmpx.dppass.app.SubscriptionJobOwnershipTest
