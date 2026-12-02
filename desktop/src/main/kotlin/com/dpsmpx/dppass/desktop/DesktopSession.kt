@@ -746,10 +746,18 @@ class DesktopSession(
         val events = object : SessionRecovery.Events {
             override fun waitingNetwork() {
                 val ctx = current ?: return
+                clearUnreachableNotice()
                 state.value = SessionStatus.Blocked(ctx.profileId, ctx.name, BlockReason.NO_NETWORK)
                 val shown = notify.show(NO_NETWORK_TITLE, "VPN не отключён, сервер «${ctx.name}» прежний: соединение восстановится, когда сеть вернётся.")
                 told = true
                 core.log.info("network_lost_notified", "desktop_notification" to shown)
+            }
+
+            override fun evidenceReset() {
+                val ctx = current ?: return
+                clearUnreachableNotice()
+                state.value = SessionStatus.Blocked(ctx.profileId, ctx.name,
+                    if (networkUp()) BlockReason.RECONNECTING else BlockReason.NO_NETWORK)
             }
 
             override fun attempting(attempt: Int) {
@@ -812,10 +820,17 @@ class DesktopSession(
         if (disconnectRequested.get() || !on || session == null) return false
         val snapshot = graph.networkCheck.observeNetwork()
         if (snapshot.key == null || snapshot.generation != generation) return false
+        clearUnreachableNotice()
         state.value = SessionStatus.Connected(ctx.profileId, ctx.name, graph.core.clock.nowMillis())
         watch?.cancel()
         startWatch(ctx)
         return true
+    }
+
+    /** Preserve unrelated switch notices and the user's explicit declined set. */
+    private fun clearUnreachableNotice() {
+        val old = noticeState.value ?: return
+        if (old.unreachable) noticeState.compareAndSet(old, null)
     }
 
     /** Проба через работающее ядро (D-32); null — ядро сейчас не работает. */
