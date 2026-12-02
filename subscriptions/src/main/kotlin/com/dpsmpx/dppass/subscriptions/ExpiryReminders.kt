@@ -87,6 +87,9 @@ object ExpiryReminders {
     /** «Отложить» у будильника. */
     const val SNOOZE_MILLIS: Long = 10 * 60_000L
 
+    /** Bounded retry for an unposted latest reminder, not a new threshold. */
+    const val DELIVERY_RETRY_MILLIS: Long = 30 * 60_000L
+
     /** Epoch seconds through 9999-12-31 UTC; zero, negative or out-of-range dates are not usable expiry metadata. */
     fun expireMillis(s: Subscription): Long? = s.metadata.traffic?.expireEpochSeconds?.takeIf { it in 1..253_402_300_799L }?.let { it * 1000 }
 
@@ -124,7 +127,22 @@ object ExpiryReminders {
     data class Shown(val reminder: ExpiryReminder, val late: Boolean)
 
     /** Что показать сейчас и отметки «уже напомнили» после показа. */
-    data class Due(val show: List<Shown>, val done: Set<String>)
+    data class Due(val show: List<Shown>, val done: Set<String>) {
+        /** Older superseded thresholds remain consumed, but unposted latest ones do not. */
+        fun afterDelivery(accepted: Set<String>): Set<String> =
+            done - show.map { it.reminder.key }.filter { it !in accepted }
+    }
+
+    /** A future threshold wins over a retry; never retry at or after expiration. */
+    fun nextWakeMillis(planned: List<ExpiryReminder>, nowMillis: Long, done: Set<String>): Long? {
+        val future = next(planned, nowMillis, done)?.atMillis
+        val retry = if (nowMillis <= Long.MAX_VALUE - DELIVERY_RETRY_MILLIS) {
+            (nowMillis + DELIVERY_RETRY_MILLIS).takeIf { at ->
+                due(planned, nowMillis, done).show.any { at < it.reminder.expireMillis }
+            }
+        } else null
+        return listOfNotNull(future, retry).minOrNull()
+    }
 
     /**
      * Что показать в [nowMillis]: по каждой подписке — последнее наступившее

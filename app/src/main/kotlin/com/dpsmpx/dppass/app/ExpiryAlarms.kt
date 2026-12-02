@@ -74,7 +74,7 @@ internal object ExpiryAlarms {
     /** Подписки и сроки изменились с последнего [sync] — пересчитать; иначе ничего (зовётся при каждой перерисовке). */
     fun syncIfChanged(context: Context, core: DPpassCore) {
         val subs = subscriptions(core) ?: return
-        if (input(subs, AppPrefs(context).expiryReminders) != synchronized(lock) { synced }) sync(context, core)
+        if (input(context, subs, AppPrefs(context).expiryReminders) != synchronized(lock) { synced }) sync(context, core)
     }
 
     /**
@@ -102,13 +102,27 @@ internal object ExpiryAlarms {
         replaceSnoozes(context, prefs, ExpirySnoozeTicket.retained(prefs.expirySnoozes, plan, now))
         pruneNotifications(context, plan.filter { now < it.expireMillis }.mapTo(HashSet()) { it.key })
         val due = ExpiryReminders.due(plan, now, prefs.expiryDone)
-        due.show.forEach { show(context, core, it.reminder, alarm = settings.way == ExpiryReminderSettings.Way.ALARM && !it.late) }
-        prefs.expiryDone = due.done
-        val next = ExpiryReminders.next(plan, now, due.done)
+        val accepted = due.show.mapNotNullTo(HashSet()) {
+            val reminder = it.reminder
+            val posted = try {
+                show(context, core, reminder, alarm = settings.way == ExpiryReminderSettings.Way.ALARM && !it.late)
+            } catch (_: Exception) {
+                core.log.warning("expiry_reminder_post_failed", "days" to reminder.daysBefore)
+                false
+            }
+            if (posted) reminder.key else null
+        }
+        val done = due.afterDelivery(accepted)
+        prefs.expiryDone = done
+        val next = ExpiryReminders.nextWakeMillis(plan, now, done)
         val pi = PendingIntent.getBroadcast(context, REQUEST_NEXT, Intent(context, ExpiryReceiver::class.java).setAction(ACTION_NEXT), FLAGS)
         val am = context.getSystemService(AlarmManager::class.java)
-        if (next == null) am?.cancel(pi) else am?.let { wake(context, it, settings.way == ExpiryReminderSettings.Way.ALARM, next.atMillis, pi) }
-        synced = input(subs, settings)
+        if (next == null) am?.cancel(pi) else am?.let {
+            // A retry is not a user-selected alarm time. Never schedule an alarm-clock for it.
+            val threshold = ExpiryReminders.next(plan, now, done)?.atMillis
+            wake(context, it, settings.way == ExpiryReminderSettings.Way.ALARM && threshold == next, next, pi)
+        }
+        synced = input(context, subs, settings)
     }
 
     /**
@@ -190,8 +204,13 @@ internal object ExpiryAlarms {
 
     private fun subscriptions(core: DPpassCore): List<Subscription>? = (core.subscriptions.state() as? Outcome.Success)?.value?.items
 
-    private fun input(subs: List<Subscription>, settings: ExpiryReminderSettings): Any =
-        Triple(subs.map { it.id to ExpiryReminders.expireMillis(it) }, settings, ZoneId.systemDefault())
+    private fun input(context: Context, subs: List<Subscription>, settings: ExpiryReminderSettings): Any {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val delivery = Triple(nm?.areNotificationsEnabled(),
+            nm?.getNotificationChannel(CHANNEL)?.importance,
+            nm?.getNotificationChannel(CHANNEL_ALARM)?.importance)
+        return listOf(subs.map { it.id to ExpiryReminders.expireMillis(it) }, settings, ZoneId.systemDefault(), delivery)
+    }
 
     /**
      * Будильник Android на [atMillis]. Точный ([exact], способ «будильник»)
@@ -253,14 +272,14 @@ internal object ExpiryAlarms {
         return ExpiryReminders.snoozeCandidate(ExpiryReminders.planned(subs, settings, ZoneId.systemDefault()), now, key)
     }
 
-    private fun show(context: Context, core: DPpassCore, r: ExpiryReminder, alarm: Boolean) {
-        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+    private fun show(context: Context, core: DPpassCore, r: ExpiryReminder, alarm: Boolean): Boolean {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
         channels(context, nm)
         val channel = if (alarm) CHANNEL_ALARM else CHANNEL
         if (!nm.areNotificationsEnabled() || nm.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE) {
             // Уведомления выключены — «Настройки» об этом говорят; здесь только запись в журнал.
             core.log.warning("expiry_reminder_blocked", "days" to r.daysBefore)
-            return
+            return false
         }
         val title = context.getString(R.string.expiry_title)
         val text = text(context, r)
@@ -300,6 +319,7 @@ internal object ExpiryAlarms {
         }
         nm.notify(tag(r.key), NOTIFICATION_ID, n.setPublicVersion(public.build()).build())
         core.log.info("expiry_reminder", "days" to r.daysBefore, "alarm" to alarm)
+        return true
     }
 
     /** «Подписка «X» закончится сегодня в 15:00 / завтра в 15:00 / через 5 дней — 30 окт.». */
