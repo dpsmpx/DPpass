@@ -2,7 +2,10 @@ package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.core.ProfileId
+import kotlinx.coroutines.CancellationException
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -28,6 +31,35 @@ class SubscriptionJobOwnershipTest {
         assertFalse(g.finish(previous))
         g.clear()
         assertFalse(g.finish(latest))
+    }
+
+    @Test fun reminderFailureDoesNotPreventSubscriptionReconnect() {
+        val events = mutableListOf<String>()
+        syncSubscriptionExpiry(
+            sync = { events += "sync"; throw SecurityException("private detail") },
+            onFailure = { events += "failure" },
+        )
+        events += "reconnect"
+        assertEquals(listOf("sync", "failure", "reconnect"), events)
+    }
+
+    @Test fun successfulReminderSyncDoesNotReportFailure() {
+        var synced = 0
+        var failures = 0
+        syncSubscriptionExpiry(sync = { synced++ }, onFailure = { failures++ })
+        assertEquals(1, synced)
+        assertEquals(0, failures)
+    }
+
+    @Test fun cancellationIsNotSwallowedByReminderIsolation() {
+        var failures = 0
+        assertFailsWith<CancellationException> {
+            syncSubscriptionExpiry(
+                sync = { throw CancellationException("job stopped") },
+                onFailure = { failures++ },
+            )
+        }
+        assertEquals(0, failures)
     }
 
     @Test fun subscriptionReconnectRequiresCurrentConnectedNonLocalNonRelayState() {

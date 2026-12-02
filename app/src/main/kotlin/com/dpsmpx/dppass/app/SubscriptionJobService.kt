@@ -40,7 +40,7 @@ class SubscriptionJobService : JobService() {
         running?.cancel()
         running = scope.launch {
             try {
-                val run = withContext(Dispatchers.IO) {
+                val (core, run) = withContext(Dispatchers.IO) {
                     val graph = AppGraph.graph(this@SubscriptionJobService)
                     val core = graph.core
                     if (core.activation.state.activeConfig == null) core.restore()
@@ -59,8 +59,11 @@ class SubscriptionJobService : JobService() {
                         }
                     }
                     // A returned refresh outcome may have changed the expiry.
-                    ExpiryAlarms.sync(this@SubscriptionJobService, core)
-                    value
+                    syncSubscriptionExpiry(
+                        sync = { ExpiryAlarms.sync(this@SubscriptionJobService, core) },
+                        onFailure = { core.log.warning("subscription_expiry_sync_failed") },
+                    )
+                    core to value
                 }
                 ensureActive()
                 val snapshot = TunnelState.snapshot()
@@ -68,7 +71,9 @@ class SubscriptionJobService : JobService() {
                 val connected = (snapshot.status as? TunnelStatus.Connected)?.profileId
                 // A local executor or relay is not a subscription session.
                 // Require membership in the previous applied configuration.
-                if (run != null && connected != null && run.before?.profile(connected) != null &&
+                if (run != null && connected != null &&
+                    run.after != null && run.after === core.activation.state.activeConfig &&
+                    run.before?.profile(connected) != null &&
                     SubscriptionReconnectGuard.eligible(snapshot, prefs.zapret2Backend, prefs.selectedRelay != null) &&
                     run.needsReconnect(connected)) {
                     DPpassVpnService.reconnectAfterSubscriptionUpdate(this@SubscriptionJobService, snapshot.revision)
