@@ -466,6 +466,66 @@ class SubscriptionUpdaterTest {
         assertTrue(again is UpdateResult.Unchanged, "ожидалось Unchanged, есть $again")
     }
 
+    @Test
+    fun unchangedBodyRefreshesInformationalHeadersWithoutNewRevision() = runBlocking {
+        var headers = mapOf("profile-title" to "First", "subscription-userinfo" to "upload=1; download=2; total=100; expire=300")
+        val fetch = SubscriptionFetcher { _, _ ->
+            Outcome.Success(FetchedPayload(links.toByteArray(), headers, clock.nowMillis()))
+        }
+        val updater = SubscriptionUpdater(fetch, clock, "test")
+        val ready = assertIs<UpdateResult.Ready>(updater.update(sub(), passAll)).candidate
+        val accepted = ready.subscription.recordSuccess(ready.revision, ready.metadata)
+        headers = mapOf("profile-title" to "Second", "subscription-userinfo" to "upload=3; download=4; total=100; expire=500")
+        val unchanged = assertIs<UpdateResult.Unchanged>(updater.update(accepted, ProfileFilter { _, _ ->
+            error("unchanged revision must not filter or activate servers")
+        }))
+        assertEquals(accepted.lastSuccessful, unchanged.subscription.lastSuccessful)
+        assertEquals(accepted.revisionCounter, unchanged.subscription.revisionCounter)
+        assertEquals("Second", unchanged.subscription.metadata.title)
+        assertEquals(TrafficInfo(3, 4, 100, 500), unchanged.subscription.metadata.traffic)
+        assertEquals(accepted.updatePolicy, unchanged.subscription.updatePolicy)
+        assertEquals(accepted.binding, unchanged.subscription.binding)
+    }
+
+    @Test
+    fun unchangedBodyUsesBodyMetadataWhenHeaderDisappears() = runBlocking {
+        val body = "#profile-title: Body title\n#announce: Body notice\n" + links
+        var headers = mapOf("profile-title" to "Header title", "support-url" to "https://example.test/help")
+        val fetch = SubscriptionFetcher { _, _ ->
+            Outcome.Success(FetchedPayload(body.toByteArray(), headers, clock.nowMillis()))
+        }
+        val updater = SubscriptionUpdater(fetch, clock, "test")
+        val first = assertIs<UpdateResult.Ready>(updater.update(sub(), passAll)).candidate
+        val accepted = first.subscription.recordSuccess(first.revision, first.metadata)
+        headers = emptyMap()
+        val second = assertIs<UpdateResult.Unchanged>(updater.update(accepted, passAll)).subscription
+        assertEquals("Body title", second.metadata.title)
+        assertEquals("Body notice", second.metadata.announce)
+        assertNull(second.metadata.supportUrl)
+        assertEquals(accepted.lastSuccessful, second.lastSuccessful)
+    }
+
+    @Test
+    fun invalidMetadataAndDeviceRefusalDoNotCreateNewRevision() = runBlocking {
+        var headers = mapOf("profile-title" to "Valid")
+        val fetch = SubscriptionFetcher { _, _ ->
+            Outcome.Success(FetchedPayload(links.toByteArray(), headers, clock.nowMillis()))
+        }
+        val updater = SubscriptionUpdater(fetch, clock, "test")
+        val first = assertIs<UpdateResult.Ready>(updater.update(sub(), passAll)).candidate
+        val accepted = first.subscription.recordSuccess(first.revision, first.metadata)
+        headers = mapOf("profile-title" to "invalid\nname", "dns-override" to "ignored")
+        val second = assertIs<UpdateResult.Unchanged>(updater.update(accepted, passAll))
+        assertNull(second.subscription.metadata.title)
+        assertTrue(second.diagnostics.any { it.code == DiagCode.SUBSCRIPTION_METADATA_INVALID })
+        assertTrue(second.diagnostics.any { it.code == DiagCode.SUBSCRIPTION_DIRECTIVE_IGNORED })
+        assertEquals(accepted.lastSuccessful, second.subscription.lastSuccessful)
+        headers = mapOf("x-hwid-not-supported" to "true")
+        val failure = assertIs<UpdateResult.Failed>(updater.update(accepted, passAll))
+        assertEquals(accepted.metadata, failure.subscription.metadata)
+        assertEquals(accepted.lastSuccessful, failure.subscription.lastSuccessful)
+    }
+
     /**
      * 6 октября 2026, телефон автора: одна и та же ссылка под двумя именами дала два
      * профиля с одним id; конфигурация активировалась, а при перезапуске не прочиталась

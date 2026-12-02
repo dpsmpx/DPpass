@@ -157,7 +157,7 @@ data class SubscriptionCandidate(
 sealed interface UpdateResult {
     val diagnostics: List<Diagnostic>
 
-    /** Тело не изменилось с последней удачной ревизии. */
+    /** Серверы и профиль не изменились; информационные метаданные могут обновиться. */
     data class Unchanged(val subscription: Subscription, override val diagnostics: List<Diagnostic>) : UpdateResult
 
     /** Новая ревизия прошла проверки подписки; ждёт активации. */
@@ -205,15 +205,22 @@ class SubscriptionUpdater(
         } else {
             Checksums.sha256(payload.bytes + byteArrayOf(0) + headerProfile.toByteArray(Charsets.UTF_8))
         }
-        if (subscription.lastSuccessful?.checksum == checksum) {
-            return UpdateResult.Unchanged(subscription, listOf(Diagnostic.info(DiagCode.SUBSCRIPTION_UNCHANGED, "содержимое не изменилось")))
-        }
+        val unchanged = subscription.lastSuccessful?.checksum == checksum
         val decoded = when (val d = PayloadDecoder.decode(payload.bytes, subscription.id.value, subscription.fetchPolicy.maxEntries)) {
             is Outcome.Failure -> return fail(d.errors.first().let { e -> e.copy(causes = e.causes + (d.diagnostics - e)) }, checksum)
             is Outcome.Success -> d.value.also { notes += d.diagnostics }
         }
         val meta = MetadataParser.parse(payload.headers, decoded.directives)
         notes += meta.notes
+        if (unchanged) {
+            // Header-only changes must not reactivate the tunnel. Re-read body
+            // directives so that header precedence and absent fields behave
+            // exactly as on a newly accepted revision.
+            return UpdateResult.Unchanged(
+                subscription.copy(metadata = meta.metadata),
+                notes + Diagnostic.info(DiagCode.SUBSCRIPTION_UNCHANGED, "содержимое не изменилось"),
+            )
+        }
         val profile = (headerProfile ?: decoded.providerProfile)?.takeIf { p ->
             (p.length <= ProviderProfile.MAX_CHARS).also { fits ->
                 if (!fits) {

@@ -267,6 +267,32 @@ class SubscriptionFlowTest {
     }
 
     @Test
+    fun metadataOnlyBackgroundRefreshPersistsWithoutActivationOrReconnect() = runBlocking {
+        val core = core()
+        val id = added(core)
+        val fetcher = Fetcher(LINKS, mapOf("subscription-userinfo" to "download=2; total=100; expire=300"))
+        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
+        val before = core.activation.state.active
+        val connected = core.activation.state.activeConfig!!.profiles.first().id
+        val accepted = core.subscriptions.state().valueOrNull()!!.find(id)!!
+        clock.advance(12 * 60 * 60_000L)
+        fetcher.headers = mapOf("subscription-userinfo" to "download=7; total=100; expire=500",
+            "profile-title" to "Updated")
+        val run = core.subscriptions.refreshDue(fetcher, "test")!!.valueOrNull()!!
+        assertIs<UpdateResult.Unchanged>(run.update)
+        assertFalse(run.applied)
+        assertFalse(run.needsReconnect(connected))
+        assertEquals(before, core.activation.state.active)
+        assertEquals(accepted.lastSuccessful, run.subscription.lastSuccessful)
+        assertEquals(accepted.revisionCounter, run.subscription.revisionCounter)
+        assertEquals(TrafficInfo(null, 7, 100, 500), run.subscription.metadata.traffic)
+        assertEquals("Updated", run.subscription.metadata.title)
+        assertEquals(12 * 60 * 60_000L, core.subscriptions.nextDueMillis())
+        val persisted = core().subscriptions.state().valueOrNull()!!.find(id)!!
+        assertEquals(run.subscription, persisted)
+    }
+
+    @Test
     fun backgroundRefreshDoesNotReplaceAnOwnDocument() = runBlocking {
         val clock = ManualClock(1_000_000)
         val core = DPpassCore(MockBackendCompiler(), MockProxyEngine(), blobs, clock, "com.dpsmpx.dppass", PlatformTraits(true))
