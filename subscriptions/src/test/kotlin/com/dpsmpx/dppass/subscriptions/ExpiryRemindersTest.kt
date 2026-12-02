@@ -66,6 +66,52 @@ class ExpiryRemindersTest {
     }
 
     @Test
+    fun blockedDeliveryRetainsOnlyLatestPendingThreshold() {
+        val plan = ExpiryReminders.planned(listOf(sub("a", at(30, 15))), on, zone)
+        val now = at(29, 12)
+        val due = ExpiryReminders.due(plan, now, emptySet())
+        val pending = due.afterDelivery(emptySet())
+        assertEquals(setOf(plan.first().key), pending)
+        val retry = ExpiryReminders.due(plan, now + ExpiryReminders.DELIVERY_RETRY_MILLIS, pending)
+        assertEquals(listOf(1), retry.show.map { it.reminder.daysBefore })
+        assertTrue(retry.show.single().late)
+        val posted = retry.afterDelivery(setOf(retry.show.single().reminder.key))
+        assertTrue(ExpiryReminders.due(plan, now + 3600000, posted).show.isEmpty())
+    }
+
+    @Test
+    fun partialDeliveryDoesNotRepeatOtherSubscription() {
+        val plan = ExpiryReminders.planned(listOf(sub("a", at(30, 15)), sub("b", at(30, 18))), on, zone)
+        val now = at(29, 12)
+        val due = ExpiryReminders.due(plan, now, emptySet())
+        val accepted = due.show.single { it.reminder.subscription.value == "a" }.reminder.key
+        val pending = due.afterDelivery(setOf(accepted))
+        assertEquals(listOf("b"), ExpiryReminders.due(plan, now, pending).show.map { it.reminder.subscription.value })
+    }
+
+    @Test
+    fun retryIsBoundedAndNeverScheduledPastExpiry() {
+        val plan = ExpiryReminders.planned(listOf(sub("a", at(30, 15))), on, zone)
+        val now = at(29, 12)
+        val pending = ExpiryReminders.due(plan, now, emptySet()).afterDelivery(emptySet())
+        assertEquals(now + ExpiryReminders.DELIVERY_RETRY_MILLIS, ExpiryReminders.nextWakeMillis(plan, now, pending))
+        assertEquals(at(30, 10), ExpiryReminders.nextWakeMillis(plan, at(30, 9, 50), pending))
+        assertNull(ExpiryReminders.nextWakeMillis(plan, at(30, 14, 45), pending))
+        assertNull(ExpiryReminders.nextWakeMillis(plan, at(30, 15), pending))
+        val posted = ExpiryReminders.due(plan, now, pending).done
+        assertEquals(at(30, 10), ExpiryReminders.nextWakeMillis(plan, now, posted))
+    }
+
+    @Test
+    fun newerThresholdSupersedesUndeliveredOlderOne() {
+        val plan = ExpiryReminders.planned(listOf(sub("a", at(30, 15))), on, zone)
+        val pending = ExpiryReminders.due(plan, at(25, 10), emptySet()).afterDelivery(emptySet())
+        val next = ExpiryReminders.due(plan, at(29, 10), pending)
+        assertEquals(listOf(1), next.show.map { it.reminder.daysBefore })
+        assertTrue(plan.first().key in next.afterDelivery(emptySet()))
+    }
+
+    @Test
     fun afterTheEndNothingIsShown() {
         val plan = ExpiryReminders.planned(listOf(sub("a", at(30, 15))), on, zone)
         assertTrue(ExpiryReminders.due(plan, at(30, 16), emptySet()).show.isEmpty())
