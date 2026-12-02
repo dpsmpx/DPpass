@@ -35,6 +35,7 @@ class SessionRecovery(
     /** Перезапустить ядро тем же сервером, не снимая туннель; null — на этой платформе нельзя (Windows, D-97). */
     private val restart: (suspend () -> Outcome<Unit>)?,
     private val events: Events,
+    private val networkGeneration: () -> Long = { 0L },
 ) {
     /** Что видит пользователь: окно и уведомления. */
     interface Events {
@@ -66,6 +67,27 @@ class SessionRecovery(
         // Без перезапуска (Windows) попытка — только проба: её не пропускать.
         var skipProbe = degraded != null && restart != null
         var last: Diagnostic? = degraded
+        var generation = networkGeneration()
+
+        fun resetForGeneration(next: Long) {
+            generation = next
+            failed = 0
+            last = null
+            settle = true
+            skipProbe = false
+            log.info("recovery_network_changed")
+        }
+
+        fun sameNetwork(): Boolean {
+            val up = networkUp()
+            val next = networkGeneration()
+            if (next != generation) {
+                resetForGeneration(next)
+                return false
+            }
+            return up
+        }
+
         while (true) {
             if (!networkUp()) {
                 if (!down) {
@@ -82,6 +104,8 @@ class SessionRecovery(
                 log.info("network_restored")
                 down = false
             }
+            val observed = networkGeneration()
+            if (observed != generation) resetForGeneration(observed)
             val wait = when {
                 settle -> SETTLE_MILLIS
                 failed == 0 -> 0L
@@ -90,28 +114,29 @@ class SessionRecovery(
             settle = false
             if (wait > 0) sleep(wait)
             // Сеть успела пропасть за паузу — снова ждать её, а не пробовать вхолостую.
-            if (!networkUp()) continue
+            if (!sameNetwork()) continue
             val attempt = failed + 1
             events.attempting(attempt)
             log.info("recovery_attempt", "n" to attempt)
             if (!skipProbe) {
-                when (val p = probe()) {
-                    is Outcome.Success -> if (networkUp()) return done(attempt, "probe")
+                val p = probe()
+                // Even a live route can have changed during a successful or
+                // failed probe. Do not restart or attribute that observation.
+                if (!sameNetwork()) continue
+                when (p) {
+                    is Outcome.Success -> return done(attempt, "probe")
                     is Outcome.Failure -> last = p.errors.first()
                     null -> Unit
                 }
-                // Даже успешная проба при уже пропавшей сети не подтверждает восстановление (D-115).
-                // Исход — про сеть, не про сервер.
-                if (!networkUp()) continue
             }
             skipProbe = false
-            when (val r = restart?.invoke()) {
-                is Outcome.Success -> if (networkUp()) return done(attempt, "restart")
+            val r = restart?.invoke()
+            if (!sameNetwork()) continue
+            when (r) {
+                is Outcome.Success -> return done(attempt, "restart")
                 is Outcome.Failure -> last = r.errors.first()
                 null -> Unit
             }
-            // Даже успешный перезапуск не восстанавливает соединение, если сеть пропала во время него.
-            if (!networkUp()) continue
             failed++
             val reason = last ?: Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "сервер не ответил на пробу через туннель")
             log.warning("recovery_failed", "n" to failed, "code" to Safe(reason.code.name), "reason" to reason.message)
