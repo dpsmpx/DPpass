@@ -289,7 +289,12 @@ class SubscriptionService(
         expectedActivation: ActivationState? = null,
     ): Outcome<SubscriptionRun> {
         val sub = st.find(id) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "нет подписки $id")
-        val fetched = if (st.activeId == id && !force) sub else sub.copy(lastSuccessful = null)
+        // The book can still point at a subscription after importing an own
+        // document, rolling back, or a failed book write after activation.
+        // An identical body is only a metadata update if that exact accepted
+        // source revision is actually active, not merely recorded in the book.
+        val fetched = if (!force && acceptedRevisionActive(st, sub, core.activation.state)) sub
+            else sub.copy(lastSuccessful = null)
         val forUpdate = binding?.let { fetched.copy(binding = it) } ?: fetched
         val source = SourceFetcher(network = fetcher, inline = InlineSubscriptionFetcher(clock))
         val update = SubscriptionUpdater(source, clock, appVersion).update(forUpdate, core.profileFilter())
@@ -309,6 +314,10 @@ class SubscriptionService(
             if (expectedActivation != null && core.activation.state !== expectedActivation) {
                 return@withLock Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED,
                     "активная конфигурация изменилась во время фонового обновления; результат не применён")
+            }
+            if (update is UpdateResult.Unchanged && !acceptedRevisionActive(latest, sub, core.activation.state)) {
+                return@withLock Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED,
+                    "активная ревизия изменилась во время загрузки; повторите применение подписки")
             }
             currentCoroutineContext().ensureActive()
             applyRefresh(latest, sub, update, binding, expectedActivation)
@@ -459,6 +468,14 @@ class SubscriptionService(
         val st = state().valueOrNull() ?: return null
         val active = appliedUrl(st, core.activation.state) ?: return null
         return UpdateSchedule.waitMillis(active, clock.nowMillis())
+    }
+
+    private fun acceptedRevisionActive(st: SubscriptionsState, sub: Subscription, activation: ActivationState): Boolean {
+        val record = activation.active ?: return false
+        val accepted = sub.lastSuccessful ?: return false
+        return st.activeId == sub.id && activation.activeConfig != null &&
+            record.source == "subscription:${sub.id}#${accepted.number}" &&
+            record.sourceChecksum == accepted.checksum
     }
 
     private fun appliedUrl(st: SubscriptionsState, activation: ActivationState): Subscription? {

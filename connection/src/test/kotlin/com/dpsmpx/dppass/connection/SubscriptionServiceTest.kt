@@ -467,6 +467,54 @@ class SubscriptionFlowTest {
     }
 
     @Test
+    fun manuallyReapplyingSameBodyAfterOwnDocumentActuallyActivates() = runBlocking {
+        val core = core()
+        val id = added(core)
+        val fetcher = Fetcher(LINKS)
+        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
+        val ir = core.activation.state.activeConfig!!
+        assertIs<ActivationResult.Activated>(core.activation.activate(ir, PolicyService.OWN_DOCUMENT, "own"))
+        val run = core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!
+        assertIs<UpdateResult.Ready>(run.update)
+        assertTrue(run.applied)
+        assertEquals("subscription:$id", core.activation.state.active!!.source.substringBefore('#'))
+        assertEquals(run.subscription.lastSuccessful!!.checksum, core.activation.state.active!!.sourceChecksum)
+    }
+
+    @Test
+    fun sameBodyAfterRollbackReappliesAcceptedServerSet() = runBlocking {
+        val core = core()
+        val id = added(core)
+        val fetcher = Fetcher(LINKS)
+        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
+        fetcher.body = LINKS.substringBefore('\n')
+        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
+        assertEquals(1, core.activation.state.activeConfig!!.profiles.size)
+        assertTrue(core.activation.rollback(Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "test rollback")).isSuccess)
+        assertEquals(2, core.activation.state.activeConfig!!.profiles.size)
+        val run = core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!
+        assertIs<UpdateResult.Ready>(run.update)
+        assertTrue(run.applied)
+        assertEquals(1, core.activation.state.activeConfig!!.profiles.size)
+    }
+
+    @Test
+    fun unchangedResponseCannotAdvanceBookAfterActivationChangesDuringFetch() = runBlocking {
+        val core = core()
+        val id = added(core)
+        assertTrue(core.subscriptions.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!.applied)
+        val previous = core.subscriptions.state().valueOrNull()!!
+        val ir = core.activation.state.activeConfig!!
+        val fetcher = SubscriptionFetcher { _, _ ->
+            assertIs<ActivationResult.Activated>(core.activation.activate(ir, PolicyService.OWN_DOCUMENT, "own"))
+            Outcome.Success(FetchedPayload(LINKS.toByteArray(), mapOf("profile-title" to "Not accepted"), clock.nowMillis()))
+        }
+        assertIs<Outcome.Failure>(core.subscriptions.refresh(id, fetcher, "test"))
+        assertEquals(previous, core.subscriptions.state().valueOrNull())
+        assertEquals(PolicyService.OWN_DOCUMENT, core.activation.state.active!!.source)
+    }
+
+    @Test
     fun backgroundRefreshDiscardsResponseAfterNewActivation() = runBlocking {
         val clock = ManualClock(1_000_000)
         val core = DPpassCore(MockBackendCompiler(), MockProxyEngine(), blobs, clock, "com.dpsmpx.dppass", PlatformTraits(true))
