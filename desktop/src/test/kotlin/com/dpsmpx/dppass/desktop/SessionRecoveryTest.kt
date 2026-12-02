@@ -34,12 +34,14 @@ class SessionRecoveryTest {
         /** Длительность пробы: в этом окне сеть тоже может пропасть. */
         val probeMillis: Long = 0,
         val generation: (Long) -> Long = { 0L },
+        val confirm: (Long, Long) -> Boolean = { _, _ -> true },
     ) {
         var now = 0L
         val calls = mutableListOf<String>()
         var waiting = 0
         val failures = mutableListOf<Int>()
         val notified = mutableListOf<Int>()
+        val confirmations = mutableListOf<Pair<Long, Long>>()
 
         private val events = object : SessionRecovery.Events {
             override fun waitingNetwork() {
@@ -76,6 +78,10 @@ class SessionRecoveryTest {
             },
             events,
             networkGeneration = { generation(now) },
+            confirm = { observed ->
+                confirmations += now to observed
+                confirm(now, observed)
+            },
         )
 
         /** До восстановления или до [limit] мс. true — восстановлено. */
@@ -232,6 +238,26 @@ class SessionRecoveryTest {
         assertEquals(listOf("attempt1@3000", "attempt1@11000"), w.calls.filter { it.startsWith("attempt") })
         assertEquals(listOf(1), w.failures)
         assertTrue(w.notified.isEmpty())
+    }
+
+    @Test
+    fun finalPublicationRejectionRequiresFreshProbe() {
+        val w = World(probe = { Outcome.Success(Unit) }, restart = null,
+            generation = { 1L }, confirm = { now, generation -> now >= 6000 && generation == 1L })
+        assertTrue(w.run())
+        assertEquals(listOf(3000L to 1L, 6000L to 1L), w.confirmations)
+        assertEquals(listOf("probe@3000", "probe@6000"), w.calls.filter { it.startsWith("probe@") })
+        assertTrue(w.failures.isEmpty())
+        assertEquals(1, sink.snapshot().count { it.event == "recovery_done" })
+    }
+
+    @Test
+    fun changedRouteBeforePublicationNeverConfirmsOldRestart() {
+        val w = World(probe = { null }, restart = { Outcome.Success(Unit) }, restartMillis = 2000,
+            generation = { if (it < 4000) 1L else 2L })
+        assertTrue(w.run())
+        assertEquals(listOf(10000L to 2L), w.confirmations)
+        assertEquals(2, w.calls.count { it.startsWith("restart@") })
     }
 
     @Test

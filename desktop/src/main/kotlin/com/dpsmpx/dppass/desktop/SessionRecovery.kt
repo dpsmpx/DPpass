@@ -36,6 +36,8 @@ class SessionRecovery(
     private val restart: (suspend () -> Outcome<Unit>)?,
     private val events: Events,
     private val networkGeneration: () -> Long = { 0L },
+    /** Final publication under the session owner's lock; false requires a new probe. */
+    private val confirm: suspend (Long) -> Boolean = { true },
 ) {
     /** Что видит пользователь: окно и уведомления. */
     interface Events {
@@ -88,6 +90,12 @@ class SessionRecovery(
             return up
         }
 
+        suspend fun confirmed(): Boolean {
+            if (confirm(generation)) return true
+            resetForGeneration(networkGeneration())
+            return false
+        }
+
         while (true) {
             if (!networkUp()) {
                 if (!down) {
@@ -124,7 +132,10 @@ class SessionRecovery(
                 // failed probe. Do not restart or attribute that observation.
                 if (!sameNetwork()) continue
                 when (p) {
-                    is Outcome.Success -> return done(attempt, "probe")
+                    is Outcome.Success -> {
+                        if (confirmed()) return done(attempt, "probe")
+                        continue
+                    }
                     is Outcome.Failure -> last = p.errors.first()
                     null -> Unit
                 }
@@ -133,7 +144,10 @@ class SessionRecovery(
             val r = restart?.invoke()
             if (!sameNetwork()) continue
             when (r) {
-                is Outcome.Success -> return done(attempt, "restart")
+                is Outcome.Success -> {
+                    if (confirmed()) return done(attempt, "restart")
+                    continue
+                }
                 is Outcome.Failure -> last = r.errors.first()
                 null -> Unit
             }
