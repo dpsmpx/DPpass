@@ -397,7 +397,7 @@ class SubscriptionService(
         // Неудача не стирает прошлую удачную ревизию (D-08): у переданной копии её могло не быть.
         val restored = if (next.lastSuccessful == null) next.copy(lastSuccessful = sub.lastSuccessful) else next
         // Привязка (D-98) — только с активированной ревизией.
-        val kept = if (binding != null && activation !is ActivationResult.Activated) restored.copy(binding = sub.binding) else restored
+        val kept = if (binding != null) restored.copy(binding = sub.binding) else restored
         val saved = commit(st.copy(items = st.items.map { if (it.id == id) kept else it }))
         if (saved is Outcome.Failure) return saved
         notes.forEach(core.log::diagnostic)
