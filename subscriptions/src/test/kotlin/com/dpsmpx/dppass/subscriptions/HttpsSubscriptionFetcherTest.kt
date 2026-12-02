@@ -5,6 +5,9 @@ import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Secret
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayInputStream
 import java.io.InputStream
@@ -69,6 +72,106 @@ class HttpsSubscriptionFetcherTest {
         val result = fetcher.fetch(request("https://sub.example.test/slow"), FetchPolicy(timeoutMillis = 1000))
         assertIs<Outcome.Failure>(result)
         assertEquals(2, reads)
+    }
+
+    @Test
+    fun partialOrDeltaResponseNeverBecomesCandidate() {
+        val url = URL("https://sub.example.test/token")
+        for ((status, headers) in listOf(
+            206 to emptyMap(),
+            226 to emptyMap(),
+            200 to mapOf("Content-Range" to "bytes 0-5/100"),
+            206 to mapOf("x-hwid-max-devices-reached" to "true"),
+        )) {
+            val (result, _) = fetch(request(url.toString()), FakeConnection(url, status, headers) {
+                error("partial response body must not be read")
+            })
+            assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, result.errors.single().code)
+        }
+    }
+
+    @Test
+    fun notModifiedAndOtherNonRedirectStatusesNeverFollowLocation() {
+        val url = URL("https://sub.example.test/token")
+        for (status in listOf(300, 304, 305, 306)) {
+            val (result, opened) = fetch(request(url.toString()), FakeConnection(url, status,
+                mapOf("Location" to "https://other.example.test/next", "x-hwid-max-devices-reached" to "true")) {
+                error("non-redirect body must not be read")
+            })
+            assertIs<Outcome.Failure>(result)
+            assertEquals(listOf(url), opened)
+        }
+    }
+
+    @Test
+    fun normalRelativeRedirectStillWorksWithIdentifier() {
+        val first = URL("https://sub.example.test/first")
+        val second = URL("https://sub.example.test/second")
+        val a = FakeConnection(first, 307, mapOf("Location" to "/second"))
+        val b = FakeConnection(second, 200) { ByteArrayInputStream("complete".toByteArray()) }
+        val (result, opened) = fetch(request(first.toString(), Secret("id")), a, b)
+        assertEquals(listOf(first, second), opened)
+        assertEquals("id", b.sent[SubscriptionRequest.DEVICE_ID_HEADER])
+        assertEquals("complete", result.valueOrNull()!!.bytes.toString(Charsets.UTF_8))
+    }
+
+    @Test
+    fun zeroProgressReadFailsRatherThanSpinning() {
+        val url = URL("https://sub.example.test/token")
+        var reads = 0
+        val (result, _) = fetch(request(url.toString()), FakeConnection(url, 200) {
+            object : InputStream() {
+                override fun read(): Int = error("bulk read required")
+                override fun read(bytes: ByteArray, off: Int, len: Int): Int {
+                    reads++
+                    check(reads == 1)
+                    return 0
+                }
+            }
+        })
+        assertEquals(1, reads)
+        assertEquals(DiagCode.ENDPOINT_UNREACHABLE, result.errors.single().code)
+    }
+
+    @Test
+    fun cancellationDuringReadDoesNotReturnPayload() = runBlocking {
+        var returned = false
+        var opened = 0
+        val child = launch {
+            val job = currentCoroutineContext()[Job]!!
+            val url = URL("https://sub.example.test/token")
+            val conn = FakeConnection(url, 200) {
+                object : InputStream() {
+                    override fun read(): Int = error("bulk read required")
+                    override fun read(bytes: ByteArray, off: Int, len: Int): Int {
+                        job.cancel()
+                        return -1
+                    }
+                }
+            }
+            HttpsSubscriptionFetcher(clock) { opened++; conn }.fetch(request(url.toString()), policy)
+            returned = true
+        }
+        child.join()
+        assertTrue(child.isCancelled)
+        assertEquals(1, opened)
+        assertFalse(returned)
+    }
+
+    @Test
+    fun expiredDeadlineAfterFinalClockReadRejectsPayload() = runBlocking {
+        val deadline = ManualClock(0)
+        val wall = object : com.dpsmpx.dppass.core.Clock {
+            override fun nowMillis(): Long {
+                deadline.advance(1000)
+                return 100L
+            }
+        }
+        val url = URL("https://sub.example.test/token")
+        val conn = FakeConnection(url, 200) { ByteArrayInputStream("complete".toByteArray()) }
+        val result = HttpsSubscriptionFetcher(wall, deadlineClock = deadline) { conn }
+            .fetch(request(url.toString()), FetchPolicy(timeoutMillis = 1000))
+        assertEquals(DiagCode.ENDPOINT_UNREACHABLE, result.errors.single().code)
     }
 
     private val clock = ManualClock(0)

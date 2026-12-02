@@ -4,6 +4,8 @@ import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -40,6 +42,8 @@ class HttpsSubscriptionFetcher(
     private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) : SubscriptionFetcher {
     override suspend fun fetch(request: SubscriptionRequest, policy: FetchPolicy): Outcome<FetchedPayload> {
+        val job = currentCoroutineContext()
+        job.ensureActive()
         val source = request.source as? SubscriptionSource.Url
             ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "у своих серверов адреса нет — загружать нечего")
         var url = try {
@@ -50,10 +54,11 @@ class HttpsSubscriptionFetcher(
         if (url.protocol != "https") return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "подписка загружается только по https://")
         val timeout = policy.timeoutMillis.coerceIn(1_000, 120_000).toInt()
         val initial = url
-        val budget = Deadline(timeout.toLong())
+        val budget = Deadline(timeout.toLong(), job::ensureActive)
         try {
             repeat(MAX_REDIRECTS + 1) {
                 val c = try {
+                    budget.check()
                     open(url)
                 } catch (e: IOException) {
                     return unreachable(e)
@@ -72,7 +77,7 @@ class HttpsSubscriptionFetcher(
                     }
                     val code = c.responseCode
                     budget.check()
-                    if (code in 300..399) {
+                    if (code in REDIRECT_CODES) {
                         val location = c.getHeaderField("Location")
                             ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "переадресация HTTP $code без адреса")
                         url = try {
@@ -89,7 +94,14 @@ class HttpsSubscriptionFetcher(
                         .filterKeys { it != null }
                         .map { (k, v) -> k.lowercase() to v.joinToString(", ") }
                         .toMap()
-                    val refusal = headers["x-hwid-not-supported"] == "true" || headers["x-hwid-max-devices-reached"] == "true"
+                    budget.check()
+                    // A subscription is a full snapshot, never a byte-range or delta.
+                    // Even a syntactically valid subset must not replace the active revision.
+                    if (code in setOf(206, 226) || (code in 200..299 && "content-range" in headers)) {
+                        return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "неполный ответ подписки HTTP $code")
+                    }
+                    val refusal = code in 400..599 &&
+                        (headers["x-hwid-not-supported"] == "true" || headers["x-hwid-max-devices-reached"] == "true")
                     if (code !in 200..299 && !refusal) {
                         return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "сервер подписки ответил HTTP $code")
                     }
@@ -101,7 +113,9 @@ class HttpsSubscriptionFetcher(
                         stream.use { readLimited(it, policy.maxBytes, budget::check) }
                             ?: return Outcome.failure(DiagCode.SUBSCRIPTION_TOO_LARGE, "ответ больше ${policy.maxBytes} байт — чтение прервано")
                     }
-                    return Outcome.Success(FetchedPayload(bytes, headers, clock.nowMillis()))
+                    val fetchedAt = clock.nowMillis()
+                    budget.check()
+                    return Outcome.Success(FetchedPayload(bytes, headers, fetchedAt))
                 } catch (e: IOException) {
                     return unreachable(e)
                 } finally {
@@ -117,7 +131,7 @@ class HttpsSubscriptionFetcher(
             (if (first.port < 0) first.defaultPort else first.port) == (if (next.port < 0) next.defaultPort else next.port)
 
     /** Один срок на заголовки, переадресации и тело; таймер закрывает зависший сокет. */
-    private inner class Deadline(private val millis: Long) : AutoCloseable {
+    private inner class Deadline(private val millis: Long, private val checkActive: () -> Unit) : AutoCloseable {
         private val start = deadlineClock.nowMillis()
         private val expired = AtomicBoolean()
         private val active = AtomicReference<HttpURLConnection?>()
@@ -132,7 +146,8 @@ class HttpsSubscriptionFetcher(
         }
 
         fun check() {
-            if (expired.get() || deadlineClock.nowMillis() - start >= millis) {
+            checkActive()
+            if (expired.get() || deadlineClock.nowMillis() - start !in 0 until millis) {
                 active.get()?.disconnect()
                 throw SocketTimeoutException("истёк общий срок загрузки подписки")
             }
@@ -146,6 +161,7 @@ class HttpsSubscriptionFetcher(
 
     companion object {
         const val MAX_REDIRECTS: Int = 3
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private val deadlines = ScheduledThreadPoolExecutor(1) { work -> Thread(work, "dppass-subscription-deadline").apply { isDaemon = true } }
             .apply { removeOnCancelPolicy = true }
 
@@ -161,6 +177,7 @@ class HttpsSubscriptionFetcher(
                 val n = input.read(buf, 0, want)
                 checkDeadline()
                 if (n < 0) return out.toByteArray()
+                if (n == 0) throw IOException("поток подписки не продвигается")
                 total += n
                 if (total > max) return null
                 out.write(buf, 0, n)
