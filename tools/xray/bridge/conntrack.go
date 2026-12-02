@@ -104,19 +104,30 @@ func SetConnTracking(on bool) {
 }
 
 func (t *connTracker) setEnabled(on bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.enabled.Store(on)
 	if !on {
-		t.mu.Lock()
 		t.live = map[uint64]*trackedConn{}
 		t.closed = nil
 		t.skipped = 0
-		t.mu.Unlock()
 	}
 }
 
 // open — новое соединение; nil — учёт выключен или открытых слишком много.
 func (t *connTracker) open(ctx context.Context, dest xnet.Destination) (context.Context, *trackedConn) {
 	if !t.enabled.Load() {
+		return ctx, nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// Admission and disabling share the lock. A connection cannot publish
+	// a record after the user has cleared the tracker.
+	if !t.enabled.Load() {
+		return ctx, nil
+	}
+	if len(t.live) >= connMaxLive {
+		t.skipped++
 		return ctx, nil
 	}
 	outbounds := session.OutboundsFromContext(ctx)
@@ -144,12 +155,6 @@ func (t *connTracker) open(ctx context.Context, dest xnet.Destination) (context.
 		if in.Source.IsValid() {
 			c.source = in.Source.NetAddr()
 		}
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if len(t.live) >= connMaxLive {
-		t.skipped++
-		return ctx, nil
 	}
 	t.live[c.id] = c
 	return ctx, c
@@ -198,6 +203,11 @@ func (c *trackedConn) finish(failed bool) {
 		t := c.t
 		t.mu.Lock()
 		defer t.mu.Unlock()
+		// A connection from a cleared tracking session cannot resurrect
+		// its addresses when it eventually closes, even after re-enabling.
+		if !t.enabled.Load() || t.live[c.id] != c {
+			return
+		}
 		c.end = t.now()
 		c.state = connClosed
 		if failed {
@@ -394,6 +404,9 @@ func (t *connTracker) snapshot() ([]string, bool, uint64) {
 	now := t.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if !t.enabled.Load() {
+		return nil, false, 0
+	}
 	keep := t.closed[:0]
 	for _, c := range t.closed {
 		if now.Sub(c.end) <= connRetain {

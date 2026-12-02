@@ -207,3 +207,31 @@ func TestDispatchFailureKeepsTheRouteOnlyWhenTheOutboundEnded(t *testing.T) {
 		t.Errorf("вход сам прервал ответ — маршрут прочитан (%q), хотя мог быть ещё не выбран", got)
 	}
 }
+
+// Closing an old connection after disabling tracking must not restore its
+// destination, including when a new tracking session has already started.
+func TestConnTrackerLateCloseCannotRestoreClearedRecords(t *testing.T) {
+	clock := &fakeClock{t: time.Unix(1_800_000_000, 0)}
+	tr := newConnTracker(clock.now)
+	dest := xnet.TCPDestination(xnet.ParseAddress("192.0.2.1"), 443)
+	tr.setEnabled(true)
+	_, old := tr.open(context.Background(), dest)
+	_, late := tr.open(context.Background(), dest)
+	tr.setEnabled(false)
+	old.finish(false)
+	if lines, on, skipped := tr.snapshot(); on || len(lines) != 0 || skipped != 0 {
+		t.Fatal("late close restored records while disabled")
+	}
+	tr.setEnabled(true)
+	_, fresh := tr.open(context.Background(), dest)
+	late.finish(true)
+	lines, on, _ := tr.snapshot()
+	if !on || len(lines) != 1 || fields(t, lines[0])[0] != "3" {
+		t.Fatalf("new tracking session contains stale records: %v", lines)
+	}
+	fresh.finish(false)
+	lines, _, _ = tr.snapshot()
+	if len(lines) != 1 || fields(t, lines[0])[8] != connClosed {
+		t.Fatalf("current record was not retained: %v", lines)
+	}
+}
