@@ -10,6 +10,7 @@ import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.mock.MockBackendCompiler
 import com.dpsmpx.dppass.engine.mock.MockProxyEngine
 import com.dpsmpx.dppass.routing.DnsTransport
+import com.dpsmpx.dppass.storage.BlobStore
 import com.dpsmpx.dppass.storage.EncryptingBlobStore
 import com.dpsmpx.dppass.storage.InMemoryBlobStore
 import com.dpsmpx.dppass.storage.KeyProvider
@@ -464,6 +465,102 @@ class SubscriptionFlowTest {
         assertNull(core.subscriptions.refreshDue(fetcher, "test"))
         assertEquals(calls, fetcher.requests.size)
         assertTrue(core.activation.state === chosen)
+    }
+
+    private class FailingBookStore(private val delegate: InMemoryBlobStore = InMemoryBlobStore()) : BlobStore by delegate {
+        var failBook = false
+        var failCompensation = false
+        var bookFailed = false
+        var bookWrites = 0
+
+        override fun write(key: String, bytes: ByteArray): Outcome<Unit> {
+            if (key == SubscriptionBook.KEY) {
+                bookWrites++
+                if (failBook) {
+                    bookFailed = true
+                    return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "test book failure")
+                }
+            }
+            if (key == ActivationStore.KEY && bookFailed && failCompensation) {
+                return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "test compensation failure")
+            }
+            return delegate.write(key, bytes)
+        }
+    }
+
+    private fun coreWith(store: BlobStore) =
+        DPpassCore(MockBackendCompiler(), MockProxyEngine(), store, clock, "com.dpsmpx.dppass", PlatformTraits(true))
+
+    @Test
+    fun failedBookWriteRestoresExactPriorActivationIncludingRollbackTarget() = runBlocking {
+        val store = FailingBookStore()
+        val core = coreWith(store)
+        val id = added(core)
+        val fetcher = Fetcher(LINKS)
+        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
+        fetcher.body = LINKS.substringBefore('\n')
+        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
+        val prior = core.activation.state
+        assertTrue(prior.previous != null && prior.previousConfig != null)
+        val book = core.subscriptions.state().valueOrNull()!!
+        fetcher.body = LINKS
+        store.failBook = true
+        assertIs<Outcome.Failure>(core.subscriptions.refresh(id, fetcher, "test"))
+        assertTrue(core.activation.state === prior)
+        assertEquals(book, core.subscriptions.state().valueOrNull())
+        val restarted = coreWith(store)
+        restarted.restore()
+        assertEquals(prior, restarted.activation.state)
+        assertEquals(book, restarted.subscriptions.state().valueOrNull())
+    }
+
+    @Test
+    fun failedFirstBookWriteRestoresEmptyActivation() = runBlocking {
+        val store = FailingBookStore()
+        val core = coreWith(store)
+        val id = added(core)
+        store.failBook = true
+        assertIs<Outcome.Failure>(core.subscriptions.refresh(id, Fetcher(LINKS), "test"))
+        assertEquals(ActivationState.EMPTY, core.activation.state)
+        val restarted = coreWith(store)
+        restarted.restore()
+        assertEquals(ActivationState.EMPTY, restarted.activation.state)
+        assertNull(restarted.subscriptions.state().valueOrNull()!!.activeId)
+    }
+
+    @Test
+    fun doubleWriteFailureReportsActualActivationWithoutInventingSavedBook() = runBlocking {
+        val store = FailingBookStore()
+        val core = coreWith(store)
+        val id = added(core)
+        val fetcher = Fetcher(LINKS)
+        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
+        val connected = core.activation.state.activeConfig!!.profiles.last().id
+        val prior = core.subscriptions.state().valueOrNull()!!
+        store.failBook = true
+        store.failCompensation = true
+        fetcher.body = LINKS.substringBefore('\n')
+        val run = core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!
+        assertTrue(run.applied)
+        assertTrue(run.needsReconnect(connected))
+        assertEquals(prior.find(id), run.subscription)
+        assertEquals(prior, core.subscriptions.state().valueOrNull())
+        assertTrue(run.diagnostics.any { it.code == DiagCode.STORAGE_WRITE_FAILED })
+        val restarted = coreWith(store)
+        restarted.restore()
+        assertEquals(core.activation.state, restarted.activation.state)
+    }
+
+    @Test
+    fun successfulActivationWritesBookOnlyOnce() = runBlocking {
+        val store = FailingBookStore()
+        val core = coreWith(store)
+        val id = added(core)
+        val before = store.bookWrites
+        val run = core.subscriptions.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!
+        assertTrue(run.applied)
+        assertEquals(before + 1, store.bookWrites)
+        assertEquals(run.subscription, core.subscriptions.state().valueOrNull()!!.find(id))
     }
 
     @Test

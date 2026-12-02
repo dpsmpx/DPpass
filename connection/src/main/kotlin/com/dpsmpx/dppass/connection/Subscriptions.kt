@@ -336,6 +336,8 @@ class SubscriptionService(
         SkippedEntries.of(update, clock.nowMillis())?.let { skipped[id] = it }
         val before = core.activation.state.activeConfig
         val notes = mutableListOf<Diagnostic>()
+        var accepted: Subscription? = null
+        var relatedFailure: Outcome.Failure? = null
         val (next, activation) = when (update) {
             is UpdateResult.Ready -> {
                 val c = update.candidate
@@ -360,9 +362,27 @@ class SubscriptionService(
                     providerRouting = c.providerRouting?.let { ProviderPolicy.routing(it, policy, lists) },
                     providerDns = c.providerDns?.let { ProviderPolicy.dns(it, policy, lists) },
                 )
-                val (s, a) = core.activateSubscription(base, layered, expectedActivation)
+                val (s, a) = core.activateSubscription(base, layered, expectedActivation, relatedCommit = {
+                    val candidate = withProfile.recordSuccess(c.revision, c.metadata)
+                        .copy(lastCheckedMillis = clock.nowMillis(), providerPolicyOffered = c.offersPolicy)
+                    val written = try {
+                        commit(st.copy(items = st.items.map { if (it.id == id) candidate else it }, activeId = id))
+                    } catch (_: Exception) {
+                        Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "книга подписок не сохранена")
+                    }
+                    when (written) {
+                        is Outcome.Success -> {
+                            accepted = candidate
+                            Outcome.Success(Unit, written.diagnostics)
+                        }
+                        is Outcome.Failure -> {
+                            relatedFailure = written
+                            written
+                        }
+                    }
+                })
                 when (a) {
-                    is ActivationResult.Activated -> s.copy(lastCheckedMillis = clock.nowMillis(), providerPolicyOffered = c.offersPolicy)
+                    is ActivationResult.Activated -> accepted ?: sub
                     // Ревизия не применена — и профиль её не принят (D-08).
                     is ActivationResult.Rejected -> s.copy(providerProfile = sub.providerProfile, previousProviderProfile = sub.previousProviderProfile)
                 } to a
@@ -370,12 +390,20 @@ class SubscriptionService(
             is UpdateResult.Unchanged -> update.subscription.copy(lastCheckedMillis = clock.nowMillis()) to null
             is UpdateResult.Failed -> update.subscription to null
         }
+        // Successful activation already wrote the book under the activation
+        // mutex. If compensation also failed, expose actual activation so the
+        // caller can reconnect, while retaining the last persisted subscription.
+        if (activation is ActivationResult.Activated) {
+            notes.forEach(core.log::diagnostic)
+            activation.diagnostics.filter { it.code == DiagCode.STORAGE_WRITE_FAILED }.forEach(core.log::diagnostic)
+            return Outcome.Success(SubscriptionRun(next, update, activation, before, core.activation.state.activeConfig, notes))
+        }
+        relatedFailure?.let { return it }
         // Неудача не стирает прошлую удачную ревизию (D-08): у переданной копии её могло не быть.
         val restored = if (next.lastSuccessful == null) next.copy(lastSuccessful = sub.lastSuccessful) else next
         // Привязка (D-98) — только с активированной ревизией.
-        val kept = if (binding != null && activation !is ActivationResult.Activated) restored.copy(binding = sub.binding) else restored
-        val activeId = if (activation is ActivationResult.Activated) id else st.activeId
-        val saved = commit(st.copy(items = st.items.map { if (it.id == id) kept else it }, activeId = activeId))
+        val kept = if (binding != null) restored.copy(binding = sub.binding) else restored
+        val saved = commit(st.copy(items = st.items.map { if (it.id == id) kept else it }))
         if (saved is Outcome.Failure) return saved
         notes.forEach(core.log::diagnostic)
         return Outcome.Success(SubscriptionRun(kept, update, activation, before, core.activation.state.activeConfig, notes))
