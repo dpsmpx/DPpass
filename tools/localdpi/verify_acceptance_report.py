@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Compare a combined DPTS local report with a trusted CI manifest offline."""
 import argparse
+import csv
+import io
 import re
 import sys
 from pathlib import Path
@@ -116,13 +118,79 @@ def verify(manifest, report, expected_version=None):
     return True, "reported_local_fixtures_match_candidate"
 
 
+CSV_HEADER = ("format,suite,run_state,interruption,budget_ms,extra_rows,acceptance,"
+              "training_eligible,physical_network_acceptance,version,split_count,base_apk_sha256,"
+              "apk_arm64_jni_sha256,single_apk_identity,case_index,label,method,target,"
+              "expected_outcome,observation,outcome,applied_delta,skipped_delta,elapsed_ms,verified").split(",")
+
+
+def verify_csv(manifest, report, expected_version=None):
+    """Verify only the combined local fixture export, not live network evidence."""
+    m = manifest_fields(manifest)
+    if len(report.encode("utf-8")) > MAX_INPUT:
+        raise ValueError("input exceeds 64 KiB")
+    try:
+        reader = csv.reader(io.StringIO(report, newline=""), strict=True)
+        if next(reader, None) != CSV_HEADER:
+            return False, "combined_local_csv_required"
+        rows = []
+        for values in reader:
+            if len(rows) >= len(CASES) or len(values) != len(CSV_HEADER):
+                return False, "unexpected_case_rows"
+            rows.append(dict(zip(CSV_HEADER, values)))
+    except csv.Error as exc:
+        raise ValueError("invalid CSV syntax") from exc
+    if len(rows) != len(CASES):
+        return False, "unexpected_case_rows"
+    first = rows[0]
+    metadata = CSV_HEADER[:14]
+    if any(any(row[key] != first[key] for key in metadata) for row in rows):
+        return False, "mixed_csv_metadata"
+    if first["format"] != "dpts_local1" or first["suite"] != "ACCEPTANCE":
+        return False, "combined_local_csv_required"
+    if not re.fullmatch(r"[A-Za-z0-9._+\-]{1,80}", first["version"]):
+        return False, "build_identity_unavailable"
+    if expected_version is not None and first["version"] != expected_version:
+        return False, "candidate_version_mismatch"
+    if (first["split_count"] != "0" or first["single_apk_identity"] != "true" or
+            first["physical_network_acceptance"] != "not_measured"):
+        return False, "single_apk_identity_required"
+    if (first["base_apk_sha256"] != m["apk_sha256"] or
+            first["apk_arm64_jni_sha256"] != m["jni_sha256"]):
+        return False, "candidate_digest_mismatch"
+    if (first["run_state"] != "completed" or first["interruption"] or
+            first["training_eligible"] != "false"):
+        return False, "run_not_completed"
+    if first["budget_ms"] != "60000" or first["extra_rows"] != "0":
+        return False, "unexpected_case_budget_or_count"
+    if first["acceptance"] != "PASS":
+        return False, "aggregate_not_verified"
+    for index, (row, (label, applied)) in enumerate(zip(rows, CASES), 1):
+        group, method = label.split(" / ")
+        target = "local_http_hostcase" if group == "HTTP" else "local_tls" + group[-3:].replace(".", "")
+        outcome = "local_http_verified" if group == "HTTP" else "local_tls_verified"
+        expected = {
+            "case_index": str(index), "label": label, "method": method,
+            "target": target, "expected_outcome": outcome, "observation": "observed",
+            "outcome": outcome, "applied_delta": str(applied), "skipped_delta": "0",
+            "verified": "true",
+        }
+        if any(row[key] != value for key, value in expected.items()):
+            return False, "case_not_verified"
+        if not re.fullmatch(r"[0-9]{1,8}", row["elapsed_ms"]):
+            return False, "case_not_verified"
+    return True, "reported_local_fixtures_match_candidate"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("report", type=Path)
+    parser.add_argument("--csv", action="store_true", help="read combined dpts_local1 CSV instead of text")
     args = parser.parse_args()
     try:
-        matched, reason = verify(read_text(args.manifest), read_text(args.report))
+        check = verify_csv if args.csv else verify
+        matched, reason = check(read_text(args.manifest), read_text(args.report))
     except (OSError, UnicodeError, ValueError):
         print("REPORT_INVALID: malformed, ambiguous or unreadable input")
         return 2

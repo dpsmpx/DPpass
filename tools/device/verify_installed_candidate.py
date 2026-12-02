@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "localdpi"))
-from verify_acceptance_report import manifest_fields, read_text, verify as verify_report
+from verify_acceptance_report import manifest_fields, read_text, verify as verify_report, verify_csv
 
 PACKAGE = "com.dpsmpx.dppass"
 PIN = "c18792812566ca4a18b518d51313515ff2d62bf8299446e99943eeb5d0630d11"
@@ -106,8 +106,17 @@ def verify_apk(apk, m, code, name, apksigner, aapt, command=run):
     require(apk.stat().st_size == size, "apk_size_changed")
 
 
+def check_reports(manifest, name, report=None, local_csv=None):
+    if report is not None:
+        matched, reason = verify_report(manifest, report, expected_version=name)
+        require(matched, reason)
+    if local_csv is not None:
+        matched, reason = verify_csv(manifest, local_csv, expected_version=name)
+        require(matched, reason)
+
+
 def verify_bundle(directory, expected_commit, apksigner="apksigner", aapt="aapt",
-                  command=run, report=None):
+                  command=run, report=None, local_csv=None):
     """Check an extracted CI updater artifact before installing anything."""
     if not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
         raise ValueError("expected full commit SHA")
@@ -135,19 +144,16 @@ def verify_bundle(directory, expected_commit, apksigner="apksigner", aapt="aapt"
     require(len(cert) == 4 and cert[0].startswith("alias: ") and
             cert[1:] == ["certificate-sha256: " + PIN, "package: " + PACKAGE, "label: DPpass"],
             "bundle_certificate_mismatch")
-    if report is not None:
-        matched, reason = verify_report(manifest, report, expected_version=name)
-        require(matched, reason)
+    check_reports(manifest, name, report, local_csv)
     verify_apk(entries[filename], m, code, name, apksigner, aapt, command)
     return code, name
 
 
-def verify(manifest, version, adb="adb", apksigner="apksigner", aapt="aapt", serial=None, command=run, report=None):
+def verify(manifest, version, adb="adb", apksigner="apksigner", aapt="aapt", serial=None, command=run,
+           report=None, local_csv=None):
     m = manifest_fields(manifest)
     code, name = parse_version(version)
-    if report is not None:
-        matched, reason = verify_report(manifest, report, expected_version=name)
-        require(matched, reason)
+    check_reports(manifest, name, report, local_csv)
     # Resolve once: never let later adb calls silently select another device.
     if serial is None:
         serial = command([adb, "get-serialno"]).strip()
@@ -179,6 +185,7 @@ def main():
     parser.add_argument("--bundle", type=Path, help="verify extracted updater artifact without adb")
     parser.add_argument("--expected-commit", help="trusted full CI commit SHA for --bundle")
     parser.add_argument("--report", type=Path, help="also verify the combined local DPTS report")
+    parser.add_argument("--local-csv", type=Path, help="also verify the combined local DPTS CSV")
     parser.add_argument("--serial")
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--apksigner", default="apksigner")
@@ -191,13 +198,14 @@ def main():
         parser.error("provide manifest and version, or --bundle with --expected-commit")
     prefix = "BUNDLE_CANDIDATE" if args.bundle else "INSTALLED_CANDIDATE"
     try:
+        evidence = dict(report=read_text(args.report) if args.report else None,
+                        local_csv=read_text(args.local_csv) if args.local_csv else None)
         if args.bundle:
             code, name = verify_bundle(args.bundle, args.expected_commit, args.apksigner, args.aapt,
-                                       report=read_text(args.report) if args.report else None)
+                                       **evidence)
         else:
             code, name = verify(read_text(args.manifest), read_text(args.version),
-                            args.adb, args.apksigner, args.aapt, args.serial,
-                            report=read_text(args.report) if args.report else None)
+                            args.adb, args.apksigner, args.aapt, args.serial, **evidence)
     except Mismatch as exc:
         print(prefix + "_MISMATCH: " + str(exc))
         return 1
@@ -207,6 +215,8 @@ def main():
     print(f"{prefix}_MATCH: version={name}; versionCode={code}")
     if args.report:
         print("LOCAL_REPORT_MATCH: reported_local_fixtures_match_candidate; text_authenticity=not_verified")
+    if args.local_csv:
+        print("LOCAL_CSV_MATCH: reported_local_fixtures_match_candidate; text_authenticity=not_verified")
     print("physical_network_acceptance=not_measured; updater_origin=not_verified; subscription_preservation=not_verified")
     return 0
 
