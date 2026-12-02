@@ -161,6 +161,7 @@ class ActivationService(
         withTun: Boolean = true,
         preCheck: PreActivationCheck? = null,
         expectedState: ActivationState? = null,
+        relatedCommit: (() -> Outcome<Unit>)? = null,
     ): ActivationResult {
         val started = timing.now()
         val result = mutations.withLock {
@@ -175,7 +176,7 @@ class ActivationService(
                     listOf(reason),
                 )
             }
-            activateLocked(ir, source, sourceChecksum, profileId, withTun, preCheck)
+            activateLocked(ir, source, sourceChecksum, profileId, withTun, preCheck, relatedCommit)
         }
         timing.record(ActivationTiming.Phase.TOTAL, started,
             if (result is ActivationResult.Activated) ActivationTiming.Outcome.ACTIVATED else ActivationTiming.Outcome.REJECTED)
@@ -189,6 +190,7 @@ class ActivationService(
         profileId: ProfileId? = null,
         withTun: Boolean = true,
         preCheck: PreActivationCheck? = null,
+        relatedCommit: (() -> Outcome<Unit>)? = null,
     ): ActivationResult {
         val pid = profileId ?: ir.profiles.firstOrNull()?.id
         val readable = timing.measure(ActivationTiming.Phase.READ_STATE) { ensureReadable() }
@@ -251,12 +253,12 @@ class ActivationService(
             history = trim(state.history + listOfNotNull(superseded) + record),
             nextRevision = revision + 1,
         )
-        val saved = timing.measure(ActivationTiming.Phase.COMMIT) { commit(next) }
+        val saved = timing.measure(ActivationTiming.Phase.COMMIT) { commitWithRelated(next, relatedCommit) }
         if (saved is Outcome.Failure) {
             // Не удалось сохранить — значит, не активировано: состояние в памяти не меняется.
             return ActivationResult.Rejected(record.copy(status = ActivationStatus.REJECTED, failedStep = ActivationStep.COMMIT), saved.diagnostics)
         }
-        return ActivationResult.Activated(record, restoreNotes + notes)
+        return ActivationResult.Activated(record, restoreNotes + notes + saved.diagnostics)
     }
 
     /**
@@ -293,6 +295,36 @@ class ActivationService(
                 listOf(Diagnostic.warning(DiagCode.ROLLED_BACK_TO_LAST_KNOWN_GOOD, "возврат к ревизии ${prev.revision}: ${reason.code}")),
             )
         }
+    }
+
+    /**
+     * Under the activation mutex: do not publish the new state until the
+     * related write succeeds. On an ordinary write failure restore the exact
+     * prior persisted state (including an empty state and rollback target).
+     * This is compensation, not a crash-atomic multi-key transaction.
+     */
+    private fun commitWithRelated(next: ActivationState, related: (() -> Outcome<Unit>)?): Outcome<Unit> {
+        if (related == null) return commit(next)
+        val previous = state
+        val written = store.save(next)
+        if (written is Outcome.Failure) return written
+        val saved = try {
+            related()
+        } catch (_: Exception) {
+            Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "связанная запись не сохранена")
+        }
+        if (saved is Outcome.Success) {
+            state = next
+            return saved
+        }
+        val restored = store.save(previous)
+        if (restored is Outcome.Success) return saved
+        // Both writes failed: the first activation is still on disk.
+        // Report the actual active configuration, never pretend it was restored.
+        state = next
+        return Outcome.Success(Unit, listOf(Diagnostic.warning(
+            DiagCode.STORAGE_WRITE_FAILED, "конфигурация сохранена, но связанная запись и восстановление прежней конфигурации не удались"
+        ).copy(causes = saved.diagnostics + restored.diagnostics)))
     }
 
     private fun trim(h: List<ActivationRecord>): List<ActivationRecord> = h.takeLast(historyLimit)
