@@ -23,6 +23,9 @@ import com.dpsmpx.dppass.subscriptions.SubscriptionsState
 import com.dpsmpx.dppass.subscriptions.TrafficInfo
 import com.dpsmpx.dppass.subscriptions.UpdateResult
 import com.dpsmpx.dppass.tunnel.PlatformTraits
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import java.util.Base64
 import kotlin.test.Test
@@ -103,6 +106,36 @@ class SubscriptionFlowTest {
         assertTrue(core.subscriptions.refresh(id, fetcher, "test") is Outcome.Failure)
         assertTrue(core.subscriptions.state().valueOrNull()!!.items.isEmpty())
         assertNull(core.activation.state.activeConfig)
+    }
+
+    @Test
+    fun refreshRejectsEqualSnapshotAfterUserEditsAndReverts() = runBlocking {
+        val core = core()
+        val id = core.subscriptions.add(URL, "original").valueOrNull()!!.id
+        val before = core.subscriptions.state().valueOrNull()!!
+        val fetcher = SubscriptionFetcher { _, _ ->
+            assertTrue(core.subscriptions.rename(id, "changed").isSuccess)
+            assertTrue(core.subscriptions.rename(id, "original").isSuccess)
+            assertEquals(before, core.subscriptions.state().valueOrNull())
+            Outcome.Success(FetchedPayload(LINKS.toByteArray(), emptyMap(), clock.nowMillis()))
+        }
+        assertIs<Outcome.Failure>(core.subscriptions.refresh(id, fetcher, "test"))
+        assertNull(core.activation.state.activeConfig)
+        assertEquals(before, core.subscriptions.state().valueOrNull())
+    }
+
+    @Test
+    fun removedAndRecreatedSubscriptionCannotReceiveOldResponse() = runBlocking {
+        val core = core()
+        val id = added(core)
+        val fetcher = SubscriptionFetcher { _, _ ->
+            assertTrue(core.subscriptions.remove(id).isSuccess)
+            assertEquals(id, added(core))
+            Outcome.Success(FetchedPayload(LINKS.toByteArray(), emptyMap(), clock.nowMillis()))
+        }
+        assertIs<Outcome.Failure>(core.subscriptions.refresh(id, fetcher, "test"))
+        assertNull(core.activation.state.activeConfig)
+        assertNull(core.subscriptions.state().valueOrNull()!!.find(id)!!.lastSuccessful)
     }
 
     private val clock = ManualClock(1_000_000)
@@ -264,6 +297,76 @@ class SubscriptionFlowTest {
         core.subscriptions.setUpdateInterval(id, null)
         clock.advance(48 * 60 * 60_000L)
         assertNull(core.subscriptions.refreshDue(fetcher, "test"))
+    }
+
+    @Test
+    fun parallelBackgroundRefreshDoesNotFetchTwice() = runBlocking {
+        val core = core()
+        val id = added(core)
+        assertTrue(core.subscriptions.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!.applied)
+        clock.advance(12 * 60 * 60_000L)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var requests = 0
+        val fetcher = SubscriptionFetcher { _, _ ->
+            requests++
+            entered.complete(Unit)
+            release.await()
+            Outcome.Success(FetchedPayload(LINKS.toByteArray(), emptyMap(), clock.nowMillis()))
+        }
+        val first = async { core.subscriptions.refreshDue(fetcher, "test") }
+        entered.await()
+        try {
+            assertNull(core.subscriptions.refreshDue(fetcher, "test"))
+            assertEquals(1, requests)
+        } finally {
+            release.complete(Unit)
+        }
+        assertIs<UpdateResult.Unchanged>(first.await()!!.valueOrNull()!!.update)
+        assertEquals(12 * 60 * 60_000L, core.subscriptions.nextDueMillis())
+    }
+
+    @Test
+    fun cancellationReleasesBackgroundOwnershipWithoutChangingAcceptedState() = runBlocking {
+        val core = core()
+        val id = added(core)
+        assertTrue(core.subscriptions.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!.applied)
+        val before = core.subscriptions.state().valueOrNull()!!
+        val active = core.activation.state
+        clock.advance(12 * 60 * 60_000L)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val blocked = SubscriptionFetcher { _, _ ->
+            entered.complete(Unit)
+            release.await()
+            Outcome.Success(FetchedPayload(LINKS.toByteArray(), emptyMap(), clock.nowMillis()))
+        }
+        val first = async { core.subscriptions.refreshDue(blocked, "test") }
+        entered.await()
+        first.cancelAndJoin()
+        assertEquals(before, core.subscriptions.state().valueOrNull())
+        assertTrue(active === core.activation.state)
+        assertEquals(0L, core.subscriptions.nextDueMillis())
+        val retry = core.subscriptions.refreshDue(Fetcher(LINKS), "test")!!.valueOrNull()!!
+        assertIs<UpdateResult.Unchanged>(retry.update)
+        assertTrue(active === core.activation.state)
+    }
+
+    @Test
+    fun backgroundFailureReleasesOwnershipForNextDueAttempt() = runBlocking {
+        val core = core()
+        val id = added(core)
+        assertTrue(core.subscriptions.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!.applied)
+        val active = core.activation.state
+        clock.advance(12 * 60 * 60_000L)
+        val failed = core.subscriptions.refreshDue(SubscriptionFetcher { _, _ ->
+            Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "test")
+        }, "test")!!.valueOrNull()!!
+        assertIs<UpdateResult.Failed>(failed.update)
+        assertNull(core.subscriptions.refreshDue(Fetcher(LINKS), "test"))
+        clock.advance(30 * 60_000L)
+        assertIs<UpdateResult.Unchanged>(core.subscriptions.refreshDue(Fetcher(LINKS), "test")!!.valueOrNull()!!.update)
+        assertTrue(active === core.activation.state)
     }
 
     @Test
