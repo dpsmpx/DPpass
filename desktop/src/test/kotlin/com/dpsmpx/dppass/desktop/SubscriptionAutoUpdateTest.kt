@@ -151,6 +151,7 @@ class SubscriptionAutoUpdateTest {
                     clock.advance(duration)
                 }
                 3 -> throw CancellationException("done")
+                else -> Unit
             }
         }
         job.join()
