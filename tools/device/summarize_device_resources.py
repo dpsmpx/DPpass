@@ -216,7 +216,62 @@ def render_thermal(summaries):
     return lines
 
 
-def render(series, compare_baseline=False, group_scenarios=False):
+def coverage_matrix(series, expected_digest, sdk, min_seconds=300, min_repeats=2):
+    """Inventory evidence only: never claim that the labelled mode actually ran."""
+    if not isinstance(expected_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
+        raise ValueError("invalid coverage APK digest")
+    checked_int(sdk, 26, 1000)
+    checked_int(min_seconds, 1, 3600)
+    checked_int(min_repeats, 1, MAX_SERIES)
+    if not 1 <= len(series) <= MAX_SERIES:
+        raise ValueError("invalid number of series")
+    matrix = {scenario: dict(supplied=0, matching=0, duplicate=0, short=0,
+                             memory=0, cpu=0, battery=0, thermal=0) for scenario in SCENARIOS}
+    seen = set()
+    for data in series:
+        row = summarize(validate(data))
+        entry = matrix[row["scenario"]]
+        entry["supplied"] += 1
+        if row["apk_sha256"] != expected_digest or row["sdk"] != sdk:
+            continue
+        entry["matching"] += 1
+        # Copies with identical parsed content cannot provide independent repeats.
+        fingerprint = json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        if fingerprint in seen:
+            entry["duplicate"] += 1
+            continue
+        seen.add(fingerprint)
+        if row["seconds"] < min_seconds:
+            entry["short"] += 1
+            continue
+        entry["memory"] += 1
+        entry["cpu"] += int(row["cpu_weighted"] is not None)
+        entry["battery"] += int(row["charge_change_mah"] is not None)
+        entry["thermal"] += int(row["thermal_available"] == row["samples"])
+    return matrix
+
+
+def render_coverage(series, expected_digest, sdk, min_seconds=300, min_repeats=2):
+    matrix = coverage_matrix(series, expected_digest, sdk, min_seconds, min_repeats)
+    lines = ["", "## Resource evidence coverage", "",
+             f"Target APK SHA-256: {expected_digest}; SDK: {sdk}.",
+             f"Operator-selected evidence target: {min_repeats} distinct series per scenario, "
+             f"each spanning at least {min_seconds} seconds.",
+             "Counts are inventory only, not performance thresholds or verified scenario execution. "
+             "Identical parsed reports count once; distinct reports do not prove independent runs.",
+             "CPU requires complete intervals, battery requires a usable whole-device charge change, "
+             "thermal requires all status samples. Missing metrics never count as zero measurements.", "",
+             "| Scenario label | Supplied | Matching build/SDK | Duplicate copies | Too short | Memory | CPU | Battery | Thermal | Memory repeats missing |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for scenario, row in matrix.items():
+        counts = [row[key] for key in ("supplied", "matching", "duplicate", "short", "memory",
+                                      "cpu", "battery", "thermal")]
+        lines.append("| " + scenario + " | " + " | ".join(map(str, counts)) +
+                     f" | {max(0, min_repeats - row['memory'])} |")
+    return lines
+
+
+def render(series, compare_baseline=False, group_scenarios=False, coverage=None):
     if not 1 <= len(series) <= MAX_SERIES:
         raise ValueError("invalid number of series")
     summaries = [summarize(validate(data)) for data in series]
@@ -268,6 +323,8 @@ def render(series, compare_baseline=False, group_scenarios=False):
             lines.append(f"| {index} | {row['apk_sha256'] or 'unknown'} |")
     if group_scenarios:
         lines.extend(render_groups(summaries))
+    if coverage is not None:
+        lines.extend(render_coverage(series, *coverage))
     return "\n".join(lines)
 
 
@@ -276,13 +333,21 @@ def main():
     parser.add_argument("series", nargs="+", help="JSON files from sample_device_resources.py, in display order")
     parser.add_argument("--compare-baseline", action="store_true", help="show PSS median difference from first series")
     parser.add_argument("--group-scenarios", action="store_true", help="summarize repeat series separately by scenario and SDK")
+    parser.add_argument("--coverage-apk", help="trusted expected APK SHA-256 for evidence inventory")
+    parser.add_argument("--coverage-sdk", type=int, help="Android SDK for evidence inventory")
+    parser.add_argument("--coverage-min-seconds", type=int, default=300)
+    parser.add_argument("--coverage-min-repeats", type=int, default=2)
     args = parser.parse_args()
+    if (args.coverage_apk is None) != (args.coverage_sdk is None):
+        parser.error("--coverage-apk and --coverage-sdk must be supplied together")
+    coverage = None if args.coverage_apk is None else (
+        args.coverage_apk, args.coverage_sdk, args.coverage_min_seconds, args.coverage_min_repeats)
     try:
         if len(args.series) > MAX_SERIES:
             raise ValueError("too many series")
-        if args.group_scenarios and len({Path(path).resolve() for path in args.series}) != len(args.series):
+        if (args.group_scenarios or coverage is not None) and len({Path(path).resolve() for path in args.series}) != len(args.series):
             raise ValueError("duplicate series path")
-        print(render([read_series(path) for path in args.series], args.compare_baseline, args.group_scenarios))
+        print(render([read_series(path) for path in args.series], args.compare_baseline, args.group_scenarios, coverage))
     except (OSError, ValueError, RecursionError):
         print("RESOURCE_SUMMARY_ERROR: invalid, inconsistent or unreadable series", file=sys.stderr)
         return 2

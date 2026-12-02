@@ -48,6 +48,56 @@ def bound_series(digest="a" * 64):
 
 
 class SummaryTests(unittest.TestCase):
+    def test_coverage_distinguishes_missing_wrong_build_and_duplicate(self):
+        first = bound_series()
+        second = bound_series()
+        second["samples"][1]["cpu_percent"] = 12
+        other = bound_series("b" * 64)
+        other["scenario_user_label"] = "subscription"
+        unknown = thermal_series()
+        unknown["scenario_user_label"] = "local-vpn"
+        wrong_sdk = bound_series()
+        wrong_sdk["android_sdk"] = 34
+        rows = [first, first, second, other, unknown, wrong_sdk]
+        matrix = v.coverage_matrix(rows, "a" * 64, 35)
+        self.assertEqual(4, matrix["idle"]["supplied"])
+        self.assertEqual(3, matrix["idle"]["matching"])
+        self.assertEqual(1, matrix["idle"]["duplicate"])
+        self.assertEqual(2, matrix["idle"]["memory"])
+        self.assertEqual(1, matrix["subscription"]["supplied"])
+        self.assertEqual(0, matrix["subscription"]["matching"])
+        self.assertEqual(0, matrix["local-vpn"]["matching"])
+        self.assertEqual(0, matrix["root-socket"]["supplied"])
+        report = v.render(rows, coverage=("a" * 64, 35, 300, 2))
+        self.assertIn("| root-packet | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |", report)
+        self.assertIn("not performance thresholds", report)
+
+    def test_coverage_short_and_optional_metrics(self):
+        short = bound_series()
+        short["samples"][1]["elapsed_ms"] = 2000
+        partial = bound_series()
+        partial["samples"][1].update(cpu_percent=None, thermal_status=None,
+                                     external_power=True)
+        complete = bound_series()
+        matrix = v.coverage_matrix([short, partial, complete], "a" * 64, 35)
+        row = matrix["idle"]
+        self.assertEqual(1, row["short"])
+        self.assertEqual(2, row["memory"])
+        self.assertEqual(1, row["cpu"])
+        self.assertEqual(1, row["battery"])
+        self.assertEqual(1, row["thermal"])
+
+    def test_coverage_validates_target_and_explicit_thresholds(self):
+        for digest, sdk, seconds, repeats in [
+                ("bad", 35, 300, 2), ("a" * 64, 25, 300, 2),
+                ("a" * 64, 35, 0, 2), ("a" * 64, 35, 3601, 2),
+                ("a" * 64, 35, 300, 0), ("a" * 64, 35, 300, 21)]:
+            with self.assertRaises(ValueError):
+                v.coverage_matrix([bound_series()], digest, sdk, seconds, repeats)
+        report = v.render([bound_series()], coverage=("a" * 64, 35, 301, 3))
+        self.assertIn("| idle | 1 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 3 |", report)
+        self.assertNotIn("Resource evidence coverage", v.render([bound_series()]))
+
     def test_candidate_groups_separate_builds_and_unbound_runs(self):
         data = [bound_series(), bound_series(), bound_series("b" * 64), thermal_series()]
         groups = v.grouped_summaries([v.summarize(v.validate(row)) for row in data])
