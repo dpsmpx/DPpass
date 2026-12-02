@@ -12,7 +12,8 @@ D-86). Проверяет:
     нажатий мимо `Device.tap` (он пускает только переходы по экранам),
     настроек, импорта, подключения туннеля, буфера обмена, служб — и в
     тестах телефона, и в запуске на JVM;
-  * запуск на JVM берёт все наборы — `DeviceTests.ALL`, а не свой список;
+  * запуск на JVM берёт `DeviceTests.AUTOMATIC` из общего реестра;
+    ручной ROOT-стенд D-120 запускается только по точному фильтру на устройстве;
   * тесты ключевых путей (`app/src/robolectric/.../paths`, D-90) действуют —
     только там и только на JVM, в песочнице Robolectric: у каждого класса
     один тест и свой процесс (`forkEvery = 1`), без сети — ни загрузчика
@@ -83,9 +84,15 @@ def main():
     if not files:
         problems.append("нет тестов app/src/androidTest (D-75)")
     jvm = list(kotlin_files(JVM))
-    if not any("DeviceTests.ALL" in strip_comments(open(p, encoding="utf-8").read()) for p in jvm):
-        problems.append("app/src/robolectric: запуск на JVM не берёт DeviceTests.ALL — часть наборов не пошла бы (D-86)")
+    screen = [p for p in jvm if os.path.basename(p) == "ScreenTest.kt"]
+    if len(screen) != 1:
+        problems.append("app/src/robolectric: нужен единственный ScreenTest (D-86)")
+    else:
+        code = strip_comments(open(screen[0], encoding="utf-8").read())
+        if code.count("DeviceTests.AUTOMATIC.flatMap") != 2 or "DeviceTests.ALL" in code:
+            problems.append("ScreenTest: список параметров и поиск случая должны брать DeviceTests.AUTOMATIC (D-86, D-120)")
     suites, listed = [], None
+    registry = None
     for path in files + jvm:
         rel = os.path.relpath(path, PROJ)
         raw = open(path, encoding="utf-8").read()
@@ -111,11 +118,15 @@ def main():
         m = re.search(r"val\s+ALL\s*:\s*List<DeviceSuite>\s*=\s*listOf\(([^)]*)\)", code)
         if m:
             listed = {n.strip() for n in m.group(1).split(",") if n.strip()}
+            registry = code
         for n, line in enumerate(code.splitlines(), 1):
             for pattern, what, allowed in FORBIDDEN:
                 if rel not in allowed and re.search(pattern, line):
                     problems.append(f"{rel}:{n}: {what} — тесты на телефоне только смотрят (D-75)")
 
+    if registry is not None:
+        if not re.search(r"val\s+AUTOMATIC\s*:\s*List<DeviceSuite>\s*=\s*ALL\.filter\s*\{\s*it\s*!==\s*RootHotspotDeviceTests\s*\}", registry):
+            problems.append("DeviceTests.AUTOMATIC: допускается исключить только ручной ROOT-стенд D-120")
     if listed is None:
         problems.append("нет DeviceTests.ALL — списка наборов (D-75)")
     else:
@@ -131,7 +142,7 @@ def main():
             print("    " + p)
         return 1
     paths = sum(1 for p in jvm if p.startswith(PATHS + os.sep) and "@Test" in strip_comments(open(p, encoding="utf-8").read()))
-    print(f"✓ Тесты экранов: наборов {len(suites)}, все в DeviceTests.ALL и на JVM, только смотрят; путей на JVM — {paths}, без сети")
+    print(f"✓ Тесты экранов: наборов {len(suites)}, все в DeviceTests.ALL, автоматические — на JVM; ручной ROOT — только на устройстве; путей на JVM — {paths}, без сети")
     return 0
 
 
