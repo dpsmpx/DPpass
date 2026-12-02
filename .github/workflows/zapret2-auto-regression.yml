@@ -150,3 +150,45 @@ jobs:
       - name: Test shared library and unavailable native stub on Windows
         working-directory: tools/xray
         run: go test -count=1 ./localdpi ./localdpi/native
+
+  full-hostcheck:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/integration/dppass-0.8.3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/xray/go.mod
+          cache-dependency-path: tools/xray/go.sum
+      - name: Prepare full hostcheck toolchains
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Reclaim unused preinstalled SDKs on this disposable Ubuntu runner.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/ghcup /opt/ghc
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 wine64 xvfb xauth
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;30.0.16248370"
+      - name: Run full hostcheck in a clean checkout
+        run: xvfb-run --auto-servernum tools/hostcheck/run.sh --full
+      - name: Record full hostcheck result
+        if: always()
+        run: |
+          if test -f build/dpv/full/report.json; then
+            tools/hostcheck/run.sh report >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-hostcheck-report
+          path: build/dpv/full/
+          if-no-files-found: warn
