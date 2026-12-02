@@ -192,8 +192,7 @@ class DesktopSession(
     private var pin: ServerPin.Pin? = null
 
     /** Восстановление соединения (D-115). */
-    @Volatile
-    private var recovery: Job? = null
+    private val recovery = RecoveryJobSlot()
 
     private val lock = Mutex()
 
@@ -396,7 +395,7 @@ class DesktopSession(
      * Ядро останавливается мостом напрямую, затем TUN и правила.
      */
     fun shutdownNow() {
-        recovery?.cancel()
+        recovery.cancel()
         watch?.cancel()
         networkWatch?.cancel()
         shareWatch?.cancel()
@@ -696,7 +695,7 @@ class DesktopSession(
     }
 
     private fun onWatch(ctx: Current, end: SessionWatch.End) {
-        if (disconnectRequested.get() || current !== ctx || !on || recovery?.isActive == true) return
+        if (disconnectRequested.get() || current !== ctx || !on || recovery.occupied) return
         when (end) {
             SessionWatch.End.NetworkLost -> startRecovery(null)
             is SessionWatch.End.Degraded -> onDegraded(ctx, end.decision)
@@ -740,7 +739,7 @@ class DesktopSession(
      * сбой сервера уже подтверждён; [failedBefore] — попыток уже не удалось.
      */
     private fun startRecovery(degraded: Diagnostic?, failedBefore: Int = 0) {
-        if (disconnectRequested.get() || recovery?.isActive == true) return
+        if (disconnectRequested.get() || recovery.occupied) return
         val core = graph.core
         var told = false
         val events = object : SessionRecovery.Events {
@@ -785,22 +784,29 @@ class DesktopSession(
             networkGeneration = { graph.networkCheck.observeNetwork().generation },
             confirm = { generation -> lock.withLock {
                 currentCoroutineContext().ensureActive()
-                resumeAfterRecovery(generation)
+                val owner = currentCoroutineContext()[Job]
+                if (!recovery.owns(owner)) return@withLock false
+                resumeAfterRecovery(generation) { ctx ->
+                    // Hand off before the new watcher can deliver its first event.
+                    // The old coroutine has no more session-side effects.
+                    recovery.release(owner)
+                    if (told) {
+                        try {
+                            val shown = notify.show(RESTORED_TITLE, "Сервер «${ctx.name}»: трафик снова идёт через VPN.")
+                            core.log.info("recovery_notified", "desktop_notification" to shown)
+                        } catch (_: Exception) {
+                            core.log.warning("recovery_notification_failed")
+                        }
+                    }
+                }
             } })
-        recovery = scope.launch {
+        recovery.launch(scope) {
             r.run({ delay(it) }, degraded, failedBefore)
-            val ctx = current
-            if (told && ctx != null) {
-                val shown = notify.show(RESTORED_TITLE, "Сервер «${ctx.name}»: трафик снова идёт через VPN.")
-                core.log.info("recovery_notified", "desktop_notification" to shown)
-            }
         }
     }
 
     private suspend fun stopRecovery() {
-        val r = recovery ?: return
-        recovery = null
-        r.cancelAndJoin()
+        recovery.detach()?.cancelAndJoin()
     }
 
     /** Ядро заново при прежнем туннеле (D-115): сервер — закреплённый или по выбору. Под [lock]. Отказ — причина. */
@@ -815,7 +821,7 @@ class DesktopSession(
     }
 
     /** Called under lock, only publish after the same live route is observed. */
-    private fun resumeAfterRecovery(generation: Long): Boolean {
+    private fun resumeAfterRecovery(generation: Long, beforeWatch: (Current) -> Unit = {}): Boolean {
         val ctx = current ?: return false
         if (disconnectRequested.get() || !on || session == null) return false
         val snapshot = graph.networkCheck.observeNetwork()
@@ -823,6 +829,7 @@ class DesktopSession(
         clearUnreachableNotice()
         state.value = SessionStatus.Connected(ctx.profileId, ctx.name, graph.core.clock.nowMillis())
         watch?.cancel()
+        beforeWatch(ctx)
         startWatch(ctx)
         return true
     }
