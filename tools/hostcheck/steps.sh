@@ -17,7 +17,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 2
 
 PY="${PYTHON:-python3}"
-GRADLE=(./gradlew --console=plain --warning-mode=summary)
+GRADLE=(bash tools/ci/gradle-resolution-retry.sh --warning-mode=summary)
 
 sdk_dir() { # тот же признак, что в settings.gradle.kts; печатает путь
   local dir="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -40,8 +40,7 @@ android_screens() {
   # зависимостей, сохраняя кеш при HTTP 429 и сразу возвращая ошибки тестов.
   local sdk
   for sdk in 36 26 29; do
-    bash tools/ci/gradle-resolution-retry.sh --warning-mode=summary \
-      -Pdppass.robolectric -Pdppass.robolectric.sdk="$sdk" \
+    "${GRADLE[@]}" -Pdppass.robolectric -Pdppass.robolectric.sdk="$sdk" \
       -Pdppass.xray.lib=build/xray/host/libdppassxray.so :app:testDebugUnitTest || return 1
   done
   echo "✓ экраны и ключевые пути на JVM: API 36, 26 и 29 (D-86, D-90, D-108)"
