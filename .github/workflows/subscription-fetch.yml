@@ -1,0 +1,21 @@
+name: Subscription fetch tests
+on:
+  pull_request:
+    paths:
+      - 'subscriptions/**'
+      - '.github/workflows/subscription-fetch.yml'
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Verify subscription fetch and decoding
+        run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test
