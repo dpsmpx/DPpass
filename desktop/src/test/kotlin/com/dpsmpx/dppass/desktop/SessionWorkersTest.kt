@@ -1,6 +1,10 @@
 package com.dpsmpx.dppass.desktop
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -9,9 +13,52 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertFalse
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class SessionWorkersTest {
+    @Test
+    fun recoveryOwnerIsInstalledBeforeImmediateStartAndReleasedBeforeSuccessor() = runBlocking {
+        val slot = RecoveryJobSlot()
+        val scope = CoroutineScope(coroutineContext + Dispatchers.Unconfined)
+        val observed = mutableListOf<String>()
+        slot.launch(scope) {
+            val owner = currentCoroutineContext()[Job]
+            assertTrue(slot.owns(owner))
+            assertTrue(slot.occupied)
+            assertTrue(slot.release(owner))
+            assertFalse(slot.occupied)
+            slot.launch(scope) {
+                assertTrue(slot.owns(currentCoroutineContext()[Job]))
+                observed += "new"
+                assertFalse(slot.release(owner))
+            }
+            observed += "old finished"
+        }
+        assertEquals(listOf("new", "old finished"), observed)
+        assertFalse(slot.occupied)
+    }
+
+    @Test
+    fun detachedRecoveryCannotReleaseReplacement() = runBlocking {
+        val slot = RecoveryJobSlot()
+        val scope = CoroutineScope(coroutineContext + Dispatchers.Unconfined)
+        slot.launch(scope) { awaitCancellation() }
+        val old = slot.detach()!!
+        slot.launch(scope) { awaitCancellation() }
+        val replacement = slot.detach()!!
+        try {
+            assertFalse(slot.release(old))
+            assertFalse(slot.owns(old))
+            assertFalse(old === replacement)
+        } finally {
+            old.cancel()
+            replacement.cancel()
+            old.join()
+            replacement.join()
+        }
+    }
+
     @Test
     fun cancelsEveryWorkerBeforeWaitingForCleanup() = runBlocking {
         withTimeout(5000) {
