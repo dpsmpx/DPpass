@@ -371,10 +371,15 @@ class SubscriptionService(
                         Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "книга подписок не сохранена")
                     }
                     when (written) {
-                        is Outcome.Success -> accepted = candidate
-                        is Outcome.Failure -> relatedFailure = written
+                        is Outcome.Success -> {
+                            accepted = candidate
+                            Outcome.Success(Unit, written.diagnostics)
+                        }
+                        is Outcome.Failure -> {
+                            relatedFailure = written
+                            written
+                        }
                     }
-                    written.map { Unit }
                 })
                 when (a) {
                     is ActivationResult.Activated -> accepted ?: sub
