@@ -42,11 +42,16 @@ class SessionRecoveryTest {
         val failures = mutableListOf<Int>()
         val notified = mutableListOf<Int>()
         val confirmations = mutableListOf<Pair<Long, Long>>()
+        val resets = mutableListOf<Long>()
 
         private val events = object : SessionRecovery.Events {
             override fun waitingNetwork() {
                 waiting++
                 calls += "waiting@$now"
+            }
+
+            override fun evidenceReset() {
+                resets += now
             }
 
             override fun attempting(attempt: Int) {
@@ -238,6 +243,26 @@ class SessionRecoveryTest {
         assertEquals(listOf("attempt1@3000", "attempt1@11000"), w.calls.filter { it.startsWith("attempt") })
         assertEquals(listOf(1), w.failures)
         assertTrue(w.notified.isEmpty())
+    }
+
+    @Test
+    fun routeChangeAfterUnreachableNoticeResetsEvidenceBeforeNextAttempt() {
+        val w = World(probe = { if (it >= 41_000) Outcome.Success(Unit) else fail("old route") },
+            restart = null, generation = { if (it < 20_000) 1L else 2L })
+        assertTrue(w.run())
+        assertEquals(listOf(3), w.notified)
+        assertEquals(listOf(38_000L), w.resets)
+        assertEquals(listOf("attempt1@3000", "attempt2@8000", "attempt3@18000", "attempt1@41000"),
+            w.calls.filter { it.startsWith("attempt") })
+        assertEquals(listOf(1, 2, 3), w.failures)
+    }
+
+    @Test
+    fun stableRouteDoesNotResetEvidenceOnEachRetry() {
+        val w = World(restart = null)
+        assertTrue(!w.run(limit = 60_000))
+        assertTrue(w.resets.isEmpty())
+        assertEquals(listOf(3), w.notified)
     }
 
     @Test

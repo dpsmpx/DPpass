@@ -44,6 +44,9 @@ class SessionRecovery(
         /** Сеть пропала: трафик заблокирован, ждём её. Раз на каждую пропажу. */
         fun waitingNetwork()
 
+        /** Previous observations and offers no longer describe the current route. */
+        fun evidenceReset() = Unit
+
         /** Сеть есть — попытка номер [attempt]. */
         fun attempting(attempt: Int)
 
@@ -78,6 +81,7 @@ class SessionRecovery(
             settle = true
             skipProbe = false
             log.info("recovery_network_changed")
+            events.evidenceReset()
         }
 
         fun sameNetwork(): Boolean {
