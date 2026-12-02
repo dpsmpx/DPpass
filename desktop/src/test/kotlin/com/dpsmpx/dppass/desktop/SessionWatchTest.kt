@@ -34,6 +34,7 @@ class SessionWatchTest {
     private var monotonic = 0L
     private var quiet = false
     private var network = true
+    private var generation = 1L
 
     private val first: ProfileId by lazy {
         runBlocking {
@@ -76,6 +77,7 @@ class SessionWatchTest {
             quiet = { quiet },
             monotonic = { monotonic },
             networkUp = { network },
+            networkGeneration = { generation },
         )
         return w to { n }
     }
@@ -180,6 +182,44 @@ class SessionWatchTest {
         assertTrue(events.none { it.event == "adaptive_probe_failed" })
         assertTrue(events.any { it.event == "adaptive_probe_discarded" && it.fields["reason"] == "network_down" })
         assertNull(core.health.of(first).lastFailure)
+    }
+
+    @Test
+    fun failedProbeAcrossLiveNetworkChangeIsNotLearned() {
+        val (w, probes) = watch {
+            generation++
+            true
+        }
+        assertNull(until(w, 20))
+        assertEquals(20, probes())
+        val events = (core.logSink as LogHistory).snapshot()
+        assertTrue(events.none { it.event == "adaptive_probe_failed" })
+        assertTrue(events.any { it.event == "adaptive_probe_discarded" && it.fields["reason"] == "network_changed" })
+        assertNull(core.health.of(first).lastFailure)
+    }
+
+    @Test
+    fun stableGenerationAfterDiscardCanStillDetectDegradation() {
+        val (w, probes) = watch {
+            if (it == 0) generation++
+            true
+        }
+        assertNull(w.step())
+        assertIs<Degradation.Reconnect>(until(w, 20))
+        assertTrue(probes() >= 3)
+    }
+
+    @Test
+    fun successfulProbeAcrossLiveNetworkChangeIsDiscardedToo() {
+        val (w, probes) = watch {
+            generation++
+            false
+        }
+        assertNull(until(w, 4))
+        assertEquals(4, probes())
+        val events = (core.logSink as LogHistory).snapshot()
+        assertEquals(4, events.count { it.event == "adaptive_probe_discarded" &&
+            it.fields["reason"] == "network_changed" && it.fields["ok"] == "true" })
     }
 
     @Test

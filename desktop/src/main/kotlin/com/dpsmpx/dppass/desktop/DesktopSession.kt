@@ -656,10 +656,13 @@ class DesktopSession(
             { pinTarget() ?: prefs.selectedServer },
             { prefs.autoSwitch },
             { synchronized(declined) { declined.toSet() } },
-            { sessionRegime },
+            // Read the shared generation-scoped regime rather than a potentially
+            // delayed NetworkWatch callback. Relay sessions have no PC regime.
+            { if (ctx.viaRelay) null else graph.networkCheck.regime() },
             graph.networkCheck::probesQuiet,
             // Через устройство раздачи сеть своя (D-55): «сеть ПК пропала» к нему не относится.
             networkUp = if (ctx.viaRelay) ({ true }) else ::networkUp,
+            networkGeneration = { if (ctx.viaRelay) 0L else graph.networkCheck.observeNetwork().generation },
         )
         watch = scope.launch { onWatch(ctx, withContext(Dispatchers.IO) { w.run { delay(it) } }) }
     }
