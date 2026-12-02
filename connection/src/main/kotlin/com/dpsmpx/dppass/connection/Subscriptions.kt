@@ -25,6 +25,8 @@ import com.dpsmpx.dppass.subscriptions.SubscriptionUpdater
 import com.dpsmpx.dppass.subscriptions.SubscriptionsState
 import com.dpsmpx.dppass.subscriptions.UpdateResult
 import com.dpsmpx.dppass.subscriptions.UpdateSchedule
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -137,6 +139,7 @@ class SubscriptionService(
     @Volatile
     private var cached: SubscriptionsState? = null
     private val mutations = Mutex()
+    private val backgroundRefresh = Mutex()
 
     /** Пропущенные записи последнего разбора каждой подписки — в памяти процесса ([SkippedEntries]). */
     private val skipped = java.util.concurrent.ConcurrentHashMap<SubscriptionId, SkippedEntries>()
@@ -287,7 +290,9 @@ class SubscriptionService(
                 is Outcome.Failure -> return@withLock current
                 is Outcome.Success -> current.value
             }
-            if (latest != st) {
+            // The cached snapshot is replaced on every successful commit.
+            // Equality alone misses an edit followed by a revert (ABA).
+            if (latest !== st) {
                 return@withLock Outcome.failure(
                     DiagCode.SUBSCRIPTION_FETCH_FAILED,
                     "подписки изменились во время загрузки: результат не применён, повторите обновление",
@@ -297,6 +302,7 @@ class SubscriptionService(
                 return@withLock Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED,
                     "активная конфигурация изменилась во время фонового обновления; результат не применён")
             }
+            currentCoroutineContext().ensureActive()
             applyRefresh(latest, sub, update, binding, expectedActivation)
         }
     }
@@ -426,11 +432,18 @@ class SubscriptionService(
      * пора ([UpdateSchedule.due]). null — обновлять нечего.
      */
     suspend fun refreshDue(fetcher: SubscriptionFetcher, appVersion: String): Outcome<SubscriptionRun>? {
-        val st = state().valueOrNull() ?: return null
-        val activation = core.activation.state
-        val active = appliedUrl(st, activation) ?: return null
-        if (!UpdateSchedule.due(active, clock.nowMillis())) return null
-        return refreshSnapshot(st, active.id, fetcher, appVersion, expectedActivation = activation)
+        // JobScheduler/desktop callers may overlap. Skip a second automatic
+        // request instead of fetching the same due revision in parallel.
+        if (!backgroundRefresh.tryLock()) return null
+        return try {
+            val st = state().valueOrNull() ?: return null
+            val activation = core.activation.state
+            val active = appliedUrl(st, activation) ?: return null
+            if (!UpdateSchedule.due(active, clock.nowMillis())) return null
+            refreshSnapshot(st, active.id, fetcher, appVersion, expectedActivation = activation)
+        } finally {
+            backgroundRefresh.unlock()
+        }
     }
 
     /** Ближайший срок фонового обновления, мс от сейчас; null — автообновления нет. */
