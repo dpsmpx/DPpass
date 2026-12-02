@@ -330,9 +330,19 @@ class DesktopSession(
                 val ctx = current?.let(::retarget)
                 if (!on || ctx == null) return@withLock
                 state.value = SessionStatus.Blocked(ctx.profileId, ctx.name, BlockReason.RECONNECTING)
-                restartInPlace()?.let { failed ->
-                    state.value = SessionStatus.Blocked(ctx.profileId, ctx.name, BlockReason.UNREACHABLE, 1, failed)
-                    startRecovery(failed, failedBefore = 1)
+                val generation = graph.networkCheck.observeNetwork().generation
+                val failed = restartInPlace()
+                if (failed == null) {
+                    if (!resumeAfterRecovery(generation)) startRecovery(null)
+                } else {
+                    val actual = current ?: ctx
+                    val snapshot = graph.networkCheck.observeNetwork()
+                    if (snapshot.key == null || snapshot.generation != generation) {
+                        startRecovery(null)
+                    } else {
+                        state.value = SessionStatus.Blocked(actual.profileId, actual.name, BlockReason.UNREACHABLE, 1, failed)
+                        startRecovery(failed, failedBefore = 1)
+                    }
                 }
             }
         }
@@ -508,7 +518,8 @@ class DesktopSession(
                     localState.value = local
                     val profile = ir.profiles.firstOrNull { it.id == report.profileId }
                     val name = profile?.name ?: report.profileId.value
-                    core.log.info("connected", "profile" to Safe(report.profileId.value), "attempts" to report.attempts.size, "recovering" to recovering)
+                    core.log.info(if (recovering) "recovery_engine_ready" else "connected",
+                        "profile" to Safe(report.profileId.value), "attempts" to report.attempts.size, "recovering" to recovering)
                     // Автопереключение выключено: держим именно этот сервер, пока пользователь не выберет другой (D-115).
                     if (relay == null && !prefs.autoSwitch) pin = ServerPin.Pin(report.profileId, prefs.selectedServer)
                     // Восстановление с согласием на замену (автопереключение включено) подключило другой сервер — сказать (D-58).
@@ -529,9 +540,11 @@ class DesktopSession(
                     sessionRegime = if (contradicted) null else regime
                     val ctx = Current(ir, report.profileId, profile, name, probeTimeout, viaRelay = relay != null)
                     current = ctx
-                    state.value = SessionStatus.Connected(report.profileId, name, core.clock.nowMillis())
+                    if (!recovering) state.value = SessionStatus.Connected(report.profileId, name, core.clock.nowMillis())
+                    else state.value = SessionStatus.Blocked(report.profileId, name, BlockReason.RECONNECTING,
+                        (state.value as? SessionStatus.Blocked)?.attempts ?: 0)
                     startUsage(report.session)
-                    startWatch(ctx)
+                    if (!recovering) startWatch(ctx)
                     // Через устройство раздачи режим сети не берётся (D-55): смена сети ПК ему не повод; пропала
                     // сеть устройства — сбой ловит наблюдатель.
                     if (relay == null) {
@@ -668,6 +681,7 @@ class DesktopSession(
     }
 
     private fun onWatch(ctx: Current, end: SessionWatch.End) {
+        if (current !== ctx || !on || recovery?.isActive == true) return
         when (end) {
             SessionWatch.End.NetworkLost -> startRecovery(null)
             is SessionWatch.End.Degraded -> onDegraded(ctx, end.decision)
@@ -745,10 +759,13 @@ class DesktopSession(
             null
         }
         val r = SessionRecovery(core.log, ::networkUp, ::probeNow, restart, events,
-            networkGeneration = { graph.networkCheck.observeNetwork().generation })
+            networkGeneration = { graph.networkCheck.observeNetwork().generation },
+            confirm = { generation -> lock.withLock {
+                currentCoroutineContext().ensureActive()
+                resumeAfterRecovery(generation)
+            } })
         recovery = scope.launch {
             r.run({ delay(it) }, degraded, failedBefore)
-            lock.withLock { resumeAfterRecovery() }
             val ctx = current
             if (told && ctx != null) {
                 val shown = notify.show(RESTORED_TITLE, "Сервер «${ctx.name}»: трафик снова идёт через VPN.")
@@ -772,12 +789,16 @@ class DesktopSession(
         return connectNow(prefs.selectedServer ?: ctx.profileId, recovering = true)
     }
 
-    /** Восстановлено: перезапуск всё запустил сам; после удачной пробы ядро работало — вернуть окно и наблюдатель. */
-    private fun resumeAfterRecovery() {
-        val ctx = current ?: return
-        if (!on || session == null || watch?.isActive == true) return
+    /** Called under lock, only publish after the same live route is observed. */
+    private fun resumeAfterRecovery(generation: Long): Boolean {
+        val ctx = current ?: return false
+        if (!on || session == null) return false
+        val snapshot = graph.networkCheck.observeNetwork()
+        if (snapshot.key == null || snapshot.generation != generation) return false
         state.value = SessionStatus.Connected(ctx.profileId, ctx.name, graph.core.clock.nowMillis())
+        watch?.cancel()
         startWatch(ctx)
+        return true
     }
 
     /** Проба через работающее ядро (D-32); null — ядро сейчас не работает. */
