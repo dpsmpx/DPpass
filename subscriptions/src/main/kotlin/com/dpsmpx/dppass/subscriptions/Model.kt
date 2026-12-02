@@ -185,19 +185,29 @@ object UpdateSchedule {
     /** После неудачи — не чаще, чем раз в 30 минут: поставщик мог лечь надолго. */
     const val RETRY_AFTER_FAILURE_MILLIS: Long = 30 * 60_000
 
-    fun due(s: Subscription, nowMillis: Long): Boolean {
-        val interval = s.updatePolicy.intervalMinutes ?: return false
-        val failedAt = s.lastFailed?.failedAtMillis
-        val checkedAt = s.lastCheckedMillis ?: s.lastSuccessful?.fetchedAtMillis
-        if (failedAt != null && (checkedAt == null || failedAt >= checkedAt) && nowMillis - failedAt < RETRY_AFTER_FAILURE_MILLIS) return false
-        return checkedAt == null || nowMillis - checkedAt >= interval * 60_000
-    }
+    fun due(s: Subscription, nowMillis: Long): Boolean = waitMillis(s, nowMillis) == 0L
 
-    /** Сколько ждать до срока (0 — пора; null — автообновление выключено). */
+    /** Оба ограничения одновременно: обычный срок и пауза после последнего отказа. */
     fun waitMillis(s: Subscription, nowMillis: Long): Long? {
         val interval = s.updatePolicy.intervalMinutes ?: return null
-        val checkedAt = s.lastCheckedMillis ?: s.lastSuccessful?.fetchedAtMillis ?: return 0
-        return (checkedAt + interval * 60_000 - nowMillis).coerceAtLeast(0)
+        val checkedAt = s.lastCheckedMillis ?: s.lastSuccessful?.fetchedAtMillis
+        val failedAt = s.lastFailed?.failedAtMillis
+        val intervalMs = interval.coerceIn(0, Long.MAX_VALUE / 60_000) * 60_000
+        val regular = checkedAt?.let { remaining(it, intervalMs, nowMillis) } ?: 0L
+        val retry = failedAt?.takeIf { checkedAt == null || it >= checkedAt }
+            ?.let { remaining(it, RETRY_AFTER_FAILURE_MILLIS, nowMillis) } ?: 0L
+        return maxOf(regular, retry)
+    }
+
+    // Subtract before adding to avoid overflow of a wall-clock deadline.
+    // On clock rollback retain the recorded deadline, never silently make it due.
+    private fun remaining(at: Long, duration: Long, now: Long): Long {
+        if (now >= at) {
+            val elapsed = now - at
+            return if (elapsed < 0 || elapsed >= duration) 0 else duration - elapsed
+        }
+        val until = at - now
+        return if (until < 0 || until > Long.MAX_VALUE - duration) Long.MAX_VALUE else until + duration
     }
 }
 

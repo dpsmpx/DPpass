@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'subscriptions/**'
+      - 'desktop/src/test/kotlin/com/dpsmpx/dppass/desktop/SubscriptionAutoUpdateTest.kt'
       - '.github/workflows/subscription-fetch.yml'
 permissions:
   contents: read
@@ -19,3 +20,5 @@ jobs:
           cache: gradle
       - name: Verify subscription fetch and decoding
         run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test
+      - name: Verify desktop retry schedule integration
+        run: bash tools/ci/gradle-resolution-retry.sh :desktop:test --tests com.dpsmpx.dppass.desktop.SubscriptionAutoUpdateTest

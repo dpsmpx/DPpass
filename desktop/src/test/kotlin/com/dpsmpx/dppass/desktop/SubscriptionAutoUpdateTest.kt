@@ -113,10 +113,20 @@ class SubscriptionAutoUpdateTest {
         val events = (core.logSink as LogHistory).snapshot()
         assertTrue(events.any { it.event == "subscription_auto_update" && it.fields["applied"] == "false" })
         assertTrue(events.any { it.event == "diagnostic" && it.fields["code"] == DiagCode.SUBSCRIPTION_FETCH_FAILED.name }, "причина — в журнале окна")
-        // Пауза после отказа — 30 минут: раньше в сеть не ходит.
+        // Пауза после отказа — 30 минут: планировщик тоже знает точный срок.
+        assertEquals(30 * 60_000L, core.subscriptions.nextDueMillis())
+        assertEquals(30 * 60_000L, SubscriptionAutoUpdate.waitMillis(core.subscriptions.nextDueMillis()))
         clock.advance(29 * 60_000L)
         assertNull(auto.runOnce())
+        assertEquals(60_000L, core.subscriptions.nextDueMillis())
         assertEquals(2, fetcher.requests)
+        clock.advance(60_000L)
+        assertEquals(0L, core.subscriptions.nextDueMillis())
+        fetcher.body = LINKS
+        assertTrue(auto.runOnce() != null)
+        assertEquals(3, fetcher.requests)
+        assertEquals(HALF_DAY, core.subscriptions.nextDueMillis())
+        assertEquals(0, reconnects)
     }
 
     @Test
