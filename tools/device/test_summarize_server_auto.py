@@ -117,6 +117,29 @@ class SummarizeServerAutoTest(unittest.TestCase):
         self.assertEqual([row.first for row in observations], ["VERIFIED_SUCCESS"])
         self.assertEqual(len(notes), 1)
 
+    def test_partial_previous_session_cannot_contaminate_current_measurements(self):
+        start = "2026-11-28T07:56:20Z INFO app session_start version=0.8.3"
+        old_overflow = "2026-11-28T07:55:00Z WARNING log queue_overflow lost=9"
+        for prefix in ((), (summary.REPORT_TITLE, "## Log"),
+                       (summary.EXPORT_TITLE, summary.CURRENT_SESSION)):
+            with self.subTest(prefix=prefix):
+                text = "\n".join((*prefix, event(**FAILURE), old_overflow, start, event()))
+                observations, notes = summary.parse_log(text)
+                self.assertEqual([row.first for row in observations], ["VERIFIED_SUCCESS"])
+                self.assertIn("строки до начала выбранного сеанса исключены", notes)
+                self.assertNotIn("в выбранном фрагменте отмечена потеря строк", notes)
+
+    def test_session_boundary_preserves_current_loss_and_original_line_numbers(self):
+        start = "2026-11-28T07:56:20Z INFO app session_start version=0.8.3"
+        overflow = "2026-11-28T07:56:21Z WARNING log queue_overflow lost=2"
+        rows, notes = summary.parse_log("\n".join((event(), start, overflow, event())))
+        self.assertEqual(len(rows), 1)
+        self.assertIn("в выбранном фрагменте отмечена потеря строк", notes)
+        with self.assertRaisesRegex(ValueError, "строка 3"):
+            summary.parse_log("\n".join((event(), start, event(attempted=-1))))
+        with self.assertRaisesRegex(ValueError, "строка 2"):
+            summary.parse_log("\n".join((event(), "invalid INFO app session_start", event())))
+
     def test_strict_export_can_redact_only_the_preexisting_observation_count(self):
         scored = event(model_scored="true", observations_before=1000)
         censored = scored.replace("observations_before=1000", "<redacted>")
