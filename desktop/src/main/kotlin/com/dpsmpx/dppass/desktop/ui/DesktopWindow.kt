@@ -10,6 +10,7 @@ import com.dpsmpx.dppass.diagnostics.Safe
 import com.dpsmpx.dppass.engine.ServerlessPlan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.awt.Dimension
 import java.awt.event.KeyEvent
 import javax.swing.ButtonGroup
@@ -115,10 +116,10 @@ class DesktopWindow(
             graph.core,
             graph.fetcher,
             DesktopGraph.VERSION,
-            session::subscriptionProfile,
-            { run -> scope.launch(Edt) { session.reconnectAfterSubscriptionUpdate(run) } },
+            { withContext(Edt) { session.subscriptionProfile() } },
+            { run -> withContext(Edt) { session.reconnectAfterSubscriptionUpdate(run) } },
         ) {
-            scope.launch(Edt) {
+            withContext(Edt) {
                 subscriptions.reload()
                 changed()
             }

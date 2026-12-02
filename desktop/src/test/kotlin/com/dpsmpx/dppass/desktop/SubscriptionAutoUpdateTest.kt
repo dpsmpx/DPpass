@@ -19,6 +19,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -163,6 +164,79 @@ class SubscriptionAutoUpdateTest {
         val events = (core.logSink as LogHistory).snapshot()
         assertTrue(events.any { it.event == "diagnostic" && it.fields["code"] == DiagCode.SUBSCRIPTION_FETCH_FAILED.name })
         assertFalse(events.toString().contains("private-url-token"))
+    }
+
+    @Test
+    fun uiFailureDoesNotPreventReconnectOrNextRefresh() = runBlocking {
+        val id = core.subscriptions.add(URL, null).valueOrNull()!!.id
+        core.subscriptions.refresh(id, fetcher, "test")
+        connected = core.activation.state.activeConfig!!.profiles.first().id
+        clock.advance(HALF_DAY)
+        fetcher.body = "trojan://test-password-1@198.51.100.32:443?sni=b.example.com#B"
+        val resilient = SubscriptionAutoUpdate(core, fetcher, "test", { connected }, { reconnects++ }) {
+            changes++
+            if (changes == 1) throw IllegalStateException("private-ui-token")
+        }
+        assertTrue(resilient.runOnce()!!.applied)
+        assertEquals(1, reconnects)
+        assertEquals(1, changes)
+        connected = null
+        clock.advance(HALF_DAY)
+        fetcher.body = LINKS
+        assertTrue(resilient.runOnce()!!.applied)
+        assertEquals(2, changes)
+        val events = (core.logSink as LogHistory).snapshot()
+        assertTrue(events.any { it.event == "subscription_auto_changed_failed" })
+        assertFalse(events.toString().contains("private-ui-token"))
+    }
+
+    @Test
+    fun reconnectCallbackFailureDoesNotKillBackgroundLoop() = runBlocking {
+        val id = core.subscriptions.add(URL, null).valueOrNull()!!.id
+        core.subscriptions.refresh(id, fetcher, "test")
+        connected = core.activation.state.activeConfig!!.profiles.first().id
+        clock.advance(HALF_DAY)
+        fetcher.body = "trojan://test-password-1@198.51.100.32:443?sni=b.example.com#B"
+        val resilient = SubscriptionAutoUpdate(core, fetcher, "test", { connected }, {
+            reconnects++
+            throw IllegalStateException("private-reconnect-token")
+        }) { changes++ }
+        val sleeps = mutableListOf<Long>()
+        val job = resilient.start(this) { duration ->
+            sleeps += duration
+            when (sleeps.size) {
+                2 -> {
+                    assertEquals(1, reconnects)
+                    assertEquals(1, changes)
+                    connected = null
+                    fetcher.body = LINKS
+                    clock.advance(HALF_DAY)
+                }
+                3 -> throw CancellationException("done")
+            }
+        }
+        job.join()
+        assertEquals(3, fetcher.requests)
+        assertEquals(2, changes)
+        val events = (core.logSink as LogHistory).snapshot()
+        assertTrue(events.any { it.event == "subscription_auto_reconnect_failed" })
+        assertFalse(events.toString().contains("private-reconnect-token"))
+    }
+
+    @Test
+    fun callbackCancellationIsNotConvertedToFailure() = runBlocking {
+        val id = core.subscriptions.add(URL, null).valueOrNull()!!.id
+        core.subscriptions.refresh(id, fetcher, "test")
+        connected = core.activation.state.activeConfig!!.profiles.first().id
+        clock.advance(HALF_DAY)
+        fetcher.body = "trojan://test-password-1@198.51.100.32:443?sni=b.example.com#B"
+        val cancelled = SubscriptionAutoUpdate(core, fetcher, "test", { connected }, {
+            throw CancellationException("stopped")
+        }) { changes++ }
+        assertFailsWith<CancellationException> { cancelled.runOnce() }
+        assertEquals(0, changes)
+        val events = (core.logSink as LogHistory).snapshot()
+        assertFalse(events.any { it.event == "subscription_auto_reconnect_failed" })
     }
 
     @Test
