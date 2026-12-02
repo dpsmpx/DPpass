@@ -8,6 +8,8 @@ import subprocess
 import sys
 import time
 
+from verify_installed_candidate import base_path, Mismatch
+
 PACKAGE = "com.dpsmpx.dppass"
 SCENARIOS = ("idle", "subscription", "local-vpn", "root-socket", "root-packet")
 MAX_OUTPUT = 1024 * 1024
@@ -132,10 +134,12 @@ def bounds(samples, interval):
 
 
 def collect(scenario, samples, interval, serial=None, adb="adb",
-            command=run, clock=time.monotonic, sleep=time.sleep):
+            command=run, clock=time.monotonic, sleep=time.sleep, expected_apk_sha256=None):
     bounds(samples, interval)
     if scenario not in SCENARIOS:
         raise ValueError("invalid scenario")
+    if expected_apk_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", expected_apk_sha256):
+        raise ValueError("invalid expected APK SHA-256")
     if serial is None:
         serial = command([adb, "get-serialno"]).strip()
     if not SERIAL.fullmatch(serial) or serial == "unknown":
@@ -167,6 +171,22 @@ def collect(scenario, samples, interval, serial=None, adb="adb",
         except ValueError:
             return None
 
+    def candidate_path():
+        try:
+            return base_path(shell("pm", "path", PACKAGE))
+        except Mismatch:
+            raise ValueError("single installed base APK required") from None
+
+    def candidate_snapshot():
+        path = candidate_path()
+        rows = shell("sha256sum", path).splitlines()
+        match = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", rows[0]) if len(rows) == 1 else None
+        if (match is None or match.group(2) != path or match.group(1) != expected_apk_sha256
+                or candidate_path() != path):
+            raise ValueError("installed APK does not match expected candidate")
+        return path
+
+    initial_path = candidate_snapshot() if expected_apk_sha256 is not None else None
     records = []
     started = clock()
     first_pid = None
@@ -213,9 +233,18 @@ def collect(scenario, samples, interval, serial=None, adb="adb",
             previous_cpu, previous_cpu_time = after[1], now
         records.append({"elapsed_ms": now, **memory, **power, "cpu_percent": cpu_percent,
                         "thermal_status": thermal})
+    if initial_path is not None:
+        if candidate_snapshot() != initial_path or pid(shell("pidof", PACKAGE)) != first_pid:
+            raise ValueError("installed APK or app process changed during series")
+        final_stat = stat(first_pid)
+        if final_stat is None:
+            identity_complete = False
+        elif first_start is not None and final_stat[0] != first_start:
+            raise ValueError("app process changed (start time)")
+
     # Do not export serial, PID, device model, addresses or other raw dumps.
     pss = [row["pss_kib"] for row in records]
-    return {
+    result = {
         "format": "dppass_device_resources_v3",
         "scenario_user_label": scenario,
         "scenario_verified": False,
@@ -230,6 +259,11 @@ def collect(scenario, samples, interval, serial=None, adb="adb",
         "cpu_attribution": "main_process_interval_one_core_100_percent",
         "thermal_attribution": "whole_device_sampled_only",
     }
+    if expected_apk_sha256 is not None:
+        result.update(format="dppass_device_resources_v4",
+                      apk_sha256=expected_apk_sha256,
+                      apk_identity="matched_at_series_boundaries")
+    return result
 
 
 def main():
@@ -237,11 +271,13 @@ def main():
     parser.add_argument("--scenario", choices=SCENARIOS, required=True)
     parser.add_argument("--samples", type=int, default=6)
     parser.add_argument("--interval", type=int, default=10)
+    parser.add_argument("--expected-apk-sha256", help="require installed single APK digest before and after sampling")
     parser.add_argument("--serial")
     parser.add_argument("--adb", default="adb")
     args = parser.parse_args()
     try:
-        data = collect(args.scenario, args.samples, args.interval, args.serial, args.adb)
+        data = collect(args.scenario, args.samples, args.interval, args.serial, args.adb,
+                       expected_apk_sha256=args.expected_apk_sha256)
     except (OSError, ValueError, subprocess.SubprocessError):
         # Raw ADB output can contain unrelated device information.
         print("RESOURCE_SAMPLE_ERROR: invalid input, changed/unavailable process or tool failure", file=sys.stderr)

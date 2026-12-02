@@ -40,7 +40,38 @@ def thermal_series():
     return data
 
 
+def bound_series(digest="a" * 64):
+    data = thermal_series()
+    data.update(format="dppass_device_resources_v4", apk_sha256=digest,
+                apk_identity="matched_at_series_boundaries")
+    return data
+
+
 class SummaryTests(unittest.TestCase):
+    def test_candidate_groups_separate_builds_and_unbound_runs(self):
+        data = [bound_series(), bound_series(), bound_series("b" * 64), thermal_series()]
+        groups = v.grouped_summaries([v.summarize(v.validate(row)) for row in data])
+        self.assertEqual([2, 1, 1], [row["runs"] for row in groups])
+        self.assertEqual(["a" * 64, "b" * 64, None], [row["apk_sha256"] for row in groups])
+        report = v.render(data, group_scenarios=True)
+        self.assertIn("Candidate identity", report)
+        self.assertIn("a" * 64, report)
+        self.assertIn("b" * 64, report)
+        self.assertIn("unknown", report)
+        self.assertIn("Device thermal context", report)
+
+    def test_invalid_candidate_identity_rejected(self):
+        for key, value in [("apk_sha256", "bad"), ("apk_sha256", None),
+                           ("apk_identity", "verified_signature")]:
+            data = bound_series()
+            data[key] = value
+            with self.assertRaises(ValueError):
+                v.validate(data)
+        data = thermal_series()
+        data["apk_sha256"] = "a" * 64
+        with self.assertRaises(ValueError):
+            v.validate(data)
+
     def test_thermal_context_and_missing_coverage(self):
         data = thermal_series()
         row = v.summarize(v.validate(data))
