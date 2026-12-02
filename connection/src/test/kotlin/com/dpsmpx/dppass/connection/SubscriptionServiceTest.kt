@@ -603,6 +603,36 @@ class SubscriptionFlowTest {
     }
 
     @Test
+    fun coldBookReaderCannotCacheInterruptedCommitBeforeRestore() = runBlocking {
+        val store = FailingBookStore()
+        val core = coreWith(store)
+        val id = added(core)
+        store.crashAfterBook = true
+        kotlin.test.assertFailsWith<AssertionError> { core.subscriptions.refresh(id, Fetcher(LINKS), "test") }
+        store.crashAfterBook = false
+        val restarted = coreWith(store)
+        assertIs<Outcome.Failure>(restarted.subscriptions.state())
+        restarted.restore()
+        assertEquals(id, restarted.subscriptions.state().valueOrNull()!!.activeId)
+    }
+
+    @Test
+    fun cleanupFailureDuringRestoreIsReportedAndColdBookReadBlocked() = runBlocking {
+        val store = FailingBookStore()
+        val core = coreWith(store)
+        val id = added(core)
+        store.failJournalDelete = true
+        assertTrue(core.subscriptions.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!.applied)
+        val restarted = coreWith(store)
+        assertTrue(restarted.restore().any { it.code == DiagCode.STORAGE_WRITE_FAILED })
+        assertIs<Outcome.Failure>(restarted.subscriptions.state())
+        store.failJournalDelete = false
+        val recovered = coreWith(store)
+        recovered.restore()
+        assertEquals(id, recovered.subscriptions.state().valueOrNull()!!.activeId)
+    }
+
+    @Test
     fun unclearedJournalBlocksLaterMutationsUntilRestart() = runBlocking {
         val store = FailingBookStore()
         val core = coreWith(store)

@@ -38,6 +38,10 @@ import java.util.UUID
  */
 class SubscriptionBook(private val blobs: BlobStore, private val quarantine: Quarantine) {
     fun load(): Outcome<SubscriptionsState> {
+        // A cold reader must not cache either side of an interrupted commit.
+        // Activation restore owns recovery; book readers never undo a live write.
+        val ready = SubscriptionCommitJournal(blobs).requireClear()
+        if (ready is Outcome.Failure) return ready
         val bytes = when (val r = blobs.read(KEY)) {
             is Outcome.Failure -> return r
             is Outcome.Success -> r.value ?: return Outcome.Success(SubscriptionsState.EMPTY)
