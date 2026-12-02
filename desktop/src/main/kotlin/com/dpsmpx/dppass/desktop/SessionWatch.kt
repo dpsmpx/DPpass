@@ -50,6 +50,8 @@ class SessionWatch(
     private val monotonic: () -> Long = Clock.MONOTONIC::nowMillis,
     /** Есть ли сеть ПК под туннелем (D-115): маршрут по умолчанию мимо него. */
     private val networkUp: () -> Boolean = { true },
+    /** Observed route generation; relay sessions retain their independent context. */
+    private val networkGeneration: () -> Long = { 0L },
 ) {
     /** Чем кончилось наблюдение. */
     sealed interface End {
@@ -64,6 +66,7 @@ class SessionWatch(
     private val supervisor: SessionSupervisor = core.supervisor(profileId, applied)
     private var samples = 0
     private var lastFailure: Diagnostic? = null
+    private var appliedGeneration: Long? = null
 
     /** Одна проба. null — держаться; иначе деградация подтверждена, и ядро решило, что делать. */
     fun step(): Degradation? {
@@ -75,6 +78,18 @@ class SessionWatch(
         if (!networkUp()) {
             core.log.info("adaptive_probe_skipped", "profile" to Safe(profileId.value), "reason" to Safe("network_down"))
             return null
+        }
+        val generation = networkGeneration()
+        val beforeRegime = regime()
+        if (!networkUp() || networkGeneration() != generation || quiet()) {
+            core.log.info("adaptive_probe_skipped", "profile" to Safe(profileId.value), "reason" to Safe("network_changed"))
+            return null
+        }
+        if (appliedGeneration != generation || applied !== beforeRegime) {
+            lastFailure = null
+            supervisor.changeContext(beforeRegime)
+            applied = beforeRegime
+            appliedGeneration = generation
         }
         val started = monotonic()
         val result = probe()
@@ -90,13 +105,13 @@ class SessionWatch(
             core.log.info("adaptive_probe_discarded", "profile" to Safe(profileId.value), "ok" to !failed, "elapsed_ms" to elapsed)
             return null
         }
-        val stalled = failed && result.errors.any { it.code == DiagCode.PAYLOAD_STALLED }
-        // Режим сессии взят заново (смена сети, D-80): следующие наблюдения — в его контекст.
         val now = regime()
-        if (now !== applied) {
-            supervisor.changeContext(now)
-            applied = now
+        if (networkGeneration() != generation || now !== beforeRegime || quiet()) {
+            core.log.info("adaptive_probe_discarded", "profile" to Safe(profileId.value),
+                "ok" to !failed, "reason" to Safe("network_changed"))
+            return null
         }
+        val stalled = failed && result.errors.any { it.code == DiagCode.PAYLOAD_STALLED }
         val decision = supervisor.onObservation(
             StabilityObservation(success = !failed, rttMillis = elapsed, stalled = stalled, timestampMillis = core.clock.nowMillis()),
             profile,
