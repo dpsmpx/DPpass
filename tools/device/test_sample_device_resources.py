@@ -34,6 +34,9 @@ class Fake:
         self.starts = None
         self.sdk = 35
         self.thermal = None
+        self.apk_path = "/data/app/~~fake/com.dpsmpx.dppass-example/base.apk"
+        self.apk_digests = iter(["a" * 64] * 2)
+        self.apk_paths = None
 
     def clock(self):
         return self.t
@@ -52,6 +55,10 @@ class Fake:
             return "device"
         if cmd == ["shell", "getprop", "ro.build.version.sdk"]:
             return str(self.sdk)
+        if cmd == ["shell", "pm", "path", v.PACKAGE]:
+            return "package:" + (next(self.apk_paths) if self.apk_paths else self.apk_path) + "\n"
+        if cmd == ["shell", "sha256sum", self.apk_path]:
+            return next(self.apk_digests) + "  " + self.apk_path + "\n"
         if cmd == ["shell", "pidof", v.PACKAGE]:
             return next(self.pids)
         if cmd == ["shell", "dumpsys", "meminfo", "42"]:
@@ -184,6 +191,36 @@ class ResourceTests(unittest.TestCase):
         for value in ("", "42 43", "-1", "0", "bad"):
             with self.assertRaises(ValueError):
                 v.pid(value)
+
+    def test_candidate_bound_series_contains_digest_not_device_path(self):
+        fake = Fake()
+        data = v.collect("subscription", 2, 5, command=fake, clock=fake.clock,
+                         sleep=fake.sleep, expected_apk_sha256="a" * 64)
+        self.assertEqual("dppass_device_resources_v4", data["format"])
+        self.assertEqual("a" * 64, data["apk_sha256"])
+        self.assertEqual("matched_at_series_boundaries", data["apk_identity"])
+        self.assertEqual(2, sum("sha256sum" in call for call in fake.calls))
+        self.assertNotIn(fake.apk_path, str(data))
+
+    def test_candidate_digest_mismatch_before_and_after_samples(self):
+        for digests, sampled in [(["b" * 64], False), (["a" * 64, "b" * 64], True)]:
+            fake = Fake()
+            fake.apk_digests = iter(digests)
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                v.collect("idle", 2, 5, command=fake, clock=fake.clock, sleep=fake.sleep,
+                          expected_apk_sha256="a" * 64)
+            self.assertEqual(sampled, any("meminfo" in call for call in fake.calls))
+
+    def test_candidate_change_and_invalid_expected_digest(self):
+        fake = Fake()
+        fake.apk_paths = iter([fake.apk_path, fake.apk_path + ".other"])
+        with self.assertRaises(ValueError):
+            v.collect("idle", 1, 5, command=fake, clock=fake.clock, sleep=fake.sleep,
+                      expected_apk_sha256="a" * 64)
+        fake = Fake()
+        with self.assertRaises(ValueError):
+            v.collect("idle", 1, 5, command=fake, expected_apk_sha256="bad")
+        self.assertEqual([], fake.calls)
 
     def test_bounds_and_device_validation_before_sampling(self):
         for samples, interval in ((0, 5), (121, 5), (2, 4), (2, 301), (120, 300)):

@@ -2,6 +2,7 @@
 """Summarize DPpass resource series offline; never infer network acceptance."""
 import argparse
 import json
+import re
 from pathlib import Path
 import statistics
 import sys
@@ -43,15 +44,18 @@ def read_series(path):
 def validate(data):
     if not isinstance(data, dict):
         raise ValueError("invalid resource series")
-    thermal = data.get("format") == "dppass_device_resources_v3"
+    bound = data.get("format") == "dppass_device_resources_v4"
+    thermal = bound or data.get("format") == "dppass_device_resources_v3"
     modern = thermal or data.get("format") == "dppass_device_resources_v2"
     expected_keys = KEYS | {"cpu_attribution"} if modern else KEYS
     expected_rows = ROW_KEYS | {"cpu_percent"} if modern else ROW_KEYS
     if thermal:
         expected_keys |= {"thermal_attribution"}
         expected_rows |= {"battery_temperature_deci_c", "thermal_status"}
+    if bound:
+        expected_keys |= {"apk_sha256", "apk_identity"}
     if (set(data) != expected_keys
-            or data["format"] not in ("dppass_device_resources_v1", "dppass_device_resources_v2", "dppass_device_resources_v3")
+            or data["format"] not in ("dppass_device_resources_v1", "dppass_device_resources_v2", "dppass_device_resources_v3", "dppass_device_resources_v4")
             or data["scenario_user_label"] not in SCENARIOS
             or data["scenario_verified"] is not False
             or data["battery_attribution"] != "whole_device_only"
@@ -62,6 +66,10 @@ def validate(data):
             or (modern and data["cpu_attribution"] != "main_process_interval_one_core_100_percent")
             or (thermal and data["thermal_attribution"] != "whole_device_sampled_only")):
         raise ValueError("invalid resource series contract")
+    if bound and (not isinstance(data["apk_sha256"], str)
+                  or not re.fullmatch(r"[0-9a-f]{64}", data["apk_sha256"])
+                  or data["apk_identity"] != "matched_at_series_boundaries"):
+        raise ValueError("invalid candidate resource identity")
     checked_int(data["android_sdk"], 26, 1000)
     interval = checked_int(data["interval_seconds"], 5, 300)
     rows = data["samples"]
@@ -133,6 +141,7 @@ def summarize(data):
                     if row.get("battery_temperature_deci_c") is not None]
     thermal_states = [row["thermal_status"] for row in rows if row.get("thermal_status") is not None]
     return {"scenario": data["scenario_user_label"], "sdk": data["android_sdk"],
+            "apk_sha256": data.get("apk_sha256"),
             "temperature_min": min(temperatures) / 10 if temperatures else None,
             "temperature_median": statistics.median(temperatures) / 10 if temperatures else None,
             "temperature_max": max(temperatures) / 10 if temperatures else None,
@@ -157,13 +166,13 @@ def grouped_summaries(summaries):
     """Treat each run as one observation; never pool its individual samples."""
     groups = {}
     for row in summaries:
-        groups.setdefault((row["scenario"], row["sdk"]), []).append(row)
+        groups.setdefault((row["scenario"], row["sdk"], row["apk_sha256"]), []).append(row)
     result = []
-    for (scenario, sdk), rows in groups.items():
+    for (scenario, sdk, apk_sha256), rows in groups.items():
         def stats(key):
             values = [row[key] for row in rows if row[key] is not None]
             return (len(values), min(values), statistics.median(values), max(values)) if values else (0, None, None, None)
-        result.append({"scenario": scenario, "sdk": sdk, "runs": len(rows),
+        result.append({"scenario": scenario, "sdk": sdk, "apk_sha256": apk_sha256, "runs": len(rows),
                        "seconds": stats("seconds"), "pss": stats("pss_median"),
                        "rss": stats("rss_median"), "swap": stats("swap_median"),
                        "cpu": stats("cpu_weighted")})
@@ -175,15 +184,16 @@ def render_groups(summaries):
         count, low, middle, high = stats
         return "—" if count == 0 else " / ".join(f"{value / divisor:.2f}" for value in (low, middle, high))
     lines = ["", "## Repeat series by scenario and SDK", "",
+             "Known APK digests form separate groups; unbound series remain a separate unknown group.",
              "Each series contributes one value; ranges and medians are across series, not pooled samples.",
              "Optional metrics show contributing runs / all runs. CPU uses only runs with complete interval coverage.",
              "Groups do not establish comparable hardware, workload, sampling cadence or physical acceptance.", "",
-             "| Scenario | SDK | Runs | Duration min / median / max s | Run PSS median min / median / max MiB | Run RSS median min / median / max MiB (coverage) | Run swap PSS median min / median / max MiB (coverage) | Run weighted CPU min / median / max % (coverage) |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|"]
+             "| Scenario | SDK | APK SHA-256 | Runs | Duration min / median / max s | Run PSS median min / median / max MiB | Run RSS median min / median / max MiB (coverage) | Run swap PSS median min / median / max MiB (coverage) | Run weighted CPU min / median / max % (coverage) |",
+             "|---|---:|---|---:|---:|---:|---:|---:|---:|"]
     for row in grouped_summaries(summaries):
         def optional(key, divisor=1):
             return f"{metric(row[key], divisor)} ({row[key][0]} / {row['runs']})"
-        lines.append(f"| {row['scenario']} | {row['sdk']} | {row['runs']} | "
+        lines.append(f"| {row['scenario']} | {row['sdk']} | {row['apk_sha256'] or 'unknown'} | {row['runs']} | "
                      f"{metric(row['seconds'])} | {metric(row['pss'], 1024)} | "
                      f"{optional('rss', 1024)} | {optional('swap', 1024)} | {optional('cpu')} |")
     return lines
@@ -247,8 +257,15 @@ def render(series, compare_baseline=False, group_scenarios=False):
         lines += ["", "Baseline deltas requested by operator; identical SDK does not prove comparable hardware or workload."]
     lines += ["", "Battery endpoint changes require at least five minutes, consistent scale, and all sampled power states unplugged. "
               "Unavailable measurements remain blank (—). No rates are extrapolated."]
-    if any(data["format"] == "dppass_device_resources_v3" for data in series):
+    if any(data["format"] in ("dppass_device_resources_v3", "dppass_device_resources_v4") for data in series):
         lines.extend(render_thermal(summaries))
+    if any(row["apk_sha256"] is not None for row in summaries):
+        lines += ["", "## Candidate identity", "",
+                  "Reported single APK digest matched before and after sampling. "
+                  "This is not signature verification, atomic attestation or evidence of workload equivalence.",
+                  "", "| Series | APK SHA-256 |", "|---:|---|"]
+        for index, row in enumerate(summaries, 1):
+            lines.append(f"| {index} | {row['apk_sha256'] or 'unknown'} |")
     if group_scenarios:
         lines.extend(render_groups(summaries))
     return "\n".join(lines)
