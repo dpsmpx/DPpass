@@ -88,6 +88,7 @@ on:
       - fix/vpn-probe-network-epoch
       - fix/keystore-explicit-recovery
       - integration/dppass-0.8.3
+      - codex/dppass-debt-release
       - feat/root-socket-observation-metrics
       - feat/signed-root-acceptance
       - fix/signed-root-candidate-assets
@@ -122,6 +123,11 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  DPPASS_NATIVE_CANDIDATE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/dppass-debt-release' || github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/fix/signed-root-candidate-assets' || github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' }}
+  DPPASS_PREPARE_UPDATE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/dppass-debt-release' || github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]'))) }}
+  DPPASS_PUBLISH_UPDATE_ASSET: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/dppass-0.8.3' }}
 
 jobs:
   alpine-android:
@@ -274,7 +280,7 @@ jobs:
         run: |
           set -euo pipefail
           extra=()
-          if [[ "$GITHUB_REF_NAME" == "feature/dppass-0.8.3" || "$GITHUB_REF_NAME" == "fix/signed-root-candidate-assets" || "$GITHUB_REF_NAME" == "fix/zapret2-acceptance-bundle" ]]; then
+          if [[ "$DPPASS_NATIVE_CANDIDATE" == "true" ]]; then
             extra+=("-Pdppass.localDpiNativeCandidate=true")
           fi
           ./gradlew --no-daemon --console=plain :app:assembleRelease -Pdppass.alpine=true -Pdppass.nativeAbis=arm64-v8a -Pdppass.abiSplit=true "${extra[@]}"
@@ -302,7 +308,7 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import glob, hashlib, os, zipfile
-          candidate = os.environ["GITHUB_REF_NAME"] in ("feature/dppass-0.8.3", "fix/signed-root-candidate-assets", "fix/zapret2-acceptance-bundle")
+          candidate = os.environ["DPPASS_NATIVE_CANDIDATE"] == "true"
           apks = glob.glob("build/alpine-release-signed/*.apk")
           assert len(apks) == 1, apks
           with zipfile.ZipFile(apks[0]) as z:
@@ -333,7 +339,7 @@ jobs:
           apk="$(find build/alpine-release-signed -maxdepth 1 -type f -name '*.apk' -print -quit)"
           python3 tools/localdpi/check_root_pidfd_apk.py "$apk"
           python3 tools/xray/native.py check-root-socket-apk "$apk"
-          if [[ "$GITHUB_REF_NAME" == "feature/dppass-0.8.3" || "$GITHUB_REF_NAME" == "fix/signed-root-candidate-assets" || "$GITHUB_REF_NAME" == "fix/zapret2-acceptance-bundle" ]]; then
+          if [[ "$DPPASS_NATIVE_CANDIDATE" == "true" ]]; then
             python3 tools/xray/native.py check-root-packet-apk "$apk"
             role=candidate
           else
@@ -343,7 +349,7 @@ jobs:
           python3 tools/release/check_root_candidate_manifest.py "$RUNNER_TEMP/root-candidate-manifest.txt" "$role"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.dpsmpx.dppass'"
       - name: Prepare verified updater asset for device acceptance
-        if: github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]')))
+        if: env.DPPASS_PREPARE_UPDATE == 'true'
         shell: bash
         env:
           UPDATE_MODE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.publication == 'prerelease') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish prerelease]'))) && 'prerelease' || 'artifact' }}
@@ -360,7 +366,7 @@ jobs:
           printf 'Commit: %s\nActions run: https://github.com/%s/actions/runs/%s\n' \
             "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build/update-candidate/BUILD_SOURCE.txt
       - name: Verify signed native candidate includes exact MIT provenance and unchanged reference assets
-        if: github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/fix/signed-root-candidate-assets' || github.ref == 'refs/heads/fix/zapret2-acceptance-bundle'
+        if: env.DPPASS_NATIVE_CANDIDATE == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -369,17 +375,17 @@ jobs:
           python3 tools/localdpi/check_debug_apk.py "$baseline" "$candidate" \
             --commit "$GITHUB_SHA" --manifest build/alpine-release-signed/NATIVE_CANDIDATE.txt
       - name: Attach native candidate identity to updater artifact
-        if: github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]')))
+        if: env.DPPASS_PREPARE_UPDATE == 'true'
         run: cp -- build/alpine-release-signed/NATIVE_CANDIDATE.txt build/update-candidate/NATIVE_CANDIDATE.txt
       - name: Verify prepared updater artifact before upload
-        if: github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]')))
+        if: env.DPPASS_PREPARE_UPDATE == 'true'
         run: |
           python3 tools/device/verify_installed_candidate.py --bundle build/update-candidate \
             --expected-commit "$GITHUB_SHA" \
             --apksigner "$ANDROID_HOME/build-tools/36.0.0/apksigner" \
             --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt"
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]')))
+        if: env.DPPASS_PREPARE_UPDATE == 'true'
         with:
           name: DPpass-verified-update-candidate
           path: build/update-candidate/
@@ -410,7 +416,7 @@ jobs:
   publish-release:
     name: Publish tested Alpine APK to Releases
     needs: alpine-android
-    if: (github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && inputs.publication == 'prerelease')) && (github.ref == 'refs/heads/feature/zapret2-alpine-terminal' || github.ref == 'refs/heads/release/zapret2-v0.7.56-neural-auto' || github.ref == 'refs/heads/release/zapret2-v0.7.57-param-auto' || github.ref == 'refs/heads/release/zapret2-v0.7.58-learning' || github.ref == 'refs/heads/release/zapret2-v0.7.59-api-diagnostics' || github.ref == 'refs/heads/release/zapret2-v0.7.60-doh-comparison' || github.ref == 'refs/heads/release/zapret2-v0.7.61-ip-tls-quic' || github.ref == 'refs/heads/release/zapret2-v0.7.62-controls-h2' || github.ref == 'refs/heads/release/zapret2-v0.7.63-http3-api' || github.ref == 'refs/heads/release/zapret2-v0.7.64-h3-google-controls' || github.ref == 'refs/heads/release/zapret2-v0.7.65-quic-reply-headers' || github.ref == 'refs/heads/release/zapret2-v0.7.66-quic-v1-v2-compare' || github.ref == 'refs/heads/release/zapret2-v0.7.67-quic-v1-repeatability' || github.ref == 'refs/heads/release/zapret2-v0.7.68-universal-auto-health' || github.ref == 'refs/heads/release/zapret2-v0.7.69-site-strategy-search' || github.ref == 'refs/heads/release/zapret2-v0.7.70-youtube-host-fallback' || github.ref == 'refs/heads/release/zapret2-v0.7.71-http-transport-fix' || github.ref == 'refs/heads/release/zapret2-v0.7.72-youtube-api-ip-h2-sweep' || github.ref == 'refs/heads/release/zapret2-v0.7.73-youtube-same-ip-sni-control' || github.ref == 'refs/heads/release/zapret2-v0.7.74-youtube-api-tls-version-control' || github.ref == 'refs/heads/release/dpts-v0.8.0-alpha1' || github.ref == 'refs/heads/release/dpts-v0.8.1-unified' || github.ref == 'refs/heads/release/dpts-v0.8.2' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc1' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc2' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc3' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc4' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc5' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc6' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]'))))
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publication == 'prerelease') || ((github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && inputs.publication == 'prerelease')) && (github.ref == 'refs/heads/feature/zapret2-alpine-terminal' || github.ref == 'refs/heads/release/zapret2-v0.7.56-neural-auto' || github.ref == 'refs/heads/release/zapret2-v0.7.57-param-auto' || github.ref == 'refs/heads/release/zapret2-v0.7.58-learning' || github.ref == 'refs/heads/release/zapret2-v0.7.59-api-diagnostics' || github.ref == 'refs/heads/release/zapret2-v0.7.60-doh-comparison' || github.ref == 'refs/heads/release/zapret2-v0.7.61-ip-tls-quic' || github.ref == 'refs/heads/release/zapret2-v0.7.62-controls-h2' || github.ref == 'refs/heads/release/zapret2-v0.7.63-http3-api' || github.ref == 'refs/heads/release/zapret2-v0.7.64-h3-google-controls' || github.ref == 'refs/heads/release/zapret2-v0.7.65-quic-reply-headers' || github.ref == 'refs/heads/release/zapret2-v0.7.66-quic-v1-v2-compare' || github.ref == 'refs/heads/release/zapret2-v0.7.67-quic-v1-repeatability' || github.ref == 'refs/heads/release/zapret2-v0.7.68-universal-auto-health' || github.ref == 'refs/heads/release/zapret2-v0.7.69-site-strategy-search' || github.ref == 'refs/heads/release/zapret2-v0.7.70-youtube-host-fallback' || github.ref == 'refs/heads/release/zapret2-v0.7.71-http-transport-fix' || github.ref == 'refs/heads/release/zapret2-v0.7.72-youtube-api-ip-h2-sweep' || github.ref == 'refs/heads/release/zapret2-v0.7.73-youtube-same-ip-sni-control' || github.ref == 'refs/heads/release/zapret2-v0.7.74-youtube-api-tls-version-control' || github.ref == 'refs/heads/release/dpts-v0.8.0-alpha1' || github.ref == 'refs/heads/release/dpts-v0.8.1-unified' || github.ref == 'refs/heads/release/dpts-v0.8.2' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc1' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc2' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc3' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc4' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc5' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc6' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]')))))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -427,7 +433,7 @@ jobs:
           name: DPpass-Alpine-Zapret2-ARM64-release-signed
           path: release-signed-input
       - name: Download verified updater candidate for publication
-        if: github.ref == 'refs/heads/feature/dppass-0.8.3'
+        if: env.DPPASS_PUBLISH_UPDATE_ASSET == 'true'
         uses: actions/download-artifact@v4
         with:
           name: DPpass-verified-update-candidate
@@ -443,7 +449,7 @@ jobs:
             exit 1
           fi
           short="${GITHUB_SHA:0:12}"
-          if [[ "$GITHUB_REF_NAME" != "release/dpts-v0.8.2" && "$GITHUB_REF_NAME" != "release/dppass-v0.8.3-rc1" && "$GITHUB_REF_NAME" != "release/dppass-v0.8.3-rc2" && "$GITHUB_REF_NAME" != "release/dppass-v0.8.3-rc3" && "$GITHUB_REF_NAME" != "release/dppass-v0.8.3-rc4" && "$GITHUB_REF_NAME" != "release/dppass-v0.8.3-rc5" && "$GITHUB_REF_NAME" != "release/dppass-v0.8.3-rc6" && "$GITHUB_REF_NAME" != "feature/dppass-0.8.3" ]]; then
+          if [[ "$GITHUB_REF_NAME" != "release/dpts-v0.8.2" && "$GITHUB_REF_NAME" != "release/dppass-v0.8.3-rc1" && "$GITHUB_REF_NAME" != "release/dppass-v0.8.3-rc2" && "$GITHUB_REF_NAME" != "release/dppass-v0.8.3-rc3" && "$GITHUB_REF_NAME" != "release/dppass-v0.8.3-rc4" && "$GITHUB_REF_NAME" != "release/dppass-v0.8.3-rc5" && "$GITHUB_REF_NAME" != "release/dppass-v0.8.3-rc6" && "$DPPASS_PUBLISH_UPDATE_ASSET" != "true" ]]; then
             cp -- "${apks[0]}" "release-assets/DPpass-Zapret2-Alpine-${short}-arm64-v8a-debug.apk"
           fi
           mapfile -d '' -t signed < <(find release-signed-input -type f -name '*.apk' -print0)
@@ -451,7 +457,7 @@ jobs:
             echo "::error::Expected one pinned-certificate release APK"
             exit 1
           fi
-          if [[ "$GITHUB_REF_NAME" == "feature/dppass-0.8.3" ]]; then
+          if [[ "$DPPASS_PUBLISH_UPDATE_ASSET" == "true" ]]; then
             mapfile -t version < release-signed-input/UPDATE_VERSION.txt
             [[ ${#version[@]} -eq 2 && "${version[0]}" =~ ^[1-9][0-9]{0,9}$ && "${version[1]}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(rc|alpha)\.[0-9]+$ ]]
             digest="$(sha256sum "${signed[0]}" | cut -d' ' -f1)"
@@ -574,13 +580,19 @@ jobs:
             notes="$RUNNER_TEMP/dppass-083-rc6-notes.md"
             printf '%s\n' 'DPpass 0.8.3-rc.6, versionCode 162. Signed ARM64 release APK, same package and signer. Initialize the physical underlying network in the local VpnService builder, using the same network snapshot for IPv4-only DNS selection. Ordinary zero-byte TCP/UDP close is no longer a negative AUTO training event; explicit read timeouts remain evidence. RC5 device tests confirm fresh YouTube playback and seeking in ByeDPI and monotonic strategy snapshot persistence; Zapret2 startup and playback remain unresolved. RC6 requires physical verification. No debug APK attached.' > "$notes"
           fi
-          if [[ "$GITHUB_REF_NAME" == "feature/dppass-0.8.3" ]]; then
+          if [[ "$DPPASS_PUBLISH_UPDATE_ASSET" == "true" ]]; then
             mapfile -t version < release-assets/UPDATE_VERSION.txt
             tag="v${version[1]}"
             flags=(--prerelease --latest=false --draft)
             title="DPpass ${version[1]} — signed ARM64 prerelease"
             notes="$RUNNER_TEMP/dppass-update-notes.md"
-            printf '%s\n' 'DPpass 0.8.3 RC13 — signed ARM64 integration candidate' '' 'Changes accumulated since the official 0.8.2 release:' '- Local modes: original ByeDPI and Zapret2 ROOT reference paths, local VpnService backends, explicit ROOT capability/admission checks and isolated experimental candidate executors.' '- Unified DPTS script workspace, visual builder, reusable presets, structured reports, CSV export and report archive; bounded local acceptance fixtures.' '- Locally generated independent strategy and server models, context-specific observations, model inspection and confirmed replacement/cleanup.' '- Local DNS, routing, network-generation ownership and passive connection measurements; ByeDPI external TCP RTT/RTTVAR without loopback fallback.' '- Subscription refresh and reconnect isolation on Android and desktop, expiry reminder identity and stale alarm handling.' '- Encrypted storage fail-closed access, recoverable archives, explicit process-isolated reset and narrowly scoped Android Keystore recovery.' '- Startup, activation, connection timing and device-resource analysis; signed update bundle verification and in-app updater.' '- Repository-wide integration and hostcheck fixes, with Android, Go/Windows, storage, desktop, ByeDPI and resource-tool regression coverage.' '' 'VersionCode 169; package com.dpsmpx.dppass; pinned direct-distribution signer unchanged. No debug APK attached.' 'Prerelease only: physical Android ROOT/no-ROOT, subscription upgrade and persistence, network/media behavior, Linux/Windows acceptance and performance thresholds remain unverified. A2–A9 are not declared complete; reference executors retained. Full hostcheck is still outstanding. Do not treat this as the stable 0.8.3 release.' > "$notes"
+            cat > "$notes" <<EOF
+          DPpass ${version[1]} is a signed Android ARM64 integration candidate (versionCode ${version[0]}).
+
+          Desktop recovery resets its failure budget after an outage. Android CI enforces strict lint and separates device-only ROOT checks from Robolectric. The connection analyzer retains the selected server route when a probe closes before a response. Windows JNI and offline Android resource analysis also receive regression fixes.
+
+          Physical Android, Linux and Windows acceptance remains open. See the [complete changes since the last stable release](https://github.com/${GITHUB_REPOSITORY}/compare/v0.8.2...${GITHUB_SHA}) and the [verification run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}).
+          EOF
           fi
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             target="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq '.targetCommitish')"
@@ -588,7 +600,7 @@ jobs:
               echo "::error::Existing release $tag targets a different commit ($target)"
               exit 1
             fi
-            if [[ "$GITHUB_REF_NAME" == "feature/dppass-0.8.3" ]]; then
+            if [[ "$DPPASS_PUBLISH_UPDATE_ASSET" == "true" ]]; then
               [[ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')" == "true" ]] || {
                 echo "::error::Refusing to overwrite a published update"
                 exit 1
@@ -607,7 +619,7 @@ jobs:
               --notes-file "$notes"
           fi
           gh release upload "$tag" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
-          if [[ "$GITHUB_REF_NAME" == "feature/dppass-0.8.3" ]]; then
+          if [[ "$DPPASS_PUBLISH_UPDATE_ASSET" == "true" ]]; then
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
           fi
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets
