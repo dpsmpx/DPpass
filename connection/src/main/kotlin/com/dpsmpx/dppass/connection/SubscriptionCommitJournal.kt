@@ -72,17 +72,21 @@ internal class SubscriptionCommitJournal(private val blobs: BlobStore) {
         if (book is Outcome.Failure) return book
         val a = digest(activation.valueOrNull())
         val b = digest(book.valueOrNull())
-        when {
-            a == next && b == newBook -> Unit // both writes committed
-            a == old && b == oldBook -> Unit // neither write committed or undo complete
-            a == next && b == oldBook -> {
-                val restored = if (previous == null) blobs.delete(ActivationStore.KEY)
-                    else blobs.write(ActivationStore.KEY, previous)
-                if (restored is Outcome.Failure) return restored
-            }
-            else -> return blocked()
+        val committed = a == next && b == newBook
+        val undone = a == old && b == oldBook
+        if (!committed && !undone) {
+            if (a != next || b != oldBook) return blocked()
+            val restored = if (previous == null) blobs.delete(ActivationStore.KEY)
+                else blobs.write(ActivationStore.KEY, previous)
+            if (restored is Outcome.Failure) return restored
         }
-        return finish()
+        // The records are consistent now, even if marker cleanup fails.
+        // Leave the marker in place to block further writes until recovery.
+        val cleanup = finish()
+        return if (cleanup is Outcome.Success) cleanup else Outcome.Success(Unit, listOf(
+            com.dpsmpx.dppass.diagnostics.Diagnostic.warning(DiagCode.STORAGE_WRITE_FAILED,
+                "записи согласованы, но журнал не удалён").copy(causes = cleanup.diagnostics)
+        ))
     }
 
     companion object {
