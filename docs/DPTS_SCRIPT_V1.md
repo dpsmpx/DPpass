@@ -248,3 +248,18 @@ Files and sharing includes a searchable preset catalog with all, built-in and pe
 ### File picker lifecycle
 
 An import is bound to the exact live editor and its name/source snapshot when the file picker opens. The request is checked before reading the file and after asynchronous I/O. A changed draft, different screen, busy diagnostic, cancelled selection or recreated Activity cannot receive the stale import. Identical source still preserves its name; a different source requires confirmation even when the previous draft only has an unsaved name. No file-picker state or script text is put into an Activity instance-state bundle.
+
+
+## RC14: comparable public media service transport matrices
+
+Three editable presets compare the public web endpoints `www.youtube.com`,
+`music.youtube.com` and `youtubei.googleapis.com`, separately, using the
+same 32-case plan: 16 HTTPS H1/H2 probes and 16 TLS-version probes, two
+public IPv4 indices, two repeats, plain and tlsrec-split, 5-second deadline
+per probe (160-second declared budget). Explicit `learn off`; no AUTO
+application or model updates. Use the same physical network and record
+which executor is active. These are protected Zapret2 diagnostic probes,
+not probes through the external ByeDPI executor. Different hosts do not
+necessarily share DNS addresses. A public web response, redirect, TLS or
+HTTP status is not a verified authenticated feed, audio stream or video.
+No CDN media URL, cookie or account information is requested or logged.

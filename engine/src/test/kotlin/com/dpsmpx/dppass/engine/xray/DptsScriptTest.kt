@@ -260,7 +260,7 @@ class DptsScriptTest {
     }
 
     @Test fun allBundledPresetsCompileToBoundedPublicTargets() {
-        assertEquals(23, DptsPresets.scripts.size)
+        assertEquals(26, DptsPresets.scripts.size)
         for ((name, script) in DptsPresets.scripts) {
             val plan = DptsScript.compile(script)
             assertEquals(name.isNotBlank(), plan.title.isNotBlank())
@@ -280,6 +280,28 @@ class DptsScriptTest {
                 )
             }
         }
+    }
+
+    @Test fun mediaTransportPresetsHaveIdenticalBoundedPlansWithoutTraining() {
+        val targets = mapOf(
+            "YouTube · сравнение HTTPS/TLS" to "www.youtube.com",
+            "YouTube Music · сравнение HTTPS/TLS" to "music.youtube.com",
+            "YouTube API · сравнение HTTPS/TLS" to "youtubei.googleapis.com",
+        )
+        val plans = targets.map { (name, host) ->
+            val plan = DptsScript.compile(DptsPresets.scripts.getValue(name))
+            assertEquals(host, plan.host)
+            assertFalse(plan.observeLearning)
+            assertEquals(null, plan.suite)
+            assertEquals(32, plan.probes.size)
+            assertEquals(160_000L, plan.budgetMs)
+            assertEquals(mapOf("https" to 16, "tls" to 16), plan.probes.groupingBy { it.phase }.eachCount())
+            assertEquals(setOf("plain", "tlsrec-split"), plan.probes.map { it.method }.toSet())
+            assertTrue(DptsScript.probePlanValid(plan))
+            assertTrue(plan.probes.all { it.target.endsWith(":$host") })
+            plan.probes.map { it.copy(target = it.target.substringBefore(':')) }
+        }
+        assertTrue(plans.all { it == plans.first() })
     }
 
     @Test fun completeLocalAcceptanceBudgetAndRestrictions() {

@@ -756,6 +756,30 @@ object DptsPresets {
             host youtubei.googleapis.com
             quic methods=plain,fake-3,fake-5 ips=2 attempts=3 timeout_ms=5000
         """.trimIndent(),
+        "YouTube · сравнение HTTPS/TLS" to """
+            dpts 1
+            name YouTube public web transport comparison
+            host www.youtube.com
+            learn off
+            https protocols=h1,h2 methods=plain,tlsrec-split ips=2 attempts=2 timeout_ms=5000
+            tls versions=12,13 methods=plain,tlsrec-split ips=2 attempts=2 timeout_ms=5000
+        """.trimIndent(),
+        "YouTube Music · сравнение HTTPS/TLS" to """
+            dpts 1
+            name YouTube Music public web transport comparison
+            host music.youtube.com
+            learn off
+            https protocols=h1,h2 methods=plain,tlsrec-split ips=2 attempts=2 timeout_ms=5000
+            tls versions=12,13 methods=plain,tlsrec-split ips=2 attempts=2 timeout_ms=5000
+        """.trimIndent(),
+        "YouTube API · сравнение HTTPS/TLS" to """
+            dpts 1
+            name YouTube API public transport comparison
+            host youtubei.googleapis.com
+            learn off
+            https protocols=h1,h2 methods=plain,tlsrec-split ips=2 attempts=2 timeout_ms=5000
+            tls versions=12,13 methods=plain,tlsrec-split ips=2 attempts=2 timeout_ms=5000
+        """.trimIndent(),
         "Google · baseline" to """
             dpts 1
             name Google baseline without DPI changes
