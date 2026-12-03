@@ -7,6 +7,10 @@ on:
         description: Run the full hostcheck on the selected branch
         type: boolean
         default: false
+      desktop_candidates:
+        description: Run the full hostcheck and upload Linux and Windows prerelease packages
+        type: boolean
+        default: false
   push:
     branches:
       - 'fix/zapret2-*'
@@ -181,7 +185,7 @@ jobs:
        github.base_ref == 'main') ||
       (github.event_name == 'workflow_dispatch' &&
        (github.ref == 'refs/heads/integration/dppass-0.8.3' ||
-        (github.ref_type == 'branch' && inputs.full_hostcheck)))
+        (github.ref_type == 'branch' && (inputs.full_hostcheck || inputs.desktop_candidates))))
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
@@ -227,3 +231,47 @@ jobs:
           name: android-screen-test-results
           path: app/build/test-results/testDebugUnitTest/*.xml
           if-no-files-found: warn
+      - name: Assemble and check desktop prerelease packages
+        if: inputs.desktop_candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          linux="$RUNNER_TEMP/desktop-candidates/linux"
+          windows="$RUNNER_TEMP/desktop-candidates/windows"
+          extracted="$RUNNER_TEMP/desktop-candidates/linux-extracted"
+          mkdir -p "$linux" "$windows" "$extracted"
+          bash tools/ci/gradle-resolution-retry.sh :desktop:distTar
+          linux_archives=(desktop/build/distributions/dppass-desktop-*.tar)
+          windows_archives=(build/windows/dist/dppass-windows-*.zip)
+          [[ ${#linux_archives[@]} -eq 1 && ${#windows_archives[@]} -eq 1 ]]
+          python3 tools/desktop/package.py "${linux_archives[0]}" "$linux"
+          (cd "$linux" && sha256sum --check SHA256SUMS)
+          tar -xf "${linux_archives[0]}" -C "$extracted"
+          if [[ ! -c /dev/net/tun ]]; then
+            sudo mkdir -p /dev/net
+            sudo mknod /dev/net/tun c 10 200
+          fi
+          linux_dist="$extracted/$(basename "${linux_archives[0]}" .tar)"
+          sudo env "JAVA_HOME=$JAVA_HOME" "PATH=$JAVA_HOME/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            python3 tools/desktop/netns_check.py --dist "$linux_dist" | tee "$linux/LINUX_ACCEPTANCE.txt"
+          cp -- "${windows_archives[0]}" build/windows/dist/SHA256SUMS "$windows/"
+          (cd "$windows" && sha256sum --check SHA256SUMS)
+          cp -- build/dpv/full/project.windows-package.log "$windows/WINDOWS_ACCEPTANCE.txt"
+          printf 'Commit: %s\nActions run: %s/%s/actions/runs/%s\n' \
+            "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$linux/BUILD_SOURCE.txt"
+          cp -- "$linux/BUILD_SOURCE.txt" "$windows/BUILD_SOURCE.txt"
+      - uses: actions/upload-artifact@v4
+        if: inputs.desktop_candidates
+        with:
+          name: DPpass-Linux-x86_64-candidate
+          path: ${{ runner.temp }}/desktop-candidates/linux/
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: inputs.desktop_candidates
+        with:
+          name: DPpass-Windows-x64-candidate
+          path: ${{ runner.temp }}/desktop-candidates/windows/
+          if-no-files-found: error
+          compression-level: 0
