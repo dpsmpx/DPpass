@@ -19,7 +19,10 @@ READ_ONLY = {
     "device-resources.yml": ("unittest discover -s tools/device", "test_summarize_"),
     "storage-recovery.yml": (":storage:test",),
     "storage-regression.yml": (":storage:test", ":connection:test"),
-    "zapret2-auto-regression.yml": ("tools/device/test_verify_installed_candidate.py", "go test"),
+    "zapret2-auto-regression.yml": (
+        "tools/device/test_verify_installed_candidate.py", "go test",
+        "unittest discover -s tools/hostcheck", "tools/ci/test-gradle-resolution-retry.sh",
+    ),
 }
 SIGNING_INPUTS = ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")
 PUBLISHERS = {

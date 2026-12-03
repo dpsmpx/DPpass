@@ -25,6 +25,12 @@ on:
       - 'tools/device/test_verify_installed_candidate.py'
       - 'tools/device/summarize_server_auto.py'
       - 'tools/device/test_summarize_server_auto.py'
+      - 'tools/ci/*gradle-resolution-retry.sh'
+      - 'tools/dpverify.toml'
+      - 'tools/hostcheck/check_build_telemetry.py'
+      - 'tools/hostcheck/check_decisions.py'
+      - 'tools/hostcheck/readme_progress.py'
+      - 'tools/hostcheck/test_*.py'
       - 'tools/xray/cmd/zapret2-alpine/**'
       - 'tools/xray/cmd/dppass-root-socket/**'
       - 'tools/xray/cmd/dppass-root-packet/**'
@@ -53,6 +59,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Test build and documentation verifiers
+        run: |
+          python3 -m unittest discover -s tools/hostcheck -p 'test_*.py'
+          bash tools/ci/test-gradle-resolution-retry.sh
       - uses: actions/setup-go@v5
         with:
           go-version-file: tools/xray/go.mod
