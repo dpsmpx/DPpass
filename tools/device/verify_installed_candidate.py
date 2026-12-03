@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from read_dpts_archive import MAX_ARCHIVE_BYTES, parse as parse_archive, extract as extract_record
+from read_dpts_archive import load as load_archive, extract as extract_record
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "localdpi"))
 from verify_acceptance_report import manifest_fields, read_text, verify as verify_report, verify_csv
@@ -121,8 +121,7 @@ def verify_apk(apk, m, code, name, apksigner, aapt, command=run):
 
 def archive_evidence(path, record):
     """Read both fields of one exact archived record without writing files."""
-    with path.open("rb") as stream:
-        archive = parse_archive(stream.read(MAX_ARCHIVE_BYTES + 1))
+    archive = load_archive(path)
     return dict(report=extract_record(archive, record, "report").decode("utf-8"),
                 local_csv=extract_record(archive, record, "csv").decode("utf-8"))
 

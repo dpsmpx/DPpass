@@ -9,6 +9,14 @@ on:
       - 'app/src/main/res/values*/strings.xml'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/Dpts*Test.kt'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/PendingDocumentExportTest.kt'
+      - 'engine/src/main/kotlin/com/dpsmpx/dppass/engine/xray/Dpts*.kt'
+      - 'engine/src/main/kotlin/com/dpsmpx/dppass/engine/xray/Zapret2*Probe*.kt'
+      - 'engine/src/main/kotlin/com/dpsmpx/dppass/engine/xray/Zapret2SiteSearch.kt'
+      - 'engine/src/main/kotlin/com/dpsmpx/dppass/engine/Zapret2ProbeCatalog.kt'
+      - 'engine/src/test/kotlin/com/dpsmpx/dppass/engine/xray/Dpts*Test.kt'
+      - 'engine/src/test/kotlin/com/dpsmpx/dppass/engine/xray/Zapret2*Test.kt'
+      - 'engine/build.gradle.kts'
+      - 'tools/ci/gradle-resolution-retry.sh'
       - '.github/workflows/dpts-workspace.yml'
   workflow_dispatch:
 permissions:
@@ -24,5 +32,10 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+      - name: Test DPTS compiler, evidence and public target validation
+        run: >-
+          bash tools/ci/gradle-resolution-retry.sh :engine:test
+          --tests 'com.dpsmpx.dppass.engine.xray.Dpts*Test'
+          --tests 'com.dpsmpx.dppass.engine.xray.Zapret2*Test'
       - name: Test DPTS file and archive workspace
         run: bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests 'com.dpsmpx.dppass.app.Dpts*Test' --tests com.dpsmpx.dppass.app.PendingDocumentExportTest

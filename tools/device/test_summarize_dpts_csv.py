@@ -1,8 +1,12 @@
+import contextlib
 import csv
 import io
+from pathlib import Path
+import tempfile
 import unittest
 
-from summarize_dpts_csv import HEADER, parse, counts, compare, render
+from summarize_dpts_csv import HEADER, parse, counts, compare, render, main
+from test_read_dpts_archive import ID, OTHER, bundle, record
 
 
 def row(**overrides):
@@ -44,7 +48,8 @@ class MatrixComparisonTest(unittest.TestCase):
     def test_context_and_plan_must_match(self):
         a = parse(export(row()))
         for different in (row(network="MOBILE"), row(dns_fingerprint="12345678"),
-                          row(timeout_ms="6000"), row(method="split"), row(network="")):
+                          row(timeout_ms="6000"), row(method="split"), row(network=""),
+                          row(host="music.youtube.com", content_verified="false")):
             self.assertIsNone(compare(a, parse(export(different)))[0])
 
     def test_local_csv_and_empty_rejected(self):
@@ -74,6 +79,50 @@ class MatrixComparisonTest(unittest.TestCase):
     def test_byte_budget(self):
         with self.assertRaises(ValueError):
             parse("x" * (128 * 1024 + 1))
+
+    def test_summary_classifies_matched_transport_observations(self):
+        without_evidence = dict(handshake_verified="false", transport_verified="false",
+                                bounded_http_success="false", content_verified="false", body_bytes_bounded="0")
+        missing = {k: "" for k in HEADER[15:]}
+        run = parse(export(
+            row(run_state="incomplete"),
+            row(run_state="incomplete", step="1", attempt="2", tls_stage="clienthello_sent",
+                http_status="0", **without_evidence),
+            row(run_state="incomplete", step="2", attempt="3", http_status="403",
+                bounded_http_success="false", content_verified="false"),
+            row(run_state="incomplete", step="3", protocol="h2", tls_stage="private.example",
+                http_status="999", **without_evidence),
+            row(run_state="incomplete", step="4", protocol="h2", attempt="2", binding="missing", **missing),
+        ))
+        summary = render([run])
+        self.assertIn("TLS/QUIC stages among matched rows: clienthello_sent=1, other=1, tls_verified=2.", summary)
+        self.assertIn("HTTP status classes among matched rows: 2xx=1, 4xx=1, none=1, other=1.", summary)
+        self.assertNotIn("private.example", summary)
+
+    def test_archive_selection_preserves_comparison_order_and_redaction(self):
+        first = export(row())
+        repeat = export(row(transport_verified="false", bounded_http_success="false", content_verified="false"))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "saved.txt"
+            path.write_bytes(bundle(record(report=b"private text", matrix=first.encode()),
+                                    record(OTHER, matrix=repeat.encode())))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["--archive", str(path), OTHER, "--archive", str(path), ID]), 0)
+            summary = out.getvalue()
+            self.assertEqual(summary, render([parse(repeat), parse(first)]) + "\n")
+            for value in (str(path), ID, OTHER, "private text"):
+                self.assertNotIn(value, summary)
+
+    def test_archive_selection_rejects_missing_or_incompatible_matrix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "saved.txt"
+            for exported, ident in ((record(), ID), (record(matrix=export(row()).encode()), OTHER),
+                                    (record(matrix=b"format,suite\ndpts_local1,ACCEPTANCE\n"), ID)):
+                with self.subTest(ident=ident):
+                    path.write_bytes(bundle(exported))
+                    with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                        self.assertEqual(main(["--archive", str(path), ident]), 2)
+                    self.assertEqual(out.getvalue(), "")
 
 
 if __name__ == "__main__":

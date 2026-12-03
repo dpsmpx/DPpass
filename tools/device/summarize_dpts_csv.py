@@ -2,12 +2,14 @@
 """Read-only comparison of exported DPTS/1 network matrices; no network or training."""
 import argparse
 import csv
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 import io
 from pathlib import Path
 import re
 import sys
+
+from read_dpts_archive import load as load_archive, extract as extract_record
 
 HEADER = ("format,run_state,interruption,network,host,dns_fingerprint,dns_answers,"
           "step,phase,protocol,method,ip_index,attempt,timeout_ms,binding,outcome,"
@@ -22,6 +24,11 @@ NUMBERS = ("http_status", "body_bytes_bounded", "elapsed_ms", "applied_delta", "
 PHASES = {"https": {"h1", "h2"}, "quic": {"quic"}, "tls": {"tls12", "tls13"},
           "sni_api": {"h1"}, "sni_google": {"h1"}, "tls_google": {"tls12", "tls13"}}
 REASONS = {"user_stop", "session_changed", "budget_expired", "execution_error", "dns_preparation_failed"}
+TLS_STAGES = {"none", "tcp_connected", "clienthello_sent", "server_reply_seen", "serverhello_seen",
+              "tls_verified", "udp_connected", "quic_initial_sent", "quic_tls_verified",
+              "quic_peer_short_header", "quic_peer_vn_header", "quic_peer_retry_header",
+              "quic_peer_initial_header", "quic_peer_handshake_header", "quic_peer_long_other",
+              "quic_peer_unrecognized"}
 MAX_BYTES = 128 * 1024
 MAX_RUNS = 8
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}\Z")
@@ -153,6 +160,21 @@ def compare(base, other):
     return result, None
 
 
+def observation_counts(rows):
+    stages, statuses = Counter(), Counter()
+    for row in rows:
+        if row["binding"] != "matched":
+            continue
+        stage = row["tls_stage"] or "none"
+        stages[stage if stage in TLS_STAGES else "other"] += 1
+        status = int(row["http_status"])
+        if 100 <= status <= 599:
+            statuses[f"{status // 100}xx"] += 1
+        else:
+            statuses["other" if status else "none"] += 1
+    return stages, statuses
+
+
 def render(runs):
     lines = ["# DPpass — DPTS/1 matrix comparison", "",
              "All counts use the planned denominator; missing/unbound rows are not failures.", ""]
@@ -161,8 +183,14 @@ def render(runs):
         # The hostname/fingerprint and file path are not echoed in this summary.
         lines += [f"## Run {i}: {m['run_state']}", "",
                   f"Network: {m['network'] or 'unknown'}; DNS answers: {m['dns_answers'] or 'unknown'}.",
-                  f"Interruption: {m['interruption'] or 'none'}.", "",
-                  "| Phase | Protocol | Method | Matched/planned | Handshake | Transport | Bounded HTTPS | Content |",
+                  f"Interruption: {m['interruption'] or 'none'}.", ""]
+        stages, statuses = observation_counts(run.rows)
+        if stages:
+            for label, totals in (("TLS/QUIC stages", stages), ("HTTP status classes", statuses)):
+                categories = ", ".join(f"{kind}={count}" for kind, count in sorted(totals.items()))
+                lines.append(f"- {label} among matched rows: {categories}.")
+            lines.append("")
+        lines += ["| Phase | Protocol | Method | Matched/planned | Handshake | Transport | Bounded HTTPS | Content |",
                   "|---|---|---|---:|---:|---:|---:|---:|"]
         for key, rows in groups(run).items():
             planned, matched, *verified = counts(rows)
@@ -190,15 +218,27 @@ def render(runs):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("csv", type=Path, nargs="+")
+    parser.add_argument("csv", type=Path, nargs="*")
+    parser.add_argument("--archive", action="append", nargs=2, metavar=("PATH", "UUID"), default=[],
+                        help="select a saved network matrix by its exact record UUID; repeat in comparison order")
     args = parser.parse_args(argv)
-    if not 1 <= len(args.csv) <= MAX_RUNS:
+    if args.csv and args.archive:
+        parser.error("provide CSV files or --archive selections separately")
+    sources = ([(path, None) for path in args.csv] if args.csv else
+               [(Path(path), ident) for path, ident in args.archive])
+    if not 1 <= len(sources) <= MAX_RUNS:
         parser.error("provide 1–8 matrix exports")
     runs = []
-    for i, path in enumerate(args.csv, 1):
+    archives = {}
+    for i, (path, ident) in enumerate(sources, 1):
         try:
-            with path.open("rb") as stream:
-                raw = stream.read(MAX_BYTES + 1)
+            if ident is None:
+                with path.open("rb") as stream:
+                    raw = stream.read(MAX_BYTES + 1)
+            else:
+                if path not in archives:
+                    archives[path] = load_archive(path)
+                raw = extract_record(archives[path], ident, "csv")
             if len(raw) > MAX_BYTES:
                 raise ValueError("CSV exceeds byte limit")
             runs.append(parse(raw.decode("utf-8-sig")))

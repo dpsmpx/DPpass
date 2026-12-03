@@ -2,6 +2,11 @@ name: Zapret2 AUTO regression tests
 
 on:
   workflow_dispatch:
+    inputs:
+      full_hostcheck:
+        description: Run the full hostcheck on the selected branch
+        type: boolean
+        default: false
   push:
     branches:
       - 'fix/zapret2-*'
@@ -157,15 +162,16 @@ jobs:
         run: go test -count=1 ./localdpi ./localdpi/native ./zapret2
 
   full-hostcheck:
-    # Validate the merge candidate rather than relying solely on a branch
-    # push event. The ordinary regression jobs still run on both events.
+    # Validate integration merge candidates and allow an explicit branch run.
+    # A branch run records its exact SHA in the full hostcheck report.
     if: >-
       (github.event_name == 'pull_request' &&
        (github.head_ref == 'integration/dppass-0.8.3' || github.head_ref == 'codex/dppass-debt-release') &&
        github.event.pull_request.head.repo.full_name == github.repository &&
        github.base_ref == 'main') ||
       (github.event_name == 'workflow_dispatch' &&
-       github.ref == 'refs/heads/integration/dppass-0.8.3')
+       (github.ref == 'refs/heads/integration/dppass-0.8.3' ||
+        (github.ref_type == 'branch' && inputs.full_hostcheck)))
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:

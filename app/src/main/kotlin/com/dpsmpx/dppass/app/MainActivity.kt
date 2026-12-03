@@ -51,6 +51,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.io.InputStream
 
 /**
  * Интерфейс DPpass (D-34): одна `Activity`, четыре вкладки — «Подключение»,
@@ -513,12 +514,23 @@ class MainActivity : Activity(), Host {
         }
     }
 
-    override fun pickDptsFile() {
-        if (pendingDptsImport != null) return toast(getString(R.string.dpts_file_failed))
+    override fun pickDptsFile() = pickDptsDocument(DptsWorkspace.Document.SCRIPT)
+
+    override fun pickDptsArchive() = pickDptsDocument(DptsWorkspace.Document.ARCHIVE)
+
+    private fun dptsImportError(document: DptsWorkspace.Document?): Int = when (document) {
+        DptsWorkspace.Document.ARCHIVE -> R.string.dpts_archive_import_failed
+        else -> R.string.dpts_file_failed
+    }
+
+    private fun pickDptsDocument(document: DptsWorkspace.Document) {
+        if (AppGraph.storageRecovery.blocked()) return
+        val error = dptsImportError(document)
+        if (pendingDptsImport != null) return toast(getString(error))
         val editor = stack.lastOrNull() as? Zapret2AutoTestScreen
-            ?: return toast(getString(R.string.dpts_file_failed))
+            ?: return toast(getString(error))
         val snapshot = editor.importSnapshot() ?: return
-        pendingDptsImport = DptsWorkspace.ImportRequest(editor, snapshot)
+        pendingDptsImport = DptsWorkspace.ImportRequest(editor, snapshot, document)
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*")
@@ -530,35 +542,52 @@ class MainActivity : Activity(), Host {
             toast(getString(R.string.no_system_screen))
         } catch (_: SecurityException) {
             pendingDptsImport = null
-            toast(getString(R.string.dpts_file_failed))
+            toast(getString(error))
         }
     }
 
     private fun readDptsFile(uri: Uri) {
         val request = pendingDptsImport
             ?: return toast(getString(R.string.dpts_file_failed))
+        when (request.document) {
+            DptsWorkspace.Document.SCRIPT -> readDptsDocument(uri, request, DptsWorkspace::read) {
+                request.owner.offerImportedScript(it)
+            }
+            DptsWorkspace.Document.ARCHIVE -> readDptsDocument(
+                uri, request, DptsArchiveDocument::read, request.owner::offerImportedArchive,
+            )
+        }
+    }
+
+    private fun <T : Any> readDptsDocument(
+        uri: Uri,
+        request: DptsWorkspace.ImportRequest<Zapret2AutoTestScreen>,
+        read: (InputStream) -> T?,
+        present: (T) -> Unit,
+    ) {
+        val error = dptsImportError(request.document)
         val editor = stack.lastOrNull() as? Zapret2AutoTestScreen
         if (!request.matches(editor, editor?.importSnapshot())) {
             pendingDptsImport = null
-            return toast(getString(R.string.dpts_file_failed))
+            return toast(getString(error))
         }
         scope.launch {
             try {
-                val text = withContext(Dispatchers.IO) {
+                val document = withContext(Dispatchers.IO) {
                     try {
-                        contentResolver.openInputStream(uri)?.use { DptsWorkspace.read(it) }
+                        contentResolver.openInputStream(uri)?.use(read)
                     } catch (_: IOException) {
                         null
                     } catch (_: SecurityException) {
                         null
                     }
                 }
-                if (pendingDptsImport !== request) return@launch
+                if (pendingDptsImport !== request || AppGraph.storageRecovery.blocked()) return@launch
                 val current = stack.lastOrNull() as? Zapret2AutoTestScreen
-                if (text == null || !request.matches(current, current?.importSnapshot())) {
-                    toast(getString(R.string.dpts_file_failed))
+                if (document == null || !request.matches(current, current?.importSnapshot())) {
+                    toast(getString(error))
                 } else {
-                    request.owner.offerImportedScript(text)
+                    present(document)
                 }
             } finally {
                 if (pendingDptsImport === request) pendingDptsImport = null
@@ -695,6 +724,7 @@ class MainActivity : Activity(), Host {
         super.onActivityResult(requestCode, resultCode, data)
         if (AppGraph.storageRecovery.blocked()) {
             if (requestCode == REQUEST_EXPORT) pendingExport.clear()
+            if (requestCode == REQUEST_DPTS_FILE) pendingDptsImport = null
             return
         }
         when {
@@ -713,8 +743,9 @@ class MainActivity : Activity(), Host {
                 if (resultCode == RESULT_OK && uri != null) {
                     readDptsFile(uri)
                 } else {
+                    val error = dptsImportError(pendingDptsImport?.document)
                     pendingDptsImport = null
-                    if (resultCode == RESULT_OK) toast(getString(R.string.dpts_file_failed))
+                    if (resultCode == RESULT_OK) toast(getString(error))
                 }
             }
             requestCode == REQUEST_QR && resultCode == RESULT_OK -> data?.data?.let(::readQr)
@@ -779,6 +810,7 @@ class MainActivity : Activity(), Host {
         recoveryDialog?.dismiss()
         recoveryDialog = null
         pendingExport.clear()
+        pendingDptsImport = null
         scope.cancel()
         super.onDestroy()
     }

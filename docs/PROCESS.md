@@ -242,6 +242,11 @@ Maven Central через его зеркало у Google (только сбор�
 Локальный `--full`, проверки Linux и Windows и испытания на физических
 устройствах входят в отдельную приёмку.
 
+Для полного прогона выбранной рабочей ветки в GitHub Actions используется
+штатный `zapret2-auto-regression.yml` с явным `full_hostcheck=true`.
+Артефакт `full-hostcheck-report` содержит результат и проверенный SHA.
+Для сопоставления с PR сверьте этот SHA и дерево кандидата слияния.
+
 Условие слияния в `main`:
 
 1. `tools/hostcheck/run.sh --full` (то есть `tools/dpv/dpv run full

@@ -120,21 +120,7 @@ internal class DptsReportArchive(private val directory: File) {
         if (expected.records.isEmpty()) return@synchronized null
         val current = inventory() ?: return@synchronized null
         if (current != expected) return@synchronized null
-        buildString {
-            append("DPpass DPTS archive export v1\n")
-            append("records=${current.records.size} damaged=${current.damaged.size} blocked=${current.blocked}\n")
-            append("Archived snapshots only; not a diagnostic result or training input.\n")
-            for (record in current.records) {
-                val reportBytes = record.report.encodeToByteArray().size
-                val csvBytes = record.csv?.encodeToByteArray()?.size ?: 0
-                append("\n=== RECORD ${record.id} saved_epoch_ms=${record.time} ===\n")
-                append("report_utf8_bytes=$reportBytes\n")
-                append(record.report)
-                append("\ncsv_utf8_bytes=$csvBytes\n")
-                record.csv?.let { append(it) }
-                append("\n=== END RECORD ===\n")
-            }
-        }
+        DptsArchiveDocument.encode(DptsArchiveDocument.Snapshot(current.records, current.damaged.size, current.blocked))
     }
 
     fun deleteDamaged(expected: Damaged): Boolean = synchronized(lock) {
@@ -195,9 +181,10 @@ internal class DptsReportArchive(private val directory: File) {
     companion object {
         const val MAX_RECORDS = 20
         const val MAX_FIELD_BYTES = 128 * 1024
+        const val ID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
         private const val MAX_RECORD_BYTES = 20 + 2 * MAX_FIELD_BYTES
         private const val MAGIC = 0x44505231 // DPR1
-        private val NAME = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.report")
+        private val NAME = Regex("$ID_PATTERN\\.report")
         private val lock = Any()
     }
 }

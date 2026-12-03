@@ -7,7 +7,11 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 READ_ONLY = {
     "app-update-policy.yml": ("ReleaseUpdatePolicyTest", "UpdateCacheTest"),
-    "dpts-workspace.yml": ("Dpts*Test", "PendingDocumentExportTest"),
+    "dpts-workspace.yml": (
+        ":engine:test", "engine/xray/Dpts*.kt", "engine/xray/Dpts*Test.kt",
+        "com.dpsmpx.dppass.engine.xray.Dpts*Test",
+        ":app:testDebugUnitTest", "PendingDocumentExportTest",
+    ),
     "expiry-reminders.yml": ("Expiry*Test", "SubscriptionJobOwnershipTest"),
     "subscription-fetch.yml": (":subscriptions:test", "SubscriptionAutoUpdateTest"),
     "byedpi-quality.yml": ("tools/byedpi/build_android.py", "--quality-smoke"),

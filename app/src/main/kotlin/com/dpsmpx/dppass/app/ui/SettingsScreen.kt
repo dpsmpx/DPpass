@@ -430,6 +430,13 @@ class SettingsScreen(host: Host) : Screen(host) {
                 )
                 addView(Ui.divider(context))
                 addView(
+                    Ui.ListRow(context, R.drawable.ic_check, context.getString(R.string.dpts_field_title))
+                        .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
+                        .onClick { host.push(DptsMediaFieldScreen(host)) },
+                    Ui.matchWidth(),
+                )
+                addView(Ui.divider(context))
+                addView(
                     Ui.ListRow(
                         context, R.drawable.ic_shield,
                         context.getString(R.string.root_capability_title),

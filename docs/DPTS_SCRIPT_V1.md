@@ -248,3 +248,129 @@ Files and sharing includes a searchable preset catalog with all, built-in and pe
 ### File picker lifecycle
 
 An import is bound to the exact live editor and its name/source snapshot when the file picker opens. The request is checked before reading the file and after asynchronous I/O. A changed draft, different screen, busy diagnostic, cancelled selection or recreated Activity cannot receive the stale import. Identical source still preserves its name; a different source requires confirmation even when the previous draft only has an unsaved name. No file-picker state or script text is put into an Activity instance-state bundle.
+
+### Open an exported DPTS archive on Android
+
+Choose **Files and sharing → Open exported archive** and pick a DPpass
+DPTS archive export v1. The list shows the number of reports and the
+number of entries omitted at export. Select a record to view the report
+and its CSV when present, copy or share the report, or export either field.
+Use **Save a copy to local archive** to keep the selected record with its
+original timestamp and a new local ID. The local limit is 20 reports and
+128 KiB per UTF-8 field.
+
+DPpass checks the entire file before showing it, including UTF-8 byte
+lengths and record IDs. Archived snapshots are for review and transfer.
+Opening the file leaves the editor and current diagnostic session intact.
+
+### Compare two saved runs on Android
+
+Open a report in a local or exported archive and choose **Compare DPTS
+runs**. The first report is the reference. Choose a repeat from the same
+archive. To compare reports from different files, first save both as
+local copies.
+
+The view shows recorded observations against the planned count for each
+phase, protocol and method. Deltas require two completed `dpts1` runs with
+matching ordered probes, host, network category and DNS context. For
+incomplete runs or different conditions, the view shows the available
+counts and the reason it cannot calculate a delta. Use **Export
+comparison** to save the aggregate as text. Use a separate device
+observation to verify playback.
+
+
+## RC14: comparable public media service transport matrices
+
+Three editable presets compare the public web endpoints `www.youtube.com`,
+`music.youtube.com` and `youtubei.googleapis.com`, separately, using the
+same 32-case plan: 16 HTTPS H1/H2 probes and 16 TLS-version probes, two
+public IPv4 indices, two repeats, plain and tlsrec-split, 5-second deadline
+per probe (160-second declared budget). Explicit `learn off`; no AUTO
+application or model updates. Use the same physical network and record
+which executor is active. These are protected Zapret2 diagnostic probes,
+not probes through the external ByeDPI executor. Different hosts do not
+necessarily share DNS addresses. A public web response, redirect, TLS or
+HTTP status is not a verified authenticated feed, audio stream or video.
+No CDN media URL, cookie or account information is requested or logged.
+
+The read-only DPTS workspace CI now triggers on compiler, learning, target
+catalog and engine test changes and executes the corresponding engine JVM
+suite as well as Android workspace tests. Text reports explicitly limit
+content verification to fixed HTML/JPEG resources, never audio/video.
+
+### Compare saved network matrices offline
+
+List record UUIDs with `python3 tools/device/read_dpts_archive.py archive.txt`.
+Pass the baseline UUID first, followed by any repeats from the same or
+another archive.
+
+```sh
+python3 tools/device/summarize_dpts_csv.py \
+  --archive archive.txt BASELINE_UUID \
+  --archive archive.txt REPEAT_UUID > comparison.md
+```
+
+Use up to eight archived `dpts1` network matrices per invocation. Separate
+CSV files remain supported in the positional form. Each run gets a summary
+with the observed TLS/QUIC stages and HTTP status classes for matched rows.
+HTTP responses remain separate from the verified content count.
+Deltas require complete runs with matching ordered plans, network categories,
+hosts, DNS fingerprints and DNS answer counts. Read the three media endpoint
+summaries individually because their hosts differ. The summary omits
+archive paths, UUIDs, hostnames, DNS fingerprints and saved report text.
+
+### Record an Android media field session
+
+Create one field log per device and physical network. Its three mode entries
+cover DPpass disconnected, Zapret2 VpnService and ByeDPI VpnService. Keep the
+same device, installed version, physical network, Android Private DNS setting
+and test content across the entries. Preserve the order in which you tried
+the modes. Use a new log if you change the Zapret2 QUIC to TCP setting.
+
+On Android, open **Settings → Media field journal**. Choose the network
+and settings, then select the tested mode and mark each result. The app
+saves a local draft as you go. The order follows the first recorded
+observation in each mode. If an already confirmed context changes, confirm
+its stability again before comparing the runs. Use **Export journal as
+JSON** to create the file for the summary tool. **Start a new journal**
+clears the draft after confirmation.
+
+You can also create the same journal off-device with a blank JSON template.
+
+```sh
+python3 tools/device/summarize_media_field.py template > media-field.json
+python3 tools/device/summarize_media_field.py report media-field.json > media-field.md
+```
+
+In the JSON context, choose `wifi`, `mobile`, `ethernet`, `other` or
+`unknown` for `network`, and `off`, `automatic`, `provider` or `unknown`
+for `private_dns`. Use `yes`, `no` or `unknown` for `stable` and
+`on`, `off` or `unknown` for `zapret2_quic_to_tcp`. Set `stable` to
+`yes` after confirming the conditions stayed the same across the runs.
+Record only these settings and the outcome values.
+
+Mark checks `pass`, `fail`, `inconclusive` or `not_run`. Use the same
+waiting limit for the same check in each mode. Record the Google page,
+YouTube feed refresh and thumbnails separately. For a new video, record
+start, 30 seconds of continuous playback and whether playback resumes
+after a seek. For YouTube Music, record thumbnails, audible start and
+30 seconds of continuous audio. A decisive playback follow-up requires
+a recorded start. Leave checks you did not attempt at `not_run`.
+
+To include the protected Zapret2 transport evidence, select up to three
+exact records from a DPTS archive. Each selected record must match the
+ordered 32-probe plan and the declared network category. Use one record
+per public endpoint.
+
+```sh
+python3 tools/device/summarize_media_field.py report media-field.json \
+  --archive archive.txt --matrix YOUTUBE_UUID --matrix MUSIC_UUID --matrix API_UUID > media-field.md
+```
+
+The report keeps the operator observations and archived transport results in
+separate sections. Paired counts use only decisive results in a confirmed
+context. A pair involving Zapret2 also requires a known QUIC to TCP setting.
+The transport section reports the planned denominator even for an interrupted
+matrix. The tool uses local files. A valid partial report exits with status 0;
+invalid input exits with status 2. Verify the installed candidate separately
+with `tools/device/verify_installed_candidate.py`.
