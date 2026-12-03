@@ -114,6 +114,7 @@ on:
         options:
           - artifact
           - prerelease
+          - desktop-assets
         default: artifact
         required: true
 
@@ -131,6 +132,7 @@ env:
 
 jobs:
   alpine-android:
+    if: github.event_name != 'workflow_dispatch' || inputs.publication != 'desktop-assets'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -623,3 +625,61 @@ jobs:
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
           fi
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets
+
+  publish-rc15-desktop:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/rc15-desktop-delivery' && inputs.publication == 'desktop-assets'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Publish verified RC15 desktop assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.8.3-rc.15
+          release="repos/$GITHUB_REPOSITORY/releases/tags/$tag"
+          gh api "$release" | jq -e '
+            .target_commitish == "ff53b04c7af7c6c948e8860df6147cb350c43d47" and
+            .prerelease and (.draft | not)
+          ' >/dev/null
+          cd "$(mktemp -d)"
+          linux=DPpass-Linux-x86_64-0.1.32-dev.zip
+          windows=dppass-windows-0.1.32-dev.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15772434991/zip" > "$linux"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15774015846/zip" > windows-artifact.zip
+          printf '%s  %s\n' c91792f1f343265fb865d7cd644e2eabd302d5d54da9a2d48facda44bd453ba3 windows-artifact.zip | sha256sum --check
+          unzip -p windows-artifact.zip "$windows" > "$windows"
+          printf '%s  %s\n' \
+            2284a2f4580552f6635b20effb5ddf36f2c492493717a4c5c22b56ece292ea50 "$linux" \
+            1a1d05f30a4c693f4cc48f01ee106a30ac6acd5969e7e82cd14538523b7fa675 "$windows" > DESKTOP-SHA256SUMS.txt
+          sha256sum --check DESKTOP-SHA256SUMS.txt
+          for file in "$linux" "$windows" DESKTOP-SHA256SUMS.txt; do
+            digest="$(sha256sum "$file" | cut -d' ' -f1)"
+            existing="$(gh api "$release" | jq -r --arg file "$file" '.assets[] | select(.name == $file) | .digest')"
+            if [[ -z "$existing" ]]; then
+              gh release upload "$tag" "$file" --repo "$GITHUB_REPOSITORY"
+            else
+              [[ "$existing" == "sha256:$digest" ]]
+            fi
+          done
+          cat > notes.md <<'EOF'
+          DPpass 0.8.3-rc.15 — предварительный выпуск из `main` (`ff53b04c7af7c6c948e8860df6147cb350c43d47`).
+
+          | Платформа | Комплект | Автоматическая проверка |
+          |---|---|---|
+          | Android ARM64 | Подписанный APK, `versionCode 171` | Сверены подпись DPpass, идентификатор пакета, версия и состав APK. [Сборка Android](https://github.com/dpsmpx/DPpass/actions/runs/47203225112) |
+          | Linux x86_64 | ZIP с PKGBUILD и архивом для Garuda/Arch | Прошли проверки TUN, маршрутов, DNS и очистки на ядре CI. [Комплект Linux](https://github.com/dpsmpx/DPpass/actions/runs/47197248106/artifacts/15772434991) |
+          | Windows x64 | ZIP с `setup.exe` и рантаймом Temurin | Проверены запускатель, оболочка, установка и удаление в Wine. [Комплект Windows](https://github.com/dpsmpx/DPpass/actions/runs/47197248106/artifacts/15774015846) |
+
+          SHA-256 APK указан в `SHA256SUMS.txt`, суммы настольных ZIP — в `DESKTOP-SHA256SUMS.txt`. Linux и Windows собраны на коммите `5bcf18856ab45ee112aef46cbaaee295c225206b`, который вошёл в `main` с тем же деревом файлов. На нём прошли все 37 проверок полного hostcheck. [Прогон CI](https://github.com/dpsmpx/DPpass/actions/runs/47197248106)
+
+          После RC14 добавлены открытие и сравнение архивов DPTS, полевой журнал медиасервисов Android и проверка UTF-8 при импорте файлов. Обновлены проверки сборки и описание состояния проекта. [Изменения после RC14](https://github.com/dpsmpx/DPpass/compare/v0.8.3-rc.14...v0.8.3-rc.15)
+
+          Физическая приёмка Android, Linux и Windows остаётся открытой. [Критерии приёмки](https://github.com/dpsmpx/DPpass/blob/v0.8.3-rc.15/docs/direction/ROADMAP/README.md)
+          EOF
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title 'DPpass 0.8.3-rc.15 — Android, Linux and Windows' \
+            --notes-file notes.md --prerelease --latest=false
