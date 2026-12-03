@@ -609,6 +609,7 @@ object DptsScript {
         )
         appendLine("AUTO: not_applied; DNS/routes/QUIC/VPN profile unchanged.")
         appendLine("3xx/4xx HTTP proves transport only; TLS/QUIC does not prove API POST or video.")
+        appendLine("Content scope: fixed public HTML/JPEG only; authenticated feed, audio and video playback not measured.")
         appendLine("IP addresses, private paths, cookies, certificates and response bodies not exported.")
     }
 }

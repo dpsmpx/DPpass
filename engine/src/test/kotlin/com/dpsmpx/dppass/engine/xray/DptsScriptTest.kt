@@ -64,6 +64,17 @@ class DptsScriptTest {
         val generic = report("example.org", "https")
         assertTrue(generic.contains("bounded_http_success=1/1"))
         assertTrue(generic.contains("content_verified=0/1"))
+        val music = report("music.youtube.com", "https")
+        assertTrue(music.contains("bounded_http_success=1/1"))
+        assertTrue(music.contains("content_verified=0/1"))
+        assertTrue(music.contains("audio and video playback not measured"))
+        assertTrue(music.contains("LEARNING: disabled."))
+        val musicDenied = report("music.youtube.com", "https") {
+            it.copy(result = it.result.copy(httpStatus = 403, bodyBytes = 0, outcome = "http_status"))
+        }
+        assertTrue(musicDenied.contains("transport=1/1"))
+        assertTrue(musicDenied.contains("bounded_http_success=0/1"))
+        assertTrue(musicDenied.contains("content_verified=0/1"))
         val home = report("www.youtube.com", "https")
         assertTrue(home.contains("content_verified=1/1"))
         val api = report("youtubei.googleapis.com", "https")

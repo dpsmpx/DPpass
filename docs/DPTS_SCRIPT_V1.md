@@ -263,3 +263,8 @@ not probes through the external ByeDPI executor. Different hosts do not
 necessarily share DNS addresses. A public web response, redirect, TLS or
 HTTP status is not a verified authenticated feed, audio stream or video.
 No CDN media URL, cookie or account information is requested or logged.
+
+The read-only DPTS workspace CI now triggers on compiler, learning, target
+catalog and engine test changes and executes the corresponding engine JVM
+suite as well as Android workspace tests. Text reports explicitly limit
+content verification to fixed HTML/JPEG resources, never audio/video.
