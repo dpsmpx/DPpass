@@ -80,6 +80,25 @@ class MatrixComparisonTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse("x" * (128 * 1024 + 1))
 
+    def test_summary_classifies_matched_transport_observations(self):
+        without_evidence = dict(handshake_verified="false", transport_verified="false",
+                                bounded_http_success="false", content_verified="false", body_bytes_bounded="0")
+        missing = {k: "" for k in HEADER[15:]}
+        run = parse(export(
+            row(run_state="incomplete"),
+            row(run_state="incomplete", step="1", attempt="2", tls_stage="clienthello_sent",
+                http_status="0", **without_evidence),
+            row(run_state="incomplete", step="2", attempt="3", http_status="403",
+                bounded_http_success="false", content_verified="false"),
+            row(run_state="incomplete", step="3", protocol="h2", tls_stage="private.example",
+                http_status="999", **without_evidence),
+            row(run_state="incomplete", step="4", protocol="h2", attempt="2", binding="missing", **missing),
+        ))
+        summary = render([run])
+        self.assertIn("TLS/QUIC stages among matched rows: clienthello_sent=1, other=1, tls_verified=2.", summary)
+        self.assertIn("HTTP status classes among matched rows: 2xx=1, 4xx=1, none=1, other=1.", summary)
+        self.assertNotIn("private.example", summary)
+
     def test_archive_selection_preserves_comparison_order_and_redaction(self):
         first = export(row())
         repeat = export(row(transport_verified="false", bounded_http_success="false", content_verified="false"))

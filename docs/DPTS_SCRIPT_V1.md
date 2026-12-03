@@ -282,7 +282,9 @@ python3 tools/device/summarize_dpts_csv.py \
 ```
 
 Use up to eight archived `dpts1` network matrices per invocation. Separate
-CSV files remain supported in the positional form. Each run gets a summary.
+CSV files remain supported in the positional form. Each run gets a summary
+with the observed TLS/QUIC stages and HTTP status classes for matched rows.
+HTTP responses remain separate from the verified content count.
 Deltas require complete runs with matching ordered plans, network categories,
 hosts, DNS fingerprints and DNS answer counts. Read the three media endpoint
 summaries individually because their hosts differ. The summary omits
