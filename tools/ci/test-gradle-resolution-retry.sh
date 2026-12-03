@@ -84,6 +84,16 @@ case "$MODE" in
     fi
     exit 7
     ;;
+  verification429|kept_going_compile429)
+    echo "> Could not resolve all artifacts for configuration ':app:debugUnitTestRuntimeClasspath'."
+    echo 'Received status code 429 from server: Too Many Requests'
+    if [[ "$MODE" == verification429 ]]; then
+      echo 'Dependency verification failed for configuration'
+    else
+      echo 'e: Compilation failed'
+    fi
+    exit 8
+    ;;
   other)
     echo 'compilation error'
     exit 6
@@ -119,5 +129,7 @@ check mixed429 0 4
 check config401 7 1
 check config403 7 1
 check mixed429403 7 2
+check verification429 8 1
+check kept_going_compile429 8 1
 check other 6 1
 echo 'Gradle resolution retry fixtures passed'

@@ -13,6 +13,11 @@ for attempt in 1 2 3 4; do
   set -e
   if (( status == 0 )); then exit 0; fi
   if (( attempt == 4 )); then exit "$status"; fi
+  # A dependency error elsewhere in the log cannot make a verification,
+  # compilation, or test failure safe to retry.
+  if grep -Eiq 'Dependency verification failed|^e: |There were failing tests| > .* FAILED$|[0-9]+ tests? completed, [1-9][0-9]* failed' "$log"; then
+    exit "$status"
+  fi
   # A task may fail before execution when its runtime classpath cannot be
   # downloaded. Retry only the narrow, observed HTTP 429 dependency case;
   # actual test failures and multiple failed tasks remain terminal.
@@ -22,8 +27,7 @@ for attempt in 1 2 3 4; do
        ! grep -Eq '^> Task :app:testDebugUnitTest FAILED$' "$log" ||
        ! grep -Eq '^> Could not resolve all files for configuration .*debugUnitTestRuntimeClasspath' "$log" ||
        ! grep -Eq 'Could not download ' "$log" ||
-       ! grep -Eq 'Received status code 429 from server' "$log" ||
-       grep -Eq '(^|[[:space:]])[0-9]+ tests? completed, [1-9][0-9]* failed|^There were failing tests|^.* > .* FAILED$|^e: ' "$log"; then
+       ! grep -Eq 'Received status code 429 from server' "$log"; then
       exit "$status"
     fi
   fi
