@@ -1,10 +1,10 @@
 package com.dpsmpx.dppass.app
 
-import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Test
 import java.io.ByteArrayInputStream
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class BoundedDocumentReadTest {
     @Test
@@ -14,12 +14,12 @@ class BoundedDocumentReadTest {
             override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, minOf(len, 2))
         }
 
-        assertArrayEquals(bytes, input.readWithin(bytes.size))
+        assertContentEquals(bytes, input.readWithin(bytes.size))
     }
 
     @Test
     fun treatsAnEmptyStreamAsEmptyData() {
-        assertArrayEquals(byteArrayOf(), byteArrayOf().inputStream().readWithin(0))
+        assertContentEquals(byteArrayOf(), byteArrayOf().inputStream().readWithin(0))
     }
 
     @Test
