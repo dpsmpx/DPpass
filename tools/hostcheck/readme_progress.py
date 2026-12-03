@@ -31,6 +31,8 @@ import os
 import re
 import sys
 
+from check_decisions import HEADING
+
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 README = os.path.join(PROJ, "README.md")
 ROADMAP_DIR = os.path.join(PROJ, "docs", "direction", "ROADMAP")
@@ -101,11 +103,15 @@ def stages(problems):
     return out
 
 
-def decisions():
-    text = read(DECISIONS)
-    accepted = re.split(r"^### (D-\d{2})\b", "\n".join(section(text, "Принятые")), flags=re.M)
+def replaced_decision(body):
+    status = re.compile(r"^\*\*Состояние\.\*\*.*\bзаменено\b", re.MULTILINE | re.DOTALL | re.IGNORECASE)
+    return any(status.search(paragraph) for paragraph in body.split("\n\n"))
+
+
+def decisions(text):
+    accepted = HEADING.split("\n".join(section(text, "Принятые")))
     total = (len(accepted) - 1) // 2
-    replaced = sum(1 for body in accepted[2::2] if re.search(r"\*\*Состояние\.\*\*[^\n]*заменено", body))
+    replaced = sum(replaced_decision(body) for body in accepted[2::2])
     deferred = [line for line in section(text, "Отложено") if line.startswith("|") and not line.startswith("|---")]
     return total, replaced, max(len(deferred) - 1, 0)  # минус строка заголовка таблицы
 
@@ -171,7 +177,7 @@ def main():
     check = "--check" in sys.argv[1:]
     problems = []
     try:
-        block = render(stages(problems), decisions(), todo(), audits())
+        block = render(stages(problems), decisions(read(DECISIONS)), todo(), audits())
         readme = read(README)
     except Broken as e:
         print(f"✗ README: {e}")
