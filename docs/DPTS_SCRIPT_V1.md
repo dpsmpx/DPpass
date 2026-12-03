@@ -318,3 +318,49 @@ Deltas require complete runs with matching ordered plans, network categories,
 hosts, DNS fingerprints and DNS answer counts. Read the three media endpoint
 summaries individually because their hosts differ. The summary omits
 archive paths, UUIDs, hostnames, DNS fingerprints and saved report text.
+
+### Record an Android media field session
+
+Create one field log per device and physical network. Its three mode entries
+cover DPpass disconnected, Zapret2 VpnService and ByeDPI VpnService. Keep the
+same device, installed version, physical network, Android Private DNS setting
+and test content across the entries. Preserve the order in which you tried
+the modes. Use a new log if you change the Zapret2 QUIC to TCP setting.
+
+```sh
+python3 tools/device/summarize_media_field.py template > media-field.json
+python3 tools/device/summarize_media_field.py report media-field.json > media-field.md
+```
+
+In the JSON context, choose `wifi`, `mobile`, `ethernet`, `other` or
+`unknown` for `network`, and `off`, `automatic`, `provider` or `unknown`
+for `private_dns`. Use `yes`, `no` or `unknown` for `stable` and
+`on`, `off` or `unknown` for `zapret2_quic_to_tcp`. Set `stable` to
+`yes` after confirming the conditions stayed the same across the runs.
+Record only these settings and the outcome values.
+
+Mark checks `pass`, `fail`, `inconclusive` or `not_run`. Use the same
+waiting limit for the same check in each mode. Record the Google page,
+YouTube feed refresh and thumbnails separately. For a new video, record
+start, 30 seconds of continuous playback and whether playback resumes
+after a seek. For YouTube Music, record thumbnails, audible start and
+30 seconds of continuous audio. A decisive playback follow-up requires
+a recorded start. Leave checks you did not attempt at `not_run`.
+
+To include the protected Zapret2 transport evidence, select up to three
+exact records from a DPTS archive. Each selected record must match the
+ordered 32-probe plan and the declared network category. Use one record
+per public endpoint.
+
+```sh
+python3 tools/device/summarize_media_field.py report media-field.json \
+  --archive archive.txt --matrix YOUTUBE_UUID --matrix MUSIC_UUID --matrix API_UUID > media-field.md
+```
+
+The report keeps the operator observations and archived transport results in
+separate sections. Paired counts use only decisive results in a confirmed
+context. A pair involving Zapret2 also requires a known QUIC to TCP setting.
+The transport section reports the planned denominator even for an interrupted
+matrix. The tool uses local files. A valid partial report exits with status 0;
+invalid input exits with status 2. Verify the installed candidate separately
+with `tools/device/verify_installed_candidate.py`.
