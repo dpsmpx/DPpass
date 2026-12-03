@@ -28,7 +28,7 @@ func NewExecutorSet(entries ...Capabilities) (ExecutorSet,error) {
         // retains the original capability value.
         owned:=Capabilities{kind:c.kind,supported:make(map[Support]struct{},len(c.supported))}
         for entry:=range c.supported {
-            if !SupportsMethod(entry.Transport,entry.MethodID) {
+            if !SupportsMethod(entry.Transport,entry.MethodID) || !executorImplements(c.kind, entry) {
                 return ExecutorSet{},fmt.Errorf("invalid registered method/transport")
             }
             owned.supported[entry]=struct{}{}

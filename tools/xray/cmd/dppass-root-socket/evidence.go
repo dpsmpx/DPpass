@@ -75,12 +75,12 @@ func (j *evidenceJournal) begin() *observedFlow {
 	return &observedFlow{journal: j, epoch: j.current()}
 }
 
-func (f *observedFlow) preferPass(transport localdpi.Transport) bool {
+func (f *observedFlow) autoPolicy(transport localdpi.Transport) localdpi.AutoPolicy {
 	j := f.journal
 	current, mask := j.readEpoch()
 	if current.generation == 0 || current != f.epoch ||
 		(transport != localdpi.TLS && transport != localdpi.HTTP) {
-		return true
+		return localdpi.AutoPolicy{Preferred: "pass"}
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -88,7 +88,7 @@ func (f *observedFlow) preferPass(transport localdpi.Transport) bool {
 	// change the cadence of a new network or a newly published ranking.
 	latest, latestMask := j.readEpoch()
 	if current != latest || current.generation < j.rankingGeneration {
-		return true
+		return localdpi.AutoPolicy{Preferred: "pass"}
 	}
 	mask = latestMask
 	if current.generation != j.rankingGeneration {
@@ -106,13 +106,11 @@ func (f *observedFlow) preferPass(transport localdpi.Transport) bool {
 	}
 	j.rankMask = mask
 	j.selections[transport] = (j.selections[transport] + 1) % rootExplorationPeriod
-	preferredPass := mask&(1<<(transport-localdpi.TLS)) != 0
-	// Sample both registered actions in either ranking direction.
-	// Each registered action supplies evidence only for its own model output.
-	if j.selections[transport] == 0 {
-		return !preferredPass
+	preferred := "split"
+	if mask&(1<<(transport-localdpi.TLS)) != 0 {
+		preferred = "pass"
 	}
-	return preferredPass
+	return localdpi.AutoPolicy{Preferred: preferred, SampleAlternate: j.selections[transport] == 0}
 }
 
 func (f *observedFlow) applied(decision firstDecision) {
