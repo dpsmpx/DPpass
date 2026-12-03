@@ -45,17 +45,7 @@ internal class DptsReportArchive(private val directory: File) {
         if (!NAME.matches(file.name) || !Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return null
         if (file.length() !in 0L..MAX_RECORD_BYTES.toLong()) return null
         return runCatching {
-            Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
-                val out = ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                while (out.size() <= MAX_RECORD_BYTES) {
-                    val n = input.read(buffer, 0, minOf(buffer.size, MAX_RECORD_BYTES + 1 - out.size()))
-                    if (n < 0) break
-                    if (n == 0) return null
-                    out.write(buffer, 0, n)
-                }
-                out.toByteArray().takeIf { it.size <= MAX_RECORD_BYTES }
-            }
+            Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { it.readWithin(MAX_RECORD_BYTES) }
         }.getOrNull()
     }
 
