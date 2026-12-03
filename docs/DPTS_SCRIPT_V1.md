@@ -249,6 +249,20 @@ Files and sharing includes a searchable preset catalog with all, built-in and pe
 
 An import is bound to the exact live editor and its name/source snapshot when the file picker opens. The request is checked before reading the file and after asynchronous I/O. A changed draft, different screen, busy diagnostic, cancelled selection or recreated Activity cannot receive the stale import. Identical source still preserves its name; a different source requires confirmation even when the previous draft only has an unsaved name. No file-picker state or script text is put into an Activity instance-state bundle.
 
+### Open an exported DPTS archive on Android
+
+Choose **Files and sharing → Open exported archive** and pick a DPpass
+DPTS archive export v1. The list shows the number of reports and the
+number of entries omitted at export. Select a record to view the report
+and its CSV when present, copy or share the report, or export either field.
+Use **Save a copy to local archive** to keep the selected record with its
+original timestamp and a new local ID. The local limit is 20 reports and
+128 KiB per UTF-8 field.
+
+DPpass checks the entire file before showing it, including UTF-8 byte
+lengths and record IDs. Archived snapshots are for review and transfer.
+Opening the file leaves the editor and current diagnostic session intact.
+
 
 ## RC14: comparable public media service transport matrices
 
