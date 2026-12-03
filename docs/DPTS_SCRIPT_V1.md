@@ -327,6 +327,16 @@ same device, installed version, physical network, Android Private DNS setting
 and test content across the entries. Preserve the order in which you tried
 the modes. Use a new log if you change the Zapret2 QUIC to TCP setting.
 
+On Android, open **Settings → Media field journal**. Choose the network
+and settings, then select the tested mode and mark each result. The app
+saves a local draft as you go. The order follows the first recorded
+observation in each mode. If an already confirmed context changes, confirm
+its stability again before comparing the runs. Use **Export journal as
+JSON** to create the file for the summary tool. **Start a new journal**
+clears the draft after confirmation.
+
+You can also create the same journal off-device with a blank JSON template.
+
 ```sh
 python3 tools/device/summarize_media_field.py template > media-field.json
 python3 tools/device/summarize_media_field.py report media-field.json > media-field.md
