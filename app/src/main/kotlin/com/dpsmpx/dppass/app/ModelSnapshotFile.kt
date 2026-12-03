@@ -14,20 +14,7 @@ internal object ModelSnapshotFile {
         require(maxBytes in 1 until Int.MAX_VALUE)
         return try {
             if (!source.isFile || source.length() !in 1L..maxBytes.toLong()) return null
-            source.inputStream().use { input ->
-                val buffer = java.io.ByteArrayOutputStream()
-                val chunk = ByteArray(minOf(8192, maxBytes + 1))
-                var total = 0
-                while (total <= maxBytes) {
-                    val n = input.read(chunk, 0, minOf(chunk.size, maxBytes + 1 - total))
-                    if (n < 0) break
-                    if (n == 0) return null
-                    total += n
-                    if (total > maxBytes) return null
-                    buffer.write(chunk, 0, n)
-                }
-                buffer.toByteArray().takeIf { it.isNotEmpty() }
-            }
+            source.inputStream().use { it.readWithin(maxBytes)?.takeIf(ByteArray::isNotEmpty) }
         } catch (_: IOException) {
             null
         } catch (_: SecurityException) {

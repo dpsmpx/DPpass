@@ -3,11 +3,15 @@ on:
   pull_request:
     paths:
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/Dpts*.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/BoundedDocumentRead.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ModelSnapshotFile.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PendingDocumentExport.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/MainActivity.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/Zapret2AutoTestScreen.kt'
       - 'app/src/main/res/values*/strings.xml'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/Dpts*Test.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/BoundedDocumentReadTest.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/ModelSnapshotFileTest.kt'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/PendingDocumentExportTest.kt'
       - 'engine/src/main/kotlin/com/dpsmpx/dppass/engine/xray/Dpts*.kt'
       - 'engine/src/main/kotlin/com/dpsmpx/dppass/engine/xray/Zapret2*Probe*.kt'
@@ -37,5 +41,10 @@ jobs:
           bash tools/ci/gradle-resolution-retry.sh :engine:test
           --tests 'com.dpsmpx.dppass.engine.xray.Dpts*Test'
           --tests 'com.dpsmpx.dppass.engine.xray.Zapret2*Test'
-      - name: Test DPTS file and archive workspace
-        run: bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests 'com.dpsmpx.dppass.app.Dpts*Test' --tests com.dpsmpx.dppass.app.PendingDocumentExportTest
+      - name: Test bounded Android document reads and DPTS workspace
+        run: >-
+          bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest
+          --tests 'com.dpsmpx.dppass.app.Dpts*Test'
+          --tests com.dpsmpx.dppass.app.BoundedDocumentReadTest
+          --tests com.dpsmpx.dppass.app.ModelSnapshotFileTest
+          --tests com.dpsmpx.dppass.app.PendingDocumentExportTest

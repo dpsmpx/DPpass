@@ -148,7 +148,7 @@ class MainActivity : Activity(), Host {
             StorageLost.find(restored)?.let { problem(getString(R.string.storage_lost_title), it) }
             pendingImport?.let {
                 pendingImport = null
-                importText(it)
+                if (!AppGraph.storageRecovery.blocked()) importText(it)
             }
         }
         scope.launch { TunnelState.status.collect { changed() } }
@@ -674,29 +674,16 @@ class MainActivity : Activity(), Host {
         scope.launch {
             val text = withContext(Dispatchers.IO) {
                 try {
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        val bytes = input.readNBytesCompat(ImportFlow.MAX_FILE_BYTES + 1)
-                        if (bytes.size > ImportFlow.MAX_FILE_BYTES) null else String(bytes, Charsets.UTF_8)
-                    }
+                    contentResolver.openInputStream(uri)?.use { it.readUtf8Document(ImportFlow.MAX_FILE_BYTES) }
                 } catch (e: IOException) {
                     null
                 } catch (e: SecurityException) {
                     null
                 }
             }
-            if (text == null) toast(getString(R.string.import_file_failed)) else importText(text)
+            if (AppGraph.storageRecovery.blocked()) return@launch
+            if (text == null) toast(getString(R.string.import_file_failed)) else deliver(text)
         }
-    }
-
-    private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
-        val buf = ByteArray(16 * 1024)
-        while (out.size() < limit) {
-            val n = read(buf, 0, minOf(buf.size, limit - out.size()))
-            if (n < 0) break
-            out.write(buf, 0, n)
-        }
-        return out.toByteArray()
     }
 
     /** Android 13+: без разрешения не видно ни уведомления туннеля, ни напоминаний (D-76); туннель работает и без него. */
@@ -737,7 +724,8 @@ class MainActivity : Activity(), Host {
                 pendingVpnReconnect = false
                 vpnConsentRefused()
             }
-            requestCode == REQUEST_FILE && resultCode == RESULT_OK -> data?.data?.let(::readFile)
+            requestCode == REQUEST_FILE && resultCode == RESULT_OK ->
+                data?.data?.let(::readFile) ?: toast(getString(R.string.import_file_failed))
             requestCode == REQUEST_DPTS_FILE -> {
                 val uri = data?.data
                 if (resultCode == RESULT_OK && uri != null) {
