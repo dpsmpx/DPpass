@@ -12,6 +12,7 @@ import (
     "strings"
     "net"
     "maps"
+    "slices"
     "sync"
     "time"
     "strconv"
@@ -23,19 +24,7 @@ import (
 var socketCapabilities = newSocketCapabilities()
 
 func newSocketCapabilities() localdpi.Capabilities {
-    entries := []localdpi.Support{}
-    for _, id := range []string{"split-1","split","fake-3","fake-5","disorder","tlsrec-split","pass"} {
-        entries = append(entries, localdpi.Support{Transport:localdpi.TLS,MethodID:id})
-    }
-    // The catalog and the protected socket planner both restrict
-    // split-1 and tlsrec-split to TLS.
-    for _, id := range []string{"split","fake-3","fake-5","disorder","pass"} {
-        entries = append(entries, localdpi.Support{Transport:localdpi.HTTP,MethodID:id})
-    }
-    for _, id := range []string{"fake-3","fake-5","pass"} {
-        entries = append(entries, localdpi.Support{Transport:localdpi.QUIC,MethodID:id})
-    }
-    caps, err := localdpi.NewCapabilities(localdpi.VPNSocket,false,entries)
+    caps, err := localdpi.RuntimeCapabilities(localdpi.VPNSocket, false)
     if err != nil { panic("invalid compiled socket capabilities: "+err.Error()) }
     return caps
 }
@@ -424,17 +413,16 @@ func (a *adaptiveSelector) choosePolicy(host string, candidates []string, direct
 }
 
 func (a *adaptiveSelector) choosePolicyLocked(host string, candidates []string, directFirst bool) (string, uint64, uint64) {
-    // A future executor may advertise no candidates, or no direct baseline.
-    // Do not synthesize an unsupported method or divide by zero.
     if len(candidates)==0 { return "",a.generation,0 }
-    hasPass := false
-    for _,candidate:=range candidates { if candidate=="pass" { hasPass=true;break } }
-    directFirst = directFirst && hasPass
-    if host == "" { if directFirst { return "pass", a.generation, 0 }; return candidates[0], a.generation, 0 }
+    transport := nnHostTransport(host)
+    directFirst = directFirst && slices.Contains(candidates, "pass") && a.capabilities.Allows(transport, "pass")
+    if host == "" {
+        choice := a.capabilities.ChooseAuto(transport, candidates, localdpi.AutoPolicy{Baseline: directFirst})
+        return choice.Method, a.generation, 0
+    }
     e := a.entryLocked(host)
     now := time.Now()
     blocked := func(strategy string) bool {
-        if e.cooldown == nil { return false }
         until, exists := e.cooldown[strategy]
         if !exists { return false }
         if !now.Before(until) {
@@ -443,73 +431,35 @@ func (a *adaptiveSelector) choosePolicyLocked(host string, candidates []string, 
         }
         return true
     }
-    if e.preferred != "" {
-        for _, candidate := range candidates {
-            if candidate == e.preferred && !blocked(e.preferred) {
-                return e.preferred, a.generation, e.entryID
-            }
-        }
-        if blocked(e.preferred) {
-            // The alternate was verified 3/3 on the same pinned addresses
-            // during the same explicit scan. It remains scoped to this
-            // host and generation; no retry within an existing TCP flow.
-            fallback := e.retireWithFallback(host,now,a.capabilities)
-            if fallback != "" {
-                for _, candidate := range candidates {
-                    if candidate == fallback {
-                        e.preferred = fallback
-                        e.probeSeeded = true
-                        return fallback, a.generation, e.entryID
-                    }
-                }
-            }
+    if e.preferred != "" && blocked(e.preferred) {
+        // The alternate was verified on the same addresses in the same scan.
+        fallback := e.retireWithFallback(host,now,a.capabilities)
+        if a.capabilities.Allows(transport, fallback) && slices.Contains(candidates, fallback) {
+            e.preferred = fallback
+            e.probeSeeded = true
+            return fallback, a.generation, e.entryID
         }
     }
-    if directFirst && e.index == 0 && !blocked("pass") {
-        e.index++
-        if e.usage == nil { e.usage = make(map[string]int) }
-        e.usage["pass"]++
-        return "pass", a.generation, e.entryID
-    }
-    // Preserve established candidate ordering and the plain baseline
-    // unless an independent timeout-based circuit breaker is active.
+
     index := e.index
     if directFirst && index > 0 { index-- }
-    tag := candidates[index%len(candidates)]
-    available := false
-    for offset := 0; offset < len(candidates); offset++ {
-        choice := candidates[(index+offset)%len(candidates)]
-        if !blocked(choice) {
-            tag = choice
-            available = true
-            break
-        }
+    choice := a.capabilities.ChooseAuto(transport, candidates, localdpi.AutoPolicy{
+        Preferred: e.preferred,
+        Baseline: directFirst && e.index == 0,
+        Rotation: index,
+        SkipRanking: e.index%5 == 4,
+        OnCooldown: blocked,
+        Rank: func(eligible []string) (string, bool) {
+            return a.neural.rank(adaptiveHostOnly(host), eligible, e.usage)
+        },
+    })
+    if choice.Retained || choice.Method == "" {
+        return choice.Method, a.generation, e.entryID
     }
-    // The optional locally generated MLP influences cold-start ordering only;
-    // every fifth connection still explores the deterministic rotation.
-    // A local neural prior must not suppress the plain TCP baseline.
-    // Always try "pass" when its deterministic turn arrives, even with MLP.
-    if available && tag != "pass" && e.index%5 != 4 {
-        rankCandidates := candidates
-        // Filter before ranking, otherwise a cooled highest score prevents
-        // the model from considering its next eligible choice.
-        if len(e.cooldown) != 0 {
-            var scratch [8]string
-            rankCandidates = scratch[:0]
-            for _, candidate := range candidates {
-                if !blocked(candidate) { rankCandidates = append(rankCandidates,candidate) }
-            }
-        }
-        if ranked, ok := a.neural.rank(adaptiveHostOnly(host), rankCandidates, e.usage); ok {
-            tag = ranked
-        }
-    }
-    // If every candidate is cooled, keep deterministic rotation rather
-    // than inventing a method or indefinitely starving a new connection.
     e.index++
     if e.usage == nil { e.usage = make(map[string]int) }
-    if e.usage[tag] < 100 { e.usage[tag]++ }
-    return tag, a.generation, e.entryID
+    if e.usage[choice.Method] < 100 { e.usage[choice.Method]++ }
+    return choice.Method, a.generation, e.entryID
 }
 
 // First real TCP reply is reachability only. Never train the MLP here.
