@@ -263,6 +263,21 @@ DPpass checks the entire file before showing it, including UTF-8 byte
 lengths and record IDs. Archived snapshots are for review and transfer.
 Opening the file leaves the editor and current diagnostic session intact.
 
+### Compare two saved runs on Android
+
+Open a report in a local or exported archive and choose **Compare DPTS
+runs**. The first report is the reference. Choose a repeat from the same
+archive. To compare reports from different files, first save both as
+local copies.
+
+The view shows recorded observations against the planned count for each
+phase, protocol and method. Deltas require two completed `dpts1` runs with
+matching ordered probes, host, network category and DNS context. For
+incomplete runs or different conditions, the view shows the available
+counts and the reason it cannot calculate a delta. Use **Export
+comparison** to save the aggregate as text. Use a separate device
+observation to verify playback.
+
 
 ## RC14: comparable public media service transport matrices
 

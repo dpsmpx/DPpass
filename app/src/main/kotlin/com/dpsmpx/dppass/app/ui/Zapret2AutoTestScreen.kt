@@ -26,6 +26,7 @@ import com.dpsmpx.dppass.app.DptsCompletedRun
 import com.dpsmpx.dppass.app.DptsCsv
 import com.dpsmpx.dppass.app.DptsDiagnosticJob
 import com.dpsmpx.dppass.app.DptsLocalSuite
+import com.dpsmpx.dppass.app.DptsMatrixComparison
 import com.dpsmpx.dppass.app.DptsReportArchive
 import com.dpsmpx.dppass.app.DptsReportCopy
 import com.dpsmpx.dppass.app.DptsRunWindow
@@ -947,7 +948,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                     dialog.setItems(labels.toTypedArray()) { _, index ->
                         if (!diagnostic.busy) {
                             if (index < records.size) {
-                                showArchivedReport(records[index])
+                                showArchivedReport(records[index], records)
                             } else {
                                 confirmDamagedReport(damaged[index - records.size])
                             }
@@ -1007,7 +1008,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
     internal fun offerImportedArchive(snapshot: DptsArchiveDocument.Snapshot) {
         if (archiveBusy || diagnostic.busy || !view.isShown || AppGraph.storageRecovery.blocked()) return
         val labels = snapshot.records.map { record ->
-            dateTime(record.time) + " · " + record.id.take(8) + (if (record.csv != null) " · CSV" else "")
+            archiveRecordLabel(record) + (if (record.csv != null) " · CSV" else "")
         }
         val dialog = Ui.secure(
             AlertDialog.Builder(context)
@@ -1017,9 +1018,12 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 .show(),
         )
         dialog.listView.setOnItemClickListener { _, _, index, _ ->
-            showArchivedReport(snapshot.records[index], imported = true)
+            showArchivedReport(snapshot.records[index], snapshot.records, imported = true)
         }
     }
+
+    private fun archiveRecordLabel(record: DptsReportArchive.Record): String =
+        dateTime(record.time) + " · " + record.id.take(8)
 
     private fun showArchiveText(title: Int, text: String) {
         Ui.secure(
@@ -1028,7 +1032,9 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         )
     }
 
-    private fun showArchivedReport(record: DptsReportArchive.Record, imported: Boolean = false) {
+    private fun showArchivedReport(
+        record: DptsReportArchive.Record, records: List<DptsReportArchive.Record>, imported: Boolean = false,
+    ) {
         if (archiveBusy || diagnostic.busy || !view.isShown || AppGraph.storageRecovery.blocked()) return
         val actions = mutableListOf<Pair<Int, () -> Unit>>(
             R.string.dpts_archive_view to { showArchiveText(R.string.dpts_archive_view, record.report) },
@@ -1049,6 +1055,12 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         record.csv?.let { csv ->
             actions += R.string.dpts_archive_view_csv to { showArchiveText(R.string.dpts_archive_view_csv, csv) }
             actions += R.string.dpts_export_csv to { host.saveDocument("DPpass-DPTS-${record.id}.csv", csv) }
+            if (DptsMatrixComparison.hasHeader(csv)) {
+                val candidates = records.filter { it.id != record.id && DptsMatrixComparison.hasHeader(it.csv) }
+                if (candidates.isNotEmpty()) {
+                    actions += R.string.dpts_compare_title to { chooseMatrixRepeat(csv, candidates) }
+                }
+            }
         }
         if (imported) {
             actions += R.string.dpts_archive_save_copy to { saveArchiveReport(record.report, record.csv, record.time) }
@@ -1064,6 +1076,36 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                     }
                 }.setNegativeButton(android.R.string.cancel, null).show(),
         )
+    }
+
+    private fun chooseMatrixRepeat(reference: String, candidates: List<DptsReportArchive.Record>) {
+        Ui.secure(
+            AlertDialog.Builder(context)
+                .setTitle(R.string.dpts_compare_choose_repeat)
+                .setItems(candidates.map(::archiveRecordLabel).toTypedArray()) { _, index ->
+                    if (!archiveBusy && !diagnostic.busy && view.isShown && !AppGraph.storageRecovery.blocked()) {
+                        compareMatrices(reference, requireNotNull(candidates[index].csv))
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show(),
+        )
+    }
+
+    private fun compareMatrices(reference: String, repeat: String) {
+        archiveBusy = true
+        host.scope.launch {
+            try {
+                val review = withContext(Dispatchers.Default) { DptsMatrixComparison.review(reference, repeat) }
+                if (!diagnostic.busy && view.isShown && !AppGraph.storageRecovery.blocked()) {
+                    DptsMatrixComparisonDialog.show(context, review) { text ->
+                        if (!diagnostic.busy && view.isShown && !AppGraph.storageRecovery.blocked()) {
+                            host.saveDocument("DPpass-DPTS-comparison.txt", text)
+                        }
+                    }
+                }
+            } finally { archiveBusy = false }
+        }
     }
 
     private fun confirmArchiveDelete(record: DptsReportArchive.Record) {

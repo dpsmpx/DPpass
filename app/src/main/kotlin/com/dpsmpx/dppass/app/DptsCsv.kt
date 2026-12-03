@@ -10,7 +10,7 @@ import com.dpsmpx.dppass.engine.xray.Zapret2SiteSearch
 /** Read-only, bounded export. Missing and unbound observations never look like measured failures. */
 internal object DptsCsv {
     private val safeToken = Regex("[A-Za-z0-9][A-Za-z0-9._/-]{0,127}")
-    private val columns = listOf(
+    val columns = listOf(
         "format", "run_state", "interruption", "network", "host",
         "dns_fingerprint", "dns_answers", "step", "phase", "protocol", "method", "ip_index",
         "attempt", "timeout_ms", "binding", "outcome", "tls_stage", "alpn", "http_status",
@@ -18,7 +18,11 @@ internal object DptsCsv {
         "transport_verified", "bounded_http_success", "content_verified",
     )
 
-    private fun token(value: String): String = value.takeIf { safeToken.matches(it) }.orEmpty()
+    val header = columns.joinToString(",")
+
+    fun isToken(value: String): Boolean = safeToken.matches(value)
+
+    private fun token(value: String): String = value.takeIf(::isToken).orEmpty()
 
     fun render(
         plan: DptsPlan, network: String, prepared: Zapret2GoogleProbe,
@@ -32,7 +36,7 @@ internal object DptsCsv {
             complete -> "complete"
             else -> "incomplete"
         }
-        append(columns.joinToString(",")).append("\r\n")
+        append(header).append("\r\n")
         for ((index, spec) in plan.probes.withIndex()) {
             val row = rows.getOrNull(index)
             val matched = row != null && validDns && DptsScript.rowMatchesPreparation(spec, row, prepared)
