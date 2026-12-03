@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import sys
 
+from read_dpts_archive import load as load_archive, extract as extract_record
+
 HEADER = ("format,run_state,interruption,network,host,dns_fingerprint,dns_answers,"
           "step,phase,protocol,method,ip_index,attempt,timeout_ms,binding,outcome,"
           "tls_stage,alpn,http_status,body_bytes_bounded,elapsed_ms,applied_delta,"
@@ -190,15 +192,27 @@ def render(runs):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("csv", type=Path, nargs="+")
+    parser.add_argument("csv", type=Path, nargs="*")
+    parser.add_argument("--archive", action="append", nargs=2, metavar=("PATH", "UUID"), default=[],
+                        help="select a saved network matrix by its exact record UUID; repeat in comparison order")
     args = parser.parse_args(argv)
-    if not 1 <= len(args.csv) <= MAX_RUNS:
+    if args.csv and args.archive:
+        parser.error("provide CSV files or --archive selections separately")
+    sources = ([(path, None) for path in args.csv] if args.csv else
+               [(Path(path), ident) for path, ident in args.archive])
+    if not 1 <= len(sources) <= MAX_RUNS:
         parser.error("provide 1–8 matrix exports")
     runs = []
-    for i, path in enumerate(args.csv, 1):
+    archives = {}
+    for i, (path, ident) in enumerate(sources, 1):
         try:
-            with path.open("rb") as stream:
-                raw = stream.read(MAX_BYTES + 1)
+            if ident is None:
+                with path.open("rb") as stream:
+                    raw = stream.read(MAX_BYTES + 1)
+            else:
+                if path not in archives:
+                    archives[path] = load_archive(path)
+                raw = extract_record(archives[path], ident, "csv")
             if len(raw) > MAX_BYTES:
                 raise ValueError("CSV exceeds byte limit")
             runs.append(parse(raw.decode("utf-8-sig")))

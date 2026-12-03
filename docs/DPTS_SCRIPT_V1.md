@@ -268,3 +268,22 @@ The read-only DPTS workspace CI now triggers on compiler, learning, target
 catalog and engine test changes and executes the corresponding engine JVM
 suite as well as Android workspace tests. Text reports explicitly limit
 content verification to fixed HTML/JPEG resources, never audio/video.
+
+### Compare saved network matrices offline
+
+List record UUIDs with `python3 tools/device/read_dpts_archive.py archive.txt`.
+Pass the baseline UUID first, followed by any repeats from the same or
+another archive.
+
+```sh
+python3 tools/device/summarize_dpts_csv.py \
+  --archive archive.txt BASELINE_UUID \
+  --archive archive.txt REPEAT_UUID > comparison.md
+```
+
+Use up to eight archived `dpts1` network matrices per invocation. Separate
+CSV files remain supported in the positional form. Each run gets a summary.
+Deltas require complete runs with matching ordered plans, network categories,
+hosts, DNS fingerprints and DNS answer counts. Read the three media endpoint
+summaries individually because their hosts differ. The summary omits
+archive paths, UUIDs, hostnames, DNS fingerprints and saved report text.

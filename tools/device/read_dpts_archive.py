@@ -98,6 +98,11 @@ def parse(raw):
     return Archive(tuple(records), damaged, blocked)
 
 
+def load(path):
+    with path.open("rb") as stream:
+        return parse(stream.read(MAX_ARCHIVE_BYTES + 1))
+
+
 def describe(archive):
     lines = ["DPpass DPTS archived snapshots (not live evidence)",
              f"records={len(archive.records)} damaged={archive.damaged} blocked={archive.blocked}",
@@ -136,9 +141,7 @@ def main(argv=None):
     if bool(args.record) != bool(args.field):
         parser.error("--record and --field must be provided together")
     try:
-        with args.archive.open("rb") as stream:
-            raw = stream.read(MAX_ARCHIVE_BYTES + 1)
-        archive = parse(raw)
+        archive = load(args.archive)
         if args.record:
             payload = extract(archive, args.record, args.field)
             # Byte-exact output including CRLF; do not normalize on Windows.
