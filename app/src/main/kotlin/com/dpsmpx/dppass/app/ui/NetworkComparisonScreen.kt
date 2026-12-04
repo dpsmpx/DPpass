@@ -62,8 +62,9 @@ internal class NetworkComparisonScreen(host: Host) : SubScreen(host, R.string.ne
         cancel.isEnabled = true
         output.keepScreenOn = true
         val core = host.graph?.core
-        val subscription = core?.activation?.state?.activeConfig?.profiles.orEmpty().any { it.id != ServerlessPlan.PROFILE_ID } &&
-            core?.localProxy?.enabled() != true
+        val active = core?.activation?.state
+        val subscription = ConfigSource.of(active?.active?.source) is ConfigSource.FromSubscription &&
+            active?.activeConfig?.profiles.orEmpty().any { it.id != ServerlessPlan.PROFILE_ID } && core?.localProxy?.enabled() != true
         job = host.scope.launch {
             try {
                 val result = NetworkComparison.run(context, includeRoot, subscription, progress = { mode ->

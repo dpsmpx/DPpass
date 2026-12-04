@@ -20,6 +20,8 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
     @Volatile var autoSnapshot: LocalAutoSnapshot? = null
         private set
 
+    val lifecycleMode: String get() = if (supervisor == null) "pidfd" else "supervised"
+
     override fun launch(admission: RootDpiPreflight.Admission) {
         val enableIpv6 = admission.ipv6Output && supportsIpv6Redirect()
         val pidfd = RootHelperDeployment.stage(context, RootPackagedHelper.PIDFD)

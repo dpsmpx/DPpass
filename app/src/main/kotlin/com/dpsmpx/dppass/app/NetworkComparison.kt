@@ -140,7 +140,10 @@ internal object NetworkComparison {
                     if (!stable()) rows += Observation("mode", Result.INCONCLUSIVE, "route_changed")
                     val route = when {
                         mode.vpn -> "android_vpn"
-                        mode == Mode.ROOT_AUTO -> "root_socket_tcp_output"
+                        mode == Mode.ROOT_AUTO -> {
+                            val lifecycle = (status as? TunnelStatus.Connected)?.rootSocketLifecycle
+                            if (lifecycle == null) "root_socket_tcp_output" else "root_socket_tcp_output/$lifecycle"
+                        }
                         else -> "android_default"
                     }
                     phases += Phase(mode, route, rows)

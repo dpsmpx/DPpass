@@ -800,6 +800,7 @@ class DPpassVpnService : VpnService() {
         val owner = TunnelStatus.Connected(
             ProfileId(executor.profileId), name,
             core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(), executor.backend,
+            rootSocketLifecycle = (runtime as? RootSocketRuntime)?.lifecycleMode,
         )
         progress(owner)
         performance.ready(
