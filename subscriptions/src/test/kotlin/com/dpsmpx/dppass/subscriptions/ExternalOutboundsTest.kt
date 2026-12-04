@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.subscriptions
 import com.dpsmpx.dppass.config.ConfigValidator
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.SecuritySpec
+import com.dpsmpx.dppass.config.ShadowsocksMethod
 import com.dpsmpx.dppass.config.TransportSpec
 import com.dpsmpx.dppass.config.VlessFlow
 import com.dpsmpx.dppass.config.XHttpMode
@@ -42,12 +43,26 @@ class ExternalOutboundsTest {
     }
 
     @Test
+    fun classicShadowsocksFromBothJsonDialectsAndClash() {
+        val xray = """{"protocol":"shadowsocks","settings":{"address":"192.0.2.13","port":8388,"method":"aes-256-gcm","password":"test-password:with-colon"}}"""
+        val sing = """{"type":"shadowsocks","server":"192.0.2.13","server_port":8388,"method":"aes-256-gcm","password":"test-password:with-colon"}"""
+        val clash = """{"proxies":[{"type":"ss","name":"Classic","server":"192.0.2.13","port":8388,"cipher":"aes-256-gcm","password":"test-password:with-colon","udp":true}]}"""
+        for (text in listOf(document(xray), document(sing), clash)) {
+            val decoded = PayloadDecoder.decode(text.toByteArray(), "s", 10).valueOrNull()!!
+            val profile = decoded.profiles.single()
+            val protocol = assertIs<ProtocolSpec.Shadowsocks>(profile.protocol)
+            assertEquals(ShadowsocksMethod.AES_256_GCM, protocol.method)
+            assertTrue(ConfigValidator.validateProfile(profile, "p").none { it.isError })
+        }
+    }
+
+    @Test
     fun rejectsUnsupportedSettingsAndKeepsOriginalEntryIndexes() {
         val invalid = listOf(
             vless.replace("\"enabled\":true", "\"enabled\":true,\"insecure\":true"),
             vless.replace("\"tag\":\"One\"", "\"detour\":\"private-value\""),
             trojan.replace("\"security\":\"tls\"", "\"security\":\"reality\""),
-            ss.replace("2022-blake3-aes-128-gcm", "aes-128-gcm"),
+            ss.replace("2022-blake3-aes-128-gcm", "aes-128-cfb"),
             vless.replace("192.0.2.10", "192.0.2.10#injected"),
             """{"type":"selector","outbounds":["One"]}""",
         )
