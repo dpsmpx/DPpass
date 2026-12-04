@@ -340,7 +340,10 @@ internal object ExternalOutbounds {
                     require(item["alterId"] in setOf(null, JsonNumber("0")))
                     q["encryption"] = item.string("cipher") ?: "auto"
                 }
-                item.string("flow")?.let { q["flow"] = it }
+                item.string("flow")?.let { flow ->
+                    require(flow in setOf("", "none", "xtls-rprx-vision"))
+                    q["flow"] = flow
+                }
                 require(item["skip-cert-verify"] == null || item["skip-cert-verify"] == JsonBool(false))
                 val tls = item["tls"] ?: JsonBool(protocol == "trojan")
                 require(tls is JsonBool)
@@ -434,7 +437,10 @@ internal object ExternalOutbounds {
             }
             "vless" -> {
                 item.only(*common, "uuid", "flow", "tls", "transport")
-                item.string("flow")?.let { q["flow"] = it }
+                item.string("flow")?.let { flow ->
+                    require(flow in setOf("", "none", "xtls-rprx-vision"))
+                    q["flow"] = flow
+                }
                 item.required("uuid")
             }
             "trojan" -> {

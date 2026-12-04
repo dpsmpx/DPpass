@@ -39,7 +39,7 @@ object XrayBackend {
             TransportKind.HTTPUPGRADE, TransportKind.NATIVE,
         ),
         securities = setOf(SecurityKind.NONE, SecurityKind.TLS, SecurityKind.REALITY),
-        flows = setOf(VlessFlow.NONE, VlessFlow.VISION),
+        flows = setOf(VlessFlow.NONE, VlessFlow.VISION, VlessFlow.VISION_UDP443),
         features = setOf(
             EngineFeature.DOMAIN_RESOLUTION_IF_NO_MATCH,
             EngineFeature.DNS_DOH,

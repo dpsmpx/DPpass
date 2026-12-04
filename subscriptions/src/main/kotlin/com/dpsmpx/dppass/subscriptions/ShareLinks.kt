@@ -174,6 +174,7 @@ object ShareLinkParser {
             val flow = when (q["flow"]) {
                 null, "", "none" -> VlessFlow.NONE
                 "xtls-rprx-vision" -> VlessFlow.VISION
+                "xtls-rprx-vision-udp443" -> VlessFlow.VISION_UDP443
                 else -> return unsupported("flow")
             }
             ProtocolSpec.Vless(secret, flow)

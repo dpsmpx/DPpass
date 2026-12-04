@@ -426,9 +426,11 @@ class XrayCompiler(
                         "id" to Json.str(proto.id.reveal().lowercase()),
                         // Без шифрования VLESS (его в IR нет) Xray требует явного "none".
                         "encryption" to Json.str("none"),
-                        // Vision: UDP/443 (QUIC) Xray отвергает — браузер уходит на TCP. Это
-                        // свойство самого flow; вариант -udp443 изменил бы поведение молча.
-                        "flow" to Json.str("xtls-rprx-vision").takeIf { proto.flow == VlessFlow.VISION },
+                        "flow" to when (proto.flow) {
+                            VlessFlow.NONE -> null
+                            VlessFlow.VISION -> Json.str("xtls-rprx-vision")
+                            VlessFlow.VISION_UDP443 -> Json.str("xtls-rprx-vision-udp443")
+                        },
                     ),
                     "streamSettings" to stream(p, path),
                 )
@@ -612,7 +614,7 @@ class XrayCompiler(
         }
 
         private fun stream(p: ServerProfile, path: String): JsonObject {
-            val vision = (p.protocol as? ProtocolSpec.Vless)?.flow == VlessFlow.VISION
+            val vision = (p.protocol as? ProtocolSpec.Vless)?.flow?.let { it != VlessFlow.NONE } == true
             // Xray проверяет это только в работе (proxy/vless/outbound): -test такое пропускает.
             if (vision && (p.transport !is TransportSpec.Tcp || p.security is SecuritySpec.None)) {
                 reject(DiagCode.FLOW_REQUIRES_TCP_TLS, "flow vision — только поверх tcp с TLS или REALITY", "$path.protocol.flow")

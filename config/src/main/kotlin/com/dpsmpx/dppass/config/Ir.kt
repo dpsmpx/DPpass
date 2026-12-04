@@ -183,7 +183,11 @@ data class Hysteria2Hop(val modes: Set<HopMode>, val ports: List<PortRange>, val
     }
 }
 
-enum class VlessFlow(val wire: String) { NONE("none"), VISION("vision") }
+enum class VlessFlow(val wire: String) {
+    NONE("none"),
+    VISION("vision"),
+    VISION_UDP443("vision_udp443"),
+}
 
 /** Длина ключа задаётся у SS-2022. Классические AEAD используют строковый пароль (D-131). */
 enum class ShadowsocksMethod(val wire: String, val keyBytes: Int? = null) {

@@ -61,6 +61,14 @@ class ShareLinkParserTest {
     }
 
     @Test
+    fun explicitVisionUdp443FromVlessLink() {
+        val link = "vless://00000000-0000-4000-8000-000000000011@192.0.2.1:443?security=tls&sni=example.com&flow=xtls-rprx-vision-udp443"
+        val profile = ShareLinkParser.parse(link, "s").valueOrNull()!!
+        assertEquals(VlessFlow.VISION_UDP443, assertIs<ProtocolSpec.Vless>(profile.protocol).flow)
+        assertTrue(ConfigValidator.validateProfile(profile, "p").none { it.isError })
+    }
+
+    @Test
     fun idIsStableAndIgnoresName() {
         val a = ShareLinkParser.parse("vless://$UUID1@203.0.113.11:443?security=tls&sni=a.example.com#One", "s").valueOrNull()!!
         val b = ShareLinkParser.parse("vless://$UUID1@203.0.113.11:443?security=tls&sni=a.example.com#Two", "s").valueOrNull()!!

@@ -134,6 +134,18 @@ class ExternalOutboundsTest {
     }
 
     @Test
+    fun preservesXrayVisionUdp443AndRejectsItInOtherDialect() {
+        val xray = xrayReality.replace("xtls-rprx-vision", "xtls-rprx-vision-udp443")
+        val sing = singReality.replace("xtls-rprx-vision", "xtls-rprx-vision-udp443")
+        val result = PayloadDecoder.decode(document(xray, sing).toByteArray(), "s", 10)
+        val decoded = result.valueOrNull()!!
+        assertEquals(listOf("outbounds[0]"), decoded.paths)
+        val protocol = assertIs<ProtocolSpec.Vless>(decoded.profiles.single().protocol)
+        assertEquals(VlessFlow.VISION_UDP443, protocol.flow)
+        assertTrue(result.diagnostics.any { it.path == "outbounds[1]" && it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED })
+    }
+
+    @Test
     fun xhttpAndHttpUpgradeKeepTransportSettings() {
         val xhttp = """
             {"protocol":"vless","settings":{"address":"192.0.2.20","port":443,"id":"00000000-0000-4000-8000-000000000011","encryption":"none"},

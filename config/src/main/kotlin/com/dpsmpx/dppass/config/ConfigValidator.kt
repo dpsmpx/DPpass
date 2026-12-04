@@ -164,7 +164,7 @@ object ConfigValidator {
                 if (p.security is SecuritySpec.None) {
                     err(DiagCode.SECURITY_REQUIRED, "VLESS без TLS или REALITY передаёт данные открыто", "$path.security")
                 }
-                if (proto.flow == VlessFlow.VISION && (p.transport !is TransportSpec.Tcp || p.security is SecuritySpec.None)) {
+                if (proto.flow != VlessFlow.NONE && (p.transport !is TransportSpec.Tcp || p.security is SecuritySpec.None)) {
                     err(DiagCode.FLOW_REQUIRES_TCP_TLS, "flow vision работает только поверх TCP с TLS или REALITY", "$path.protocol.flow")
                 }
             }

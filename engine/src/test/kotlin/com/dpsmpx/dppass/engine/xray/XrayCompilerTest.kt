@@ -452,6 +452,17 @@ class XrayCompilerTest {
     }
 
     @Test
+    fun visionUdp443OnlyWhenProfileRequiresIt() {
+        for ((flow, expected) in listOf("vision" to "xtls-rprx-vision", "vision_udp443" to "xtls-rprx-vision-udp443")) {
+            val profile = """{"id":"v","name":"Vision","server":"192.0.2.20","port":443,
+                "protocol":{"type":"vless","id":"$UUID","flow":"$flow"},
+                "transport":{"type":"tcp"},"security":{"type":"tls","server_name":"example.com"}}"""
+            val settings = outbound(payload(ir(profile = profile)), "proxy")["settings"]
+            assertEquals(expected, settings["flow"].text)
+        }
+    }
+
+    @Test
     fun visionOutsideTcpTlsIsRejectedEvenPastTheValidator() {
         // Профиль мог прийти в IR мимо документа; компилятор не полагается на проверку разбора.
         val base = ir()

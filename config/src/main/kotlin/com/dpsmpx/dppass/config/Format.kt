@@ -14,7 +14,7 @@ import com.dpsmpx.dppass.diagnostics.Outcome
  */
 object ConfigFormat {
     const val MARKER: String = "dppass.config"
-    const val CURRENT_VERSION: Int = 7
+    const val CURRENT_VERSION: Int = 8
 
     /**
      * Производственные миграции. 1 → 2 (D-37) и 2 → 3 (D-107) —
@@ -29,6 +29,7 @@ object ConfigFormat {
         4 to ConfigMigration { doc -> Outcome.Success(JsonObject(doc.fields + ("format_version" to JsonNumber("5")))) },
         5 to ConfigMigration { doc -> Outcome.Success(JsonObject(doc.fields + ("format_version" to JsonNumber("6")))) },
         6 to ConfigMigration { doc -> Outcome.Success(JsonObject(doc.fields + ("format_version" to JsonNumber("7")))) },
+        7 to ConfigMigration { doc -> Outcome.Success(JsonObject(doc.fields + ("format_version" to JsonNumber("8")))) },
     )
 }
 
