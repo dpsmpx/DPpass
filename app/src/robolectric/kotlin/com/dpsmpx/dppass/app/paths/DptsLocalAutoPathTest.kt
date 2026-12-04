@@ -50,7 +50,9 @@ class DptsLocalAutoPathTest {
             val script = "dpts 1\nhost example.com\nlearn off\nsuite ${DptsScript.LOCAL_AUTO_STATUS}"
             act.type(activity, label(R.string.dpts_script_hint), script)
             act.tap(activity, label(R.string.dpts_run_script))
-            act.waitFor(activity, vpnRow)
+            val reportTitle = label(R.string.local_auto_report_title)
+            fun reportWith(row: String): String? = act.texts(activity).firstOrNull { it.startsWith(reportTitle) && row in it }
+            act.d.waitUntil("VpnService DPTS report") { reportWith(vpnRow) != null }
 
             val root = TunnelStatus.Connected(ProfileId("root-socket-auto-test"), "ROOT", 2L, localBackend = LocalAutoExecutor.ROOT_SOCKET.backend)
             val rootEvidence = LocalAutoSnapshot.empty(LocalAutoExecutor.ROOT_SOCKET, 1L).withRootObservations(
@@ -63,8 +65,9 @@ class DptsLocalAutoPathTest {
                 TunnelState.publishLocalAuto(root, rootEvidence)
             }
             act.tap(activity, label(R.string.dpts_run_script))
-            act.waitFor(activity, activity.getString(R.string.local_auto_observation_row, "HTTP", "pass", 0L, 1L))
-            assertFalse(act.shows(activity, vpnRow))
+            val rootRow = activity.getString(R.string.local_auto_observation_row, "HTTP", "pass", 0L, 1L)
+            act.d.waitUntil("ROOT Socket DPTS report") { reportWith(rootRow) != null }
+            assertFalse(vpnRow in checkNotNull(reportWith(rootRow)))
             act.tap(activity, label(R.string.dpts_file_actions))
             selectExport(act, activity)
             val file = File(activity.cacheDir, "local-auto.csv")
