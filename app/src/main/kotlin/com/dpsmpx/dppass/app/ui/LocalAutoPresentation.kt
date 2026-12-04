@@ -17,7 +17,7 @@ internal object LocalAutoPresentation {
 
     fun report(context: Context, executor: LocalAutoExecutor, snapshot: LocalAutoSnapshot?): String = buildString {
         appendLine(context.getString(R.string.local_auto_report_title))
-        appendLine(context.getString(R.string.local_auto_active_executor, context.getString(LocalBackendChoice.label(context, executor.backend))))
+        appendLine(context.getString(R.string.local_auto_active_executor, context.getString(LocalBackendChoice.label(executor.backend))))
         appendLine(
             context.getString(
                 when (executor) {

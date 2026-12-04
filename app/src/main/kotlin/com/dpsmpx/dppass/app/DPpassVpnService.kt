@@ -19,9 +19,6 @@ import android.os.Build
 import android.os.PowerManager
 import android.service.quicksettings.TileService
 import com.dpsmpx.dppass.R
-import com.dpsmpx.dppass.app.alpine.AlpineFiles
-import com.dpsmpx.dppass.app.alpine.AlpinePlannerSelection
-import com.dpsmpx.dppass.app.alpine.AlpineZapret2Runtime
 import com.dpsmpx.dppass.app.ui.Formats
 import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.connection.ConnectionReport
@@ -146,13 +143,8 @@ class DPpassVpnService : VpnService() {
     private var connecting: Job? = null
     private var session: EngineSession? = null
     private var rootRuntime: RootRuntimeHandle? = null
-    private var byeDpi: ByeDpiRuntime? = null
-    private var byeDpiWatch: Job? = null
     private var rootWatch: Job? = null
 
-    /** Alpine's sole strategy planner for local VpnService mode. */
-    private var alpineStrategy: AlpineZapret2Runtime? = null
-    private var alpineWatch: Job? = null
     private val tunnel = TunnelOwner()
     private var ticker: Job? = null
 
@@ -451,11 +443,11 @@ class DPpassVpnService : VpnService() {
         // подменяем обычную подписку без явного выбора в настройках.
         when (backend) {
             Zapret2Backend.OFF -> Unit
-            Zapret2Backend.ROOT, Zapret2Backend.BYEDPI_ROOT, Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_SOCKET_AUTO, Zapret2Backend.ROOT_PACKET -> {
+            Zapret2Backend.ROOT_SOCKET_AUTO, Zapret2Backend.ROOT_PACKET -> {
                 connectRoot(core, checkNotNull(RootDpiExecutor.of(backend)), performance)
                 return
             }
-            Zapret2Backend.VPN_SERVICE, Zapret2Backend.BYEDPI_VPN -> {
+            Zapret2Backend.VPN_SERVICE -> {
                 // Отдельный локальный TUN: Xray выполняет только перенос пакетов,
                 // DPI-приём делает собственный Go dialer, без внешнего сервера.
                 val p = AppPrefs(this)
@@ -487,17 +479,9 @@ class DPpassVpnService : VpnService() {
                     rest = if (sites.isEmpty) ServerlessSettings.Rest.SPLIT else ServerlessSettings.Rest.DIRECT,
                     apps = ServerlessSettings.Apps.ALL,
                 )
-                // One user-facing mode. Old manually persisted modes are
-                // ignored to avoid silently retaining an outdated fixed
-                // strategy after updating from an earlier debug build.
-                // Other candidates remain available to private diagnostics.
-                val useByeDpi = backend == Zapret2Backend.BYEDPI_VPN
-                val trick = if (useByeDpi) null else DesyncTrick.Auto
                 connectServerless(
-                    graph, sites, settings, performance, trick,
-                    if (useByeDpi) "ByeDPI VPN local" else "Zapret2 VPN local",
-                    !useByeDpi && p.zapret2VpnForceTcp, !useByeDpi && p.zapret2VpnCatchAllHttps,
-                    useByeDpi = useByeDpi,
+                    graph, sites, settings, performance, DesyncTrick.Auto,
+                    getString(R.string.local_backend_auto), p.zapret2VpnForceTcp, p.zapret2VpnCatchAllHttps,
                 )
                 return
             }
@@ -805,11 +789,8 @@ class DPpassVpnService : VpnService() {
         progress(owner)
         performance.ready(
             when (executor) {
-                RootDpiExecutor.SOCKET -> ConnectionPerformance.Mode.ROOT_SOCKET
                 RootDpiExecutor.SOCKET_AUTO -> ConnectionPerformance.Mode.ROOT_SOCKET_AUTO
                 RootDpiExecutor.PACKET -> ConnectionPerformance.Mode.ROOT_PACKET
-                RootDpiExecutor.ZAPRET2 -> ConnectionPerformance.Mode.ROOT_ZAPRET2
-                RootDpiExecutor.BYEDPI -> ConnectionPerformance.Mode.ROOT_BYEDPI
             },
         )
         rootWatch = scope.launch {
@@ -858,7 +839,6 @@ class DPpassVpnService : VpnService() {
         label: String? = null,
         forceQuicTcp: Boolean = false,
         catchAllHttps: Boolean = false,
-        useByeDpi: Boolean = false,
     ) {
         val core = graph.core
         val name = label ?: getString(R.string.serverless_name)
@@ -866,8 +846,7 @@ class DPpassVpnService : VpnService() {
         // unreachable IPv6 peers while IPv4 controls work. Do not advertise
         // AAAA to applications in this experimental mobile mode. Keep IPv6
         // TUN routes to avoid silently bypassing the VPN.
-        val localEngine = desync != null || useByeDpi
-        val initialUnderlying = if (localEngine) NetworkCheck.underlying(this) else null
+        val initialUnderlying = if (desync != null) NetworkCheck.underlying(this) else null
         val ipv4Only = initialUnderlying?.type == NetworkType.MOBILE
         val tunSpec = when (val spec = core.tunnelSpecFor(core.serverlessConfig(settings, ipv4Only))) {
             is Outcome.Failure -> {
@@ -895,93 +874,8 @@ class DPpassVpnService : VpnService() {
             is Outcome.Success -> t.value
         }
         tunnel.replace(handle)
-        if (useByeDpi) {
-            val started = withContext(NonCancellable + Dispatchers.IO) {
-                runCatching { ByeDpiRuntime.start(this@DPpassVpnService) }.also { result ->
-                    byeDpi = result.getOrNull()
-                }
-            }
-            if (started.isFailure) {
-                fail(
-                    Diagnostic.error(
-                        DiagCode.BACKEND_NOT_AVAILABLE,
-                        "ByeDPI: " + (started.exceptionOrNull()?.message ?: "startup failed"),
-                    ),
-                )
-                return
-            }
-        }
-        // Only create a PRoot process after Android has granted VPN consent
-        // and established its TUN. Otherwise a rejected permission request
-        // starts a daemon that must immediately be destroyed.
-        // Android retains TUN/protected sockets; the Alpine-enabled APK
-        // must select its bundled planner or fail, never silently switch to
-        // an in-process decision maker when PRoot binaries are unavailable.
         if (desync != null) {
-            val bundled = AlpineFiles.bundled(this)
-            val selection = AlpinePlannerSelection.choose(
-                bundled = bundled,
-                supported = bundled && AlpineFiles.supported(this),
-            )
-            when (selection) {
-                AlpinePlannerSelection.IN_PROCESS -> {
-                    // Standard APK only. Same shared algorithm, without PRoot.
-                    core.log.info(
-                        "zapret2_planner", "mode" to Safe("in_process"),
-                        "reason" to Safe("alpine_not_packaged"),
-                    )
-                }
-                AlpinePlannerSelection.UNAVAILABLE -> {
-                    fail(
-                        Diagnostic.error(
-                            DiagCode.BACKEND_NOT_AVAILABLE,
-                            "Zapret2 Alpine включён в APK, но PRoot или его загрузчик недоступен",
-                        ),
-                    )
-                    return
-                }
-                AlpinePlannerSelection.ALPINE -> {
-                    core.log.info("zapret2_alpine_start", "status" to Safe("initializing"))
-                    val started = runCatching { AlpineZapret2Runtime.start(this) }
-                    val daemon = started.getOrNull()
-                    if (daemon == null) {
-                        val failure = checkNotNull(started.exceptionOrNull())
-                        if (failure is CancellationException) throw failure
-                        fail(
-                            Diagnostic.fromThrowable(
-                                DiagCode.BACKEND_NOT_AVAILABLE,
-                                "Zapret2 Alpine: стратегия не запустилась", failure,
-                            ),
-                        )
-                        return
-                    }
-                    alpineStrategy = daemon
-                    core.log.info(
-                        "zapret2_alpine_ready", "status" to Safe("socket_probed"),
-                        "process_alive" to daemon.isAlive,
-                    )
-                    when (val selected = JniXrayRuntime.configureZapret2Planner(daemon.socketPath)) {
-                        is XrayResult.Failed -> {
-                            daemon.close()
-                            alpineStrategy = null
-                            fail(
-                                Diagnostic.error(
-                                    DiagCode.BACKEND_NOT_AVAILABLE,
-                                    "Не удалось включить Alpine-движок Zapret2: " + selected.text.take(200),
-                                ),
-                            )
-                            return
-                        }
-                        else -> Unit
-                    }
-                    core.log.info(
-                        "zapret2_planner", "mode" to Safe("alpine"),
-                        "status" to Safe("selected"),
-                    )
-                }
-            }
-        }
-        if (desync != null) {
+            core.log.info("zapret2_planner", "mode" to Safe("in_process"))
             // Go stores only user-selected destinations, not traffic logs;
             // changing the selection never interrupts an existing TLS flow.
             val targets = AppPrefs(this).zapret2AdaptiveTargetsText
@@ -1057,11 +951,11 @@ class DPpassVpnService : VpnService() {
             core.connectServerless(
                 handle.toTunInput(), sites, settings,
                 desync = desync, forceQuicTcp = forceQuicTcp, catchAllHttps = catchAllHttps,
-                byeDpiPort = byeDpi?.port, byeDpiToken = byeDpi?.token, ipv4Only = ipv4Only,
+                ipv4Only = ipv4Only,
             ) { _, dns ->
                 withContext(Dispatchers.IO) {
                     val health = graph.engine.probeServerless(dns, probeTimeout)
-                    if (health is Outcome.Success && localEngine) {
+                    if (health is Outcome.Success && desync != null) {
                         // One bounded, public Google control, using the virtual DNS
                         // route and regular dispatcher. No user URLs or IPs logged.
                         runCatching { JniXrayRuntime.localRouteControl(6_000) }
@@ -1105,71 +999,20 @@ class DPpassVpnService : VpnService() {
                     core.log.info(
                         "connected", "profile" to Safe(ServerlessPlan.PROFILE_ID.value),
                         "attempts" to 1, "local_desync" to (desync != null),
-                        "local_backend" to Safe(
-                            if (useByeDpi) {
-                                "byedpi"
-                            } else if (desync != null) {
-                                "zapret2"
-                            } else {
-                                "serverless"
-                            },
-                        ),
+                        "local_backend" to Safe(if (desync != null) "zapret2" else "serverless"),
                         "content_verified" to false,
-                        "zapret2_planner" to Safe(
-                            if (desync == null) {
-                                "off"
-                            } else if (alpineStrategy != null) {
-                                "alpine"
-                            } else {
-                                "in_process"
-                            },
-                        ),
+                        "zapret2_planner" to Safe(if (desync != null) "in_process" else "off"),
                     )
-                    val backend = if (useByeDpi) {
-                        Zapret2Backend.BYEDPI_VPN
-                    } else {
-                        if (desync != null) Zapret2Backend.VPN_SERVICE else null
-                    }
+                    val backend = Zapret2Backend.VPN_SERVICE.takeIf { desync != null }
                     progress(
                         TunnelStatus.Connected(ServerlessPlan.PROFILE_ID, name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(), backend),
                     )
                     watchNetwork(strategySession = backend == Zapret2Backend.VPN_SERVICE)
                     val mode = when (backend) {
                         Zapret2Backend.VPN_SERVICE -> ConnectionPerformance.Mode.LOCAL_VPN
-                        Zapret2Backend.BYEDPI_VPN -> ConnectionPerformance.Mode.BYEDPI_VPN
                         else -> ConnectionPerformance.Mode.SERVERLESS
                     }
                     startTicker(session, backend, performance.ready(mode))
-                    byeDpi?.let { daemon ->
-                        byeDpiWatch?.cancel()
-                        byeDpiWatch = scope.launch {
-                            while (isActive) {
-                                delay(2_000L)
-                                if (!daemon.isAlive) {
-                                    session.stop()
-                                    fail(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "ByeDPI process stopped"))
-                                    break
-                                }
-                            }
-                        }
-                    }
-                    alpineStrategy?.let { daemon ->
-                        alpineWatch?.cancel()
-                        alpineWatch = scope.launch {
-                            while (isActive) {
-                                delay(5_000L)
-                                if (!daemon.isAlive) {
-                                    fail(
-                                        Diagnostic.error(
-                                            DiagCode.BACKEND_NOT_AVAILABLE,
-                                            "Запущенный движок Zapret2 в Alpine завершился; трафик не обходится напрямую",
-                                        ),
-                                    )
-                                    break
-                                }
-                            }
-                        }
-                    }
                 } else {
                     session.stop()
                 }
@@ -1244,7 +1087,6 @@ class DPpassVpnService : VpnService() {
         val diagnosticEnabled = localBackend == Zapret2Backend.VPN_SERVICE
         val backendName = when (localBackend) {
             Zapret2Backend.VPN_SERVICE -> "zapret2"
-            Zapret2Backend.BYEDPI_VPN -> "byedpi"
             else -> null
         }
         // Establish the baseline after the startup dispatcher control. Keep
@@ -1346,11 +1188,7 @@ class DPpassVpnService : VpnService() {
                     TunnelState.publishLocalAuto(autoOwner, evidence)
                 }
                 if (interactive) {
-                    val local = byeDpi
-                    if (local != null) {
-                        // Cached local result is cheap: enforce expiry on every display tick.
-                        quality = local.passiveQuality()
-                    } else if (qualityTick++ % 2 == 0) {
+                    if (qualityTick++ % 2 == 0) {
                         quality = runCatching { JniXrayRuntime.passiveQuality() }.getOrNull()
                     }
                     val displayStats = runCatching { JniXrayRuntime.displayTraffic() }.getOrNull() ?: session.stats()
@@ -1797,7 +1635,7 @@ class DPpassVpnService : VpnService() {
         val core = AppGraph.core(this)
         core.log.info("network_changed", "from" to from, "to" to to)
         val backend = AppPrefs(this).zapret2Backend
-        if ((backend == Zapret2Backend.VPN_SERVICE || backend == Zapret2Backend.BYEDPI_VPN) &&
+        if (backend == Zapret2Backend.VPN_SERVICE &&
             from != NetworkType.NONE && to != NetworkType.NONE &&
             (from == NetworkType.MOBILE) != (to == NetworkType.MOBILE)
         ) {
@@ -2006,10 +1844,6 @@ class DPpassVpnService : VpnService() {
      * она вернётся. Вызывается под [lifecycle].
      */
     private suspend fun shutdown(keepTunnel: Boolean = false, retryAbandonedRoot: Boolean = true): Boolean {
-        alpineWatch?.cancel()
-        alpineWatch = null
-        byeDpiWatch?.cancel()
-        byeDpiWatch = null
         val pendingRootWatch = rootWatch
         pendingRootWatch?.cancel()
         rootWatch = null
@@ -2030,15 +1864,6 @@ class DPpassVpnService : VpnService() {
         pendingRootWatch?.join()
         rootWatch?.cancelAndJoin()
         rootWatch = null
-        withContext(Dispatchers.IO) { runCatching { byeDpi?.close() } }
-        byeDpi = null
-        // The protected-socket engine must stop before the Alpine strategy
-        // daemon. Clear the socket to avoid stale state in the next session.
-        if (alpineStrategy != null) {
-            runCatching { JniXrayRuntime.configureZapret2Planner(null) }
-            runCatching { alpineStrategy?.close() }
-            alpineStrategy = null
-        }
         // У root нет Xray EngineSession, но есть собственный процесс и NFQUEUE.
         val root = rootRuntime
         val rootCleanup = when {

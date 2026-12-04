@@ -2,7 +2,7 @@
 // Подключается, только если найден Android SDK (settings.gradle.kts).
 import com.dpsmpx.dppass.build.AppIdentity
 import com.dpsmpx.dppass.build.LegalNoticesTask
-import com.dpsmpx.dppass.build.RootPacketAssetsTask
+import com.dpsmpx.dppass.build.RootHelperAssetsTask
 import com.dpsmpx.dppass.build.XrayGeodataTask
 import com.dpsmpx.dppass.build.XrayNativeTask
 import java.net.URI
@@ -79,9 +79,9 @@ require(robolectricSdk in robolectricImages) { "dppass.robolectric.sdk — од�
 android {
     namespace = "com.dpsmpx.dppass"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
+    ndkVersion = libs.versions.android.ndk.get()
     if (alpineEnabled) {
         // Native PTY from DPmetaApp/dpai, part of the opt-in Alpine console.
-        ndkVersion = libs.versions.android.ndk.get()
         externalNativeBuild {
             cmake {
                 path = file("src/main/cpp/CMakeLists.txt")
@@ -97,8 +97,8 @@ android {
         applicationId = AppIdentity.STABLE.applicationId
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 173
-        versionName = "0.8.3-rc.17"
+        versionCode = 174
+        versionName = "0.9.0"
         // Ярлык приложения — через placeholder: стабильный для отладки,
         // случайный для личного release (D-47). Внутреннее имя «DPpass»
         // (экран «О программе», уведомление на своём экране) — @string/app_name.
@@ -134,7 +134,7 @@ android {
             // applicationId задаётся per-variant ниже (на buildType его ставить
             // нельзя — у типа сборки только applicationIdSuffix).
             manifestPlaceholders["appLabel"] = releaseIdentity.label
-            manifestPlaceholders["rootAcceptanceCandidate"] = localDpiNativeCandidate
+            manifestPlaceholders["rootAcceptanceCandidate"] = localDpiNativeCandidate || !alpineEnabled
         }
     }
 
@@ -202,7 +202,7 @@ androidComponents {
         // на buildType его ставить нельзя. Отладочная сборка — стабильный id.
         if (variant.buildType == "release") variant.applicationId.set(releaseIdentity.applicationId)
 
-        val experimental = (localDpiNativeDebug && variant.buildType == "debug") ||
+        val nativeLocalDpi = !alpineEnabled || (localDpiNativeDebug && variant.buildType == "debug") ||
             (localDpiNativeCandidate && variant.buildType == "release")
         val name = "xrayNative" + variant.name.replaceFirstChar { it.uppercase() }
         val task = tasks.register<XrayNativeTask>(name) {
@@ -220,8 +220,8 @@ androidComponents {
                 // Экспорт JNI сверяется с external fun объекта XrayJni.
                 rootProject.layout.projectDirectory.file("engine/src/main/kotlin/com/dpsmpx/dppass/engine/xray/XrayRuntime.kt"),
             )
-            experimentalLocalDpiNative.set(experimental)
-            if (experimental) {
+            experimentalLocalDpiNative.set(nativeLocalDpi)
+            if (nativeLocalDpi) {
                 sources.from(
                     xray.dir("localdpi/native").asFileTree.matching {
                         include("*.go", "*.c")
@@ -242,27 +242,34 @@ androidComponents {
             sdkDirectory.set(androidComponents.sdkComponents.sdkDirectory)
         }
         variant.sources.jniLibs?.addGeneratedSourceDirectory(task, XrayNativeTask::outputDir)
-        if (experimental) {
+        if (nativeLocalDpi) {
             variant.sources.assets?.addStaticSourceDirectory(rootProject.file("tools/localdpi/notice-assets").path)
         }
-        if (alpineEnabled && !localDpiNativeDebug &&
-            (variant.buildType == "debug" || (variant.buildType == "release" && localDpiNativeCandidate))
-        ) {
-            val packet = tasks.register<RootPacketAssetsTask>("rootPacketAssets" + variant.name.replaceFirstChar { it.uppercase() }) {
-                val xray = rootProject.layout.projectDirectory.dir("tools/xray")
-                sources.from(
-                    xray.asFileTree.matching {
-                        include("cmd/dppass-root-packet/*.go", "localdpi/*.go", "native.py", "goenv.py", "go.mod", "go.sum")
-                        exclude("**/*_test.go")
-                    },
-                    rootProject.layout.projectDirectory.file("gradle/libs.versions.toml"),
-                )
-                script.set(xray.file("native.py"))
-                sdkDirectory.set(androidComponents.sdkComponents.sdkDirectory)
-                abis.set(requestedNativeAbis)
-            }
-            variant.sources.assets?.addGeneratedSourceDirectory(packet, RootPacketAssetsTask::outputDir)
+        val root = tasks.register<RootHelperAssetsTask>("rootHelperAssets" + variant.name.replaceFirstChar { it.uppercase() }) {
+            val xray = rootProject.layout.projectDirectory.dir("tools/xray")
+            val localDpi = rootProject.layout.projectDirectory.dir("tools/localdpi")
+            sources.from(
+                xray.asFileTree.matching {
+                    include(
+                        "cmd/dppass-root-packet/*.go", "cmd/dppass-root-socket/*.go", "zapret2/**/*.go",
+                        "localdpi/*.go", "native.py", "goenv.py", "go.mod", "go.sum",
+                    )
+                    exclude("**/*_test.go")
+                },
+                localDpi.asFileTree.matching {
+                    include("root_pidfd.*", "root_pidfd_cli.c", "root_hotspot_tun.*", "build_root_pidfd.py")
+                },
+                rootProject.layout.projectDirectory.file("gradle/libs.versions.toml"),
+            )
+            script.set(xray.file("native.py"))
+            pidfdScript.set(localDpi.file("build_root_pidfd.py"))
+            sdkDirectory.set(androidComponents.sdkComponents.sdkDirectory)
+            ndkDirectory.set(androidComponents.sdkComponents.ndkDirectory)
+            ndkVersion.set(libs.versions.android.ndk)
+            abis.set(requestedNativeAbis)
+            includePacket.set(!alpineEnabled || (!localDpiNativeDebug && (variant.buildType == "debug" || localDpiNativeCandidate)))
         }
+        variant.sources.assets?.addGeneratedSourceDirectory(root, RootHelperAssetsTask::outputDir)
 
         // Набор геоданных (D-27): своим сборщиком из источников каталога, в
         // assets/geodata/ — сжатыми; на устройстве — перенос со сверкой SHA-256.
@@ -307,28 +314,10 @@ if (alpineEnabled) {
         val builder = rootProject.file("tools/alpine/build-proot.sh")
         val xrayToolDir = rootProject.file("tools/xray")
         val compat = rootProject.file("tools/alpine/proot-musl-compat.h")
-        val rootPidfd = rootProject.file("tools/localdpi")
         val ndk = androidComponents.sdkComponents.ndkDirectory
-        val sdk = androidComponents.sdkComponents.sdkDirectory
-        val rootSocketAbis = requestedNativeAbis
         val url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/alpine-minirootfs-3.24.3-aarch64.tar.gz"
         val pin = "4d3f80afaebd447c5591a63a73bde380a149fe8b2d85488cafabb2ff97551f50"
         inputs.files(builder, compat, rootProject.file("tools/xray/go.mod"), rootProject.file("tools/xray/go.sum"))
-        inputs.files(
-            rootPidfd.resolve("root_pidfd.c"), rootPidfd.resolve("root_pidfd.h"),
-            rootPidfd.resolve("root_hotspot_tun.c"), rootPidfd.resolve("root_hotspot_tun.h"),
-            rootPidfd.resolve("root_pidfd_cli.c"), rootPidfd.resolve("build_root_pidfd.py"),
-        )
-        inputs.property("rootPidfdNdkVersion", libs.versions.android.ndk.get())
-        inputs.property("rootSocketAbis", rootSocketAbis)
-        inputs.property("rootSocketMinSdk", libs.versions.android.minSdk.get())
-        inputs.files(xrayToolDir.resolve("native.py"), xrayToolDir.resolve("goenv.py"))
-        inputs.files(
-            rootProject.fileTree("tools/xray/cmd/dppass-root-socket") {
-                include("*.go")
-                exclude("*_test.go")
-            },
-        )
         inputs.files(rootProject.fileTree("tools/xray/zapret2") { include("**/*.go"); exclude("**/*_test.go") })
         inputs.files(rootProject.fileTree("tools/xray/localdpi") { include("*.go"); exclude("*_test.go") })
         inputs.files(rootProject.fileTree("tools/xray/cmd/zapret2-alpine") { include("**/*.go") })
@@ -393,31 +382,11 @@ if (alpineEnabled) {
             check(isAarch64Elf(executable)) { "Alpine strategy engine is not ARM64 ELF" }
             File(asset, "zapret2-runtime.bin").writeBytes(executable)
             File(asset, "zapret2-runtime.sha256").writeText(sha256(executable) + "\n")
-            // Bundle the dormant helper as data, not an auto-loaded JNI library.
-            // All three ABIs are included; runtime staging is a separate step.
-            val helper = ProcessBuilder(
-                "python3", rootPidfd.resolve("build_root_pidfd.py").absolutePath,
-                "--ndk", ndk.get().asFile.absolutePath,
-                "--out", assets.get().asFile.resolve("root-pidfd").absolutePath,
-            )
-                .redirectErrorStream(true).start()
-            val helperLog = helper.inputStream.bufferedReader().use { it.readText() }
-            check(helper.waitFor() == 0) { "ROOT pidfd helper build failed:\n" + helperLog.takeLast(4000) }
-            val socket = ProcessBuilder(
-                listOf(
-                    "python3", xrayToolDir.resolve("native.py").absolutePath, "root-socket-assets",
-                    "--out", assets.get().asFile.resolve("root-socket").absolutePath,
-                ) +
-                    rootSocketAbis.get().flatMap { listOf("--abi", it) },
-            ).redirectErrorStream(true)
-                .apply { environment()["ANDROID_HOME"] = sdk.get().asFile.absolutePath }
-                .start()
-            val socketLog = socket.inputStream.bufferedReader().use { it.readText() }
-            check(socket.waitFor() == 0) { "ROOT socket helper build failed:\n" + socketLog.takeLast(4000) }
         }
     }
     androidComponents {
         onVariants { variant ->
+            variant.sources.assets?.addStaticSourceDirectory(file("src/alpine/assets").path)
             variant.sources.assets?.addStaticSourceDirectory(layout.buildDirectory.dir("generated/alpine-assets").get().asFile.path)
             variant.sources.jniLibs?.addStaticSourceDirectory(layout.buildDirectory.dir("generated/alpine-jni").get().asFile.path)
         }

@@ -325,7 +325,7 @@ internal class RootLifecycleTransaction(
                     // proof authorizes cleanup or retirement.
                     RootHotspotInterlock.noClaim(lockDirectory),
                     peerDirectory?.let { peerAdmissionCheck(it, peerCleanup) } ?: ":",
-                    additionalPeerDirectories.joinToString("\n") { peerAdmissionCheck(it) },
+                    additionalPeerDirectories.joinToString("\n") { peerAdmissionCheck(it, RootAdapterCleanup.retired(it)) },
                     "mkdir -p " + quote(directory),
                     directoryOrAbsent(directory),
                     "chmod 700 " + quote(directory),

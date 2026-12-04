@@ -8,9 +8,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Owns the packaged ROOT Socket processes for a single admitted session. */
-internal class RootSocketRuntime(private val context: Context, private val tcpPlanning: Boolean) :
-    AdmittedRootDpiRuntime(RootDpiExecutor.SOCKET.kind) {
-    private val lifecycle = RootSocketLifecycle(tcpPlanning = tcpPlanning)
+internal class RootSocketRuntime(private val context: Context) :
+    AdmittedRootDpiRuntime(RootDpiPreflight.Kind.SOCKET) {
+    private val lifecycle = RootSocketLifecycle(tcpPlanning = true)
     private var ipv6 = false
     private var networkEpoch: RootSocketNetworkEpoch? = null
     private var learning: RootSocketModelLearning? = null
@@ -31,23 +31,23 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
                 ?: error("ROOT: помощник ROOT Socket отсутствует в APK")
             try {
                 val owner = RootOwnerIdentity(android.os.Process.myPid(), RootProcessIdentity.currentAppStartTime())
-                val model = if (tcpPlanning) Zapret2NeuralModel.readVerified(context, modelKind) else null
-                val epoch = if (tcpPlanning) RootSocketNetworkEpoch(context).also { it.start(rank(model)) } else null
+                val model = Zapret2NeuralModel.readVerified(context, modelKind)
+                val epoch = RootSocketNetworkEpoch(context).also { it.start(rank(model)) }
                 try {
-                    val learner = epoch?.let { RootSocketModelLearning(model) }
-                    val startup = lifecycle.start(owner, enableIpv6, pidfd, socket, epoch?.source)
+                    val learner = RootSocketModelLearning(model)
+                    val startup = lifecycle.start(owner, enableIpv6, pidfd, socket, epoch.source)
                     try {
                         rootLaunchWithRollback(launch = { execute(startup) }, rollback = { execute(lifecycle.stop()) })
                     } catch (failure: RootPidfdUnavailable) {
                         if (failure.failure !in SUPERVISED_REASONS) throw failure
                         DeviceLog.log.info("root_socket_lifecycle", "mode" to Safe("supervised"), "reason" to Safe(failure.failure.wire))
-                        startSupervised(lifecycle.startSupervised(owner, enableIpv6, socket, epoch?.source))
+                        startSupervised(lifecycle.startSupervised(owner, enableIpv6, socket, epoch.source))
                     }
                     if (supervisor == null) DeviceLog.log.info("root_socket_lifecycle", "mode" to Safe("pidfd"))
                     networkEpoch = epoch
                     learning = learner
                 } catch (failure: Throwable) {
-                    epoch?.close()
+                    epoch.close()
                     throw failure
                 }
                 ipv6 = enableIpv6

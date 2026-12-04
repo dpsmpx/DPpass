@@ -36,6 +36,7 @@ PUBLISHERS = {
         "tools/release/sign_apks.py", "--pinned-fingerprint", "apksigner",
         "tools/release/prepare_update_asset.py", "tools/device/verify_installed_candidate.py",
         "inputs.publication == 'prerelease'", "--prerelease",
+        "inputs.publication == 'stable'", "--mode stable", "--stable --skip-build", "--prerelease=false",
     ),
 }
 WRITE_PERMISSION = re.compile(r"^\s*[a-z-]+:\s*write(?:-all)?\s*(?:#.*)?$", re.MULTILINE)
