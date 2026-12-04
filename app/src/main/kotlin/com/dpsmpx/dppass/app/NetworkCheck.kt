@@ -251,7 +251,7 @@ object NetworkCheck {
      * Пробы в сети [network]: её резолвер (с «Частным DNS», если он включён)
      * и сокеты, привязанные к ней; о странице входа говорит система.
      */
-    private class AndroidProbeNetwork(private val network: Network, private val caps: NetworkCapabilities?) : ProbeNetwork {
+    internal class AndroidProbeNetwork(private val network: Network, private val caps: NetworkCapabilities?) : ProbeNetwork {
         override fun resolve(host: String): List<InetAddress> = network.getAllByName(host).toList()
 
         override fun tcpSocket(): Socket = network.socketFactory.createSocket()

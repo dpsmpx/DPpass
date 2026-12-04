@@ -29,6 +29,7 @@ sealed interface TunnelStatus {
     data class Connected(
         val profileId: ProfileId, val profileName: String, val sinceMillis: Long, val sinceMonotonic: Long = 0,
         val localBackend: Zapret2Backend? = null,
+        val rootSocketLifecycle: String? = null,
     ) : TunnelStatus
 
     data object Stopping : TunnelStatus

@@ -5,6 +5,7 @@ import com.dpsmpx.dppass.diagnostics.Safe
 import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /** Owns the packaged ROOT Socket processes for a single admitted session. */
 internal class RootSocketRuntime(private val context: Context, private val tcpPlanning: Boolean) :
@@ -13,10 +14,13 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
     private var ipv6 = false
     private var networkEpoch: RootSocketNetworkEpoch? = null
     private var learning: RootSocketModelLearning? = null
+    private var supervisor: RootSocketSupervisor? = null
     private val modelKind = Zapret2NeuralModel.Kind.ROOT_SOCKET
 
     @Volatile var autoSnapshot: LocalAutoSnapshot? = null
         private set
+
+    val lifecycleMode: String get() = if (supervisor == null) "pidfd" else "supervised"
 
     override fun launch(admission: RootDpiPreflight.Admission) {
         val enableIpv6 = admission.ipv6Output && supportsIpv6Redirect()
@@ -32,7 +36,14 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
                 try {
                     val learner = epoch?.let { RootSocketModelLearning(model) }
                     val startup = lifecycle.start(owner, enableIpv6, pidfd, socket, epoch?.source)
-                    rootLaunchWithRollback(launch = { execute(startup) }, rollback = { execute(lifecycle.stop()) })
+                    try {
+                        rootLaunchWithRollback(launch = { execute(startup) }, rollback = { execute(lifecycle.stop()) })
+                    } catch (failure: RootPidfdUnavailable) {
+                        if (failure.failure !in SUPERVISED_REASONS) throw failure
+                        DeviceLog.log.info("root_socket_lifecycle", "mode" to Safe("supervised"), "reason" to Safe(failure.failure.wire))
+                        startSupervised(lifecycle.startSupervised(owner, enableIpv6, socket, epoch?.source))
+                    }
+                    if (supervisor == null) DeviceLog.log.info("root_socket_lifecycle", "mode" to Safe("pidfd"))
                     networkEpoch = epoch
                     learning = learner
                 } catch (failure: Throwable) {
@@ -54,12 +65,20 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
             networkEpoch = null
             learning = null
             autoSnapshot = null
-            execute(lifecycle.stop())
+            stopOwnedSession()
         }
     }
 
     override suspend fun alive(): Boolean = withContext(Dispatchers.IO) {
-        val healthy = runCatching { execute(lifecycle.alive(ipv6)) }.isSuccess
+        val supervised = supervisor
+        val healthy = runCatching {
+            if (supervised == null) {
+                execute(lifecycle.alive(ipv6))
+            } else {
+                check(supervised.alive)
+                execute(lifecycle.supervisedHealthy(ipv6))
+            }
+        }.isSuccess
         if (healthy) {
             runCatching { learnFromRecentFlows() }
                 .onFailure { autoSnapshot = null }
@@ -81,7 +100,8 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
         val current = epoch.trainingEpoch()
         if (autoSnapshot?.generation != current?.generation) autoSnapshot = null
         if (current == null) return
-        val read = RootCommandRunner.runComplete(listOf("su", "-c", lifecycle.readEvidence(ipv6)), timeoutMillis = 2_000L)
+        val command = lifecycle.readEvidence(ipv6, supervised = supervisor != null)
+        val read = RootCommandRunner.runComplete(listOf("su", "-c", command), timeoutMillis = 2_000L)
         if (read.exitCode != 0) return
         collector.consume(current, read.stdout, JniXrayRuntime::trainRootSocketModel, report = { counts ->
             epoch.commitIfCurrent(current) {
@@ -129,7 +149,33 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
         }
     }
 
+    private fun startSupervised(script: String) {
+        val file = File.createTempFile("root-socket-supervisor-", ".sh", context.noBackupFilesDir)
+        try {
+            file.writeText(script)
+            rootLaunchWithRollback(
+                launch = { RootSocketSupervisor.launch(file).also { supervisor = it }.awaitReady() },
+                rollback = ::stopOwnedSession,
+            )
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun stopOwnedSession() {
+        supervisor?.stop()
+        execute(lifecycle.stop())
+        supervisor = null
+    }
+
     private fun run(script: String): RootCommandRunner.Result = RootCommandRunner.runScript(
         ProcessBuilder("su", "-c", "exec /system/bin/sh -s"), script, timeoutMillis = 30_000L,
     )
+
+    private companion object {
+        val SUPERVISED_REASONS = setOf(
+            RootPidfdUnavailable.Reason.UNSUPPORTED, RootPidfdUnavailable.Reason.NAMESPACE_UNVERIFIED,
+            RootPidfdUnavailable.Reason.OPEN_DENIED, RootPidfdUnavailable.Reason.SIGNAL_DENIED,
+        )
+    }
 }
