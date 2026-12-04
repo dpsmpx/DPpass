@@ -392,6 +392,14 @@ internal class RootLifecycleTransaction(
 
     fun stop(cleanup: String): String = cleanupTransaction(cleanup)
 
+    /** The supervisor already owns the shared lock and has no separate child records. */
+    fun finishSupervised(cleanup: String): String = listOf(
+        "set -eu",
+        RootProcessIdentity.generationMatches(record, generation) + " || exit 1",
+        cleanup,
+        "rm -f ${quote(ownerRecord)} ${quote(record)}",
+    ).joinToString("\n")
+
     /** One watchdog poll. Zero means finished, nonzero means retry.
      * The generation and health checks share the cleanup lock.
      */

@@ -61,6 +61,14 @@
     <string name="kind_backend_validation_failed">Proxy core rejected the configuration</string>
     <string name="kind_backend_start_failed">Proxy core didn’t start</string>
     <string name="kind_root_pidfd_unavailable">ROOT mode couldn’t start</string>
+    <string name="network_comparison_title">Compare network modes</string>
+    <string name="network_comparison_note">Disconnect DPpass before starting. The test checks Google and YouTube on the current network, including muted playback in the embedded player.</string>
+    <string name="network_comparison_consent">DPpass will temporarily switch connections, use mobile data if active, and copy a local report. The ROOT option also requests privileged access to test ROOT Socket.</string>
+    <string name="network_comparison_run">Run comparison</string>
+    <string name="network_comparison_without_root">Without ROOT</string>
+    <string name="network_comparison_with_root">Include ROOT</string>
+    <string name="network_comparison_progress">Testing %1$s</string>
+    <string name="network_comparison_copy">Copy report</string>
     <string name="root_pidfd_unsupported">The Android kernel lacks the required pidfd calls.</string>
     <string name="root_pidfd_namespace_unverified">DPpass couldn’t confirm that /proc shows processes in the same PID namespace. ROOT mode needs this check to start safely.</string>
     <string name="root_pidfd_open_denied">Android denied access when opening a pidfd for the process.</string>

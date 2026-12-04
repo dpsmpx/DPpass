@@ -223,6 +223,7 @@ class DPpassVpnService : VpnService() {
     private val declined: MutableSet<ProfileId> = Collections.synchronizedSet(HashSet())
 
     private var recoveryPermit = false
+    private var comparisonOwner: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -234,9 +235,30 @@ class DPpassVpnService : VpnService() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        val backend = AppPrefs(this).zapret2Backend
-        val restartPolicy = if (backend.rooted) START_NOT_STICKY else START_STICKY
         val freshRequest = (flags and (START_FLAG_REDELIVERY or START_FLAG_RETRY)) == 0
+        val comparisonId = intent?.getStringExtra(EXTRA_COMPARISON_OWNER)
+        val comparisonStart = intent?.action == ACTION_COMPARISON_START
+        if ((comparisonId != null && !NetworkComparison.owns(comparisonId)) || (comparisonStart && (!freshRequest || comparisonId == null))) {
+            if (!TunnelState.status.value.busy) stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (NetworkComparison.running && comparisonId == null && intent?.action != ACTION_STOP) {
+            if (!TunnelState.status.value.busy) stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (comparisonStart) {
+            if (TunnelState.status.value != TunnelStatus.Idle) {
+                if (!TunnelState.status.value.busy) stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            comparisonOwner = comparisonId
+        }
+        val backend = if (comparisonStart) {
+            Zapret2Backend.of(intent.getStringExtra(EXTRA_COMPARISON_BACKEND))
+        } else {
+            AppPrefs(this).zapret2Backend
+        }
+        val restartPolicy = if (backend.rooted || comparisonOwner != null) START_NOT_STICKY else START_STICKY
         when (intent?.action) {
             ACTION_SWITCH -> {
                 ServerSwitch.clear(this)
@@ -274,6 +296,7 @@ class DPpassVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
+                if (comparisonId == null) comparisonOwner?.let(NetworkComparison::userStopped)
                 DeviceLog.log.info("service_stop_requested")
                 cancelRecovery()
                 TunnelState.set(TunnelStatus.Stopping)
@@ -328,7 +351,13 @@ class DPpassVpnService : VpnService() {
             }
         }
         // Свой запуск, always-on (действие VpnService) или перезапуск после гибели процесса (интента нет).
-        val requestedRoot = intent?.takeIf { freshRequest && it.action == ACTION_START }?.getStringExtra(EXTRA_ROOT_BACKEND)
+        if (comparisonStart && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && (isAlwaysOn || isLockdownEnabled)) {
+            if (startInForeground(TunnelStatus.Connecting(null))) {
+                fail(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, getString(R.string.local_backend_root_always_on)))
+            }
+            return START_NOT_STICKY
+        }
+        val requestedRoot = intent?.takeIf { freshRequest && (it.action == ACTION_START || comparisonStart) }?.getStringExtra(EXTRA_ROOT_BACKEND)
         if (!admitStart(backend, requestedRoot)) return restartPolicy
         DeviceLog.log.info("service_start", "by" to Safe(if (intent == null) "restart" else intent.action ?: "app"))
         if (!startInForeground(TunnelStatus.Connecting(null))) return START_NOT_STICKY
@@ -1703,6 +1732,7 @@ class DPpassVpnService : VpnService() {
                 settle = false
                 // Сеть успела пропасть за паузу — снова ждать её, а не пробовать вхолостую.
                 if (!networkUp()) continue
+                if (comparisonOwner != null) return@launch
                 val backend = AppPrefs(this@DPpassVpnService).zapret2Backend
                 if (backend.rooted) return@launch
                 core.log.info("recovery_attempt", "n" to failedAttempts + 1)
@@ -1762,6 +1792,7 @@ class DPpassVpnService : VpnService() {
      * причиной в журнале: выключено, сеть уже другая, предел за час.
      */
     private fun onNetworkChanged(changes: NetworkChangeChecks, network: Long, from: NetworkType, to: NetworkType) {
+        if (comparisonOwner != null) return // The comparison invalidates its captured physical network itself.
         val core = AppGraph.core(this)
         core.log.info("network_changed", "from" to from, "to" to to)
         val backend = AppPrefs(this).zapret2Backend
@@ -2227,6 +2258,9 @@ class DPpassVpnService : VpnService() {
         private const val EXTRA_SUBSCRIPTION_TICKET = "subscription_ticket"
         private val subscriptionReconnectTickets = SubscriptionReconnectTickets<ConfigIr>()
         private const val EXTRA_ROOT_BACKEND = "root_backend"
+        private const val ACTION_COMPARISON_START = "com.dpsmpx.dppass.action.COMPARISON_START"
+        private const val EXTRA_COMPARISON_OWNER = "comparison_owner"
+        private const val EXTRA_COMPARISON_BACKEND = "comparison_backend"
         private const val CHANNEL = "tunnel"
         private const val NOTIFICATION_ID = 1
         private const val PROBE_MARGIN_MILLIS = 2_000L
@@ -2260,6 +2294,19 @@ class DPpassVpnService : VpnService() {
 
         fun stop(context: Context) {
             context.startService(Intent(context, DPpassVpnService::class.java).setAction(ACTION_STOP))
+        }
+
+        internal fun startComparison(context: Context, owner: String, backend: Zapret2Backend) {
+            check(!AppGraph.storageRecovery.blocked())
+            context.startForegroundService(
+                Intent(context, DPpassVpnService::class.java).setAction(ACTION_COMPARISON_START)
+                    .putExtra(EXTRA_COMPARISON_OWNER, owner).putExtra(EXTRA_COMPARISON_BACKEND, backend.wire)
+                    .putExtra(EXTRA_ROOT_BACKEND, backend.wire.takeIf { backend.rooted }),
+            )
+        }
+
+        internal fun stopComparison(context: Context, owner: String) {
+            context.startService(Intent(context, DPpassVpnService::class.java).setAction(ACTION_STOP).putExtra(EXTRA_COMPARISON_OWNER, owner))
         }
 
         /** [byUser] — выбор пользователя (сервер, «Автоматически»): закрепление сервера (D-113) сбрасывается. */

@@ -60,6 +60,14 @@
     <string name="kind_backend_validation_failed">Ядро прокси отвергло конфигурацию</string>
     <string name="kind_backend_start_failed">Ядро прокси не запустилось</string>
     <string name="kind_root_pidfd_unavailable">Режим ROOT не запустился</string>
+    <string name="network_comparison_title">Сравнение режимов сети</string>
+    <string name="network_comparison_note">Перед запуском отключите DPpass. Проверка измерит Google и YouTube в текущей сети, включая воспроизведение без звука во встроенном плеере.</string>
+    <string name="network_comparison_consent">DPpass временно переключит подключения и скопирует локальный отчёт. Проверка может расходовать мобильный трафик. Прогон с ROOT запросит привилегии для ROOT Socket.</string>
+    <string name="network_comparison_run">Запустить сравнение</string>
+    <string name="network_comparison_without_root">Без ROOT</string>
+    <string name="network_comparison_with_root">С проверкой ROOT</string>
+    <string name="network_comparison_progress">Проверяется %1$s</string>
+    <string name="network_comparison_copy">Копировать отчёт</string>
     <string name="root_pidfd_unsupported">Ядро Android не предоставляет необходимые вызовы pidfd.</string>
     <string name="root_pidfd_namespace_unverified">Не удалось подтвердить, что /proc показывает процессы из того же пространства PID. Это требуется для безопасного запуска ROOT.</string>
     <string name="root_pidfd_open_denied">Android отказал в доступе к pidfd при открытии дескриптора процесса.</string>

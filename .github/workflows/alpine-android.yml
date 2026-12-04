@@ -125,9 +125,9 @@ permissions:
   contents: read
 
 env:
-  DPPASS_NATIVE_CANDIDATE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/dppass-debt-release' || github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/fix/signed-root-candidate-assets' || github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' }}
-  DPPASS_PREPARE_UPDATE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/dppass-debt-release' || github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]'))) }}
-  DPPASS_PUBLISH_UPDATE_ASSET: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/dppass-0.8.3' }}
+  DPPASS_NATIVE_CANDIDATE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/dppass-debt-release' || github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/fix/signed-root-candidate-assets' || github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' || (github.ref == 'refs/heads/feat/adaptive-root-network-rc17' && github.event_name == 'workflow_dispatch') }}
+  DPPASS_PREPARE_UPDATE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/dppass-debt-release' || github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]'))) || (github.ref == 'refs/heads/feat/adaptive-root-network-rc17' && github.event_name == 'workflow_dispatch') }}
+  DPPASS_PUBLISH_UPDATE_ASSET: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/dppass-0.8.3' || (github.ref == 'refs/heads/feat/adaptive-root-network-rc17' && github.event_name == 'workflow_dispatch' && inputs.publication == 'prerelease') }}
 
 jobs:
   alpine-android:
@@ -193,7 +193,7 @@ jobs:
         run: python3 tools/zapret2/vendor.py
       - name: Portable Zapret2 strategy and Xray bridge Go tests
         working-directory: tools/xray
-        run: go test ./localdpi ./zapret2 ./bridge ./cmd/zapret2-alpine
+        run: go test ./localdpi ./zapret2 ./bridge ./cmd/zapret2-alpine ./cmd/dppass-root-socket
       - name: Test Gradle dependency retry policy
         run: bash tools/ci/test-gradle-resolution-retry.sh
       - name: Build Linux fixtures for the Android ROOT Socket lifecycle
@@ -416,7 +416,7 @@ jobs:
   publish-release:
     name: Publish tested Alpine APK to Releases
     needs: alpine-android
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publication == 'prerelease') || ((github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && inputs.publication == 'prerelease')) && (github.ref == 'refs/heads/feature/zapret2-alpine-terminal' || github.ref == 'refs/heads/release/zapret2-v0.7.56-neural-auto' || github.ref == 'refs/heads/release/zapret2-v0.7.57-param-auto' || github.ref == 'refs/heads/release/zapret2-v0.7.58-learning' || github.ref == 'refs/heads/release/zapret2-v0.7.59-api-diagnostics' || github.ref == 'refs/heads/release/zapret2-v0.7.60-doh-comparison' || github.ref == 'refs/heads/release/zapret2-v0.7.61-ip-tls-quic' || github.ref == 'refs/heads/release/zapret2-v0.7.62-controls-h2' || github.ref == 'refs/heads/release/zapret2-v0.7.63-http3-api' || github.ref == 'refs/heads/release/zapret2-v0.7.64-h3-google-controls' || github.ref == 'refs/heads/release/zapret2-v0.7.65-quic-reply-headers' || github.ref == 'refs/heads/release/zapret2-v0.7.66-quic-v1-v2-compare' || github.ref == 'refs/heads/release/zapret2-v0.7.67-quic-v1-repeatability' || github.ref == 'refs/heads/release/zapret2-v0.7.68-universal-auto-health' || github.ref == 'refs/heads/release/zapret2-v0.7.69-site-strategy-search' || github.ref == 'refs/heads/release/zapret2-v0.7.70-youtube-host-fallback' || github.ref == 'refs/heads/release/zapret2-v0.7.71-http-transport-fix' || github.ref == 'refs/heads/release/zapret2-v0.7.72-youtube-api-ip-h2-sweep' || github.ref == 'refs/heads/release/zapret2-v0.7.73-youtube-same-ip-sni-control' || github.ref == 'refs/heads/release/zapret2-v0.7.74-youtube-api-tls-version-control' || github.ref == 'refs/heads/release/dpts-v0.8.0-alpha1' || github.ref == 'refs/heads/release/dpts-v0.8.1-unified' || github.ref == 'refs/heads/release/dpts-v0.8.2' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc1' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc2' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc3' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc4' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc5' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc6' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]')))))
+    if: (github.ref == 'refs/heads/feat/adaptive-root-network-rc17' && github.event_name == 'workflow_dispatch' && inputs.publication == 'prerelease') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publication == 'prerelease') || ((github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && inputs.publication == 'prerelease')) && (github.ref == 'refs/heads/feature/zapret2-alpine-terminal' || github.ref == 'refs/heads/release/zapret2-v0.7.56-neural-auto' || github.ref == 'refs/heads/release/zapret2-v0.7.57-param-auto' || github.ref == 'refs/heads/release/zapret2-v0.7.58-learning' || github.ref == 'refs/heads/release/zapret2-v0.7.59-api-diagnostics' || github.ref == 'refs/heads/release/zapret2-v0.7.60-doh-comparison' || github.ref == 'refs/heads/release/zapret2-v0.7.61-ip-tls-quic' || github.ref == 'refs/heads/release/zapret2-v0.7.62-controls-h2' || github.ref == 'refs/heads/release/zapret2-v0.7.63-http3-api' || github.ref == 'refs/heads/release/zapret2-v0.7.64-h3-google-controls' || github.ref == 'refs/heads/release/zapret2-v0.7.65-quic-reply-headers' || github.ref == 'refs/heads/release/zapret2-v0.7.66-quic-v1-v2-compare' || github.ref == 'refs/heads/release/zapret2-v0.7.67-quic-v1-repeatability' || github.ref == 'refs/heads/release/zapret2-v0.7.68-universal-auto-health' || github.ref == 'refs/heads/release/zapret2-v0.7.69-site-strategy-search' || github.ref == 'refs/heads/release/zapret2-v0.7.70-youtube-host-fallback' || github.ref == 'refs/heads/release/zapret2-v0.7.71-http-transport-fix' || github.ref == 'refs/heads/release/zapret2-v0.7.72-youtube-api-ip-h2-sweep' || github.ref == 'refs/heads/release/zapret2-v0.7.73-youtube-same-ip-sni-control' || github.ref == 'refs/heads/release/zapret2-v0.7.74-youtube-api-tls-version-control' || github.ref == 'refs/heads/release/dpts-v0.8.0-alpha1' || github.ref == 'refs/heads/release/dpts-v0.8.1-unified' || github.ref == 'refs/heads/release/dpts-v0.8.2' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc1' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc2' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc3' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc4' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc5' || github.ref == 'refs/heads/release/dppass-v0.8.3-rc6' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]')))))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -593,6 +593,17 @@ jobs:
 
           Physical Android, Linux and Windows acceptance remains open. See the [complete changes since the last stable release](https://github.com/${GITHUB_REPOSITORY}/compare/v0.8.2...${GITHUB_SHA}) and the [verification run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}).
           EOF
+            if [[ "${version[1]}" == "0.8.3-rc.17" ]]; then
+              cat > "$notes" <<EOF
+          Подписанный кандидат для Android ARM64. Код версии ${version[0]}.
+
+          ROOT Socket AUTO использует pidfd при подтверждённой поддержке и совместимый жизненный цикл через управляющий канал на других поддерживаемых конфигурациях.
+
+          В DPTS появился сравнительный прогон без DPpass, через VpnService AUTO, ROOT Socket AUTO и VPN подписки. Он проверяет Google и YouTube и копирует локальный отчёт. Воспроизведение проверяется во встроенном веб-плеере.
+
+          Физическая приёмка Zenfone и платформ с pidfd продолжается. [Сборка и проверки](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})
+          EOF
+            fi
           fi
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             target="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq '.targetCommitish')"

@@ -284,6 +284,12 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             ),
             Ui.matchWidth(),
         )
+        addView(
+            Ui.button(context, R.string.network_comparison_title, Ui.Style.OUTLINE, R.drawable.ic_speed).apply {
+                setOnClickListener { host.push(NetworkComparisonScreen(host)) }
+            },
+            Ui.matchWidth(),
+        )
         addView(dptsPresetSpinner, Ui.matchWidth())
         addView(
             dptsLoadButton.apply { setOnClickListener { loadSelectedScript() } },
