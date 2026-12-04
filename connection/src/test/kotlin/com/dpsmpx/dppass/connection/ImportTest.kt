@@ -56,4 +56,31 @@ class ImportClassifierTest {
         val edge = ImportClassifier.classify("x".repeat(ImportClassifier.MAX_BYTES))
         assertNotEquals(DiagCode.DOCUMENT_TOO_LARGE, (edge as? ImportKind.Unrecognized)?.reason?.code)
     }
+
+    @Test
+    fun manualJsonAndYamlUseSubscriptionPreview() {
+        val server = """{"type":"trojan","server":"example.com","server_port":443,"password":"synthetic-password","tls":{"enabled":true}}"""
+        val json = """{"outbounds":[$server,{"type":"vmess"}],"route":{}}"""
+        val plain = assertIs<ImportKind.Links>(ImportClassifier.classify(json))
+        assertEquals(1 to 2, plain.usable to plain.total)
+        assertTrue(plain.problems.any { it.code == DiagCode.SUBSCRIPTION_DIRECTIVE_IGNORED })
+        assertEquals(1 to 1, assertIs<ImportKind.Links>(ImportClassifier.classify(server)).let { it.usable to it.total })
+        val encoded = Base64.getEncoder().encodeToString(json.toByteArray())
+        assertEquals(plain, ImportClassifier.classify(encoded))
+        val yaml = """
+            proxies:
+              - {name: Test, type: trojan, server: example.com, port: 443, password: synthetic-password}
+              - {name: Other, type: vmess, server: example.org, port: 443}
+        """.trimIndent()
+        val preview = assertIs<ImportKind.Links>(ImportClassifier.classify(yaml))
+        assertEquals(1 to 2, preview.usable to preview.total)
+    }
+
+    @Test
+    fun knownUnsupportedFilesHaveExplicitReason() {
+        val wg = assertIs<ImportKind.Unrecognized>(ImportClassifier.classify("[Interface]\nPrivateKey = synthetic\n[Peer]"))
+        assertTrue("WireGuard" in wg.reason!!.message)
+        val ovpn = assertIs<ImportKind.Unrecognized>(ImportClassifier.classify("client\nremote example.com 1194"))
+        assertTrue("OpenVPN" in ovpn.reason!!.message)
+    }
 }

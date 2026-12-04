@@ -58,15 +58,29 @@ object PayloadDecoder {
     fun decode(bytes: ByteArray, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF").trim()
         if (text.isEmpty()) return Outcome.failure(DiagCode.SUBSCRIPTION_EMPTY, "подписка пуста")
+        unsupportedFile(text)?.let { return it }
         if (text.startsWith("{") || text.startsWith("[")) return document(text, idPrefix, maxEntries)
         if (looksLikeLinkList(text)) return links(text, idPrefix, maxEntries)
         if (ClashYaml.looksLike(text)) return ClashYaml.decode(text, idPrefix, maxEntries)
         val decoded = base64(text) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "формат подписки не распознан")
         if (looksLikeLinkList(decoded)) return links(decoded, idPrefix, maxEntries)
         val unwrapped = decoded.removePrefix("\uFEFF").trim()
+        unsupportedFile(unwrapped)?.let { return it }
         if (unwrapped.startsWith("{") || unwrapped.startsWith("[")) return document(unwrapped, idPrefix, maxEntries)
         if (ClashYaml.looksLike(unwrapped)) return ClashYaml.decode(unwrapped, idPrefix, maxEntries)
         return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "после base64 — неизвестный формат")
+    }
+
+    /** Узнаём отдельный формат, но не запускаем команды из него и не обещаем поддержку. */
+    private fun unsupportedFile(text: String): Outcome.Failure? {
+        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith(";") }
+        val first = lines.firstOrNull() ?: return null
+        val kind = when {
+            first.equals("[Interface]", ignoreCase = true) -> "WireGuard/AmneziaWG CONF"
+            first == "client" && text.lineSequence().any { it.trim().startsWith("remote ") } -> "OpenVPN OVPN"
+            else -> return null
+        }
+        return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "$kind распознан, но сетевой бэкенд пока не реализован")
     }
 
     private fun document(text: String, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
@@ -83,6 +97,14 @@ object PayloadDecoder {
         if (root["format"] == JsonString(ConfigFormat.MARKER)) return native(text)
         if (root["format"] == null && root["outbounds"] != null && root["proxies"] == null) return ExternalOutbounds.decode(root, idPrefix, maxEntries)
         if (root["format"] == null && root["proxies"] != null && root["outbounds"] == null) return ExternalOutbounds.decodeClash(root, idPrefix, maxEntries)
+        if (root["format"] == null && root["proxies"] == null && root["outbounds"] == null) {
+            if (root["type"] != null && root["name"] != null && root["port"] != null) {
+                return ExternalOutbounds.decodeClash(Json.obj("proxies" to Json.arr(listOf(root))), idPrefix, maxEntries)
+            }
+            if (root["protocol"] != null || root["type"] != null) {
+                return ExternalOutbounds.decodeArray(Json.arr(listOf(root)), idPrefix, maxEntries)
+            }
+        }
         return native(text)
     }
 

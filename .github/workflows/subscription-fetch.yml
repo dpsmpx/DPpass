@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'subscriptions/**'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Import.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ImportTest.kt'
       - 'desktop/src/test/kotlin/com/dpsmpx/dppass/desktop/SubscriptionAutoUpdateTest.kt'
       - '.github/workflows/subscription-fetch.yml'
 permissions:
@@ -20,5 +22,7 @@ jobs:
           cache: gradle
       - name: Verify subscription fetch and decoding
         run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test
+      - name: Verify manual import classification
+        run: bash tools/ci/gradle-resolution-retry.sh :connection:test --tests com.dpsmpx.dppass.connection.ImportClassifierTest
       - name: Verify desktop retry schedule integration
         run: bash tools/ci/gradle-resolution-retry.sh :desktop:test --tests com.dpsmpx.dppass.desktop.SubscriptionAutoUpdateTest

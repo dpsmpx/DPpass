@@ -127,4 +127,16 @@ class ExternalOutboundsTest {
         assertEquals(listOf("outbounds[3]"), result.valueOrNull()!!.paths)
         assertEquals(3, result.diagnostics.count { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED })
     }
+
+    @Test
+    fun standaloneJsonProfilesAndKnownUnsupportedFiles() {
+        assertEquals(1, PayloadDecoder.decode(vless.toByteArray(), "s", 10).valueOrNull()!!.profiles.size)
+        val clash = """{"type":"trojan","name":"One","server":"example.com","port":443,"password":"synthetic-password"}"""
+        assertEquals(1, PayloadDecoder.decode(clash.toByteArray(), "s", 10).valueOrNull()!!.profiles.size)
+        val wg = "[Interface]\nPrivateKey = synthetic"
+        val encoded = Base64.getEncoder().encode(wg.toByteArray())
+        val result = PayloadDecoder.decode(encoded, "s", 10)
+        assertFalse(result.isSuccess)
+        assertTrue(result.diagnostics.any { "WireGuard" in it.message && "synthetic" !in it.message })
+    }
 }

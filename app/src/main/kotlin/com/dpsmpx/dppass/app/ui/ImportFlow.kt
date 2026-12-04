@@ -214,12 +214,17 @@ internal object ImportFlow {
         lateinit var sheet: Dialog
         val body = Ui.column(c, 12).apply {
             addView(Ui.text(c, R.style.Text_DPpass_Body, c.resources.getQuantityString(R.plurals.import_links_summary, kind.total, kind.usable, kind.total)))
-            if (kind.usable < kind.total) {
+            if (kind.problems.isNotEmpty()) {
                 // Причины пропуска — по коду, без значений из ссылок (D-22). Они в глубине
                 // цепочки: запись → ссылка → схема или параметр (D-90: тест пути нашёл).
                 fun chain(d: Diagnostic): List<Diagnostic> = listOf(d) + d.causes.flatMap(::chain)
                 val reasons = kind.problems.flatMap(::chain)
-                    .filter { it.code == DiagCode.SHARE_LINK_PARAM_UNSUPPORTED || it.code == DiagCode.SHARE_LINK_SCHEME_UNSUPPORTED }
+                    .filter {
+                        it.code == DiagCode.SHARE_LINK_PARAM_UNSUPPORTED ||
+                            it.code == DiagCode.SHARE_LINK_SCHEME_UNSUPPORTED ||
+                            it.code == DiagCode.SUBSCRIPTION_DIRECTIVE_IGNORED ||
+                            it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED
+                    }
                     .map { it.message }
                     .distinct()
                     .take(4)

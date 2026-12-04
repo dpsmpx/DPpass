@@ -51,7 +51,7 @@ import java.util.Base64
  */
 object ShareLinkParser {
     private val SUPPORTED = setOf("vless", "trojan", "hysteria2", "hy2", "ss")
-    private val KNOWN_OTHER = setOf("vmess", "tuic", "wireguard", "wg", "socks", "http", "https", "anytls", "naive+https")
+    private val KNOWN_OTHER = setOf("vmess", "tuic", "wireguard", "wg", "amneziawg", "awg", "openvpn", "ovpn", "socks", "socks4", "socks5", "http", "https", "anytls", "naive+https", "naive+quic", "shadowtls", "hysteria")
 
     private val HYSTERIA2_PARAMS = setOf("sni", "obfs", "obfs-password", "insecure", "fm")
 
