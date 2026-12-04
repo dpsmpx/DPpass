@@ -30,6 +30,9 @@ func TestCapabilitiesFailClosed(t *testing.T) {
         {VPNSocket,false,[]Support{{HTTP,"tlsrec-split"}}},
         {VPNSocket,false,[]Support{{Transport(255),"pass"}}},
         {RootPacket,true,[]Support{{HTTP,"split-1"}}},
+        {RootPacket,true,[]Support{{TLS,"split"}}},
+        {RootSocket,true,[]Support{{QUIC,"pass"}}},
+        {RootSocket,true,[]Support{{TLS,"tlsrec-split"}}},
         {VPNSocket,false,[]Support{{TLS,"unknown"}}},
         {VPNSocket,false,[]Support{{TLS,"pass"},{TLS,"pass"}}},
     } {

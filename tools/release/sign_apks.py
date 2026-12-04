@@ -71,6 +71,7 @@ ENV_KEY_PASS = "DPPASS_SIGNING_KEY_PASSWORD"
 # Строка таблицы §7: | `dppass-dev` | <64 hex> |
 RECORDED = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*([0-9a-f]{64})\s*\|\s*$", re.M)
 DEFAULT_ALIAS = "dppass-dev"
+DIRECT_DISTRIBUTION_SIGNER = "c18792812566ca4a18b518d51313515ff2d62bf8299446e99943eeb5d0630d11"
 TERMUX_SIGNER = os.path.join(PROJ, "tools", "release", "resign-apk.sh")
 # Сертификат подписанта в выводе `apksigner verify --print-certs`: до build-tools 36 —
 # «Signer #1 certificate SHA-256 digest: …», в 37.0.0 — «V3.0 Signer: certificate SHA-256
@@ -237,6 +238,8 @@ def main():
                    help="опционально подписать выбранные ABI из готовых APK (по умолчанию все три)")
     a.add_argument("--alpine", action="store_true",
                    help="opt-in Alpine/PRoot ARM64 release: strict extended APK allowlist")
+    a.add_argument("--stable", action="store_true",
+                   help="allow a stable version with the pinned direct-distribution certificate")
     a.add_argument("--fingerprint", action="store_true", help="напечатать отпечаток ключа из окружения и выйти")
     a.add_argument("--allow-unpinned-key", action="store_true",
                    help="только закрытый черновик: тест нового сертификата без записи в PROVENANCE")
@@ -249,6 +252,8 @@ def main():
         a.error("--allow-unpinned-key нельзя сочетать с --pinned-fingerprint")
     if args.unsigned and args.pinned_fingerprint:
         a.error("--pinned-fingerprint требует подписи")
+    if args.stable and args.pinned_fingerprint != DIRECT_DISTRIBUTION_SIGNER:
+        a.error("--stable requires the pinned direct-distribution certificate")
     tmp = tempfile.mkdtemp(prefix="dppass-sign-")
     try:
         if args.unsigned:
@@ -277,9 +282,11 @@ def main():
                 expected = recorded(alias)
                 if actual != expected:
                     fail(f"ключ из окружения ({actual}) — не тот, что записан в docs/PROVENANCE.md, §7 ({expected})")
-        version = version_name(allow_prerelease=bool(args.pinned_fingerprint),
-                               allow_stable=bool(args.alpine and args.pinned_fingerprint and
-                                                 expected == "c18792812566ca4a18b518d51313515ff2d62bf8299446e99943eeb5d0630d11"))
+        version = version_name(allow_prerelease=bool(args.pinned_fingerprint) and not args.stable,
+                               allow_stable=args.stable or bool(args.alpine and args.pinned_fingerprint and
+                                                                expected == DIRECT_DISTRIBUTION_SIGNER))
+        if args.stable and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+            fail("--stable requires a version without a suffix")
         want = STABLE_IDENTITY
         sdk = sdk_dir()
         tools = build_tools(sdk) if sdk else None

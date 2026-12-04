@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.connection.Zapret2Backend
-import com.dpsmpx.dppass.connection.Zapret2VpnStrategy
 import com.dpsmpx.dppass.core.Ids
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.routing.RoutingValidator
@@ -25,7 +24,7 @@ class AppPrefs(context: Context) {
 
     /** Отдельный локальный режим. При неизвестном значении root не включается. */
     var zapret2Backend: Zapret2Backend
-        get() = Zapret2Backend.of(prefs.getString(ZAPRET2_BACKEND, null))
+        get() = Zapret2Backend.stored(prefs.getString(ZAPRET2_BACKEND, null))
         set(value) {
             prefs.edit().apply {
                 putString(ZAPRET2_BACKEND, value.wire)
@@ -37,24 +36,10 @@ class AppPrefs(context: Context) {
     val lastLocalBackend: Zapret2Backend
         get() = Zapret2Backend.preferredLocal(zapret2Backend, prefs.getString(LAST_LOCAL_BACKEND, null))
 
-    /**
-     * Root only. The UI validates and canonicalizes this text before persisting.
-     * The root adapter validates again before copying it to an nfqws2 hostlist.
-     * Empty = apply the upstream rules to all supported destinations.
-     */
+    /** Domain scope of local VpnService AUTO. Empty means all eligible destinations. */
     var zapret2HostlistText: String
         get() = prefs.getString(ZAPRET2_HOSTLIST, "").orEmpty()
         set(value) { prefs.edit().putString(ZAPRET2_HOSTLIST, value).apply() }
-
-    /** Disable root QUIC manipulation without changing subscription or VPN settings. */
-    var zapret2RootQuic: Boolean
-        get() = prefs.getBoolean(ZAPRET2_ROOT_QUIC, true)
-        set(value) { prefs.edit().putBoolean(ZAPRET2_ROOT_QUIC, value).apply() }
-
-    /** Independent no-root TCP trick, never a remote proxy profile. */
-    var zapret2VpnStrategy: Zapret2VpnStrategy
-        get() = Zapret2VpnStrategy.of(prefs.getString(ZAPRET2_VPN_STRATEGY, null))
-        set(value) { prefs.edit().putString(ZAPRET2_VPN_STRATEGY, value.wire).apply() }
 
     /**
      * Domains explicitly selected in the live Connections screen for
@@ -236,8 +221,6 @@ class AppPrefs(context: Context) {
         const val ZAPRET2_BACKEND = "zapret2_backend"
         const val LAST_LOCAL_BACKEND = "last_local_backend"
         const val ZAPRET2_HOSTLIST = "zapret2_hostlist"
-        const val ZAPRET2_ROOT_QUIC = "zapret2_root_quic"
-        const val ZAPRET2_VPN_STRATEGY = "zapret2_vpn_strategy"
         const val ZAPRET2_ADAPTIVE_TARGETS = "zapret2_adaptive_targets"
         const val ZAPRET2_VPN_FORCE_TCP = "zapret2_vpn_force_tcp"
         const val ZAPRET2_VPN_CATCH_ALL_HTTPS = "zapret2_vpn_catch_all_https"

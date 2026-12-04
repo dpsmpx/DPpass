@@ -26,6 +26,12 @@ class PrepareUpdateAssetTest(unittest.TestCase):
         self.assertEqual((169, "0.8.3-rc.13"),
                          version_from_badging(badging(version="0.8.3-rc.13"), "prerelease"))
 
+    def test_stable_never_admits_prerelease_version(self):
+        self.assertEqual((174, "0.9.0"), version_from_badging(badging(174, "0.9.0"), "stable"))
+        for version in ("0.9.0-rc.1", "0.9.0-alpha.1", "0.9.0-dev"):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                version_from_badging(badging(version=version), "stable")
+
     def test_invalid_identity_or_version_fails(self):
         for text in (
             badging(package="com.dpsmpx.dppass.alpine"), badging(code=0),
