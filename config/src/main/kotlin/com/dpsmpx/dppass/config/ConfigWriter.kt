@@ -30,6 +30,7 @@ object ConfigWriter {
         val profiles = ir.profiles.map { p ->
             val protocol = when (val pr = p.protocol) {
                 is ProtocolSpec.Vless -> Json.obj("type" to Json.str("vless"), "id" to secret(pr.id), "flow" to Json.str(pr.flow.wire))
+                is ProtocolSpec.Vmess -> Json.obj("type" to Json.str("vmess"), "id" to secret(pr.id), "cipher" to Json.str(pr.cipher.wire))
                 is ProtocolSpec.Trojan -> Json.obj("type" to Json.str("trojan"), "password" to secret(pr.password))
                 is ProtocolSpec.Shadowsocks -> Json.obj(
                     "type" to Json.str("shadowsocks"),

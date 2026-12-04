@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'subscriptions/**'
+      - 'config/**'
+      - 'engine/**'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Import.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ImportTest.kt'
       - 'desktop/src/test/kotlin/com/dpsmpx/dppass/desktop/SubscriptionAutoUpdateTest.kt'
@@ -20,6 +22,8 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+      - name: Verify IR and Xray compiler
+        run: bash tools/ci/gradle-resolution-retry.sh :config:test :engine:test
       - name: Verify subscription fetch and decoding
         run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test
       - name: Verify manual import classification

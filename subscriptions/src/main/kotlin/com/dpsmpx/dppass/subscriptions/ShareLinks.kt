@@ -14,6 +14,7 @@ import com.dpsmpx.dppass.config.ShadowsocksMethod
 import com.dpsmpx.dppass.config.TlsFingerprint
 import com.dpsmpx.dppass.config.TransportSpec
 import com.dpsmpx.dppass.config.VlessFlow
+import com.dpsmpx.dppass.config.VmessCipher
 import com.dpsmpx.dppass.config.XHttpExtra
 import com.dpsmpx.dppass.config.XHttpMode
 import com.dpsmpx.dppass.config.Xmux
@@ -50,8 +51,8 @@ import java.util.Base64
  * UUID и ключи.
  */
 object ShareLinkParser {
-    private val SUPPORTED = setOf("vless", "trojan", "hysteria2", "hy2", "ss")
-    private val KNOWN_OTHER = setOf("vmess", "tuic", "wireguard", "wg", "amneziawg", "awg", "openvpn", "ovpn", "socks", "socks4", "socks5", "http", "https", "anytls", "naive+https", "naive+quic", "shadowtls", "hysteria")
+    private val SUPPORTED = setOf("vless", "trojan", "hysteria2", "hy2", "ss", "vmess")
+    private val KNOWN_OTHER = setOf("tuic", "wireguard", "wg", "amneziawg", "awg", "openvpn", "ovpn", "socks", "socks4", "socks5", "http", "https", "anytls", "naive+https", "naive+quic", "shadowtls", "hysteria")
 
     private val HYSTERIA2_PARAMS = setOf("sni", "obfs", "obfs-password", "insecure", "fm")
 
@@ -105,6 +106,7 @@ object ShareLinkParser {
                 ),
             )
         }
+        if (scheme == "vmess" && '@' !in text) return vmessJson(text, idPrefix)
         val parts = split(text.substring(scheme.length + 3))
             ?: return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "ссылка $scheme:// без «секрет@хост:порт»")
         val host = Host.parse(parts.host) ?: return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "адрес сервера — не домен и не IP")
@@ -116,12 +118,17 @@ object ShareLinkParser {
             "ss" -> return shadowsocks(text, parts, endpoint, idPrefix)
         }
         val q = parts.query
-        val known = if (scheme == "vless") VLESS_PARAMS else TROJAN_PARAMS
+        val known = when (scheme) {
+            "vless" -> VLESS_PARAMS
+            "vmess" -> TROJAN_PARAMS + setOf("encryption", "alterid")
+            else -> TROJAN_PARAMS
+        }
         // `fm` без масок — то же, что без него; с масками — отказ с их именами (D-107).
         val fm = q["fm"]?.takeUnless { emptyFinalMask(it) }
         val unknown = q.keys.filter { it !in known && it != "fm" } + listOfNotNull(fm?.let(::finalMaskNames))
         if (unknown.isNotEmpty()) return unsupported(unknown.sorted().joinToString())
-        if (q["encryption"].let { it != null && it != "none" }) return unsupported("encryption (кроме none)")
+        if (scheme != "vmess" && q["encryption"].let { it != null && it != "none" }) return unsupported("encryption (кроме none)")
+        if (scheme == "vmess" && q["alterid"] !in setOf(null, "0")) return unsupported("alterId (только 0)")
         if (q["headertype"].let { it != null && it != "none" }) return unsupported("headerType (кроме none)")
         if (q["allowinsecure"] in setOf("1", "true") || q["insecure"] in setOf("1", "true")) {
             return Outcome.failure(DiagCode.INSECURE_TLS_REJECTED, "ссылка отключает проверку сертификата — такой профиль не принимается")
@@ -172,6 +179,10 @@ object ShareLinkParser {
                 else -> return unsupported("flow")
             }
             ProtocolSpec.Vless(secret, flow)
+        } else if (scheme == "vmess") {
+            if (security !is SecuritySpec.Tls) return Outcome.failure(DiagCode.SECURITY_REQUIRED, "VMess AEAD требует TLS")
+            val cipher = VmessCipher.entries.firstOrNull { it.wire == (q["encryption"] ?: "auto") } ?: return unsupported("encryption (VMess AEAD)")
+            ProtocolSpec.Vmess(secret, cipher)
         } else {
             ProtocolSpec.Trojan(secret)
         }
@@ -184,6 +195,39 @@ object ShareLinkParser {
      * ALPN и отпечаток у Hysteria2 не задаются (`docs/CONFIG_FORMAT.md`, §3).
      * Порт — один: диапазоны портов IR не выражает.
      */
+    private fun vmessJson(text: String, prefix: String): Outcome<ServerProfile> {
+        val raw = decodeBase64(text.substringAfter("://")) ?: return unsupported("VMess JSON")
+        val item = json(raw) ?: return unsupported("VMess JSON")
+        fun str(key: String): String? = when (val value = item[key]) {
+            null -> null
+            is JsonString -> value.value
+            is JsonNumber -> value.text
+            else -> throw IllegalArgumentException()
+        }
+        return try {
+            require(item.fields.keys.all { it in setOf("v", "ps", "add", "port", "id", "aid", "scy", "net", "type", "host", "path", "tls", "sni", "alpn", "fp") })
+            require(str("v") in setOf(null, "2") && str("aid") in setOf(null, "0"))
+            require(str("tls") == "tls" && str("type") in setOf(null, "", "none"))
+            val host = requireNotNull(str("add"))
+            require(Host.parse(host) != null && host.none { it in "@/?#%" || it.isWhitespace() })
+            val port = requireNotNull(str("port")?.toIntOrNull()).also { require(it in 1..65535) }
+            val id = requireNotNull(str("id"))
+            require(id.matches(Regex("[0-9a-fA-F-]{36}")))
+            val network = str("net") ?: "tcp"
+            require(network in setOf("tcp", "ws", "grpc", "httpupgrade"))
+            val q = linkedMapOf("security" to "tls", "encryption" to (str("scy") ?: "auto"), "type" to network)
+            for (key in listOf("host", "sni", "alpn", "fp")) str(key)?.takeIf { it.isNotEmpty() }?.let { q[key] = it }
+            str("path")?.takeIf { it.isNotEmpty() }?.let { q[if (network == "grpc") "servicename" else "path"] = it }
+            fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+            val address = if (':' in host && !host.startsWith("[")) "[$host]" else host
+            val link = "vmess://$id@$address:$port?" + q.toSortedMap().entries.joinToString("&") { (k, value) -> "$k=${enc(value)}" } +
+                (str("ps")?.let { "#${enc(it)}" } ?: "")
+            parse(link, prefix)
+        } catch (_: IllegalArgumentException) {
+            unsupported("VMess JSON (только AEAD с TLS)")
+        }
+    }
+
     private fun hysteria2(text: String, parts: Parts, endpoint: Endpoint, idPrefix: String): Outcome<ServerProfile> {
         val q = parts.query
         val unknown = q.keys.filter { it !in HYSTERIA2_PARAMS }

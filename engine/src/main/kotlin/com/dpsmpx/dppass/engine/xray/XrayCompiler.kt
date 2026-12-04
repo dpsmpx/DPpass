@@ -432,6 +432,17 @@ class XrayCompiler(
                     ),
                     "streamSettings" to stream(p, path),
                 )
+                is ProtocolSpec.Vmess -> Json.obj(
+                    "tag" to Json.str(XrayBackend.TAG_PROXY),
+                    "protocol" to Json.str("vmess"),
+                    "settings" to Json.obj(
+                        "address" to address,
+                        "port" to port,
+                        "id" to Json.str(proto.id.reveal().lowercase()),
+                        "security" to Json.str(proto.cipher.wire),
+                    ),
+                    "streamSettings" to stream(p, path),
+                )
                 is ProtocolSpec.Trojan -> Json.obj(
                     "tag" to Json.str(XrayBackend.TAG_PROXY),
                     "protocol" to Json.str("trojan"),

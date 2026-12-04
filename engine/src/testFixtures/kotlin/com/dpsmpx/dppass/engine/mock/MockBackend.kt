@@ -77,6 +77,7 @@ class MockBackendCompiler(override val capabilities: EngineCapabilities = MockBa
 
         val credential = when (val p = profile.protocol) {
             is ProtocolSpec.Vless -> p.id.reveal()
+            is ProtocolSpec.Vmess -> p.id.reveal()
             is ProtocolSpec.Trojan -> p.password.reveal()
             is ProtocolSpec.Shadowsocks -> p.password.reveal()
             is ProtocolSpec.Hysteria2 -> p.password.reveal()

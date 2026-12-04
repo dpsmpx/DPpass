@@ -57,7 +57,8 @@ REALITY (VLESS с Vision) в обоих JSON-диалектах, XHTTP Xray и H
 | Trojan | частично | частично | частично | частично |
 | Shadowsocks-2022 | частично | частично | частично | частично |
 | Hysteria2 | частично | частично | частично | частично |
-| VMess, старый SS, WireGuard, OpenVPN, AmneziaWG, TUIC, AnyTLS, NaiveProxy | нет | нет | нет | нет |
+| VMess AEAD с TLS | частично | частично | частично | частично |
+| Legacy VMess, старый SS, WireGuard, OpenVPN, AmneziaWG, TUIC, AnyTLS, NaiveProxy | нет | нет | нет | нет |
 | SOCKS | только ручное локальное подключение D-55 | нет | нет | нет |
 
 Clash/Mihomo: блоковые и flow-записи proxies, Base64 YAML, JSON proxies,
@@ -79,6 +80,11 @@ JSON/YAML Clash и base64. Предпросмотр считает разобр�
 пропущенных серверов. WireGuard/AmneziaWG CONF и OpenVPN OVPN распознаются
 с явным отказом до добавления бэкенда; это не реализация протоколов.
 D-16 и D-20 остаются в силе до отдельных решений.
+
+### VMess AEAD (D-127)
+
+IR, миграция формата 4, компиляция Xray, URI/Base64 JSON, Xray/sing-box
+JSON и Clash/Mihomo. Только AEAD + TLS. Сетевой тест ещё не выполнен.
 
 ## B2 — перенос подписок и восстановление после переустановки
 

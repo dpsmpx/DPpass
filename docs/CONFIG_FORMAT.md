@@ -1,4 +1,4 @@
-# Формат конфигурации DPpass, версия 3
+# Формат конфигурации DPpass, версия 4
 
 Собственный документ DPpass (D-06): JSON с маркером
 `"format": "dppass.config"` и версией формата, не связанной с версиями
@@ -37,7 +37,7 @@ TLS, управление перегрузкой Hysteria2 и настройки
 | Поле | Тип | Обяз. | Смысл |
 |---|---|---|---|
 | `format` | строка | да | ровно `dppass.config`, иначе `FORMAT_NOT_DPPASS` |
-| `format_version` | целое | да | `3`; `1` и `2` — через миграцию (§8); новее — `FORMAT_VERSION_UNSUPPORTED` «создано более новой версией» |
+| `format_version` | целое | да | `4`; `1`, `2` и `3` — через миграцию (§8); новее — `FORMAT_VERSION_UNSUPPORTED` «создано более новой версией» |
 | `name` | строка | нет | 1…128 символов после обрезки пробелов, без управляющих (`NAME_INVALID`) |
 | `profiles` | массив объектов | да | профили серверов, хотя бы один (`PROFILES_EMPTY`) |
 | `routing` | объект | нет | маршрутизация (§4); нет — всё через прокси, локальные сети мимо туннеля |
@@ -61,6 +61,7 @@ TLS, управление перегрузкой Hysteria2 и настройки
 | `type` | Поля | Правила |
 |---|---|---|
 | `vless` | `id` — UUID (секрет); `flow` — `none` (по умолчанию) или `vision` | нужна защита `tls` или `reality` (`SECURITY_REQUIRED`); `vision` — только транспорт `tcp` с `tls`/`reality` (`FLOW_REQUIRES_TCP_TLS`) |
+| `vmess` | `id` — UUID (секрет); `cipher` — `auto`, `aes-128-gcm`, `chacha20-poly1305` | формат 4, только AEAD с TLS (D-127) |
 | `trojan` | `password` (секрет) | только с `tls` |
 | `shadowsocks` | `method` — `2022-blake3-aes-128-gcm`, `2022-blake3-aes-256-gcm`, `2022-blake3-chacha20-poly1305`; `password` — ключ base64 (16 байт для aes-128, иначе 32; секрет) | защита `none`, транспорт `tcp` (`TRANSPORT_PROTOCOL_MISMATCH`); неверная длина ключа — `PASSWORD_FORMAT_INVALID`. Старые AEAD-методы не поддерживаются (D-16) |
 | `hysteria2` | `password` (секрет); `obfs_password` — необязательный (секрет); `congestion` — `bbr` или `reno` (формат 2), `brutal` или `force-brutal` (формат 3; нет — по умолчанию ядра: Xray без скоростей Brutal берёт BBR); `quic` и `hop` — необязательные объекты формата 3 (§3.1.1) | транспорт `native`, защита `tls` |

@@ -46,13 +46,20 @@ data class CandidateHints(
     val reachableUnderAllowlist: Boolean = false,
 )
 
-enum class ProtocolKind { VLESS, TROJAN, SHADOWSOCKS, HYSTERIA2, SOCKS }
+enum class ProtocolKind { VLESS, TROJAN, SHADOWSOCKS, HYSTERIA2, SOCKS, VMESS }
+
+/** VMess AEAD only; no legacy alterId or plaintext payload modes. */
+enum class VmessCipher(val wire: String) { AUTO("auto"), AES_128_GCM("aes-128-gcm"), CHACHA20_POLY1305("chacha20-poly1305") }
 
 sealed interface ProtocolSpec {
     val kind: ProtocolKind
 
     data class Vless(val id: Secret, val flow: VlessFlow = VlessFlow.NONE) : ProtocolSpec {
         override val kind: ProtocolKind get() = ProtocolKind.VLESS
+    }
+
+    data class Vmess(val id: Secret, val cipher: VmessCipher = VmessCipher.AUTO) : ProtocolSpec {
+        override val kind: ProtocolKind get() = ProtocolKind.VMESS
     }
 
     data class Trojan(val password: Secret) : ProtocolSpec {

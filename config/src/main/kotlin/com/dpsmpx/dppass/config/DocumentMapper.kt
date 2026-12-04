@@ -82,6 +82,11 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
                 val flow = r.enum("flow", FLOWS, required = false, default = VlessFlow.NONE)
                 if (id == null || flow == null) null else ProtocolSpec.Vless(id, flow)
             }
+            ProtocolKind.VMESS -> {
+                val id = r.secret("id")
+                val cipher = r.enum("cipher", VmessCipher.entries.associateBy { it.wire }, required = false, default = VmessCipher.AUTO)
+                if (id == null || cipher == null) null else ProtocolSpec.Vmess(id, cipher)
+            }
             ProtocolKind.TROJAN -> r.secret("password")?.let(ProtocolSpec::Trojan)
             ProtocolKind.SHADOWSOCKS -> {
                 val method = r.enum("method", SS_METHODS)
@@ -429,6 +434,7 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
     companion object {
         val PROTOCOLS = mapOf(
             "vless" to ProtocolKind.VLESS,
+            "vmess" to ProtocolKind.VMESS,
             "trojan" to ProtocolKind.TROJAN,
             "shadowsocks" to ProtocolKind.SHADOWSOCKS,
             "hysteria2" to ProtocolKind.HYSTERIA2,

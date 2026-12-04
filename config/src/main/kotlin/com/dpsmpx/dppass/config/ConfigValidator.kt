@@ -166,6 +166,12 @@ object ConfigValidator {
                     err(DiagCode.FLOW_REQUIRES_TCP_TLS, "flow vision работает только поверх TCP с TLS или REALITY", "$path.protocol.flow")
                 }
             }
+            is ProtocolSpec.Vmess -> {
+                if (secretPresent(proto.id, "$path.protocol.id") && !UUID.matches(proto.id.reveal())) {
+                    err(DiagCode.UUID_INVALID, "id VMess должен быть UUID", "$path.protocol.id")
+                }
+                if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "VMess AEAD требует TLS", "$path.security")
+            }
             is ProtocolSpec.Trojan -> {
                 secretPresent(proto.password, "$path.protocol.password")
                 if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "Trojan требует TLS", "$path.security")

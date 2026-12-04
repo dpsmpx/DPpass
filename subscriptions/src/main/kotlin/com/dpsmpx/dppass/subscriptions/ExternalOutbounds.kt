@@ -116,6 +116,23 @@ internal object ExternalOutbounds {
         val server: JsonObject
         val password: String
         when (protocol) {
+            "vmess" -> {
+                val user: JsonObject
+                if (settings["vnext"] != null) {
+                    settings.only("vnext")
+                    server = settings.single("vnext")
+                    server.only("address", "port", "users")
+                    user = server.single("users")
+                    user.only("id", "security", "alterId", "level")
+                } else {
+                    settings.only("address", "port", "id", "security", "alterId", "level")
+                    server = settings
+                    user = settings
+                }
+                require(user["alterId"] in setOf(null, JsonNumber("0")) && user["level"] in setOf(null, JsonNumber("0")))
+                password = user.required("id")
+                q["encryption"] = user.string("security") ?: "auto"
+            }
             "vless" -> {
                 if (settings["vnext"] != null) {
                     settings.only("vnext")
@@ -264,11 +281,16 @@ internal object ExternalOutbounds {
         require(item["udp"] == null || item["udp"] == JsonBool(true))
         val q = linkedMapOf<String, String>()
         val secret = when (protocol) {
-            "vless", "trojan" -> {
-                item.only(*common, if (protocol == "vless") "uuid" else "password",
+            "vless", "trojan", "vmess" -> {
+                val credentials = if (protocol == "trojan") arrayOf("password") else if (protocol == "vmess") arrayOf("uuid", "cipher", "alterId") else arrayOf("uuid")
+                item.only(*common, *credentials,
                     "flow", "tls", "servername", "sni", "skip-cert-verify", "client-fingerprint", "alpn",
                     "network", "ws-opts", "grpc-opts", "reality-opts")
                 require(protocol == "vless" || item["flow"] == null)
+                if (protocol == "vmess") {
+                    require(item["alterId"] in setOf(null, JsonNumber("0")))
+                    q["encryption"] = item.string("cipher") ?: "auto"
+                }
                 item.string("flow")?.let { q["flow"] = it }
                 require(item["skip-cert-verify"] == null || item["skip-cert-verify"] == JsonBool(false))
                 val tls = item["tls"] ?: JsonBool(protocol == "trojan")
@@ -314,7 +336,7 @@ internal object ExternalOutbounds {
                     }
                     else -> throw IllegalArgumentException()
                 }
-                item.required(if (protocol == "vless") "uuid" else "password")
+                item.required(if (protocol == "trojan") "password" else "uuid")
             }
             "ss" -> {
                 item.only(*common, "cipher", "password")
@@ -345,6 +367,12 @@ internal object ExternalOutbounds {
         val common = arrayOf("type", "tag", "server", "server_port")
         val q = linkedMapOf<String, String>()
         val password = when (type) {
+            "vmess" -> {
+                item.only(*common, "uuid", "security", "alter_id", "tls", "transport")
+                require(item["alter_id"] in setOf(null, JsonNumber("0")))
+                q["encryption"] = item.string("security") ?: "auto"
+                item.required("uuid")
+            }
             "vless" -> {
                 item.only(*common, "uuid", "flow", "tls", "transport")
                 item.string("flow")?.let { q["flow"] = it }

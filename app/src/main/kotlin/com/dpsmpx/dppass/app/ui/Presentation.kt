@@ -163,6 +163,7 @@ object ServerList {
         val parts = mutableListOf(
             when (p.protocol.kind) {
                 ProtocolKind.VLESS -> "VLESS"
+                ProtocolKind.VMESS -> "VMess AEAD"
                 ProtocolKind.TROJAN -> "Trojan"
                 ProtocolKind.SHADOWSOCKS -> "Shadowsocks 2022"
                 ProtocolKind.HYSTERIA2 -> "Hysteria2"
