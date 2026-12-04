@@ -175,7 +175,9 @@ jobs:
           export DPPASS_ROOT_SOCKET_TEST_PIDFD="$RUNNER_TEMP/root-socket-test-pidfd"
           export DPPASS_ROOT_SOCKET_TEST_HELPER="$RUNNER_TEMP/root-socket-test-helper"
           bash tools/ci/gradle-resolution-retry.sh -Pdppass.nativeAbis=arm64-v8a ktlintCheck :network:test :engine:test :connection:test :subscriptions:test :tunnel:test :app:testDebugUnitTest :app:lint :app:compileDebugAndroidTestKotlin
+          python3 tools/xray/native.py host
           bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest -Pdppass.robolectric -Pdppass.robolectric.sdk=29 \
+            -Pdppass.nativeAbis=arm64-v8a -Pdppass.xray.lib=build/xray/host/libdppassxray.so \
             --tests '*ExecutorModelStorageTest' --tests '*RootSocketModelLearningTest' --tests '*DptsLocalAutoPathTest'
       - name: Build optimized unified Android ARM64 app
         run: bash tools/ci/gradle-resolution-retry.sh :app:assembleRelease -Pdppass.nativeAbis=arm64-v8a -Pdppass.abiSplit=true
