@@ -8,6 +8,8 @@ on:
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PendingDocumentExport.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/MainActivity.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/Zapret2AutoTestScreen.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/DptsMediaFieldScreen.kt'
+      - 'app/src/robolectric/kotlin/com/dpsmpx/dppass/app/paths/DptsMediaFieldPathTest.kt'
       - 'app/src/main/res/values*/strings.xml'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/Dpts*Test.kt'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/BoundedDocumentReadTest.kt'

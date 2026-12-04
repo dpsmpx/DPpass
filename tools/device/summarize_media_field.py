@@ -2,6 +2,7 @@
 """Prepare and summarize an offline Android media field session."""
 import argparse
 from dataclasses import dataclass
+from itertools import combinations
 import json
 from pathlib import Path
 import sys
@@ -9,13 +10,20 @@ import sys
 from read_dpts_archive import extract as extract_record, load as load_archive
 from summarize_dpts_csv import counts, observation_counts, parse as parse_matrix
 
-FORMAT = "dppass_media_field_v1"
+FORMAT = "dppass_media_field_v2"
+LEGACY_FORMAT = "dppass_media_field_v1"
 MAX_BYTES = 16 * 1024
 NETWORKS = {"wifi", "mobile", "ethernet", "other", "unknown"}
-MODES = {
+LEGACY_MODES = {
     "direct": "DPpass off",
     "zapret2_vpn": "Zapret2 VpnService",
     "byedpi_vpn": "ByeDPI VpnService",
+}
+MODES = {
+    "direct": "DPpass off",
+    "vpn_auto": "VPN AUTO",
+    "root_auto": "ROOT Socket AUTO",
+    "subscription": "Subscription VPN",
 }
 CHECKS = {
     "google_page": "Google page",
@@ -66,22 +74,31 @@ class FieldSession:
     network: str
     private_dns: str
     stable: str
-    zapret2_quic_to_tcp: str
+    quic_to_tcp: str
     runs: dict
+    format: str
+
+    @property
+    def modes(self):
+        return LEGACY_MODES if self.format == LEGACY_FORMAT else MODES
+
+    @property
+    def vpn_mode(self):
+        return "zapret2_vpn" if self.format == LEGACY_FORMAT else "vpn_auto"
 
 
-def template():
+def template(legacy=False):
     return {
-        "format": FORMAT,
+        "format": LEGACY_FORMAT if legacy else FORMAT,
         "context": {
             "network": "unknown",
             "private_dns": "unknown",
             "stable": "unknown",
-            "zapret2_quic_to_tcp": "unknown",
+            ("zapret2_quic_to_tcp" if legacy else "vpn_auto_quic_to_tcp"): "unknown",
         },
         "runs": [
             {"mode": mode, "observations": dict.fromkeys(CHECKS, "not_run")}
-            for mode in MODES
+            for mode in (LEGACY_MODES if legacy else MODES)
         ],
     }
 
@@ -116,21 +133,24 @@ def parse(raw):
     except (ValueError, RecursionError):
         raise InputError("Expected a UTF-8 JSON field log.") from None
     fields(doc, {"format", "context", "runs"}, "field log")
-    choice(doc["format"], {FORMAT}, "format")
+    format_id = choice(doc["format"], {FORMAT, LEGACY_FORMAT}, "format")
+    legacy = format_id == LEGACY_FORMAT
+    modes = LEGACY_MODES if legacy else MODES
+    quic_key = "zapret2_quic_to_tcp" if legacy else "vpn_auto_quic_to_tcp"
     ctx = doc["context"]
-    fields(ctx, {"network", "private_dns", "stable", "zapret2_quic_to_tcp"}, "context")
+    fields(ctx, {"network", "private_dns", "stable", quic_key}, "context")
     network = choice(ctx["network"], NETWORKS, "network")
     private_dns = choice(ctx["private_dns"], {"off", "automatic", "provider", "unknown"}, "private_dns")
     stable = choice(ctx["stable"], {"yes", "no", "unknown"}, "stable")
-    quic = choice(ctx["zapret2_quic_to_tcp"], {"on", "off", "unknown"}, "zapret2_quic_to_tcp")
+    quic = choice(ctx[quic_key], {"on", "off", "unknown"}, "zapret2_quic_to_tcp")
 
     runs = doc["runs"]
-    if not isinstance(runs, list) or len(runs) != len(MODES):
-        raise InputError("Expected one entry for each of the three modes.")
+    if not isinstance(runs, list) or len(runs) != len(modes):
+        raise InputError("Expected one entry for each mode of the declared format.")
     observations = {}
     for run in runs:
         fields(run, {"mode", "observations"}, "run")
-        mode = choice(run["mode"], MODES, "mode")
+        mode = choice(run["mode"], modes, "mode")
         if mode in observations:
             raise InputError("Duplicate mode.")
         checked = run["observations"]
@@ -141,7 +161,7 @@ def parse(raw):
             if checked[followup] in DECISIVE and checked[first] != "pass":
                 raise InputError(f"{followup} requires a recorded successful start.")
         observations[mode] = checked
-    return FieldSession(network, private_dns, stable, quic, observations)
+    return FieldSession(network, private_dns, stable, quic, observations, format_id)
 
 
 def load_field(path):
@@ -170,7 +190,7 @@ def select_matrices(archive, ids, network):
 
 
 def observations_table(session):
-    rows = ["| Check | " + " | ".join(MODES[mode] for mode in session.runs) + " |",
+    rows = ["| Check | " + " | ".join(session.modes[mode] for mode in session.runs) + " |",
             "|---|" + "---|" * len(session.runs)]
     for key, label in CHECKS.items():
         rows.append(f"| {label} | " + " | ".join(STATUSES[run[key]] for run in session.runs.values()) + " |")
@@ -186,21 +206,21 @@ def paired_table(session):
         return ["Paired counts require confirmation of a stable context and known network and Private DNS settings."]
     rows = ["| From | To | Decisive pairs | Failed → Passed | Passed → Failed | Same |",
             "|---|---|---:|---:|---:|---:|"]
-    for source, target in (("direct", "zapret2_vpn"), ("direct", "byedpi_vpn"), ("zapret2_vpn", "byedpi_vpn")):
-        if "zapret2_vpn" in (source, target) and session.zapret2_quic_to_tcp == "unknown":
-            rows.append(f"| {MODES[source]} | {MODES[target]} | — | — | — | — |")
+    for source, target in combinations(session.modes, 2):
+        if session.vpn_mode in (source, target) and session.quic_to_tcp == "unknown":
+            rows.append(f"| {session.modes[source]} | {session.modes[target]} | — | — | — | — |")
             continue
         pairs = [(session.runs[source][key], session.runs[target][key]) for key in CHECKS
                  if session.runs[source][key] in DECISIVE and session.runs[target][key] in DECISIVE]
         if not pairs:
-            rows.append(f"| {MODES[source]} | {MODES[target]} | 0/{len(CHECKS)} | — | — | — |")
+            rows.append(f"| {session.modes[source]} | {session.modes[target]} | 0/{len(CHECKS)} | — | — | — |")
             continue
         gains = pairs.count(("fail", "pass"))
         losses = pairs.count(("pass", "fail"))
-        rows.append(f"| {MODES[source]} | {MODES[target]} | {len(pairs)}/{len(CHECKS)} | {gains} | {losses} | "
+        rows.append(f"| {session.modes[source]} | {session.modes[target]} | {len(pairs)}/{len(CHECKS)} | {gains} | {losses} | "
                     f"{len(pairs) - gains - losses} |")
-    if session.zapret2_quic_to_tcp == "unknown":
-        rows += ["", "Pairs involving Zapret2 require its QUIC to TCP setting."]
+    if session.quic_to_tcp == "unknown":
+        rows += ["", f"Pairs involving {session.modes[session.vpn_mode] if session.format != LEGACY_FORMAT else 'Zapret2'} require its QUIC to TCP setting."]
     return rows
 
 
@@ -230,14 +250,14 @@ def render(session, matrices):
         f"Network · {session.network}  ",
         f"Private DNS · {session.private_dns}  ",
         f"Stable context confirmed · {session.stable}  ",
-        f"Zapret2 QUIC to TCP · {session.zapret2_quic_to_tcp}", "",
+        f"{session.modes[session.vpn_mode]} QUIC to TCP · {session.quic_to_tcp}", "",
         "## Recorded application observations", "",
         *observations_table(session), "",
         "## Paired application outcomes", "",
         *paired_table(session), "",
         "Pair counts describe changes in recorded outcomes under the declared settings.", "",
         "## Archived transport observations", "",
-        "These DPTS matrices use the protected Zapret2 adapter and report web transport separately from playback.", "",
+        "These archived RC14-plan DPTS matrices report web transport separately from playback; they do not establish which current mode carried it.", "",
         *transport_table(matrices), "",
         "The field log records operator observations. DPTS association checks the network category and preset only.",
     ]
@@ -247,7 +267,8 @@ def render(session, matrices):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("template", help="print a blank JSON field log")
+    blank = commands.add_parser("template", help="print a blank JSON field log")
+    blank.add_argument("--legacy", action="store_true", help="generate the historical RC14 format")
     report = commands.add_parser("report", help="print a Markdown field report")
     report.add_argument("field_log", type=Path)
     report.add_argument("--archive", type=Path, help="DPTS archive export")
@@ -255,7 +276,7 @@ def main(argv=None):
                         help="select an exact RC14 matrix from the archive, up to three times")
     args = parser.parse_args(argv)
     if args.command == "template":
-        print(json.dumps(template(), indent=2))
+        print(json.dumps(template(legacy=args.legacy), indent=2))
         return 0
     if (args.archive is not None) != bool(args.matrix):
         parser.error("--archive and --matrix must be provided together")

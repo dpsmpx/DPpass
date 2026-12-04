@@ -1183,4 +1183,9 @@
     <string name="dpts_archive_export_all">Экспорт архива</string>
     <string name="dpts_archive_export_confirm">Сохранить архивные отчёты и доступные CSV-секции в один текстовый файл? Отчётов к экспорту: %1$d. Повреждено: %2$d; недоступно: %3$d. Эти записи исключаются. Архив и модели не изменятся.</string>
     <string name="dpts_archive_export_changed">Архив изменился или началась диагностика. Откройте архив заново.</string>
+    <string name="dpts_field_vpn_auto">VPN AUTO</string>
+    <string name="dpts_field_root_auto">ROOT Socket AUTO</string>
+    <string name="dpts_field_subscription">VPN по подписке</string>
+    <string name="dpts_field_vpn_quic">VPN AUTO: QUIC → TCP</string>
+    <string name="dpts_field_legacy_note">Журнал старого формата (только чтение). Экспортируйте его перед созданием нового журнала для актуальных режимов.</string>
 </resources>

@@ -1154,4 +1154,9 @@
     <string name="dpts_archive_export_all">Export archive</string>
     <string name="dpts_archive_export_confirm">Save archived reports and their available CSV sections to one text file? Reports to export: %1$d. Damaged: %2$d; inaccessible: %3$d. These entries are excluded. This does not train models or change the archive.</string>
     <string name="dpts_archive_export_changed">Archive changed or diagnostics started. Open the archive again.</string>
+    <string name="dpts_field_vpn_auto">VPN AUTO</string>
+    <string name="dpts_field_root_auto">ROOT Socket AUTO</string>
+    <string name="dpts_field_subscription">Subscription VPN</string>
+    <string name="dpts_field_vpn_quic">VPN AUTO QUIC → TCP setting</string>
+    <string name="dpts_field_legacy_note">Legacy journal (read-only). Export it before starting a new journal for the current modes.</string>
 </resources>
