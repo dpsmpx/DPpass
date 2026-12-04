@@ -37,7 +37,7 @@ TLS, управление перегрузкой Hysteria2 и настройки
 | Поле | Тип | Обяз. | Смысл |
 |---|---|---|---|
 | `format` | строка | да | ровно `dppass.config`, иначе `FORMAT_NOT_DPPASS` |
-| `format_version` | целое | да | `6`; `1`–`5` — через миграцию (§8); новее — `FORMAT_VERSION_UNSUPPORTED` «создано более новой версией» |
+| `format_version` | целое | да | `7`; `1`–`6` — через миграцию (§8); новее — `FORMAT_VERSION_UNSUPPORTED` «создано более новой версией» |
 | `name` | строка | нет | 1…128 символов после обрезки пробелов, без управляющих (`NAME_INVALID`) |
 | `profiles` | массив объектов | да | профили серверов, хотя бы один (`PROFILES_EMPTY`) |
 | `routing` | объект | нет | маршрутизация (§4); нет — всё через прокси, локальные сети мимо туннеля |
@@ -65,7 +65,7 @@ TLS, управление перегрузкой Hysteria2 и настройки
 | `https-proxy` | `user`, `password` (секреты) | формат 5, TCP и TLS обязательны (D-128); HTTP CONNECT не поддерживает UDP |
 | `wireguard` | `private_key`, `public_key`, необязательный `preshared_key` (32-байтные ключи); `addresses`, `allowed_ips`, `mtu` (1420), `keepalive` (0), `remote_dns` | формат 6, native/none (собственное шифрование); один peer и полные маршруты (D-129) |
 | `trojan` | `password` (секрет) | только с `tls` |
-| `shadowsocks` | `method` — `2022-blake3-aes-128-gcm`, `2022-blake3-aes-256-gcm`, `2022-blake3-chacha20-poly1305`; `password` — ключ base64 (16 байт для aes-128, иначе 32; секрет) | защита `none`, транспорт `tcp` (`TRANSPORT_PROTOCOL_MISMATCH`); неверная длина ключа — `PASSWORD_FORMAT_INVALID`. Старые AEAD-методы не поддерживаются (D-16) |
+| `shadowsocks` | `method` — `2022-blake3-aes-128-gcm`, `2022-blake3-aes-256-gcm`, `2022-blake3-chacha20-poly1305`; `password` — ключ base64 (16 байт для aes-128, иначе 32; секрет) | защита `none`, транспорт `tcp` (`TRANSPORT_PROTOCOL_MISMATCH`); неверная длина ключа — `PASSWORD_FORMAT_INVALID`. С формата 7 поддержаны `aes-128-gcm`, `aes-256-gcm`, `chacha20-ietf-poly1305` со строковым паролем (D-131) |
 | `hysteria2` | `password` (секрет); `obfs_password` — необязательный (секрет); `congestion` — `bbr` или `reno` (формат 2), `brutal` или `force-brutal` (формат 3; нет — по умолчанию ядра: Xray без скоростей Brutal берёт BBR); `quic` и `hop` — необязательные объекты формата 3 (§3.1.1) | транспорт `native`, защита `tls` |
 
 Секрет не может быть пустым (`PASSWORD_EMPTY`) и не может быть меткой
@@ -302,6 +302,8 @@ REALITY — только с `vless` и транспортом `tcp`, `xhttp` и�
 | 1 | первая (D-06, D-16) | — |
 | 2 | новые отпечатки TLS, `congestion` у Hysteria2, настройки `xhttp` (D-37) | 1 → 2 — тождественная: версия 2 только добавляет; её ждут документы, сохранённые на устройстве до версии 2 (D-07). Отсутствие конструкций версии 2 в документе версии 1 она не проверяет |
 | 3 | `brutal` и `force-brutal`, `quic` и `hop` у Hysteria2 (D-107) | 2 → 3 — тождественная, по тем же причинам |
+| 4–6 | VMess AEAD с TLS, HTTPS CONNECT, WireGuard | 3 → 4 → 5 → 6 — тождественные |
+| 7 | классический Shadowsocks AEAD (D-131) | 6 → 7 — тождественная |
 
 Новое поле, новое значение в закрытом наборе, изменение смысла поля —
 это **новая версия формата**: `ConfigFormat.CURRENT_VERSION`, миграция с
@@ -321,7 +323,7 @@ IR, известный «по умолчанию» принимается, **л�
 | `vless://UUID@хост:порт?…#имя` | `type` (`tcp`/`raw`, `ws`, `httpupgrade`, `grpc` + `serviceName`, `xhttp`/`splithttp` + `mode` и `extra`), `security` (`none`, `tls`, `reality` + `pbk`, `sid`, `spx`), `sni`, `fp`, `alpn`, `flow` (`xtls-rprx-vision`), `path`, `host`, `encryption` (только `none`), `headerType` (только `none`) |
 | `trojan://пароль@хост:порт?…#имя` | те же, кроме `pbk`/`sid`/`spx`/`flow`/`encryption`; `security` по умолчанию `tls` |
 | `hysteria2://пароль@хост:порт/?…#имя` (и `hy2://`) | `sni`, `obfs` (только `salamander`) вместе с `obfs-password`, `insecure` (только `0`), `fm` — finalmask Xray: `quicParams` (ключи §3.1.1 в написании Xray — `bbrProfile`, `brutalUp`…; скорость Brutal — строкой вида `100 mbps`, как у ядра; `debug` и серверные `maxIncomingStreams`, `disableStatelessReset` отбрасываются с находкой `SHARE_LINK_PARAM_IGNORED` — на соединение клиента не влияют, D-48) и `udp` — маски `salamander` (только `password`; пароль, отличный от `obfs-password`, — отказ) и `udphop` (`mode`, `remotePorts`, `interval`; D-107); пароль — вся часть до `@`; порт — один (диапазоны портов IR не выражает); защита — TLS без `alpn` и `fingerprint` (§3) |
-| `ss://ДАННЫЕ@хост:порт#имя` | без параметров (`plugin` и др. — отказ); ДАННЫЕ — `метод:пароль` в base64 (стандартный или для URL, с `=` или без) либо открыто с %-кодированием (SIP002); метод — только `2022-blake3-*` (D-16): старый AEAD (`chacha20-ietf-poly1305`, `aes-*-gcm`) отвергается с причиной |
+| `ss://ДАННЫЕ@хост:порт#имя` | без параметров (`plugin` и др. — отказ); ДАННЫЕ — `метод:пароль` в base64 (стандартный или для URL, с `=` или без) либо открыто с %-кодированием (SIP002); методы SS-2022 и три классических AEAD-метода (§3.1, D-131) |
 
 `allowInsecure=1`/`insecure=1` — профиль отвергается
 (`INSECURE_TLS_REJECTED`). Повторный параметр — ссылка неоднозначна и
