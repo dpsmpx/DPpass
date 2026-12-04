@@ -324,10 +324,10 @@ class ConnectScreen(host: Host) : Screen(host) {
             },
             Ui.matchWidth(),
         )
-        val connected = status as? TunnelStatus.Connected
-        val running = connected?.localBackend
+        val activeConnection = status as? TunnelStatus.Connected
+        val running = activeConnection?.localBackend
         if (localMode || running != null) {
-            if (connected != null && running != null) {
+            if (activeConnection != null && running != null) {
                 pathPicker.addView(
                     Ui.text(
                         context, R.style.Text_DPpass_Caption,
@@ -337,7 +337,10 @@ class ConnectScreen(host: Host) : Screen(host) {
                 )
                 if (LocalAutoExecutor.of(running) != null) {
                     pathPicker.addView(
-                        Ui.text(context, R.style.Text_DPpass_Caption, LocalAutoPresentation.observations(context, TunnelState.localAutoFor(connected))),
+                        Ui.text(
+                            context, R.style.Text_DPpass_Caption,
+                            LocalAutoPresentation.observations(context, TunnelState.localAutoFor(activeConnection)),
+                        ),
                         Ui.matchWidth(),
                     )
                 }
