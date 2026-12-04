@@ -49,6 +49,27 @@ REALITY (VLESS с Vision) в обоих JSON-диалектах, XHTTP Xray и H
 Новые бэкенды не добавлены. Тесты положительных и отрицательных
 сценариев добавлены; критерии B1 остаются открытыми.
 
+### Матрица импорта B1 (текущий пакет)
+
+| Протокол | URI | Xray JSON | sing-box JSON | Clash/Mihomo YAML/JSON |
+|---|---|---|---|---|
+| VLESS TLS/REALITY, Vision | частично | частично | частично | частично |
+| Trojan | частично | частично | частично | частично |
+| Shadowsocks-2022 | частично | частично | частично | частично |
+| Hysteria2 | частично | частично | частично | частично |
+| VMess, старый SS, WireGuard, OpenVPN, AmneziaWG, TUIC, AnyTLS, NaiveProxy | нет | нет | нет | нет |
+| SOCKS | только ручное локальное подключение D-55 | нет | нет | нет |
+
+Clash/Mihomo: блоковые и flow-записи proxies, Base64 YAML, JSON proxies,
+VLESS TCP/TLS/REALITY/Vision, Trojan TCP/WS/gRPC, SS-2022 и базовый
+Hysteria2 TLS/Salamander. Xray Hysteria2: version=2, auth и finalmask
+через действующий парсер. YAML не исполняется и не загружает providers.
+Ссылки на форматы: https://wiki.metacubex.one/en/config/proxies/tls/ и
+https://wiki.metacubex.one/en/config/proxies/hysteria2/.
+Не всякий вариант указанного протокола принимается; реальные сетевые
+испытания и проверка размера APK не подтверждены. Следующий пакет —
+новые протоколы и решение о совместимых бэкендах.
+
 ## B2 — перенос подписок и восстановление после переустановки
 
 - [ ] Проверить источник и жизненный цикл текущего идентификатора

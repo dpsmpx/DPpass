@@ -43,6 +43,7 @@
 
 | Компонент | Версия | Откуда | Проверено (4 октября 2026) |
 |---|---|---|---|
+| `org.yaml:snakeyaml` | 2.6 | Maven Central | Apache-2.0 по POM; уже проверенные SHA-256 jar `c8f7a98e7394adda02f6317249710e4d1b4c7a25aa8c7eace0c2eea52eb8bf85`, POM `2773b0e948964d21e37b0e1dcf39025e627b873e0ce6aa2a47e23c374303e0c4` из verification-metadata; D-126 |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-core` | 1.11.0 | Maven Central | POM: Apache-2.0; зависимости — `kotlinx-coroutines-core-jvm` 1.11.0, `org.jetbrains:annotations` 23.0.0, `kotlin-stdlib` |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-test` | 1.11.0 | Maven Central | POM: Apache-2.0 |
 | `org.junit:junit-bom` | 6.1.3 | Maven Central | POM: EPL-2.0; задаёт версию `junit-jupiter` и `junit-platform-launcher` |

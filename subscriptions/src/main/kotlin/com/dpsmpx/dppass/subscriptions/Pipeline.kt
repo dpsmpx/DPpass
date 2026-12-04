@@ -60,10 +60,12 @@ object PayloadDecoder {
         if (text.isEmpty()) return Outcome.failure(DiagCode.SUBSCRIPTION_EMPTY, "подписка пуста")
         if (text.startsWith("{") || text.startsWith("[")) return document(text, idPrefix, maxEntries)
         if (looksLikeLinkList(text)) return links(text, idPrefix, maxEntries)
+        if (ClashYaml.looksLike(text)) return ClashYaml.decode(text, idPrefix, maxEntries)
         val decoded = base64(text) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "формат подписки не распознан")
         if (looksLikeLinkList(decoded)) return links(decoded, idPrefix, maxEntries)
         val unwrapped = decoded.removePrefix("\uFEFF").trim()
         if (unwrapped.startsWith("{") || unwrapped.startsWith("[")) return document(unwrapped, idPrefix, maxEntries)
+        if (ClashYaml.looksLike(unwrapped)) return ClashYaml.decode(unwrapped, idPrefix, maxEntries)
         return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "после base64 — неизвестный формат")
     }
 
@@ -79,7 +81,8 @@ object PayloadDecoder {
         if (root is JsonArray) return ExternalOutbounds.decodeArray(root, idPrefix, maxEntries)
         if (root !is JsonObject) return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался JSON-объект или массив")
         if (root["format"] == JsonString(ConfigFormat.MARKER)) return native(text)
-        if (root["format"] == null && root["outbounds"] != null) return ExternalOutbounds.decode(root, idPrefix, maxEntries)
+        if (root["format"] == null && root["outbounds"] != null && root["proxies"] == null) return ExternalOutbounds.decode(root, idPrefix, maxEntries)
+        if (root["format"] == null && root["proxies"] != null && root["outbounds"] == null) return ExternalOutbounds.decodeClash(root, idPrefix, maxEntries)
         return native(text)
     }
 

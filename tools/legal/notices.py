@@ -55,6 +55,7 @@ XRAY_SOURCE = "https://github.com/XTLS/Xray-core/tree/v{version}"
 # NOTICE проекта на теге той версии, что в каталоге (docs/PROVENANCE.md).
 # Версия сменилась — NOTICE сверяется заново, иначе уведомления не собираются.
 MAVEN_NOTICES = {
+    "org.yaml:snakeyaml": ("2.6", ("Copyright (c) 2008, SnakeYAML",)),
     "com.google.zxing:core": ("3.5.4", (
         "NOTICE ZXing (github.com/zxing/zxing, тег zxing-3.5.4):",
         "Barcode4J — Copyright 2002-2010 Jeremias Märki, Copyright 2005-2006 Dietmar Bürkle;",

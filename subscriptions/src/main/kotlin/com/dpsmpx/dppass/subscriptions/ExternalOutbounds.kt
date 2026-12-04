@@ -39,11 +39,21 @@ internal object ExternalOutbounds {
         return decodeEntries(entries, prefix, maxEntries, root.items.any { (it as? JsonObject)?.get("outbounds") != null })
     }
 
+    fun decodeClash(root: JsonObject, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
+        val entries = (root["proxies"] as? JsonArray)?.items
+            ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался массив proxies")
+        return decodeEntries(
+            entries.asSequence().mapIndexed { index, value -> "proxies[$index]" to value },
+            prefix, maxEntries, root.fields.keys.any { it != "proxies" }, ::clash,
+        )
+    }
+
     private fun decodeEntries(
         entries: Sequence<Pair<String, JsonValue>>,
         prefix: String,
         maxEntries: Int,
         ignoredSections: Boolean,
+        converter: ((JsonObject) -> String)? = null,
     ): Outcome<DecodedPayload> {
         val notes = mutableListOf<Diagnostic>()
         val profiles = mutableListOf<ServerProfile>()
@@ -62,10 +72,14 @@ internal object ExternalOutbounds {
             val (path, entry) = pair
             val link = try {
                 val item = entry.obj()
-                val isXray = item["protocol"] != null
-                val isSingBox = item["type"] != null
-                require(isXray != isSingBox)
-                if (isXray) xray(item) else singBox(item)
+                if (converter != null) {
+                    converter(item)
+                } else {
+                    val isXray = item["protocol"] != null
+                    val isSingBox = item["type"] != null
+                    require(isXray != isSingBox)
+                    if (isXray) xray(item) else singBox(item)
+                }
             } catch (_: IllegalArgumentException) {
                 null
             }
@@ -97,6 +111,7 @@ internal object ExternalOutbounds {
         val settings = item["settings"].obj()
         val stream = item.optionalObject("streamSettings")
         val tag = item.string("tag")
+        if (protocol == "hysteria") return xrayHysteria(settings, stream, tag)
         val q = linkedMapOf<String, String>()
         val server: JsonObject
         val password: String
@@ -222,6 +237,107 @@ internal object ExternalOutbounds {
             }
         }
         return link(protocol, password, server.required("address"), server.port("port"), q, tag)
+    }
+
+    private fun xrayHysteria(settings: JsonObject, stream: JsonObject, tag: String?): String {
+        settings.only("version", "address", "port")
+        require(settings["version"] == JsonNumber("2"))
+        stream.only("network", "security", "hysteriaSettings", "tlsSettings", "finalmask")
+        require(stream.required("network") == "hysteria" && stream.required("security") == "tls")
+        val hy = stream["hysteriaSettings"].obj()
+        hy.only("version", "auth")
+        require(hy["version"] == JsonNumber("2"))
+        val tls = stream.optionalObject("tlsSettings")
+        tls.only("serverName", "alpn", "allowInsecure")
+        require(tls["allowInsecure"] == null || tls["allowInsecure"] == JsonBool(false))
+        require(tls.alpn() in setOf(null, "h3"))
+        val q = linkedMapOf<String, String>()
+        tls.string("serverName")?.let { q["sni"] = it }
+        stream["finalmask"]?.obj()?.let { q["fm"] = Json.write(it, pretty = false) }
+        return link("hysteria2", hy.required("auth"), settings.required("address"), settings.port("port"), q, tag)
+    }
+
+    private fun clash(item: JsonObject): String {
+        val protocol = item.required("type")
+        val common = arrayOf("type", "name", "server", "port", "udp")
+        // udp=false нельзя потерять: IR не выражает такой запрет.
+        require(item["udp"] == null || item["udp"] == JsonBool(true))
+        val q = linkedMapOf<String, String>()
+        val secret = when (protocol) {
+            "vless", "trojan" -> {
+                item.only(*common, if (protocol == "vless") "uuid" else "password",
+                    "flow", "tls", "servername", "sni", "skip-cert-verify", "client-fingerprint", "alpn",
+                    "network", "ws-opts", "grpc-opts", "reality-opts")
+                require(protocol == "vless" || item["flow"] == null)
+                item.string("flow")?.let { q["flow"] = it }
+                require(item["skip-cert-verify"] == null || item["skip-cert-verify"] == JsonBool(false))
+                val tls = item["tls"] ?: JsonBool(protocol == "trojan")
+                require(tls is JsonBool)
+                require(protocol != "trojan" || tls.value)
+                q["security"] = if (tls.value) "tls" else "none"
+                require(item["servername"] == null || item["sni"] == null)
+                val sni = item.string("servername") ?: item.string("sni")
+                if (tls.value) {
+                    sni?.let { q["sni"] = it }
+                    item.string("client-fingerprint")?.let { q["fp"] = it }
+                    item.alpn()?.let { q["alpn"] = it }
+                    if (item["reality-opts"] != null) {
+                        require(protocol == "vless" && sni != null && q["fp"] != null && item["alpn"] == null)
+                        val reality = item["reality-opts"].obj()
+                        reality.only("public-key", "short-id")
+                        q["security"] = "reality"
+                        q["pbk"] = reality.required("public-key")
+                        reality.string("short-id")?.let { q["sid"] = it }
+                    }
+                } else {
+                    require(sni == null && item["client-fingerprint"] == null && item["alpn"] == null && item["reality-opts"] == null)
+                }
+                val network = item.string("network") ?: "tcp"
+                require(network == "ws" || item["ws-opts"] == null)
+                require(network == "grpc" || item["grpc-opts"] == null)
+                when (network) {
+                    "tcp" -> Unit
+                    "ws" -> {
+                        val ws = item.optionalObject("ws-opts")
+                        ws.only("path", "headers")
+                        q["type"] = "ws"
+                        ws.string("path")?.let { q["path"] = it }
+                        val headers = ws.optionalObject("headers")
+                        headers.only("Host")
+                        headers.string("Host")?.let { q["host"] = it }
+                    }
+                    "grpc" -> {
+                        val grpc = item["grpc-opts"].obj()
+                        grpc.only("grpc-service-name")
+                        q["type"] = "grpc"
+                        q["servicename"] = grpc.required("grpc-service-name")
+                    }
+                    else -> throw IllegalArgumentException()
+                }
+                item.required(if (protocol == "vless") "uuid" else "password")
+            }
+            "ss" -> {
+                item.only(*common, "cipher", "password")
+                item.required("cipher") + ":" + item.required("password")
+            }
+            "hysteria2" -> {
+                item.only(*common, "password", "sni", "skip-cert-verify", "alpn", "obfs", "obfs-password")
+                require(item["skip-cert-verify"] == null || item["skip-cert-verify"] == JsonBool(false))
+                require(item.alpn() in setOf(null, "h3"))
+                item.string("sni")?.let { q["sni"] = it }
+                item.string("obfs")?.let { q["obfs"] = it }
+                item.string("obfs-password")?.let { q["obfs-password"] = it }
+                item.required("password")
+            }
+            else -> throw IllegalArgumentException()
+        }
+        val port = when (val value = item["port"]) {
+            is JsonNumber -> value.toIntOrNull()
+            is JsonString -> value.value.takeIf { it.matches(Regex("[1-9][0-9]{0,4}")) }?.toIntOrNull()
+            else -> null
+        }
+        require(port != null && port in 1..65535)
+        return link(if (protocol == "ss") "shadowsocks" else protocol, secret, item.required("server"), port, q, item.string("name"))
     }
 
     private fun singBox(item: JsonObject): String {

@@ -37,6 +37,8 @@
 | `org.jetbrains:annotations` | 23.0.0 | Apache-2.0 | APK, `cli` (транзитивно от корутин и `kotlin-stdlib`) | разрешён | аннотации `@NotNull`/`@Nullable`; исполняемого кода нет |
 | `com.google.zxing:core` | 3.5.4 | Apache-2.0 | APK (`app`) | разрешён | распознавание QR с картинки (D-65); без зависимостей; NOTICE проекта (части Barcode4J) — в уведомлениях APK |
 
+| `org.yaml:snakeyaml` | 2.6 | Apache-2.0 | APK, `cli`, desktop (`subscriptions`) | разрешён | D-126: импорт дерева YAML без создания объектов, внешних загрузок и aliases; уже закреплён в verification metadata |
+
 ### 1.2. Тесты
 
 В APK и `cli` не попадает: только `testImplementation`/`testRuntimeOnly`.
