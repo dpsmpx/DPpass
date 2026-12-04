@@ -125,8 +125,17 @@ permissions:
   contents: read
 
 env:
-  DPPASS_NATIVE_CANDIDATE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/dppass-debt-release' || github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/fix/signed-root-candidate-assets' || github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' }}
-  DPPASS_PREPARE_UPDATE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/dppass-debt-release' || github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' || (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish prerelease]'))) }}
+  DPPASS_NATIVE_CANDIDATE: >-
+    ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/dppass-debt-release' ||
+    github.ref == 'refs/heads/feature/dppass-0.8.3' || github.ref == 'refs/heads/fix/signed-root-candidate-assets' ||
+    github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' ||
+    (github.ref == 'refs/heads/release/dppass-v0.8.3-rc16' && github.event_name == 'workflow_dispatch' && inputs.publication == 'artifact') }}
+  DPPASS_PREPARE_UPDATE: >-
+    ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/dppass-debt-release' ||
+    github.ref == 'refs/heads/fix/zapret2-acceptance-bundle' ||
+    (github.ref == 'refs/heads/feature/dppass-0.8.3' && (github.event_name == 'workflow_dispatch' ||
+    contains(github.event.head_commit.message, '[publish prerelease]'))) ||
+    (github.ref == 'refs/heads/release/dppass-v0.8.3-rc16' && github.event_name == 'workflow_dispatch' && inputs.publication == 'artifact') }}
   DPPASS_PUBLISH_UPDATE_ASSET: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/dppass-0.8.3' }}
 
 jobs:
