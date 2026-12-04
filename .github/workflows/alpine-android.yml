@@ -140,6 +140,9 @@ env:
 
 jobs:
   alpine-android:
+    if: >-
+      ${{ !(github.repository == 'dpsmpx/DPpass' && github.ref == 'refs/heads/release/dppass-v0.8.3-rc16' &&
+      github.event_name == 'workflow_dispatch' && inputs.publication == 'prerelease') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -421,6 +424,93 @@ jobs:
           compression-level: 0
           retention-days: 21
 
+
+  promote-verified-rc16:
+    name: Promote the verified RC16 APK to Releases
+    if: >-
+      github.repository == 'dpsmpx/DPpass' && github.ref == 'refs/heads/release/dppass-v0.8.3-rc16' &&
+      github.event_name == 'workflow_dispatch' && inputs.publication == 'prerelease'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      RC16_BUILD_RUN: '47331209187'
+      RC16_BUILD_COMMIT: 04a6e498995d739912c48a3f18353b023101a1a8
+      RC16_APK_SHA256: fc5b2624978a95be6156e15c7d2901b3a77178b62b64e0706fe22715e7bec97e
+    steps:
+      - name: Confirm the source run succeeded and includes the verified updater bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RC16_BUILD_RUN" |
+            jq -e --arg sha "$RC16_BUILD_COMMIT" '.head_sha == $sha and .conclusion == "success" and
+              .event == "workflow_dispatch" and .path == ".github/workflows/alpine-android.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RC16_BUILD_RUN/artifacts" |
+            jq -e '[.artifacts[] | select(.name == "DPpass-verified-update-candidate" and .expired == false) | .id]
+              == [15840485647]'
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RC16_BUILD_COMMIT }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: DPpass-verified-update-candidate
+          path: verified-update
+          run-id: ${{ env.RC16_BUILD_RUN }}
+          github-token: ${{ github.token }}
+      - name: Verify the original RC16 update bundle
+        run: |
+          set -euo pipefail
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$build_tools/apksigner" || ! -x "$build_tools/aapt" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          fi
+          python3 tools/device/verify_installed_candidate.py --bundle verified-update \
+            --expected-commit "$RC16_BUILD_COMMIT" --apksigner "$build_tools/apksigner" --aapt "$build_tools/aapt"
+          apk="verified-update/DPpass-update-172-$RC16_APK_SHA256-arm64-v8a.apk"
+          printf '%s  %s\n' "$RC16_APK_SHA256" "$apk" | sha256sum --check
+      - name: Verify uploaded assets and publish the RC16 draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          tag = 'v0.8.3-rc.16'
+          endpoint = f'repos/{os.environ["GH_REPO"]}/releases/469164879'
+          paths = {path.name: path for path in Path('verified-update').iterdir()}
+          expected = {}
+          for name, path in paths.items():
+              with path.open('rb') as stream:
+                  digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+              expected[name] = ('sha256:' + digest, path.stat().st_size, 'uploaded')
+
+          def draft_assets():
+              release = json.loads(subprocess.check_output(['gh', 'api', endpoint]))
+              if (release['tag_name'] != tag or release['target_commitish'] != os.environ['RC16_BUILD_COMMIT']
+                      or not release['draft'] or not release['prerelease']):
+                  raise SystemExit('RC16 draft does not match the verified build')
+              assets = {asset['name']: (asset['digest'], asset['size'], asset['state']) for asset in release['assets']}
+              if len(assets) != len(release['assets']) or any(expected.get(name) != value for name, value in assets.items()):
+                  raise SystemExit('RC16 draft contains an unexpected asset or checksum')
+              return assets
+
+          missing = sorted(paths.keys() - draft_assets().keys())
+          if missing:
+              subprocess.run(['gh', 'release', 'upload', tag, *(str(paths[name]) for name in missing)], check=True)
+          if draft_assets() != expected:
+              raise SystemExit('RC16 draft assets are incomplete')
+          subprocess.run(['gh', 'release', 'edit', tag, '--draft=false', '--prerelease', '--latest=false'], check=True)
+          PY
 
   publish-release:
     name: Publish tested Alpine APK to Releases
