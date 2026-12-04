@@ -1,11 +1,16 @@
 package com.dpsmpx.dppass.subscriptions
 
+import com.dpsmpx.dppass.config.ConfigFormat
 import com.dpsmpx.dppass.config.ConfigLimits
 import com.dpsmpx.dppass.config.ConfigLoader
 import com.dpsmpx.dppass.config.ConfigValidator
 import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.core.Checksums
 import com.dpsmpx.dppass.core.Clock
+import com.dpsmpx.dppass.core.Json
+import com.dpsmpx.dppass.core.JsonObject
+import com.dpsmpx.dppass.core.JsonParseException
+import com.dpsmpx.dppass.core.JsonString
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
@@ -52,11 +57,26 @@ object PayloadDecoder {
     fun decode(bytes: ByteArray, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF").trim()
         if (text.isEmpty()) return Outcome.failure(DiagCode.SUBSCRIPTION_EMPTY, "подписка пуста")
-        if (text.startsWith("{")) return native(text)
+        if (text.startsWith("{")) return document(text, idPrefix, maxEntries)
         if (looksLikeLinkList(text)) return links(text, idPrefix, maxEntries)
         val decoded = base64(text) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "формат подписки не распознан")
         if (looksLikeLinkList(decoded)) return links(decoded, idPrefix, maxEntries)
-        return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "после base64 — не список ссылок")
+        if (decoded.trim().startsWith("{")) return document(decoded.trim(), idPrefix, maxEntries)
+        return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "после base64 — неизвестный формат")
+    }
+
+    private fun document(text: String, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
+        if (text.toByteArray(Charsets.UTF_8).size > ConfigLimits().maxBytes) {
+            return Outcome.failure(DiagCode.SUBSCRIPTION_TOO_LARGE, "документ подписки превышает предел размера")
+        }
+        val root = try {
+            Json.parse(text, ConfigLimits().maxDepth) as? JsonObject
+        } catch (_: JsonParseException) {
+            null
+        } ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "некорректный JSON подписки")
+        if (root["format"] == JsonString(ConfigFormat.MARKER)) return native(text)
+        if (root["format"] == null && root["outbounds"] != null) return ExternalOutbounds.decode(root, idPrefix, maxEntries)
+        return native(text)
     }
 
     private fun native(text: String): Outcome<DecodedPayload> = when (val r = ConfigLoader().load(text)) {
