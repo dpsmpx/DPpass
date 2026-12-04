@@ -52,7 +52,10 @@ import java.util.Base64
  */
 object ShareLinkParser {
     private val SUPPORTED = setOf("vless", "trojan", "hysteria2", "hy2", "ss", "vmess", "https-proxy")
-    private val KNOWN_OTHER = setOf("tuic", "wireguard", "wg", "amneziawg", "awg", "openvpn", "ovpn", "socks", "socks4", "socks5", "http", "https", "anytls", "naive+https", "naive+quic", "shadowtls", "hysteria")
+    private val KNOWN_OTHER = setOf(
+        "tuic", "wireguard", "wg", "amneziawg", "awg", "openvpn", "ovpn", "socks", "socks4", "socks5", "http", "https",
+        "anytls", "naive+https", "naive+quic", "shadowtls", "hysteria",
+    )
 
     private val HYSTERIA2_PARAMS = setOf("sni", "obfs", "obfs-password", "insecure", "fm")
 
@@ -204,10 +207,17 @@ object ShareLinkParser {
         if (listOf(q["insecure"], q["allowinsecure"]).any { it !in setOf(null, "0", "false") }) {
             return Outcome.failure(DiagCode.INSECURE_TLS_REJECTED, "HTTPS CONNECT требует проверки TLS")
         }
-        if (user.isEmpty() || password.isEmpty() || user.any { it == ':' || it.isISOControl() } || password.any { it.isISOControl() }) return unsupported("HTTPS CONNECT: данные HTTP Basic")
+        if (user.isEmpty() || password.isEmpty() || user.any {
+                it == ':' || it.isISOControl()
+            } || password.any { it.isISOControl() }
+        ) {
+            return unsupported("HTTPS CONNECT: данные HTTP Basic")
+        }
         val host = Host.parse(parts.host) ?: return unsupported("HTTPS CONNECT: адрес")
         val port = parts.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return unsupported("HTTPS CONNECT: порт")
-        return Outcome.Success(profile(text, parts, Endpoint(host, port), prefix, ProtocolSpec.HttpsProxy(Secret(user), Secret(password)), TransportSpec.Tcp, SecuritySpec.Tls(domainParam(q["sni"]), emptyList(), null)))
+        val protocol = ProtocolSpec.HttpsProxy(Secret(user), Secret(password))
+        val security = SecuritySpec.Tls(domainParam(q["sni"]), emptyList(), null)
+        return Outcome.Success(profile(text, parts, Endpoint(host, port), prefix, protocol, TransportSpec.Tcp, security))
     }
 
     private fun vmessJson(text: String, prefix: String): Outcome<ServerProfile> {
@@ -220,7 +230,8 @@ object ShareLinkParser {
             else -> throw IllegalArgumentException()
         }
         return try {
-            require(item.fields.keys.all { it in setOf("v", "ps", "add", "port", "id", "aid", "scy", "net", "type", "host", "path", "tls", "sni", "alpn", "fp") })
+            val vmessKeys = setOf("v", "ps", "add", "port", "id", "aid", "scy", "net", "type", "host", "path", "tls", "sni", "alpn", "fp")
+            require(item.fields.keys.all { it in vmessKeys })
             require(str("v") in setOf(null, "2") && str("aid") in setOf(null, "0"))
             require(str("tls") == "tls" && str("type") in setOf(null, "", "none"))
             val host = requireNotNull(str("add"))

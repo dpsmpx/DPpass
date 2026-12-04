@@ -11,8 +11,8 @@ import com.dpsmpx.dppass.core.Host
 import com.dpsmpx.dppass.core.HostAddress
 import com.dpsmpx.dppass.core.IpAddress
 import com.dpsmpx.dppass.core.Json
-import com.dpsmpx.dppass.core.JsonBool
 import com.dpsmpx.dppass.core.JsonArray
+import com.dpsmpx.dppass.core.JsonBool
 import com.dpsmpx.dppass.core.JsonNumber
 import com.dpsmpx.dppass.core.JsonObject
 import com.dpsmpx.dppass.core.JsonString
@@ -1348,7 +1348,11 @@ class XrayCompilerTest {
 
     @Test
     fun httpsConnectCompilesWithVerifiedTlsAndCredentials() {
-        val profile = """{"id":"https-test","name":"HTTPS","server":"example.com","port":443,"protocol":{"type":"https-proxy","user":"synthetic-user","password":"synthetic-password"},"transport":{"type":"tcp"},"security":{"type":"tls","server_name":"example.com"}}"""
+        val profile = """
+            {"id":"https-test","name":"HTTPS","server":"example.com","port":443,
+             "protocol":{"type":"https-proxy","user":"synthetic-user","password":"synthetic-password"},
+             "transport":{"type":"tcp"},"security":{"type":"tls","server_name":"example.com"}}
+        """.trimIndent()
         val proxy = outbound(payload(ir(profile)), "proxy")
         assertEquals("http", proxy["protocol"].text)
         assertEquals("synthetic-user", proxy["settings"]["user"].text)
@@ -1358,7 +1362,12 @@ class XrayCompilerTest {
     @Test
     fun wireGuardUsesUserspaceAndNativeEncryption() {
         val key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
-        val profile = """{"id":"wg-test","name":"WG","server":"example.com","port":51820,"protocol":{"type":"wireguard","private_key":"$key","public_key":"$key","addresses":["10.8.0.2/32"],"allowed_ips":["0.0.0.0/0"],"keepalive":25},"transport":{"type":"native"},"security":{"type":"none"}}"""
+        val profile = """
+            {"id":"wg-test","name":"WG","server":"example.com","port":51820,
+             "protocol":{"type":"wireguard","private_key":"$key","public_key":"$key",
+                         "addresses":["10.8.0.2/32"],"allowed_ips":["0.0.0.0/0"],"keepalive":25},
+             "transport":{"type":"native"},"security":{"type":"none"}}
+        """.trimIndent()
         val proxy = outbound(payload(ir(profile)), "proxy")
         assertEquals("wireguard", proxy["protocol"].text)
         assertEquals("example.com:51820", proxy["settings"]["peers"].items.single()["endpoint"].text)

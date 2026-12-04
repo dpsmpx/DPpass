@@ -463,13 +463,17 @@ class XrayCompiler(
                         "mtu" to Json.num(proto.mtu),
                         "noKernelTun" to Json.bool(true),
                         "remoteDNS" to proto.remoteDns.takeIf { it.isNotEmpty() }?.let(Json::strings),
-                        "peers" to Json.arr(listOf(Json.obj(
-                            "publicKey" to Json.str(com.dpsmpx.dppass.config.WireGuardKeys.canonical(proto.publicKey.reveal())),
-                            "preSharedKey" to Json.str(proto.presharedKey?.let { com.dpsmpx.dppass.config.WireGuardKeys.canonical(it.reveal()) }),
-                            "endpoint" to Json.str(p.endpoint.toString()),
-                            "allowedIPs" to Json.strings(proto.allowedIps),
-                            "keepAlive" to Json.num(proto.keepalive),
-                        ))),
+                        "peers" to Json.arr(
+                            listOf(
+                                Json.obj(
+                                    "publicKey" to Json.str(com.dpsmpx.dppass.config.WireGuardKeys.canonical(proto.publicKey.reveal())),
+                                    "preSharedKey" to Json.str(proto.presharedKey?.let { com.dpsmpx.dppass.config.WireGuardKeys.canonical(it.reveal()) }),
+                                    "endpoint" to Json.str(p.endpoint.toString()),
+                                    "allowedIPs" to Json.strings(proto.allowedIps),
+                                    "keepAlive" to Json.num(proto.keepalive),
+                                ),
+                            ),
+                        ),
                     ),
                 )
                 is ProtocolSpec.Trojan -> Json.obj(

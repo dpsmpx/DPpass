@@ -20,7 +20,12 @@ internal object ExternalOutbounds {
     fun decode(root: JsonObject, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         val entries = (root["outbounds"] as? JsonArray)?.items
             ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался массив outbounds")
-        return decodeEntries(entries.asSequence().mapIndexed { index, value -> "outbounds[$index]" to value }, prefix, maxEntries, root.fields.keys.any { it != "outbounds" })
+        return decodeEntries(
+            entries.asSequence().mapIndexed { index, value -> "outbounds[$index]" to value }, prefix, maxEntries,
+            root.fields.keys.any {
+                it != "outbounds"
+            },
+        )
     }
 
     /** Массив отдельных конфигураций Xray либо отдельных outbounds. */
@@ -30,8 +35,11 @@ internal object ExternalOutbounds {
             val outbounds = item?.get("outbounds") as? JsonArray
             if (item != null && item["format"] == null && outbounds != null) {
                 // Пустой документ также занимает одну запись в бюджете.
-                if (outbounds.items.isEmpty()) sequenceOf("documents[$index]" to value)
-                else outbounds.items.asSequence().mapIndexed { entry, outbound -> "documents[$index].outbounds[$entry]" to outbound }
+                if (outbounds.items.isEmpty()) {
+                    sequenceOf("documents[$index]" to value)
+                } else {
+                    outbounds.items.asSequence().mapIndexed { entry, outbound -> "documents[$index].outbounds[$entry]" to outbound }
+                }
             } else {
                 sequenceOf("outbounds[$index]" to value)
             }
@@ -76,7 +84,9 @@ internal object ExternalOutbounds {
                         profiles += parsed.value
                         paths += path
                     }
-                    is Outcome.Failure -> notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "WireGuard-профиль отклонён", path).copy(causes = parsed.diagnostics)
+                    is Outcome.Failure -> notes += Diagnostic.warning(
+                        DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "WireGuard-профиль отклонён", path,
+                    ).copy(causes = parsed.diagnostics)
                 }
                 continue
             }
@@ -129,7 +139,10 @@ internal object ExternalOutbounds {
             val tls = stream.optionalObject("tlsSettings")
             tls.only("serverName", "allowInsecure")
             require(tls["allowInsecure"] in setOf(null, JsonBool(false)))
-            return httpsLink(settings.required("user"), settings.required("pass"), settings.required("address"), settings.port("port"), tls.string("serverName"), tag)
+            return httpsLink(
+                settings.required("user"), settings.required("pass"), settings.required("address"), settings.port("port"),
+                tls.string("serverName"), tag,
+            )
         }
         val q = linkedMapOf<String, String>()
         val server: JsonObject
@@ -300,17 +313,28 @@ internal object ExternalOutbounds {
             item.only(*common, "username", "password", "tls", "sni", "skip-cert-verify")
             require(item["tls"] == JsonBool(true) && item["skip-cert-verify"] in setOf(null, JsonBool(false)))
             require(item["udp"] in setOf(null, JsonBool(false)))
-            return httpsLink(item.required("username"), item.required("password"), item.required("server"), item.port("port"), item.string("sni"), item.string("name"))
+            return httpsLink(
+                item.required("username"), item.required("password"), item.required("server"), item.port("port"),
+                item.string("sni"), item.string("name"),
+            )
         }
         // udp=false нельзя потерять: IR не выражает такой запрет.
         require(item["udp"] == null || item["udp"] == JsonBool(true))
         val q = linkedMapOf<String, String>()
         val secret = when (protocol) {
             "vless", "trojan", "vmess" -> {
-                val credentials = if (protocol == "trojan") arrayOf("password") else if (protocol == "vmess") arrayOf("uuid", "cipher", "alterId") else arrayOf("uuid")
-                item.only(*common, *credentials,
+                val credentials = if (protocol == "trojan") {
+                    arrayOf("password")
+                } else if (protocol == "vmess") {
+                    arrayOf("uuid", "cipher", "alterId")
+                } else {
+                    arrayOf("uuid")
+                }
+                item.only(
+                    *common, *credentials,
                     "flow", "tls", "servername", "sni", "skip-cert-verify", "client-fingerprint", "alpn",
-                    "network", "ws-opts", "grpc-opts", "reality-opts")
+                    "network", "ws-opts", "grpc-opts", "reality-opts",
+                )
                 require(protocol == "vless" || item["flow"] == null)
                 if (protocol == "vmess") {
                     require(item["alterId"] in setOf(null, JsonNumber("0")))
@@ -395,7 +419,10 @@ internal object ExternalOutbounds {
             val tls = item["tls"].obj()
             tls.only("enabled", "server_name", "insecure")
             require(tls["enabled"] == JsonBool(true) && tls["insecure"] in setOf(null, JsonBool(false)))
-            return httpsLink(item.required("username"), item.required("password"), item.required("server"), item.port("server_port"), tls.string("server_name"), item.string("tag"))
+            return httpsLink(
+                item.required("username"), item.required("password"), item.required("server"), item.port("server_port"),
+                tls.string("server_name"), item.string("tag"),
+            )
         }
         val q = linkedMapOf<String, String>()
         val password = when (type) {

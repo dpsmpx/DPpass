@@ -28,7 +28,10 @@ class WireGuardImportTest {
         val p = PayloadDecoder.decode(conf.toByteArray(), "s", 10).valueOrNull()!!.profiles.single()
         assertEquals(TransportSpec.Native, p.transport)
         assertEquals(25, assertIs<ProtocolSpec.WireGuard>(p.protocol).keepalive)
-        val json = """{"outbounds":[{"protocol":"wireguard","settings":{"secretKey":"$key","address":["10.8.0.2/32"],"peers":[{"publicKey":"$key","endpoint":"example.com:51820","allowedIPs":["0.0.0.0/0"],"keepAlive":25}],"remoteDNS":["10.8.0.1"]}}]}"""
+        val json = """
+            {"outbounds":[{"protocol":"wireguard","settings":{"secretKey":"$key","address":["10.8.0.2/32"],"peers":[{"publicKey":"$key",
+            "endpoint":"example.com:51820","allowedIPs":["0.0.0.0/0"],"keepAlive":25}],"remoteDNS":["10.8.0.1"]}}]}
+        """.trimIndent()
         assertEquals(p.id, PayloadDecoder.decode(json.toByteArray(), "s", 10).valueOrNull()!!.profiles.single().id)
         assertEquals(p, PayloadDecoder.decode(Base64.getEncoder().encode(conf.toByteArray()), "s", 10).valueOrNull()!!.profiles.single())
         assertFalse(key in p.toString())
@@ -36,7 +39,11 @@ class WireGuardImportTest {
 
     @Test
     fun refusesScriptsPartialRoutesDuplicatePeerAndAmnezia() {
-        for (text in listOf(conf.replace("[Peer]", "PostUp = echo synthetic\n[Peer]"), conf.replace("0.0.0.0/0", "10.0.0.0/8"), conf + "\n[Peer]", conf.replace("[Peer]", "Jc = 4\n[Peer]"))) {
+        val unsupportedProfiles = listOf(
+            conf.replace("[Peer]", "PostUp = echo synthetic\n[Peer]"), conf.replace("0.0.0.0/0", "10.0.0.0/8"),
+            conf + "\n[Peer]", conf.replace("[Peer]", "Jc = 4\n[Peer]"),
+        )
+        for (text in unsupportedProfiles) {
             val result = PayloadDecoder.decode(text.toByteArray(), "s", 10)
             assertFalse(result.isSuccess)
             assertTrue(result.diagnostics.none { key in it.message })

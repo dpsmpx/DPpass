@@ -13,9 +13,18 @@ class HttpsProxyImportTest {
     @Test
     fun explicitUriAndExternalFormats() {
         val uri = "https-proxy://synthetic-user:synthetic%3Apass@example.com:443?sni=example.com"
-        val xray = """{"outbounds":[{"protocol":"http","settings":{"address":"example.com","port":443,"user":"synthetic-user","pass":"synthetic:pass"},"streamSettings":{"security":"tls","tlsSettings":{"serverName":"example.com"}}}]}"""
-        val sing = """{"outbounds":[{"type":"http","server":"example.com","server_port":443,"username":"synthetic-user","password":"synthetic:pass","tls":{"enabled":true,"server_name":"example.com"}}]}"""
-        val clash = """{"proxies":[{"type":"http","name":"Test","server":"example.com","port":443,"username":"synthetic-user","password":"synthetic:pass","tls":true,"sni":"example.com"}]}"""
+        val xray = """
+            {"outbounds":[{"protocol":"http","settings":{"address":"example.com","port":443,"user":"synthetic-user","pass":"synthetic:pass"},
+            "streamSettings":{"security":"tls","tlsSettings":{"serverName":"example.com"}}}]}
+        """.trimIndent()
+        val sing = """
+            {"outbounds":[{"type":"http","server":"example.com","server_port":443,"username":"synthetic-user","password":"synthetic:pass",
+            "tls":{"enabled":true,"server_name":"example.com"}}]}
+        """.trimIndent()
+        val clash = """
+            {"proxies":[{"type":"http","name":"Test","server":"example.com","port":443,"username":"synthetic-user","password":"synthetic:pass",
+            "tls":true,"sni":"example.com"}]}
+        """.trimIndent()
         for (text in listOf(uri, xray, sing, clash)) {
             val p = PayloadDecoder.decode(text.toByteArray(), "s", 10).valueOrNull()!!.profiles.single()
             val proxy = assertIs<ProtocolSpec.HttpsProxy>(p.protocol)

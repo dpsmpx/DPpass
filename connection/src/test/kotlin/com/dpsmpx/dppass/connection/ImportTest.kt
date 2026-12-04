@@ -26,8 +26,8 @@ class ImportClassifierTest {
         val b64 = doc("subscriptions/remnawave-links.txt")
         val links = String(Base64.getMimeDecoder().decode(b64.trim()))
         val plain = assertIs<ImportKind.Links>(ImportClassifier.classify(links))
-        assertEquals(9 to 10, plain.usable to plain.total)
-        assertTrue(plain.problems.isNotEmpty())
+        assertEquals(10 to 10, plain.usable to plain.total)
+        assertTrue(plain.problems.isEmpty())
         val encoded = assertIs<ImportKind.Links>(ImportClassifier.classify(b64))
         assertEquals(plain.usable to plain.total, encoded.usable to encoded.total)
 

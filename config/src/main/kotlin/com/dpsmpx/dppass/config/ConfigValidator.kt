@@ -190,7 +190,8 @@ object ConfigValidator {
                     }
                 }
                 val addresses = proto.addresses.map { HostAddress.parse(it)?.address ?: IpAddress.parse(it) }
-                if (addresses.isEmpty() || addresses.size > 2 || addresses.any { it == null } || addresses.filterNotNull().map { it.isV4 }.distinct().size != addresses.size) {
+                val families = addresses.filterNotNull().map { it.isV4 }.toSet()
+                if (addresses.size !in 1..2 || families.size != addresses.size) {
                     err(DiagCode.TRANSPORT_SETTING_INVALID, "WireGuard: один адрес каждой используемой семьи IP", "$path.protocol.addresses")
                 }
                 val expected = addresses.filterNotNull().map { if (it.isV4) Cidr.ALL_V4 else Cidr.ALL_V6 }.toSet()
@@ -198,7 +199,8 @@ object ConfigValidator {
                 if (routes.any { it == null || it.hadHostBits } || routes.size != expected.size || routes.mapNotNull { it?.cidr }.toSet() != expected) {
                     err(DiagCode.TRANSPORT_SETTING_INVALID, "WireGuard: только полные маршруты для настроенных семейств IP", "$path.protocol.allowed_ips")
                 }
-                if (proto.mtu !in 1280..9000 || proto.keepalive !in 0..65535 || proto.remoteDns.size > 4 || proto.remoteDns.any { IpAddress.parse(it) == null }) {
+                val invalidDns = proto.remoteDns.size > 4 || proto.remoteDns.any { IpAddress.parse(it) == null }
+                if (proto.mtu !in 1280..9000 || proto.keepalive !in 0..65535 || invalidDns) {
                     err(DiagCode.TRANSPORT_SETTING_INVALID, "WireGuard: MTU, keepalive или IP DNS вне допустимого диапазона", "$path.protocol")
                 }
                 if (p.transport !is TransportSpec.Native || p.security !is SecuritySpec.None) {

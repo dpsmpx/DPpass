@@ -16,10 +16,22 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class ExternalOutboundsTest {
-    private val vless = """{"type":"vless","tag":"One","server":"192.0.2.10","server_port":443,"uuid":"00000000-0000-4000-8000-000000000011","tls":{"enabled":true,"server_name":"example.com"},"transport":{"type":"ws","path":"/ws","headers":{"Host":"example.com"}}}"""
-    private val trojan = """{"protocol":"trojan","tag":"Two","settings":{"servers":[{"address":"192.0.2.11","port":443,"password":"test-password-1"}]},"streamSettings":{"network":"grpc","security":"tls","tlsSettings":{"serverName":"example.com"},"grpcSettings":{"serviceName":"svc"}}}"""
-    private val hy2 = """{"type":"hysteria2","server":"192.0.2.12","server_port":443,"password":"test-password-2","tls":{"enabled":true,"server_name":"example.com"},"obfs":{"type":"salamander","password":"test-obfs-1"}}"""
-    private val ss = """{"protocol":"shadowsocks","settings":{"address":"192.0.2.13","port":8388,"method":"2022-blake3-aes-128-gcm","password":"AAECAwQFBgcICQoLDA0ODw=="}}"""
+    private val vless = """
+        {"type":"vless","tag":"One","server":"192.0.2.10","server_port":443,"uuid":"00000000-0000-4000-8000-000000000011","tls":{"enabled":true,
+        "server_name":"example.com"},"transport":{"type":"ws","path":"/ws","headers":{"Host":"example.com"}}}
+    """.trimIndent()
+    private val trojan = """
+        {"protocol":"trojan","tag":"Two","settings":{"servers":[{"address":"192.0.2.11","port":443,"password":"test-password-1"}]},
+        "streamSettings":{"network":"grpc","security":"tls","tlsSettings":{"serverName":"example.com"},"grpcSettings":{"serviceName":"svc"}}}
+    """.trimIndent()
+    private val hy2 = """
+        {"type":"hysteria2","server":"192.0.2.12","server_port":443,"password":"test-password-2","tls":{"enabled":true,
+        "server_name":"example.com"},"obfs":{"type":"salamander","password":"test-obfs-1"}}
+    """.trimIndent()
+    private val ss = """
+        {"protocol":"shadowsocks","settings":{"address":"192.0.2.13","port":8388,"method":"2022-blake3-aes-128-gcm",
+        "password":"AAECAwQFBgcICQoLDA0ODw=="}}
+    """.trimIndent()
 
     private fun document(vararg entries: String) = """{"outbounds":[${entries.joinToString(",")}]}"""
 
@@ -46,7 +58,10 @@ class ExternalOutboundsTest {
     fun classicShadowsocksFromBothJsonDialectsAndClash() {
         val xray = """{"protocol":"shadowsocks","settings":{"address":"192.0.2.13","port":8388,"method":"aes-256-gcm","password":"test-password:with-colon"}}"""
         val sing = """{"type":"shadowsocks","server":"192.0.2.13","server_port":8388,"method":"aes-256-gcm","password":"test-password:with-colon"}"""
-        val clash = """{"proxies":[{"type":"ss","name":"Classic","server":"192.0.2.13","port":8388,"cipher":"aes-256-gcm","password":"test-password:with-colon","udp":true}]}"""
+        val clash = """
+            {"proxies":[{"type":"ss","name":"Classic","server":"192.0.2.13","port":8388,"cipher":"aes-256-gcm",
+            "password":"test-password:with-colon","udp":true}]}
+        """.trimIndent()
         for (text in listOf(document(xray), document(sing), clash)) {
             val decoded = PayloadDecoder.decode(text.toByteArray(), "s", 10).valueOrNull()!!
             val profile = decoded.profiles.single()
@@ -93,8 +108,17 @@ class ExternalOutboundsTest {
     }
 
     private val realityKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
-    private val xrayReality = """{"protocol":"vless","tag":"Vision","settings":{"vnext":[{"address":"192.0.2.20","port":443,"users":[{"id":"00000000-0000-4000-8000-000000000011","encryption":"none","flow":"xtls-rprx-vision"}]}]},"streamSettings":{"network":"raw","security":"reality","realitySettings":{"serverName":"example.com","password":"$realityKey","shortId":"01234567","fingerprint":"chrome"}}}"""
-    private val singReality = """{"type":"vless","server":"192.0.2.20","server_port":443,"uuid":"00000000-0000-4000-8000-000000000011","flow":"xtls-rprx-vision","tls":{"enabled":true,"server_name":"example.com","utls":{"enabled":true,"fingerprint":"chrome"},"reality":{"enabled":true,"public_key":"$realityKey","short_id":"01234567"}}}"""
+    private val xrayReality = """
+        {"protocol":"vless","tag":"Vision","settings":{"vnext":[{"address":"192.0.2.20","port":443,
+        "users":[{"id":"00000000-0000-4000-8000-000000000011","encryption":"none","flow":"xtls-rprx-vision"}]}]},
+        "streamSettings":{"network":"raw","security":"reality","realitySettings":{"serverName":"example.com","password":"$realityKey",
+        "shortId":"01234567","fingerprint":"chrome"}}}
+    """.trimIndent()
+    private val singReality = """
+        {"type":"vless","server":"192.0.2.20","server_port":443,"uuid":"00000000-0000-4000-8000-000000000011","flow":"xtls-rprx-vision",
+        "tls":{"enabled":true,"server_name":"example.com","utls":{"enabled":true,"fingerprint":"chrome"},"reality":{"enabled":true,
+        "public_key":"$realityKey","short_id":"01234567"}}}
+    """.trimIndent()
 
     @Test
     fun realityVisionInBothDialects() {
@@ -111,8 +135,15 @@ class ExternalOutboundsTest {
 
     @Test
     fun xhttpAndHttpUpgradeKeepTransportSettings() {
-        val xhttp = """{"protocol":"vless","settings":{"address":"192.0.2.20","port":443,"id":"00000000-0000-4000-8000-000000000011","encryption":"none"},"streamSettings":{"network":"xhttp","security":"tls","tlsSettings":{"serverName":"example.com"},"xhttpSettings":{"path":"/x","host":"example.com","mode":"stream-one","xPaddingBytes":"100-200"}}}"""
-        val upgrade = """{"type":"trojan","server":"192.0.2.20","server_port":443,"password":"test-password-2","tls":{"enabled":true,"server_name":"example.com"},"transport":{"type":"httpupgrade","path":"/u","host":"example.com"}}"""
+        val xhttp = """
+            {"protocol":"vless","settings":{"address":"192.0.2.20","port":443,"id":"00000000-0000-4000-8000-000000000011","encryption":"none"},
+            "streamSettings":{"network":"xhttp","security":"tls","tlsSettings":{"serverName":"example.com"},"xhttpSettings":{"path":"/x",
+            "host":"example.com","mode":"stream-one","xPaddingBytes":"100-200"}}}
+        """.trimIndent()
+        val upgrade = """
+            {"type":"trojan","server":"192.0.2.20","server_port":443,"password":"test-password-2","tls":{"enabled":true,
+            "server_name":"example.com"},"transport":{"type":"httpupgrade","path":"/u","host":"example.com"}}
+        """.trimIndent()
         val decoded = PayloadDecoder.decode(document(xhttp, upgrade).toByteArray(), "s", 10).valueOrNull()!!
         assertEquals(2, decoded.profiles.size)
         val x = assertIs<TransportSpec.XHttp>(decoded.profiles[0].transport)

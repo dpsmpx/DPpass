@@ -101,7 +101,11 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
                 val mtu = r.int("mtu", required = false, range = 1280..9000) ?: 1420
                 val keepalive = r.int("keepalive", required = false, range = 0..65535) ?: 0
                 val dns = r.strings("remote_dns").map { it.first }
-                if (privateKey == null || publicKey == null) null else ProtocolSpec.WireGuard(privateKey, publicKey, presharedKey, addresses, allowed, mtu, keepalive, dns)
+                if (privateKey == null || publicKey == null) {
+                    null
+                } else {
+                    ProtocolSpec.WireGuard(privateKey, publicKey, presharedKey, addresses, allowed, mtu, keepalive, dns)
+                }
             }
             ProtocolKind.TROJAN -> r.secret("password")?.let(ProtocolSpec::Trojan)
             ProtocolKind.SHADOWSOCKS -> {

@@ -83,7 +83,8 @@ internal class DptsMediaFieldScreen(host: Host) : SubScreen(host, R.string.dpts_
             return
         }
 
-        body.addView(Ui.text(context, R.style.Text_DPpass_Caption, context.getString(if (current.legacy) R.string.dpts_field_legacy_note else R.string.dpts_field_note)))
+        val note = if (current.legacy) R.string.dpts_field_legacy_note else R.string.dpts_field_note
+        body.addView(Ui.text(context, R.style.Text_DPpass_Caption, context.getString(note)))
         body.addView(
             Ui.button(context, R.string.dpts_field_export, Ui.Style.TONAL).apply {
                 setOnClickListener {
@@ -143,8 +144,9 @@ internal class DptsMediaFieldScreen(host: Host) : SubScreen(host, R.string.dpts_
             Ui.matchWidth(),
         )
         addView(Ui.divider(context, 16))
+        val quicLabel = if (current.legacy) R.string.dpts_field_quic else R.string.dpts_field_vpn_quic
         addView(
-            choiceRow(if (current.legacy) R.string.dpts_field_quic else R.string.dpts_field_vpn_quic, fields.quicToTcp, DptsMediaField.QuicToTcp.entries, current) {
+            choiceRow(quicLabel, fields.quicToTcp, DptsMediaField.QuicToTcp.entries, current) {
                 save(current, current.changeContext(fields.copy(quicToTcp = it)))
             },
             Ui.matchWidth(),

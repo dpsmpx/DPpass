@@ -30,7 +30,10 @@ object XrayBackend {
     val CAPABILITIES: EngineCapabilities = EngineCapabilities(
         backendId = ID,
         backendVersion = VERSION,
-        protocols = setOf(ProtocolKind.VLESS, ProtocolKind.TROJAN, ProtocolKind.SHADOWSOCKS, ProtocolKind.HYSTERIA2, ProtocolKind.SOCKS, ProtocolKind.VMESS, ProtocolKind.HTTPS_PROXY, ProtocolKind.WIREGUARD),
+        protocols = setOf(
+            ProtocolKind.VLESS, ProtocolKind.TROJAN, ProtocolKind.SHADOWSOCKS, ProtocolKind.HYSTERIA2,
+            ProtocolKind.SOCKS, ProtocolKind.VMESS, ProtocolKind.HTTPS_PROXY, ProtocolKind.WIREGUARD,
+        ),
         transports = setOf(
             TransportKind.TCP, TransportKind.WEBSOCKET, TransportKind.GRPC, TransportKind.XHTTP,
             TransportKind.HTTPUPGRADE, TransportKind.NATIVE,

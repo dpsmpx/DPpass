@@ -74,7 +74,11 @@ class ClashYamlTest {
     fun jsonClashAndXrayHysteriaUseSamePipeline() {
         val clash = """{"proxies":[{"type":"trojan","name":"T","server":"192.0.2.20","port":443,"password":"test-password-1","sni":"example.com"}]}"""
         assertIs<ProtocolSpec.Trojan>(PayloadDecoder.decode(clash.toByteArray(), "s", 10).valueOrNull()!!.profiles.single().protocol)
-        val xray = """{"outbounds":[{"protocol":"hysteria","settings":{"version":2,"address":"192.0.2.23","port":443},"streamSettings":{"network":"hysteria","security":"tls","hysteriaSettings":{"version":2,"auth":"test-password-2"},"tlsSettings":{"serverName":"example.com"},"finalmask":{"udp":[{"type":"salamander","settings":{"password":"test-obfs-1"}}]}}}]}"""
+        val xray = """
+            {"outbounds":[{"protocol":"hysteria","settings":{"version":2,"address":"192.0.2.23","port":443},"streamSettings":{"network":"hysteria",
+            "security":"tls","hysteriaSettings":{"version":2,"auth":"test-password-2"},"tlsSettings":{"serverName":"example.com"},
+            "finalmask":{"udp":[{"type":"salamander","settings":{"password":"test-obfs-1"}}]}}}]}
+        """.trimIndent()
         val profile = PayloadDecoder.decode(xray.toByteArray(), "s", 10).valueOrNull()!!.profiles.single()
         assertIs<ProtocolSpec.Hysteria2>(profile.protocol)
         assertTrue(ConfigValidator.validateProfile(profile, "p").none { it.isError })

@@ -29,7 +29,10 @@ class VmessImportTest {
 
     @Test
     fun externalDialects() {
-        val xray = """{"outbounds":[{"protocol":"vmess","settings":{"address":"example.com","port":443,"id":"$id","security":"auto"},"streamSettings":{"security":"tls"}}]}"""
+        val xray = """
+            {"outbounds":[{"protocol":"vmess","settings":{"address":"example.com","port":443,"id":"$id","security":"auto"},
+            "streamSettings":{"security":"tls"}}]}
+        """.trimIndent()
         val sing = """{"outbounds":[{"type":"vmess","server":"example.com","server_port":443,"uuid":"$id","security":"auto","tls":{"enabled":true}}]}"""
         val clash = """{"proxies":[{"type":"vmess","name":"Test","server":"example.com","port":443,"uuid":"$id","cipher":"auto","alterId":0,"tls":true}]}"""
         for (text in listOf(xray, sing, clash)) {
