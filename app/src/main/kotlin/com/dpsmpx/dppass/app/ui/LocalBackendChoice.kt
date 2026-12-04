@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.app.ui
 import android.app.AlertDialog
 import android.content.Context
 import com.dpsmpx.dppass.R
+import com.dpsmpx.dppass.app.LocalAutoExecutor
 import com.dpsmpx.dppass.app.RootDpiExecutor
 import com.dpsmpx.dppass.app.TunnelState
 import com.dpsmpx.dppass.app.TunnelStatus
@@ -19,20 +20,23 @@ internal object LocalBackendChoice {
             checkNotNull(RootDpiExecutor.of(backend)).label
     }
 
-    fun show(host: Host, includeProvider: Boolean) {
+    fun show(host: Host, includeProvider: Boolean) = showChoices(host, includeProvider, reference = false)
+
+    private fun showChoices(host: Host, includeProvider: Boolean, reference: Boolean) {
         val activity = host.activity
         val expected = host.prefs.zapret2Backend
-        val choices = listOf(
-            Zapret2Backend.VPN_SERVICE, Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_SOCKET_AUTO, Zapret2Backend.ROOT_PACKET, Zapret2Backend.ROOT,
-            Zapret2Backend.BYEDPI_VPN, Zapret2Backend.BYEDPI_ROOT,
-        )
-        val options = (if (includeProvider) listOf(Zapret2Backend.OFF) + choices else choices)
+        val choices = if (reference) {
+            listOf(Zapret2Backend.BYEDPI_VPN, Zapret2Backend.ROOT_SOCKET, Zapret2Backend.ROOT_PACKET, Zapret2Backend.ROOT, Zapret2Backend.BYEDPI_ROOT)
+        } else {
+            LocalAutoExecutor.entries.map { it.backend }
+        }
+        val options = (if (includeProvider && !reference) listOf(Zapret2Backend.OFF) + choices else choices)
             .filter { RootDpiExecutor.of(it)?.unavailable(activity) == null }
         val selected = options.indexOf(expected)
         val labels = options.map { activity.getString(label(activity, it)) }.toTypedArray()
         Ui.secure(
             AlertDialog.Builder(activity)
-                .setTitle(R.string.local_backend_choose)
+                .setTitle(if (reference) R.string.local_backend_reference else R.string.local_backend_choose)
                 .setSingleChoiceItems(labels, selected) { dialog, which ->
                     dialog.dismiss()
                     if (host.prefs.zapret2Backend != expected) {
@@ -40,7 +44,10 @@ internal object LocalBackendChoice {
                     } else {
                         select(host, options[which])
                     }
-                }.setNegativeButton(android.R.string.cancel, null).show(),
+                }.setNegativeButton(android.R.string.cancel, null)
+                .setNeutralButton(if (reference) R.string.local_backend_choose else R.string.local_backend_reference) { _, _ ->
+                    showChoices(host, includeProvider, !reference)
+                }.show(),
         )
     }
 

@@ -217,6 +217,8 @@ internal object XrayJni {
     /** Versioned aggregate socket-phase counters, no destinations. */
     @JvmStatic external fun nativeZapret2Stages(): ByteArray
 
+    @JvmStatic external fun nativeLocalAutoStatus(): ByteArray
+
     /** One user-triggered Google HTTPS GET through the requested test outbound. */
     @JvmStatic external fun nativeProbeZapret2Google(strategy: ByteArray, targetID: ByteArray, timeoutMillis: Int): ByteArray
 
@@ -434,6 +436,9 @@ class JniXrayRuntime private constructor() : XrayRuntime {
         /** Snapshot for an optional one-button report; no destination metadata. */
         fun snapshotZapret2Stages(): Zapret2Stages? =
             Zapret2Stages.fromWire(XrayJni.nativeZapret2Stages())
+
+        /** Read-only synthetic IDs and transport observation counts. */
+        fun snapshotLocalAuto(): ByteArray = XrayJni.nativeLocalAutoStatus()
 
         /** Update selected domain overrides without reconnecting active TCP sessions. */
         fun configureZapret2AdaptiveHosts(hostsText: String): XrayResult =
