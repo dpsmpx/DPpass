@@ -11,7 +11,7 @@
 | Hysteria 2 | Xray, QUIC, ограничения профиля в компиляторе | URI, документ DPpass |
 | SOCKS5 | Xray, сопряжённый шлюз в локальной сети | Сопряжение, документ DPpass |
 | VMess AEAD с TLS | Xray | URI, Xray/sing-box JSON, Clash/Mihomo |
-| Классические AEAD Shadowsocks | B1 | B1 |
+| Классические AEAD Shadowsocks | Xray, AES-GCM и ChaCha20-Poly1305 | SIP002 URI, Xray/sing-box JSON, Clash/Mihomo |
 | TUIC, AnyTLS, NaiveProxy | B1 | B1 |
 | WireGuard | Xray с userspace WireGuard, ограничение на один peer | WireGuard CONF и Xray JSON |
 | AmneziaWG, OpenVPN | B1 | AmneziaWG CONF и OpenVPN OVPN в B1 |

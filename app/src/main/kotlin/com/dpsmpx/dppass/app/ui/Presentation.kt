@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.app.ui
 
 import com.dpsmpx.dppass.config.ProtocolKind
+import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.SecurityKind
 import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.config.TransportKind
@@ -167,7 +168,7 @@ object ServerList {
                 ProtocolKind.HTTPS_PROXY -> "HTTPS CONNECT (TCP)"
                 ProtocolKind.WIREGUARD -> "WireGuard"
                 ProtocolKind.TROJAN -> "Trojan"
-                ProtocolKind.SHADOWSOCKS -> "Shadowsocks 2022"
+                ProtocolKind.SHADOWSOCKS -> if ((p.protocol as ProtocolSpec.Shadowsocks).method.keyBytes == null) "Shadowsocks AEAD" else "Shadowsocks 2022"
                 ProtocolKind.HYSTERIA2 -> "Hysteria2"
                 ProtocolKind.SOCKS -> "SOCKS5"
             },

@@ -187,9 +187,25 @@ class ShareLinkParserTest {
     }
 
     @Test
-    fun shadowsocksLegacyMethodsAndPluginsAreExplicitlyUnsupported() {
-        val legacy = Base64.getEncoder().encodeToString("chacha20-ietf-poly1305:test-password-3".toByteArray())
-        assertTrue("D-16" in unsupportedNames(ShareLinkParser.parse("ss://$legacy@192.0.2.40:8388#Old", "s")))
+    fun shadowsocksClassicAeadImportsPasswordWithoutTreatingItAsAKey() {
+        val password = "test-password:with-colon"
+        for (method in listOf(ShadowsocksMethod.AES_128_GCM, ShadowsocksMethod.AES_256_GCM, ShadowsocksMethod.CHACHA20_IETF_POLY1305)) {
+            val credentials = Base64.getUrlEncoder().withoutPadding().encodeToString("${method.wire}:$password".toByteArray())
+            val profile = ShareLinkParser.parse("ss://$credentials@192.0.2.40:8388#AEAD", "s").valueOrNull()!!
+            val protocol = assertIs<ProtocolSpec.Shadowsocks>(profile.protocol)
+            assertEquals(method, protocol.method)
+            assertEquals(password, protocol.password.reveal())
+            assertTrue(ConfigValidator.validateProfile(profile, "p").none { it.isError })
+        }
+        val alias = ShareLinkParser.parse("ss://chacha20-poly1305:test-password@192.0.2.40:8388", "s").valueOrNull()!!
+        assertEquals(ShadowsocksMethod.CHACHA20_IETF_POLY1305, assertIs<ProtocolSpec.Shadowsocks>(alias.protocol).method)
+    }
+
+    @Test
+    fun shadowsocksStreamCiphersAndPluginsAreExplicitlyUnsupported() {
+        for (method in listOf("aes-256-cfb", "rc4-md5", "none")) {
+            assertTrue("method" in unsupportedNames(ShareLinkParser.parse("ss://$method:test-password@192.0.2.40:8388", "s")))
+        }
         val key = Base64.getEncoder().encodeToString("2022-blake3-aes-128-gcm:AAECAwQFBgcICQoLDA0ODw==".toByteArray())
         assertTrue("plugin" in unsupportedNames(ShareLinkParser.parse("ss://$key@192.0.2.40:8388?plugin=obfs-local#P", "s")))
         assertEquals(DiagCode.SHARE_LINK_INVALID, ShareLinkParser.parse("ss://bm9jb2xvbg@192.0.2.40:8388", "s").errors.single().code)

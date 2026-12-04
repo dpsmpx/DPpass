@@ -185,11 +185,14 @@ data class Hysteria2Hop(val modes: Set<HopMode>, val ports: List<PortRange>, val
 
 enum class VlessFlow(val wire: String) { NONE("none"), VISION("vision") }
 
-/** Только методы Shadowsocks-2022 (D-16: старые AEAD — без защиты от повтора). */
-enum class ShadowsocksMethod(val wire: String) {
-    BLAKE3_AES_128_GCM("2022-blake3-aes-128-gcm"),
-    BLAKE3_AES_256_GCM("2022-blake3-aes-256-gcm"),
-    BLAKE3_CHACHA20_POLY1305("2022-blake3-chacha20-poly1305"),
+/** Длина ключа задаётся у SS-2022. Классические AEAD используют строковый пароль (D-131). */
+enum class ShadowsocksMethod(val wire: String, val keyBytes: Int? = null) {
+    BLAKE3_AES_128_GCM("2022-blake3-aes-128-gcm", 16),
+    BLAKE3_AES_256_GCM("2022-blake3-aes-256-gcm", 32),
+    BLAKE3_CHACHA20_POLY1305("2022-blake3-chacha20-poly1305", 32),
+    AES_128_GCM("aes-128-gcm"),
+    AES_256_GCM("aes-256-gcm"),
+    CHACHA20_IETF_POLY1305("chacha20-ietf-poly1305"),
 }
 
 enum class TransportKind { TCP, WEBSOCKET, GRPC, XHTTP, HTTPUPGRADE, NATIVE }

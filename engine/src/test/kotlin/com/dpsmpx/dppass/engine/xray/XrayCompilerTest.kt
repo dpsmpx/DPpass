@@ -438,6 +438,20 @@ class XrayCompilerTest {
     }
 
     @Test
+    fun classicShadowsocksPasswordIsPassedUnchanged() {
+        val p = payload(
+            ir(
+                profile = """{"id": "ss", "name": "S", "server": "192.0.2.40", "port": 8388,
+                  "protocol": {"type": "shadowsocks", "method": "aes-256-gcm", "password": "literal:password"},
+                  "transport": {"type": "tcp"}, "security": {"type": "none"}}""",
+            ),
+        )
+        val settings = outbound(p, "proxy")["settings"]
+        assertEquals("aes-256-gcm", settings["method"].text)
+        assertEquals("literal:password", settings["password"].text)
+    }
+
+    @Test
     fun visionOutsideTcpTlsIsRejectedEvenPastTheValidator() {
         // Профиль мог прийти в IR мимо документа; компилятор не полагается на проверку разбора.
         val base = ir()

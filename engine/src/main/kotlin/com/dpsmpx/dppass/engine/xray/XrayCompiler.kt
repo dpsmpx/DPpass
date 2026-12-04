@@ -485,7 +485,7 @@ class XrayCompiler(
                         "address" to address,
                         "port" to port,
                         "method" to Json.str(proto.method.wire),
-                        "password" to Json.str(ssKey(proto, path)),
+                        "password" to Json.str(if (proto.method.keyBytes == null) proto.password.reveal() else ssKey(proto, path)),
                     ),
                     "streamSettings" to stream(p, path),
                 )

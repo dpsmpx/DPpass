@@ -38,7 +38,7 @@ import java.util.Base64
 
 /**
  * Ссылки вида `vless://…`, `trojan://…`, `hysteria2://…` (`hy2://…`) и
- * `ss://…` (только Shadowsocks-2022, D-16) → профиль IR.
+ * `ss://…` (Shadowsocks-2022 и классический AEAD, D-131) → профиль IR.
  *
  * Это чужой формат без строгой спецификации, поэтому правило строже
  * обычного: известный параметр переводится в IR; известный «по
@@ -55,12 +55,6 @@ object ShareLinkParser {
     private val KNOWN_OTHER = setOf("tuic", "wireguard", "wg", "amneziawg", "awg", "openvpn", "ovpn", "socks", "socks4", "socks5", "http", "https", "anytls", "naive+https", "naive+quic", "shadowtls", "hysteria")
 
     private val HYSTERIA2_PARAMS = setOf("sni", "obfs", "obfs-password", "insecure", "fm")
-
-    /** Старые AEAD Shadowsocks: без защиты от повтора, в IR v1 их нет (D-16). */
-    private val SS_LEGACY = setOf(
-        "aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "chacha20-poly1305",
-        "xchacha20-ietf-poly1305", "xchacha20-poly1305",
-    )
 
     private val VLESS_PARAMS = setOf(
         "type", "security", "sni", "fp", "pbk", "sid", "spx", "flow", "path", "host", "servicename", "mode", "alpn", "encryption",
@@ -281,8 +275,8 @@ object ShareLinkParser {
     /**
      * `ss://ДАННЫЕ@хост:порт#имя`, где ДАННЫЕ — `метод:пароль` в base64
      * (стандартный или для URL, с дополнением или без) либо открыто с
-     * %-кодированием (SIP002). Только методы Shadowsocks-2022; старый AEAD
-     * и параметры (`plugin` и др.) — отказ с названием (D-16, D-05).
+     * %-кодированием (SIP002). Поддержаны методы SS-2022 и классические
+     * AEAD (D-131). За пределами IR параметры вроде `plugin` отклоняются.
      */
     private fun shadowsocks(text: String, parts: Parts, endpoint: Endpoint, idPrefix: String): Outcome<ServerProfile> {
         if (parts.query.isNotEmpty()) return unsupported(parts.query.keys.sorted().joinToString())
@@ -297,12 +291,9 @@ object ShareLinkParser {
         if (method == credentials || password.isEmpty()) {
             return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "ss:// без «метод:пароль»")
         }
-        // Имя метода повторяется в сообщении, только если оно известно: в испорченной
-        // ссылке до «:» может стоять секрет, а сообщения значений из ссылки не содержат.
-        val ss = ShadowsocksMethod.entries.firstOrNull { it.wire == method.lowercase() }
-            ?: return unsupported(
-                if (method.lowercase() in SS_LEGACY) "method=${method.lowercase()} (старый AEAD без защиты от повтора, D-16)" else "method (неизвестный метод)",
-            )
+        val canonicalMethod = method.lowercase().let { if (it == "chacha20-poly1305") "chacha20-ietf-poly1305" else it }
+        val ss = ShadowsocksMethod.entries.firstOrNull { it.wire == canonicalMethod }
+            ?: return unsupported("method (неподдерживаемый метод)")
         val protocol = ProtocolSpec.Shadowsocks(ss, Secret(password))
         return Outcome.Success(profile(text, parts, endpoint, idPrefix, protocol, TransportSpec.Tcp, SecuritySpec.None))
     }

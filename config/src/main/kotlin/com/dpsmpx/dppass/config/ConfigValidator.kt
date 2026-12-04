@@ -210,8 +210,8 @@ object ConfigValidator {
                 if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "Trojan требует TLS", "$path.security")
             }
             is ProtocolSpec.Shadowsocks -> {
-                if (secretPresent(proto.password, "$path.protocol.password")) {
-                    val need = if (proto.method == ShadowsocksMethod.BLAKE3_AES_128_GCM) 16 else 32
+                val need = proto.method.keyBytes
+                if (secretPresent(proto.password, "$path.protocol.password") && need != null) {
                     val keys = proto.password.reveal().split(':')
                     if (keys.size !in 1..2 ||
                         (keys.size == 2 && proto.method == ShadowsocksMethod.BLAKE3_CHACHA20_POLY1305) ||
@@ -224,7 +224,7 @@ object ConfigValidator {
                     err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "Shadowsocks шифрует сам: security должно быть none", "$path.security")
                 }
                 if (p.transport !is TransportSpec.Tcp) {
-                    err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "Shadowsocks в IR v1 — только поверх tcp", "$path.transport")
+                    err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "Shadowsocks — только транспорт tcp", "$path.transport")
                 }
             }
             is ProtocolSpec.Hysteria2 -> {

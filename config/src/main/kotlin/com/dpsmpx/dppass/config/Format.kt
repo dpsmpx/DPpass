@@ -14,7 +14,7 @@ import com.dpsmpx.dppass.diagnostics.Outcome
  */
 object ConfigFormat {
     const val MARKER: String = "dppass.config"
-    const val CURRENT_VERSION: Int = 6
+    const val CURRENT_VERSION: Int = 7
 
     /**
      * Производственные миграции. 1 → 2 (D-37) и 2 → 3 (D-107) —

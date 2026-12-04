@@ -66,12 +66,12 @@ REALITY (VLESS с Vision) в обоих JSON-диалектах, XHTTP Xray и H
 |---|---|---|---|---|
 | VLESS TLS/REALITY, Vision | частично | частично | частично | частично |
 | Trojan | частично | частично | частично | частично |
-| Shadowsocks-2022 | частично | частично | частично | частично |
+| Shadowsocks AEAD и Shadowsocks-2022 | частично | частично | частично | частично |
 | Hysteria2 | частично | частично | частично | частично |
 | VMess AEAD с TLS | частично | частично | частично | частично |
 | HTTPS CONNECT | `https-proxy` | частично | частично | частично |
 | WireGuard (также CONF) | нет | частично | нет | нет |
-| Legacy VMess, старый SS, OpenVPN, AmneziaWG, TUIC, AnyTLS, NaiveProxy | нет | нет | нет | нет |
+| Legacy VMess, потоковые шифры SS, OpenVPN, AmneziaWG, TUIC, AnyTLS, NaiveProxy | нет | нет | нет | нет |
 | SOCKS | только ручное локальное подключение D-55 | нет | нет | нет |
 
 Clash/Mihomo: блоковые и flow-записи proxies, Base64 YAML, JSON proxies,

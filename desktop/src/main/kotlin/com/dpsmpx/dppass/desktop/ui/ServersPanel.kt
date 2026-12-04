@@ -135,10 +135,10 @@ class ServersPanel(
     }
 
     private fun summary(p: ServerProfile): String {
-        val protocol = when (p.protocol) {
+        val protocol = when (val spec = p.protocol) {
             is ProtocolSpec.Vless -> "VLESS"
             is ProtocolSpec.Trojan -> "Trojan"
-            is ProtocolSpec.Shadowsocks -> "Shadowsocks"
+            is ProtocolSpec.Shadowsocks -> if (spec.method.keyBytes == null) "Shadowsocks AEAD" else "Shadowsocks 2022"
             else -> p.protocol::class.simpleName ?: "?"
         }
         return "$protocol · ${p.transport::class.simpleName?.lowercase()} · ${p.security::class.simpleName?.lowercase()}"

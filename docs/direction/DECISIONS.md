@@ -6194,7 +6194,7 @@ Shadowsocks, TUIC, AnyTLS, NaiveProxy, WireGuard, AmneziaWG и OpenVPN
 в котором явно указан соответствующий метод. Формат 7, миграция 6 → 7
 сохраняет прежние значения. D-16 уточняется в части этих трёх методов.
 
-**Проверка.** `SubscriptionsTest`, `ExternalOutboundsTest`,
+**Проверка.** `ShareLinkParserTest`, `ExternalOutboundsTest`,
 `XrayCompilerTest`, двусторонний TCP/UDP на контролируемом сервере.
 
 ## Отложено
