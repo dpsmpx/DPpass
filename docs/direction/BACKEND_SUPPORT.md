@@ -57,11 +57,15 @@ SOCKS4 и обычный HTTP CONNECT поддерживают TCP. Для SOCKS
 | Xray 26.11.9 → отдельный userspace WireGuard | TCP и UDP по IPv4 и IPv6. Отказ защиты UDP-сокета закрывает путь. После остановки и перезапуска тот же peer снова доступен. |
 | Xray 26.11.9 → Shadowsocks | UDP-ответы с классическими AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 и SS-2022 AES-256-GCM. |
 | Xray 26.11.9 → Hysteria 2 v2.14.0 upstream | TCP и UDP, включая датаграммы до 1200 байт, с Salamander и без него. Самоподписанный сертификат принимался при явном доверии на стенде. Без доверия TLS отклонял соединение. |
+| Xray 26.11.9 → V2Fly v5.53.0 и sing-box v1.14.7 | TCP и UDP через VMess AEAD с проверенным TLS. Сертификат без доверия отклонён. |
+| Xray 26.11.9 → Xray 26.11.9 | UDP/443 через VLESS Vision с явным `vision_udp443`. Обычный Vision блокирует UDP/443. |
 
-Hysteria 2 тестировался как отдельный сервер, а Xray — как движок
-клиента. Интеграция Hysteria 2 в DPpass как клиентского движка остаётся
+Hysteria 2, V2Fly и sing-box тестировались как отдельные серверы,
+а Xray — как движок клиента. Интеграция Hysteria 2 в DPpass как клиентского движка остаётся
 в B1. Стендовые результаты не закрывают Android TUN, DNS, смену сети,
 отказ платформенной защиты VPN и реальные подписки.
 
-Источники: [Hysteria 2 v2.14.0](https://github.com/HyNetworks/hysteria/releases/tag/app/v2.14.0)
-и [Xray 26.11.9](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9).
+Версии стенда доступны в выпусках upstream. [Hysteria 2 v2.14.0](https://github.com/HyNetworks/hysteria/releases/tag/app/v2.14.0),
+[V2Fly v5.53.0](https://github.com/v2fly/v2ray-core/releases/tag/v5.53.0),
+[sing-box v1.14.7](https://github.com/SagerNet/sing-box/releases/tag/v1.14.7),
+[Xray 26.11.9](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9).
