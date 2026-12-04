@@ -18,7 +18,7 @@ THIRD = "00000000-0000-4000-8000-000000000003"
 
 
 def field_log():
-    doc = template()
+    doc = template(legacy=True)
     doc["context"] = dict(network="mobile", private_dns="automatic", stable="yes", zapret2_quic_to_tcp="off")
     doc["runs"][0]["observations"].update(google_page="pass", youtube_feed="fail", music_audio_start="fail")
     doc["runs"][1]["observations"].update(google_page="pass", youtube_feed="inconclusive", music_audio_start="fail")
@@ -51,13 +51,28 @@ class MediaFieldReportTest(unittest.TestCase):
     def test_blank_template_has_no_recorded_results(self):
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
-            self.assertEqual(main(["template"]), 0)
+            self.assertEqual(main(["template", "--legacy"]), 0)
         session = parse(stdout.getvalue().encode())
         text = render(session, {})
         self.assertIn("| YouTube new video start | Not run | Not run | Not run |", text)
         self.assertIn("| Decisive observations | 0/9 | 0/9 | 0/9 |", text)
         self.assertIn("Paired counts require confirmation", text)
         self.assertIn("| YouTube API | No selected record | — |", text)
+
+    def test_current_template_and_all_six_pairs(self):
+        doc = template()
+        self.assertEqual(doc["format"], "dppass_media_field_v2")
+        self.assertEqual([r["mode"] for r in doc["runs"]], ["direct", "vpn_auto", "root_auto", "subscription"])
+        doc["context"].update(network="mobile", private_dns="off", stable="yes", vpn_auto_quic_to_tcp="off")
+        for run in doc["runs"]:
+            run["observations"]["google_page"] = "pass"
+        text = render(parsed(doc), {})
+        self.assertIn("| DPpass off | ROOT Socket AUTO | 1/9 | 0 | 0 | 1 |", text)
+        self.assertIn("| ROOT Socket AUTO | Subscription VPN | 1/9 | 0 | 0 | 1 |", text)
+        self.assertEqual(text.count(" | 1/9 | 0 | 0 | 1 |"), 6)
+        doc["runs"][2]["mode"] = "byedpi_vpn"
+        with self.assertRaises(InputError):
+            parsed(doc)
 
     def test_manual_observations_and_pairs_keep_missing_data_separate(self):
         doc = field_log()
@@ -124,7 +139,7 @@ class MediaFieldReportTest(unittest.TestCase):
     def test_followup_requires_a_positive_start(self):
         for followup in ("youtube_video_30s", "youtube_seek", "music_audio_30s"):
             for outcome in ("pass", "fail"):
-                doc = template()
+                doc = template(legacy=True)
                 doc["runs"][0]["observations"][followup] = outcome
                 with self.assertRaisesRegex(InputError, "requires a recorded successful start"):
                     parsed(doc)
@@ -136,7 +151,7 @@ class MediaFieldReportTest(unittest.TestCase):
             record(ID, report=b"private-report-text", matrix=api),
             record(OTHER, matrix=web),
         ))
-        doc = template()
+        doc = template(legacy=True)
         doc["context"]["network"] = "mobile"
         session = parsed(doc)
         result = render(session, select_matrices(archive, [ID, OTHER], session.network))

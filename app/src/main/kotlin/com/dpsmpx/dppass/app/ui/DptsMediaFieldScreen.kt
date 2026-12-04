@@ -40,11 +40,13 @@ internal class DptsMediaFieldScreen(host: Host) : SubScreen(host, R.string.dpts_
         }
     }
 
-    private fun editable(expected: DptsMediaField.Draft): Boolean =
+    private fun available(expected: DptsMediaField.Draft): Boolean =
         !busy && draft == expected && view.isShown && !AppGraph.storageRecovery.blocked()
 
-    private fun save(expected: DptsMediaField.Draft, next: DptsMediaField.Draft) {
-        if (!editable(expected) || expected == next) return
+    private fun editable(expected: DptsMediaField.Draft): Boolean = available(expected) && !expected.legacy
+
+    private fun save(expected: DptsMediaField.Draft, next: DptsMediaField.Draft, reset: Boolean = false) {
+        if (!(if (reset) available(expected) else editable(expected)) || expected == next) return
         busy = true
         host.scope.launch {
             try {
@@ -53,6 +55,7 @@ internal class DptsMediaFieldScreen(host: Host) : SubScreen(host, R.string.dpts_
                 }
                 if (saved) {
                     draft = next
+                    if (next.runs.none { it.mode == mode }) mode = DptsMediaField.Mode.DIRECT
                 } else {
                     if (view.isShown) host.toast(context.getString(R.string.dpts_field_save_failed))
                     draft = withContext(Dispatchers.IO) { store.read() }
@@ -80,25 +83,23 @@ internal class DptsMediaFieldScreen(host: Host) : SubScreen(host, R.string.dpts_
             return
         }
 
-        body.addView(Ui.text(context, R.style.Text_DPpass_Caption, context.getString(R.string.dpts_field_note)))
+        body.addView(Ui.text(context, R.style.Text_DPpass_Caption, context.getString(if (current.legacy) R.string.dpts_field_legacy_note else R.string.dpts_field_note)))
         body.addView(
             Ui.button(context, R.string.dpts_field_export, Ui.Style.TONAL).apply {
                 setOnClickListener {
-                    if (editable(current)) host.saveDocument("DPpass-media-field.json", DptsMediaField.encode(current))
+                    if (available(current)) host.saveDocument("DPpass-media-field.json", DptsMediaField.encode(current))
                 }
             },
             Ui.matchWidth(),
         )
         body.addView(Ui.section(context, context.getString(R.string.dpts_field_context)))
         body.addView(contextCard(current), Ui.matchWidth())
-        body.addView(Ui.section(context, context.getString(R.string.dpts_field_mode)))
-        val modes = DptsMediaField.Mode.entries
+        val modes = current.runs.map { it.mode }
+        if (mode !in modes) mode = DptsMediaField.Mode.DIRECT
         body.addView(
-            Ui.segmented(context, modes.map { context.getString(it.label) }, modes.indexOf(mode)) { index ->
-                if (editable(current)) {
-                    mode = modes[index]
-                    draw()
-                }
+            choiceRow(R.string.dpts_field_mode, mode, modes, current, allowLegacy = true) {
+                mode = it
+                draw()
             },
             Ui.matchWidth(),
         )
@@ -143,7 +144,7 @@ internal class DptsMediaFieldScreen(host: Host) : SubScreen(host, R.string.dpts_
         )
         addView(Ui.divider(context, 16))
         addView(
-            choiceRow(R.string.dpts_field_quic, fields.quicToTcp, DptsMediaField.QuicToTcp.entries, current) {
+            choiceRow(if (current.legacy) R.string.dpts_field_quic else R.string.dpts_field_vpn_quic, fields.quicToTcp, DptsMediaField.QuicToTcp.entries, current) {
                 save(current, current.changeContext(fields.copy(quicToTcp = it)))
             },
             Ui.matchWidth(),
@@ -168,18 +169,19 @@ internal class DptsMediaFieldScreen(host: Host) : SubScreen(host, R.string.dpts_
     }
 
     private fun <T : DptsMediaField.Choice> choiceRow(
-        title: Int, selected: T, options: List<T>, current: DptsMediaField.Draft, onSelect: (T) -> Unit,
+        title: Int, selected: T, options: List<T>, current: DptsMediaField.Draft,
+        allowLegacy: Boolean = false, onSelect: (T) -> Unit,
     ): Ui.ListRow = Ui.ListRow(context, null, context.getString(title))
         .subtitle(context.getString(selected.label))
         .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
         .onClick {
-            if (!editable(current)) return@onClick
+            if (!(if (allowLegacy) available(current) else editable(current))) return@onClick
             Ui.secure(
                 AlertDialog.Builder(context)
                     .setTitle(title)
                     .setSingleChoiceItems(options.map { context.getString(it.label) }.toTypedArray(), options.indexOf(selected)) { dialog, index ->
                         dialog.dismiss()
-                        if (editable(current)) onSelect(options[index])
+                        if (if (allowLegacy) available(current) else editable(current)) onSelect(options[index])
                     }
                     .setNegativeButton(android.R.string.cancel, null)
                     .show(),
@@ -187,13 +189,13 @@ internal class DptsMediaFieldScreen(host: Host) : SubScreen(host, R.string.dpts_
         }
 
     private fun confirmReset(current: DptsMediaField.Draft) {
-        if (!editable(current)) return
+        if (!available(current)) return
         Ui.secure(
             AlertDialog.Builder(context)
                 .setTitle(R.string.dpts_field_reset)
                 .setMessage(R.string.dpts_field_reset_note)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.dpts_field_reset) { _, _ -> save(current, DptsMediaField.Draft()) }
+                .setPositiveButton(R.string.dpts_field_reset) { _, _ -> save(current, DptsMediaField.Draft(), reset = true) }
                 .show(),
         )
     }
