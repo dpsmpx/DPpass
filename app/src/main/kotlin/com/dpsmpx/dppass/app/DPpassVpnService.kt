@@ -714,7 +714,8 @@ class DPpassVpnService : VpnService() {
     private suspend fun connectRoot(core: DPpassCore, executor: RootDpiExecutor, performance: ConnectionPerformance) {
         val name = getString(executor.label)
         progress(TunnelStatus.Connecting(name))
-        val root = processRootRuntimeCoordinator.bind(executor.create(applicationContext))
+        val runtime = executor.create(applicationContext)
+        val root = processRootRuntimeCoordinator.bind(runtime)
         // Capture the original job before entering NonCancellable.
         // Startup and registration/rollback form one ownership transaction.
         val job = currentCoroutineContext().job
@@ -762,12 +763,11 @@ class DPpassVpnService : VpnService() {
             )
             return
         }
-        progress(
-            TunnelStatus.Connected(
-                ProfileId(executor.profileId), name,
-                core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
-            ),
+        val owner = TunnelStatus.Connected(
+            ProfileId(executor.profileId), name,
+            core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(), executor.backend,
         )
+        progress(owner)
         performance.ready(
             when (executor) {
                 RootDpiExecutor.SOCKET -> ConnectionPerformance.Mode.ROOT_SOCKET
@@ -780,7 +780,12 @@ class DPpassVpnService : VpnService() {
         rootWatch = scope.launch {
             while (isActive) {
                 delay(5_000L)
-                if (!root.alive()) {
+                val healthy = root.alive()
+                currentCoroutineContext().ensureActive()
+                if (executor == RootDpiExecutor.SOCKET_AUTO) {
+                    TunnelState.publishLocalAuto(owner, if (healthy) (runtime as RootSocketRuntime).autoSnapshot else null)
+                }
+                if (!healthy) {
                     val stopped = root.stopForCleanup().onFailure { error ->
                         DeviceLog.log.diagnostic(
                             Diagnostic.fromThrowable(
@@ -1085,12 +1090,14 @@ class DPpassVpnService : VpnService() {
                             },
                         ),
                     )
-                    progress(TunnelStatus.Connected(ServerlessPlan.PROFILE_ID, name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis()))
                     val backend = if (useByeDpi) {
                         Zapret2Backend.BYEDPI_VPN
                     } else {
                         if (desync != null) Zapret2Backend.VPN_SERVICE else null
                     }
+                    progress(
+                        TunnelStatus.Connected(ServerlessPlan.PROFILE_ID, name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(), backend),
+                    )
                     watchNetwork(strategySession = backend == Zapret2Backend.VPN_SERVICE)
                     val mode = when (backend) {
                         Zapret2Backend.VPN_SERVICE -> ConnectionPerformance.Mode.LOCAL_VPN
@@ -1213,6 +1220,9 @@ class DPpassVpnService : VpnService() {
         val pathState = localPathState
         val initialCounters = if (diagnosticEnabled) AppGraph.graph(this).engine.desyncCounters() else null
         val initialStages = if (diagnosticEnabled) AppGraph.graph(this).engine.zapret2Stages() else null
+        val autoOwner = (TunnelState.status.value as? TunnelStatus.Connected)
+            ?.takeIf { it.localBackend == Zapret2Backend.VPN_SERVICE && diagnosticEnabled }
+        val initialAuto = autoOwner?.let { localAutoSnapshot() }
         val diagnostic = if (diagnosticEnabled) {
             Zapret2FinalCounter(initialCounters?.applied ?: 0L, initialCounters?.skipped ?: 0L)
         } else {
@@ -1240,6 +1250,7 @@ class DPpassVpnService : VpnService() {
             var diagApplied = initialCounters?.applied ?: 0L
             var diagSkipped = initialCounters?.skipped ?: 0L
             var lastStages = initialStages
+            var autoBaseline = initialAuto
             var ticks = 0L
             while (isActive) {
                 val stats = session.stats()
@@ -1292,6 +1303,13 @@ class DPpassVpnService : VpnService() {
                 }
                 val interactive = power.isInteractive
                 val notify = pace.tick(interactive)
+                if (autoOwner != null && interactive && ticks % 2L == 0L) {
+                    val sample = localAutoSnapshot()
+                    val baseline = autoBaseline
+                    if (baseline == null) autoBaseline = sample
+                    val evidence = if (baseline == null) null else sample?.since(baseline)
+                    TunnelState.publishLocalAuto(autoOwner, evidence)
+                }
                 if (interactive) {
                     val local = byeDpi
                     if (local != null) {
@@ -1314,6 +1332,9 @@ class DPpassVpnService : VpnService() {
             }
         }
     }
+
+    private fun localAutoSnapshot(): LocalAutoSnapshot? =
+        runCatching { LocalAutoSnapshot.decodeVpn(JniXrayRuntime.snapshotLocalAuto()) }.getOrNull()
 
     /**
      * Наблюдатель сессии (D-44): раз в [SUPERVISION_INTERVAL_MILLIS] проба

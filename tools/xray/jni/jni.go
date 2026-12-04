@@ -363,6 +363,11 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeZapret2Stages(env *C.JNIEn
     return newBytes(env, wire)
 }
 
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeLocalAutoStatus
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeLocalAutoStatus(env *C.JNIEnv, _ C.jclass) C.jbyteArray {
+    return newBytes(env, bridge.LocalAutoStatus())
+}
+
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeProbeDns
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeProbeDns(env *C.JNIEnv, _ C.jclass, target C.jbyteArray, timeoutMillis C.jint) C.jbyteArray {
 	r := bridge.ProbeDNS(string(bytesOf(env, target)), time.Duration(timeoutMillis)*time.Millisecond)

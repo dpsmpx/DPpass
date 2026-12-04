@@ -6,6 +6,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.DPpassVpnService
+import com.dpsmpx.dppass.app.LocalAutoExecutor
 import com.dpsmpx.dppass.app.MainActivity
 import com.dpsmpx.dppass.app.ServerOffer
 import com.dpsmpx.dppass.app.Traffic
@@ -323,6 +324,34 @@ class ConnectScreen(host: Host) : Screen(host) {
             },
             Ui.matchWidth(),
         )
+        val activeConnection = status as? TunnelStatus.Connected
+        val running = activeConnection?.localBackend
+        if (localMode || running != null) {
+            if (activeConnection != null && running != null) {
+                pathPicker.addView(
+                    Ui.text(
+                        context, R.style.Text_DPpass_Caption,
+                        context.getString(R.string.local_auto_active_executor, context.getString(LocalBackendChoice.label(context, running))),
+                    ),
+                    Ui.matchWidth(),
+                )
+                if (LocalAutoExecutor.of(running) != null) {
+                    pathPicker.addView(
+                        Ui.text(
+                            context, R.style.Text_DPpass_Caption,
+                            LocalAutoPresentation.observations(context, TunnelState.localAutoFor(activeConnection)),
+                        ),
+                        Ui.matchWidth(),
+                    )
+                }
+            }
+            pathPicker.addView(
+                Ui.button(context, R.string.zapret2_autotest_title, Ui.Style.TEXT, R.drawable.ic_speed).apply {
+                    setOnClickListener { host.push(Zapret2AutoTestScreen(host)) }
+                },
+                Ui.matchWidth(),
+            )
+        }
         val canConnect = localMode || hasServers || serverlessReady
 
         source.text = if (localMode) {

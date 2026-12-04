@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.connection.AttemptRecord
 import com.dpsmpx.dppass.connection.Exclusion
+import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.engine.LocalProxySpec
@@ -25,7 +26,10 @@ sealed interface TunnelStatus {
     data class Connecting(val profileName: String?) : TunnelStatus
 
     /** [sinceMillis] — время суток подключения (для уведомления); [sinceMonotonic] — для длительности. */
-    data class Connected(val profileId: ProfileId, val profileName: String, val sinceMillis: Long, val sinceMonotonic: Long = 0) : TunnelStatus
+    data class Connected(
+        val profileId: ProfileId, val profileName: String, val sinceMillis: Long, val sinceMonotonic: Long = 0,
+        val localBackend: Zapret2Backend? = null,
+    ) : TunnelStatus
 
     data object Stopping : TunnelStatus
 
@@ -166,6 +170,7 @@ object TunnelState {
     private val planFlow = MutableStateFlow<PlanSnapshot?>(null)
     private val ipv6Flow = MutableStateFlow<Ipv6Note?>(null)
     private val localProxyFlow = MutableStateFlow<LocalProxySpec?>(null)
+    private val localAutoFlow = MutableStateFlow<LocalAutoSnapshot?>(null)
 
     val status: StateFlow<TunnelStatus> = flow.asStateFlow()
 
@@ -187,6 +192,18 @@ object TunnelState {
     @Synchronized
     internal fun snapshot(): StatusSnapshot = StatusSnapshot(flow.value, statusRevision)
 
+    internal val localAuto: StateFlow<LocalAutoSnapshot?> = localAutoFlow.asStateFlow()
+
+    @Synchronized
+    internal fun localAutoFor(owner: TunnelStatus.Connected): LocalAutoSnapshot? =
+        localAutoFlow.value.takeIf { flow.value === owner }
+
+    @Synchronized
+    internal fun publishLocalAuto(owner: TunnelStatus.Connected, evidence: LocalAutoSnapshot?) {
+        if (flow.value !== owner || (evidence != null && evidence.executor.backend != owner.localBackend)) return
+        localAutoFlow.value = evidence
+    }
+
     @Synchronized
     internal fun setIfCurrent(snapshot: StatusSnapshot, next: TunnelStatus): Boolean {
         if (snapshot.revision != statusRevision) return false
@@ -197,6 +214,7 @@ object TunnelState {
     @Synchronized
     fun set(next: TunnelStatus) {
         statusRevision++
+        if (flow.value !== next) localAutoFlow.value = null
         flow.value = next
         if (!next.busy) {
             trafficFlow.value = Traffic.ZERO

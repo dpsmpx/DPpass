@@ -15,6 +15,9 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
     private var learning: RootSocketModelLearning? = null
     private val modelKind = Zapret2NeuralModel.Kind.ROOT_SOCKET
 
+    @Volatile var autoSnapshot: LocalAutoSnapshot? = null
+        private set
+
     override fun launch(admission: RootDpiPreflight.Admission) {
         val enableIpv6 = admission.ipv6Output && supportsIpv6Redirect()
         val pidfd = RootHelperDeployment.stage(context, RootPackagedHelper.PIDFD)
@@ -50,13 +53,17 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
             networkEpoch?.close()
             networkEpoch = null
             learning = null
+            autoSnapshot = null
             execute(lifecycle.stop())
         }
     }
 
     override suspend fun alive(): Boolean = withContext(Dispatchers.IO) {
         val healthy = runCatching { execute(lifecycle.alive(ipv6)) }.isSuccess
-        if (healthy) runCatching { learnFromRecentFlows() }
+        if (healthy) {
+            runCatching { learnFromRecentFlows() }
+                .onFailure { autoSnapshot = null }
+        }
         healthy
     }
 
@@ -66,15 +73,20 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
         val model = Zapret2NeuralModel.readVerified(context, modelKind)
         if (collector.updateModel(model)) {
             epoch.updateRanking(rank(model), modelChanged = true)
+            autoSnapshot = null
             return
         }
         // Восстановить файл даже без модели: это условие допуска
         // помощника, а не только вход в обучение.
-        val current = epoch.trainingEpoch() ?: return
+        val current = epoch.trainingEpoch()
+        if (autoSnapshot?.generation != current?.generation) autoSnapshot = null
+        if (current == null) return
         val read = RootCommandRunner.runComplete(listOf("su", "-c", lifecycle.readEvidence(ipv6)), timeoutMillis = 2_000L)
         if (read.exitCode != 0) return
         collector.consume(current, read.stdout, JniXrayRuntime::trainRootSocketModel, report = { counts ->
             epoch.commitIfCurrent(current) {
+                autoSnapshot = (autoSnapshot ?: LocalAutoSnapshot.empty(LocalAutoExecutor.ROOT_SOCKET, current.generation))
+                    .withRootObservations(counts)
                 for ((key, value) in counts) {
                     DeviceLog.log.info(
                         "root_socket_observations",

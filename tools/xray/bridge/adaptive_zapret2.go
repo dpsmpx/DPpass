@@ -141,6 +141,7 @@ type adaptiveSelector struct {
     selected map[string]struct{}
     generation uint64 // invalidates observations from old network sessions
     entryClock uint64
+    observations map[localdpi.Support]localAutoCounts
 }
 
 func newAdaptiveSelector(caps localdpi.Capabilities) *adaptiveSelector {
@@ -550,6 +551,7 @@ func (a *adaptiveSelector) observeSocketEvidence(pick *adaptivePick, evidence lo
     a.mu.Lock()
     defer a.mu.Unlock()
     if !a.socketPickCurrentLocked(pick) || !socketEvidenceAdmissible(pick,evidence) { return }
+    a.recordLocalAutoLocked(pick.flow, evidence.Kind)
     switch evidence.Kind {
     case localdpi.Downstream:
         a.observeLocked(pick.host,pick.flow.MethodID,evidence.Bytes)
@@ -631,6 +633,7 @@ func (a *adaptiveSelector) generationSnapshot() uint64 {
 func (a *adaptiveSelector) resetLocked() {
     a.entries = make(map[string]*adaptiveEntry)
     a.entryClock = 0
+    a.observations = nil
     a.generation++
 }
 
