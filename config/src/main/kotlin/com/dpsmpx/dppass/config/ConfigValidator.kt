@@ -2,6 +2,8 @@ package com.dpsmpx.dppass.config
 
 import com.dpsmpx.dppass.core.Cidr
 import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.core.HostAddress
+import com.dpsmpx.dppass.core.IpAddress
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Secret
@@ -181,6 +183,28 @@ object ConfigValidator {
                 if (p.transport !is TransportSpec.Tcp) err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "HTTPS CONNECT требует tcp", "$path.transport")
                 if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "HTTPS CONNECT требует TLS", "$path.security")
             }
+            is ProtocolSpec.WireGuard -> {
+                for ((name, key) in listOf("private_key" to proto.privateKey, "public_key" to proto.publicKey, "preshared_key" to proto.presharedKey)) {
+                    if (key != null && secretPresent(key, "$path.protocol.$name") && WireGuardKeys.canonical(key.reveal()) == null) {
+                        err(DiagCode.PASSWORD_FORMAT_INVALID, "WireGuard: нужен ненулевой ключ 32 байта", "$path.protocol.$name")
+                    }
+                }
+                val addresses = proto.addresses.map { HostAddress.parse(it)?.address ?: IpAddress.parse(it) }
+                if (addresses.isEmpty() || addresses.size > 2 || addresses.any { it == null } || addresses.filterNotNull().map { it.isV4 }.distinct().size != addresses.size) {
+                    err(DiagCode.TRANSPORT_SETTING_INVALID, "WireGuard: один адрес каждой используемой семьи IP", "$path.protocol.addresses")
+                }
+                val expected = addresses.filterNotNull().map { if (it.isV4) Cidr.ALL_V4 else Cidr.ALL_V6 }.toSet()
+                val routes = proto.allowedIps.map { Cidr.parse(it) }
+                if (routes.any { it == null || it.hadHostBits } || routes.size != expected.size || routes.mapNotNull { it?.cidr }.toSet() != expected) {
+                    err(DiagCode.TRANSPORT_SETTING_INVALID, "WireGuard: только полные маршруты для настроенных семейств IP", "$path.protocol.allowed_ips")
+                }
+                if (proto.mtu !in 1280..9000 || proto.keepalive !in 0..65535 || proto.remoteDns.size > 4 || proto.remoteDns.any { IpAddress.parse(it) == null }) {
+                    err(DiagCode.TRANSPORT_SETTING_INVALID, "WireGuard: MTU, keepalive или IP DNS вне допустимого диапазона", "$path.protocol")
+                }
+                if (p.transport !is TransportSpec.Native || p.security !is SecuritySpec.None) {
+                    err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "WireGuard использует собственное шифрование и native", "$path.transport")
+                }
+            }
             is ProtocolSpec.Trojan -> {
                 secretPresent(proto.password, "$path.protocol.password")
                 if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "Trojan требует TLS", "$path.security")
@@ -229,8 +253,8 @@ object ConfigValidator {
                 }
             }
         }
-        if (p.transport is TransportSpec.Native && p.protocol !is ProtocolSpec.Hysteria2) {
-            err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "transport native — только у Hysteria2", "$path.transport")
+        if (p.transport is TransportSpec.Native && p.protocol !is ProtocolSpec.Hysteria2 && p.protocol !is ProtocolSpec.WireGuard) {
+            err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "transport native — только у Hysteria2 и WireGuard", "$path.transport")
         }
         when (val sec = p.security) {
             is SecuritySpec.Reality -> {

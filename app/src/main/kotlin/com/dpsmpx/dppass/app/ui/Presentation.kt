@@ -165,6 +165,7 @@ object ServerList {
                 ProtocolKind.VLESS -> "VLESS"
                 ProtocolKind.VMESS -> "VMess AEAD"
                 ProtocolKind.HTTPS_PROXY -> "HTTPS CONNECT (TCP)"
+                ProtocolKind.WIREGUARD -> "WireGuard"
                 ProtocolKind.TROJAN -> "Trojan"
                 ProtocolKind.SHADOWSOCKS -> "Shadowsocks 2022"
                 ProtocolKind.HYSTERIA2 -> "Hysteria2"
@@ -185,7 +186,11 @@ object ServerList {
             TransportKind.GRPC -> parts += "gRPC"
             TransportKind.XHTTP -> parts += "XHTTP"
             TransportKind.HTTPUPGRADE -> parts += "HTTPUpgrade"
-            TransportKind.NATIVE -> if (p.protocol.kind == ProtocolKind.HYSTERIA2) parts += "QUIC"
+            TransportKind.NATIVE -> when (p.protocol.kind) {
+                ProtocolKind.HYSTERIA2 -> parts += "QUIC"
+                ProtocolKind.WIREGUARD -> parts += "UDP"
+                else -> Unit
+            }
         }
         return parts.joinToString(SEPARATOR)
     }

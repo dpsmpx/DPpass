@@ -32,6 +32,17 @@ object ConfigWriter {
                 is ProtocolSpec.Vless -> Json.obj("type" to Json.str("vless"), "id" to secret(pr.id), "flow" to Json.str(pr.flow.wire))
                 is ProtocolSpec.Vmess -> Json.obj("type" to Json.str("vmess"), "id" to secret(pr.id), "cipher" to Json.str(pr.cipher.wire))
                 is ProtocolSpec.HttpsProxy -> Json.obj("type" to Json.str("https-proxy"), "user" to secret(pr.user), "password" to secret(pr.password))
+                is ProtocolSpec.WireGuard -> Json.obj(
+                    "type" to Json.str("wireguard"),
+                    "private_key" to secret(pr.privateKey),
+                    "public_key" to secret(pr.publicKey),
+                    "preshared_key" to secret(pr.presharedKey),
+                    "addresses" to Json.strings(pr.addresses),
+                    "allowed_ips" to Json.strings(pr.allowedIps),
+                    "mtu" to Json.num(pr.mtu),
+                    "keepalive" to Json.num(pr.keepalive),
+                    "remote_dns" to Json.strings(pr.remoteDns),
+                )
                 is ProtocolSpec.Trojan -> Json.obj("type" to Json.str("trojan"), "password" to secret(pr.password))
                 is ProtocolSpec.Shadowsocks -> Json.obj(
                     "type" to Json.str("shadowsocks"),

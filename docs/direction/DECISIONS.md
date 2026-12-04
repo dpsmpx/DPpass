@@ -6138,6 +6138,19 @@ https-proxy://user:password@host:port (отличается от HTTPS-адре�
 Источник: https://xtls.github.io/en/config/outbounds/http.html.
 Сетевые тесты TCP/UDP/DNS и hostcheck обязательны до приёмки.
 
+### D-129 — WireGuard client (B1)
+
+Xray 26.9.30, собственный userspace TUN (noKernelTun=true), отдельная
+модель WireGuard, формат 6. Один peer, по одному IP каждой семьи, только
+default AllowedIPs соответствующих семейств. DNS из CONF передаётся
+только в удалённый WireGuard resolver Xray, не заменяет политику DPpass.
+Не применяются команды wg-quick, split routes, несколько peer, AmneziaWG
+или неизвестные поля. Native означает встроенное шифрование, не plaintext.
+Xray исходники закреплённого коммита b26a91de4f32:
+https://github.com/XTLS/Xray-core/blob/b26a91de4f32/infra/conf/wireguard.go
+и proxy/wireguard/client.go. Сетевой тест, защита сокетов Android,
+IPv4/IPv6/DNS fail-closed и проверка размера остаются условиями приёмки.
+
 ## Отложено
 
 Вопросы, которые сознательно не решаются сейчас. У каждого — почему не
@@ -6152,7 +6165,7 @@ https-proxy://user:password@host:port (отличается от HTTPS-адре�
 | AmneziaWG | отдельное ядро; UDP-класс уже есть (Hysteria2) | данные о блокировке UDP-класса Xray | — |
 | TUIC, AnyTLS, ShadowTLS | только в sing-box (D-20); у эталонной AnyTLS нет лицензии | вместе с вопросом о втором ядре | — |
 | NaiveProxy | сетевой стек Chromium: десятки МБ | данные, что без настоящего отпечатка браузера не обойтись | — |
-| WireGuard, OpenVPN | узнаваемые сигнатуры (L5) | — | — |
+| OpenVPN, расширенные варианты WireGuard | узнаваемые сигнатуры (L5) | — | — |
 | Legacy VMess, старые AEAD Shadowsocks | устарели; нет защиты от повтора | не планируется | `ShareLinkParser` отвечает «ещё не поддерживается» |
 | MASQUE | мало данных о поведении в РФ | появятся измерения | — |
 | Локальная DPI-десинхронизация (как byedpi) | не прокси, отдельная функция; помогает только против L2 | исследование — `docs/research/DPI_DESYNC.md` (18.10.2026). Автор выбрал варианты 1, 2 и 4 (19.10.2026): 1 — разбиение ClientHello к серверу — принят (D-68); 2 — сайты напрямую с разбиением — принят (D-72; без сервера — D-73); 4 — свои поддельные пакеты — отдельным решением (`TODO.md`); разбор и методика замера — `docs/research/FAKE_PACKETS.md` (24.10.2026), ждёт выбора автора | `XrayCompiler`: `fragment` — выходы `dppass:split` (D-68), `dppass:direct-split` (D-72) и `proxy` без сервера (D-73); `noises` не пишется |

@@ -70,6 +70,16 @@ internal object ExternalOutbounds {
                 break
             }
             val (path, entry) = pair
+            if (converter == null && (entry as? JsonObject)?.get("protocol") == JsonString("wireguard")) {
+                when (val parsed = WireGuardImport.xray(entry as JsonObject, prefix)) {
+                    is Outcome.Success -> {
+                        profiles += parsed.value
+                        paths += path
+                    }
+                    is Outcome.Failure -> notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "WireGuard-профиль отклонён", path).copy(causes = parsed.diagnostics)
+                }
+                continue
+            }
             val link = try {
                 val item = entry.obj()
                 if (converter != null) {

@@ -58,6 +58,7 @@ object PayloadDecoder {
     fun decode(bytes: ByteArray, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF").trim()
         if (text.isEmpty()) return Outcome.failure(DiagCode.SUBSCRIPTION_EMPTY, "подписка пуста")
+        if (WireGuardImport.looksLike(text)) return WireGuardImport.conf(text, idPrefix, maxEntries)
         unsupportedFile(text)?.let { return it }
         if (text.startsWith("{") || text.startsWith("[")) return document(text, idPrefix, maxEntries)
         if (looksLikeLinkList(text)) return links(text, idPrefix, maxEntries)
@@ -65,6 +66,7 @@ object PayloadDecoder {
         val decoded = base64(text) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "формат подписки не распознан")
         if (looksLikeLinkList(decoded)) return links(decoded, idPrefix, maxEntries)
         val unwrapped = decoded.removePrefix("\uFEFF").trim()
+        if (WireGuardImport.looksLike(unwrapped)) return WireGuardImport.conf(unwrapped, idPrefix, maxEntries)
         unsupportedFile(unwrapped)?.let { return it }
         if (unwrapped.startsWith("{") || unwrapped.startsWith("[")) return document(unwrapped, idPrefix, maxEntries)
         if (ClashYaml.looksLike(unwrapped)) return ClashYaml.decode(unwrapped, idPrefix, maxEntries)
@@ -76,7 +78,6 @@ object PayloadDecoder {
         val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith(";") }
         val first = lines.firstOrNull() ?: return null
         val kind = when {
-            first.equals("[Interface]", ignoreCase = true) -> "WireGuard/AmneziaWG CONF"
             first == "client" && text.lineSequence().any { it.trim().startsWith("remote ") } -> "OpenVPN OVPN"
             else -> return null
         }

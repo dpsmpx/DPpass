@@ -46,7 +46,7 @@ data class CandidateHints(
     val reachableUnderAllowlist: Boolean = false,
 )
 
-enum class ProtocolKind { VLESS, TROJAN, SHADOWSOCKS, HYSTERIA2, SOCKS, VMESS, HTTPS_PROXY }
+enum class ProtocolKind { VLESS, TROJAN, SHADOWSOCKS, HYSTERIA2, SOCKS, VMESS, HTTPS_PROXY, WIREGUARD }
 
 /** VMess AEAD only; no legacy alterId or plaintext payload modes. */
 enum class VmessCipher(val wire: String) { AUTO("auto"), AES_128_GCM("aes-128-gcm"), CHACHA20_POLY1305("chacha20-poly1305") }
@@ -65,6 +65,20 @@ sealed interface ProtocolSpec {
     /** Authenticated HTTP CONNECT over verified TLS. TCP destinations only. */
     data class HttpsProxy(val user: Secret, val password: Secret) : ProtocolSpec {
         override val kind: ProtocolKind get() = ProtocolKind.HTTPS_PROXY
+    }
+
+    /** Single peer, full routes for the configured IP families; encryption is native. */
+    data class WireGuard(
+        val privateKey: Secret,
+        val publicKey: Secret,
+        val presharedKey: Secret? = null,
+        val addresses: List<String>,
+        val allowedIps: List<String>,
+        val mtu: Int = 1420,
+        val keepalive: Int = 0,
+        val remoteDns: List<String> = emptyList(),
+    ) : ProtocolSpec {
+        override val kind: ProtocolKind get() = ProtocolKind.WIREGUARD
     }
 
     data class Trojan(val password: Secret) : ProtocolSpec {
@@ -331,7 +345,8 @@ sealed interface SecuritySpec {
 val ServerProfile.transportClass: TransportClass
     get() = when {
         protocol.kind == ProtocolKind.SOCKS -> TransportClass.LOCAL_RELAY
-        protocol.kind == ProtocolKind.HYSTERIA2 -> TransportClass.UDP_QUIC
+        // Historical name: UDP reachability bucket, not an assertion that WireGuard uses QUIC.
+        protocol.kind in setOf(ProtocolKind.HYSTERIA2, ProtocolKind.WIREGUARD) -> TransportClass.UDP_QUIC
         transport.kind == TransportKind.TCP -> TransportClass.TCP_STREAM
         else -> TransportClass.HTTP_CDN
     }

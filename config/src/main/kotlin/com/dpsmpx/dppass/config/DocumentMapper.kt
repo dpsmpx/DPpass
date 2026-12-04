@@ -92,6 +92,17 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
                 val password = r.secret("password")
                 if (user == null || password == null) null else ProtocolSpec.HttpsProxy(user, password)
             }
+            ProtocolKind.WIREGUARD -> {
+                val privateKey = r.secret("private_key")
+                val publicKey = r.secret("public_key")
+                val presharedKey = r.secret("preshared_key", required = false)
+                val addresses = r.strings("addresses", required = true).map { it.first }
+                val allowed = r.strings("allowed_ips", required = true).map { it.first }
+                val mtu = r.int("mtu", required = false, range = 1280..9000) ?: 1420
+                val keepalive = r.int("keepalive", required = false, range = 0..65535) ?: 0
+                val dns = r.strings("remote_dns").map { it.first }
+                if (privateKey == null || publicKey == null) null else ProtocolSpec.WireGuard(privateKey, publicKey, presharedKey, addresses, allowed, mtu, keepalive, dns)
+            }
             ProtocolKind.TROJAN -> r.secret("password")?.let(ProtocolSpec::Trojan)
             ProtocolKind.SHADOWSOCKS -> {
                 val method = r.enum("method", SS_METHODS)
@@ -441,6 +452,7 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
             "vless" to ProtocolKind.VLESS,
             "vmess" to ProtocolKind.VMESS,
             "https-proxy" to ProtocolKind.HTTPS_PROXY,
+            "wireguard" to ProtocolKind.WIREGUARD,
             "trojan" to ProtocolKind.TROJAN,
             "shadowsocks" to ProtocolKind.SHADOWSOCKS,
             "hysteria2" to ProtocolKind.HYSTERIA2,
