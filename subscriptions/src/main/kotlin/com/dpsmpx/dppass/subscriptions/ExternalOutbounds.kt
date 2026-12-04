@@ -71,7 +71,7 @@ internal object ExternalOutbounds {
             }
             val (path, entry) = pair
             if (converter == null && (entry as? JsonObject)?.get("protocol") == JsonString("wireguard")) {
-                when (val parsed = WireGuardImport.xray(entry as JsonObject, prefix)) {
+                when (val parsed = WireGuardImport.xray(entry, prefix)) {
                     is Outcome.Success -> {
                         profiles += parsed.value
                         paths += path
