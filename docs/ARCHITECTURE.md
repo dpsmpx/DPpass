@@ -423,7 +423,7 @@ IR не содержит полей ни одного ядра; секреты �
 к общему выбору локального AUTO реализовано на Android.
 Контракт и границы описаны в [плане локального ядра](direction/LOCAL_DPI_ENGINE.md).
 
-**Xray** (`engine.xray`, D-24) — первое реальное ядро, версия 26.9.30.
+**Xray** (`engine.xray`, D-24) — первое реальное ядро, версия 26.11.9.
 `XrayBackend.CAPABILITIES` — всё из IR v1, кроме `DNS_DOT`,
 `APP_RULES_IN_ENGINE` и `NETWORK_CONDITION`. `XrayCompiler` строит JSON
 Xray так, чтобы смысл IR сохранился, а где Xray понял бы иначе или

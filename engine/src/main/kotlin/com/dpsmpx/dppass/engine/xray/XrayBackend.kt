@@ -13,7 +13,7 @@ import com.dpsmpx.dppass.routing.RouteAction
  * `gradle/libs.versions.toml` (`xray`), исходники — `tools/xray/go.mod`.
  *
  * Матрица — что из IR v1 (D-16) эта версия выражает без потери смысла.
- * Каждая строка подтверждена исходниками 26.9.30 и проверяется самим
+ * Каждая строка подтверждена исходниками 26.11.9 и проверяется самим
  * ядром на корпусе (шаг hostcheck «Xray», `docs/TESTING.md`, «Эталоны Xray»).
  * Нет:
  * - [EngineFeature.DNS_DOT] — DNS-over-TLS в Xray нет вовсе (виды адресов
@@ -25,7 +25,7 @@ import com.dpsmpx.dppass.routing.RouteAction
  */
 object XrayBackend {
     const val ID: String = "xray"
-    const val VERSION: String = "26.9.30"
+    const val VERSION: String = "26.11.9"
 
     val CAPABILITIES: EngineCapabilities = EngineCapabilities(
         backendId = ID,

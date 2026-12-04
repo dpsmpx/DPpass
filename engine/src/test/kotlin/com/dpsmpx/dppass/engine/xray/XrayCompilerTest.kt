@@ -93,7 +93,7 @@ private fun ruleTags(p: JsonObject): List<String> = rules(p).map { it["ruleTag"]
 private fun outbound(p: JsonObject, tag: String): JsonValue = p["outbounds"].items.single { it["tag"].text == tag }
 
 /**
- * Компилятор IR → Xray 26.9.30 (D-24): смысл IR сохраняется или
+ * Компилятор IR → Xray 26.11.9 (D-24): смысл IR сохраняется или
  * компиляция отказывает с путём (D-05). Что ядро делает с результатом —
  * эталоны корпуса и шаг hostcheck «Xray» (`docs/TESTING.md`, «Эталоны Xray»);
  * здесь — решения самого компилятора.

@@ -104,7 +104,7 @@ APK проверяет `check_apk.py`. Транзитивные зависимо
 
 | Компонент | Версия | Лицензия | Куда | Статус | Основание |
 |---|---|---|---|---|---|
-| `XTLS/Xray-core` (только upstream, не форки) | 26.9.30 | MPL-2.0 | APK — библиотека `libdppassxray.so` (мост `tools/xray/bridge` и `tools/xray/jni`, D-25); проверка компилятора на хосте (`tools/xray`) | разрешён | D-03, D-24, D-25, `docs/research/BACKEND_STRATEGY.md` |
+| `XTLS/Xray-core` (только upstream, не форки) | 26.11.9 | MPL-2.0 | APK — библиотека `libdppassxray.so` (мост `tools/xray/bridge` и `tools/xray/jni`, D-25); проверка компилятора на хосте (`tools/xray`) | разрешён | D-03, D-24, D-25, `docs/research/BACKEND_STRATEGY.md` |
 
 Обязательства MPL-2.0 — файловые: изменённые файлы самого Xray
 открываются под MPL-2.0, код DPpass не затрагивается; в приложении —
@@ -117,9 +117,7 @@ APK проверяет `check_apk.py`. Транзитивные зависимо
 собственного `dppass-xray-probe` (D-24) и библиотеки ядра
 `libdppassxray` (D-25). **Распространяются в APK:** библиотека ядра
 статически компонует все модули таблицы, кроме помеченных «в сборку не
-входит», — 46 модулей; состав для Android и для хоста одинаков
-(`go list -deps ./jni` для `GOOS=android` и `GOOS=linux`, 4 октября
-2026). В `cli` модули не попадают. Состав и версии задаёт Xray 26.9.30;
+входит», Для каждой платформы состав определяется `go list -deps ./jni`. В `cli` модули не попадают. Состав и версии задаёт Xray 26.11.9;
 DPpass их не выбирает, но записывает и сверяет каждую. «Кто
 использует» — пакет, через который модуль попадает в сборку
 (`go mod why -m`). Модули с пометкой «в сборку не входит» есть в графе
@@ -128,9 +126,9 @@ DPpass их не выбирает, но записывает и сверяет �
 
 | Модуль | Версия | Лицензия | Кто использует | Статус |
 |---|---|---|---|---|
-| `github.com/xtls/xray-core` | `v1.260327.1-0.20260930074004-b26a91de4f32` | MPL-2.0 | само ядро (тег `v26.9.30`, §1.6) | разрешён |
+| `github.com/xtls/xray-core` | `v1.260327.1-0.20261109052709-676eaf66f8f0` | MPL-2.0 | само ядро (тег `v26.11.9`, §1.6) | разрешён |
 | `google.golang.org/protobuf` | `v1.36.12` | BSD-3-Clause | `dppass-xray-probe` (синтетические геоданные), сборщик набора геоданных `dppass-geodata` (D-27), конфигурация ядра | разрешён |
-| `github.com/andybalholm/brotli` | `v1.0.6` | MIT | `app/dns` | разрешён |
+| `github.com/andybalholm/brotli` | `v1.2.3` | MIT | `app/dns` | разрешён |
 | `github.com/apernet/quic-go` | `v0.61.1-0.20260806010916-184d081eef3e` | MIT | `app/dns` (QUIC: DoQ, Hysteria2) | разрешён |
 | `github.com/cloudflare/circl` | `v1.6.5` | BSD-3-Clause | `main/commands/all` (криптография) | разрешён |
 | `github.com/ghodss/yaml` | `v1.0.1-0.20220118164431-d8423dcdf344` | MIT | `infra/conf/serial` (конфигурация в YAML) | разрешён |
@@ -141,8 +139,8 @@ DPpass их не выбирает, но записывает и сверяет �
 | `github.com/huin/goupnp` | `v1.2.0` | BSD-2-Clause | `transport/internet/finalmask/realm` | разрешён |
 | `github.com/jackpal/go-nat-pmp` | `v1.0.2` | Apache-2.0 | `transport/internet/finalmask/realm` | разрешён |
 | `github.com/juju/ratelimit` | `v1.0.2` | LGPL-3.0 с исключением для статической и динамической компоновки | `github.com/xtls/reality` (REALITY) | разрешён (в APK — с уведомлением и ссылкой на исходники библиотеки, этап 5) |
-| `github.com/klauspost/compress` | `v1.17.4` | BSD-3-Clause; части — Apache-2.0, MIT | `app/dns` | разрешён |
-| `github.com/klauspost/cpuid/v2` | `v2.4.0` | MIT | `common/utils` | разрешён |
+| `github.com/klauspost/compress` | `v1.20.1` | BSD-3-Clause; части — Apache-2.0, MIT | `app/dns` | разрешён |
+| `github.com/klauspost/cpuid/v2` | `v2.4.2` | MIT | `common/utils` | разрешён |
 | `github.com/koron/go-ssdp` | `v0.0.4` | MIT | `transport/internet/finalmask/realm` | разрешён |
 | `github.com/kr/text` | `v0.2.0` | MIT | тесты `gopkg.in/yaml.v2`; в сборку не входит | разрешён |
 | `github.com/libp2p/go-nat` | `v1.0.1-0.20250821073202-01afc089f138` | Apache-2.0 | `transport/internet/finalmask/realm` | разрешён |
@@ -153,30 +151,34 @@ DPpass их не выбирает, но записывает и сверяет �
 | `github.com/pion/logging` | `v0.2.4` | MIT | `transport/internet/finalmask/realm` | разрешён |
 | `github.com/pion/stun/v3` | `v3.1.7` | MIT; части — BSD-3-Clause, CC0-1.0 | `transport/internet/finalmask/realm` | разрешён |
 | `github.com/pion/transport/v4` | `v4.1.0` | MIT; части — BSD-3-Clause | `transport/internet/finalmask/realm` | разрешён |
-| `github.com/pires/go-proxyproto` | `v0.15.0` | Apache-2.0 | `transport/internet` | разрешён |
+| `github.com/pires/go-proxyproto` | `v0.16.0` | Apache-2.0 | `transport/internet` | разрешён |
 | `github.com/quic-go/qpack` | `v0.6.0` | MIT | `transport/internet/masque` | разрешён |
-| `github.com/refraction-networking/utls` | `v1.8.3-0.20260301010127-aa6edf4b11af` | BSD-3-Clause | `app/dns`, отпечаток TLS | разрешён |
+| `github.com/refraction-networking/utls` | `v1.8.3-0.20261108164504-a13c59ffe98b` | BSD-3-Clause | `app/dns`, отпечаток TLS | разрешён |
 | `github.com/robfig/cron/v3` | `v3.0.1` | MIT | `infra/conf` | разрешён |
 | `github.com/vishvananda/netlink` | `v1.3.1` | Apache-2.0 | `proxy/wireguard` | разрешён |
 | `github.com/vishvananda/netns` | `v0.0.5` | Apache-2.0 | `proxy/wireguard` | разрешён |
 | `github.com/wlynxg/anet` | `v0.0.5` | BSD-3-Clause | `transport/internet/finalmask/realm` | разрешён |
-| `github.com/xtls/reality` | `v0.0.0-20260908062103-8cdf7bf9c7f0` | MPL-2.0; части из Go — BSD-3-Clause | REALITY | разрешён |
+| `github.com/xtls/reality` | `v0.0.0-20261108101329-4bb46b2afd8b` | MPL-2.0; части из Go — BSD-3-Clause | REALITY | разрешён |
 | `go4.org/netipx` | `v0.0.0-20231129151722-fdeea329fbba` | BSD-3-Clause | `common/geodata` | разрешён |
-| `golang.org/x/crypto` | `v0.57.0` | BSD-3-Clause | `proxy/shadowsocks` и др. | разрешён |
+| `golang.org/x/crypto` | `v0.58.0` | BSD-3-Clause | `proxy/shadowsocks` и др. | разрешён |
 | `golang.org/x/exp` | `v0.0.0-20240506185415-9bf2ced13842` | BSD-3-Clause | `transport/internet/hysteria/congestion/bbr` | разрешён |
-| `golang.org/x/net` | `v0.59.0` | BSD-3-Clause | `app/dns` и др. | разрешён |
-| `golang.org/x/sync` | `v0.23.0` | BSD-3-Clause | `app/dns` | разрешён |
-| `golang.org/x/sys` | `v0.48.0` | BSD-3-Clause | `common/net` | разрешён |
-| `golang.org/x/text` | `v0.42.0` | BSD-3-Clause | `common/geodata/strmatcher` | разрешён |
+| `golang.org/x/net` | `v0.62.0` | BSD-3-Clause | `app/dns` и др. | разрешён |
+| `golang.org/x/sync` | `v0.24.0` | BSD-3-Clause | `app/dns` | разрешён |
+| `golang.org/x/sys` | `v0.49.0` | BSD-3-Clause | `common/net` | разрешён |
+| `golang.org/x/text` | `v0.43.0` | BSD-3-Clause | `common/geodata/strmatcher` | разрешён |
 | `golang.org/x/time` | `v0.14.0` | BSD-3-Clause | `proxy/wireguard` | разрешён |
 | `golang.zx2c4.com/wintun` | `v0.0.0-20230126152724-0fa3db229ce2` | MIT | `proxy/tun` (только Windows): в DLL комплекта Windows (D-97), в APK и сборку Linux не входит | разрешён |
 | `golang.zx2c4.com/wireguard` | `v0.0.0-20250521234502-f333402bd9cb` | MIT | `proxy/wireguard` | разрешён |
 | `golang.zx2c4.com/wireguard/windows` | `v1.1.1` | MIT | `proxy/tun` (только Windows): в DLL комплекта Windows (D-97), в APK и сборку Linux не входит | разрешён |
-| `google.golang.org/genproto/googleapis/rpc` | `v0.0.0-20260706201446-f0a921348800` | Apache-2.0 | `app/log/command` (gRPC) | разрешён |
-| `google.golang.org/grpc` | `v1.84.0` | Apache-2.0 | `app/commander`, транспорт gRPC | разрешён |
+| `google.golang.org/genproto/googleapis/rpc` | `v0.0.0-20260817212433-ac3dfec99bb1` | Apache-2.0 | `app/log/command` (gRPC) | разрешён |
+| `google.golang.org/grpc` | `v1.85.0` | Apache-2.0 | `app/commander`, транспорт gRPC | разрешён |
 | `gopkg.in/yaml.v2` | `v2.4.0` | Apache-2.0; части из libyaml — MIT | `infra/conf/serial` | разрешён |
 | `gvisor.dev/gvisor` | `v0.0.0-20260122175437-89a5d21be8f0` | Apache-2.0 | `proxy/wireguard`, `proxy/tun` (сетевой стек) | разрешён |
 | `lukechampine.com/blake3` | `v1.4.1` | MIT | `main/commands/all` (BLAKE3) | разрешён |
+| `github.com/molecule-man/go-brrr` | `v1.2.0` | MIT | лёгкий TCP/IP стек Xray | разрешён |
+| `github.com/yuin/gopher-lua` | `v1.1.2` | MIT | транзитивно через Xray Lua | разрешён |
+| `golang.org/x/crypto/x509roots/fallback` | `v0.0.0-20261020153306-9f2b28d4331a` | BSD-3-Clause | резервный пул доверенных CA Go | разрешён |
+| `layeh.com/gopher-luar` | `v1.0.11` | MPL-2.0 | транзитивно через Xray Lua | разрешён |
 
 Копилефта, который распространялся бы на код DPpass, здесь нет: MPL-2.0
 — файловый; у `juju/ratelimit` LGPL-3.0 с исключением, которое

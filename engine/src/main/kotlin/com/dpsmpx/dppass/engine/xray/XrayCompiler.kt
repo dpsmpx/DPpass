@@ -50,7 +50,7 @@ import com.dpsmpx.dppass.routing.SplitSites
 import com.dpsmpx.dppass.routing.TransportProtocol
 
 /**
- * IR → JSON Xray 26.9.30 ([XrayBackend]; работа 2 этапа 2 `ROADMAP`).
+ * IR → JSON Xray 26.11.9 ([XrayBackend]; работа 2 этапа 2 `ROADMAP`).
  *
  * Обязан сохранить смысл IR или отказать с путём (D-05). Всё, что ниже
  * названо «отказ», — то, что Xray принял бы, но понял иначе или молча
@@ -638,7 +638,7 @@ class XrayCompiler(
             }
             when (val s = p.security) {
                 SecuritySpec.None -> out["security"] = JsonString("none")
-                // Проверку сертификата не отключить: allowInsecure в 26.9.30 — ошибка
+                // Проверку сертификата не отключить: allowInsecure в 26.11.9 — ошибка
                 // сборки, а пиннинга в IR нет; поля, выключающие проверку, не пишутся (D-11, T5).
                 is SecuritySpec.Tls -> {
                     out["security"] = JsonString("tls")

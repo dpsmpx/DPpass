@@ -5,6 +5,7 @@ package bridge
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -51,8 +52,8 @@ func setup(t *testing.T) {
 }
 
 func TestVersionIsPinnedCore(t *testing.T) {
-	if v := Version(); v != "26.9.30" {
-		t.Fatalf("в мост вкомпилирован Xray %s, а закреплён 26.9.30 (D-24)", v)
+	if v := Version(); v != "26.11.9" {
+		t.Fatalf("в мост вкомпилирован Xray %s, а закреплён 26.11.9 (D-24)", v)
 	}
 }
 
@@ -263,4 +264,25 @@ func (r *recorder) Protect(fd int) bool {
 		}
 	}
 	return r.allow
+}
+
+func TestBridgeRejectsExecutableConfigBeforeBuild(t *testing.T) {
+	setup(t)
+	t.Setenv("DPPASS_CONFIG_INPUT_TEST", "original")
+	configs := []string{
+		`{"Env":{"DPPASS_CONFIG_INPUT_TEST":"changed"}}`,
+		`{"dns":{"Script":"ignored.lua"}}`,
+		`{"Routing":{"script":"ignored.lua"}}`,
+		`{"geodata":{"assets":[]}}`,
+		`{"outbounds":[{"protocol":"freedom","streamSettings":{"finalmask":{"tcp":[{"type":"header-custom"}]}}}]}`,
+		`{"outbounds":[{"protocol":"freedom","streamSettings":{"finalmask":{"udp":[{"type":"header-custom"}]}}}]}`,
+	}
+	for i, config := range configs {
+		if _, err := Validate([]byte(config)); err == nil || kindOf(t, err) != KindConfig || !strings.Contains(err.Error(), "D-132") {
+			t.Errorf("case %d: want rejection before Xray Build, got %v", i, err)
+		}
+	}
+	if value := os.Getenv("DPPASS_CONFIG_INPUT_TEST"); value != "original" {
+		t.Fatal("Xray applied configuration environment")
+	}
 }

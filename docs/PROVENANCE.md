@@ -82,7 +82,7 @@ Xray и всё, что нужно для его сборки (D-24). Ядро в
 
 | Что | Значение |
 |---|---|
-| Xray-core | 26.9.30: тег `v26.9.30` в `github.com/XTLS/Xray-core` (upstream, не форк) указывает на коммит `b26a91de4f3294e26a0ad0a970b81a386a41f789` — сверено `git ls-remote` 4 октября 2026; Go-модуль `github.com/xtls/xray-core` той же ревизии — псевдоверсия `v1.260327.1-0.20260930074004-b26a91de4f32` (каталог: `xray`, `xray-go-module`); собранный `xray version` печатает «Xray 26.9.30» |
+| Xray-core | 26.11.9: тег `v26.11.9` в `github.com/XTLS/Xray-core` указывает на коммит `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, сверено `git ls-remote` 4 декабря 2026. Go-модуль той же ревизии — `v1.260327.1-0.20261109052709-676eaf66f8f0`. Собранное ядро возвращает версию 26.11.9 (D-132). |
 | Toolchain Go | `golang.org/toolchain` `go1.27.1` — версия из директивы `go` в `tools/xray/go.mod`; `go` 1.21+ скачивает её сам с proxy.golang.org и сверяет с sum.golang.org (`GOTOOLCHAIN=auto` в `check_xray.py`) |
 | Откуда модули | proxy.golang.org; каждый архив Go сверяет с суммой `h1:` в `tools/xray/go.sum`, а новую сумму — с журналом sum.golang.org. `check_xray.py` собирает с `-mod=readonly` (суммы не меняются) и отказывается работать, если сверка выключена (`GOSUMDB=off`, `GONOSUMDB`, `GOINSECURE`, `GOPRIVATE`, `GONOPROXY`, `-insecure`) — T10 |
 | Android NDK | r30 `30.0.16248370` (каталог: `android-ndk`): `sdkmanager "ndk;30.0.16248370"` с dl.google.com (репозиторий пакетов Android SDK; архив сверяется sdkmanager по SHA-1 из манифеста репозитория); `tools/xray/native.py android` проверяет `Pkg.Revision` в `source.properties` — другая версия NDK не используется. Установлено и проверено 4 октября 2026 |
@@ -97,9 +97,9 @@ sum.golang.org прошла, лицензии прочитаны в архива
 
 | Модуль | Версия | Сумма архива (`go.sum`) |
 |---|---|---|
-| `github.com/xtls/xray-core` | `v1.260327.1-0.20260930074004-b26a91de4f32` | `h1:Bxo6+07IvdWlqxugsn2/sQrFbR7hjrxRRDMjbOInRho=` |
+| `github.com/xtls/xray-core` | `v1.260327.1-0.20261109052709-676eaf66f8f0` | `h1:p2uoadP+ulClbJ9dn+QioF2SfBqRly6VoKJosHqwcRo=` |
 | `google.golang.org/protobuf` | `v1.36.12` | `h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=` |
-| `github.com/andybalholm/brotli` | `v1.0.6` | `h1:Yf9fFpf49Zrxb9NlQaluyE92/+X7UVHlhMNJN2sxfOI=` |
+| `github.com/andybalholm/brotli` | `v1.2.3` | `h1:8H1qwOkl2LPfjf3YezB90JnCliZb6SInJ/OJkEbA5NQ=` |
 | `github.com/apernet/quic-go` | `v0.61.1-0.20260806010916-184d081eef3e` | `h1:5mgtR5gwIgBKMiGI1QdXldZZ+SNor06Nbu1wCBulQBg=` |
 | `github.com/cloudflare/circl` | `v1.6.5` | `h1:O64F26HEqNhznd/hrC5KZXVKYuKM2rx4deZDTc4ihQA=` |
 | `github.com/ghodss/yaml` | `v1.0.1-0.20220118164431-d8423dcdf344` | `h1:Arcl6UOIS/kgO2nW3A65HN+7CMjSDP/gofXL4CZt1V4=` |
@@ -110,8 +110,8 @@ sum.golang.org прошла, лицензии прочитаны в архива
 | `github.com/huin/goupnp` | `v1.2.0` | `h1:uOKW26NG1hsSSbXIZ1IR7XP9Gjd1U8pnLaCMgntmkmY=` |
 | `github.com/jackpal/go-nat-pmp` | `v1.0.2` | `h1:KzKSgb7qkJvOUTqYl9/Hg/me3pWgBmERKrTGD7BdWus=` |
 | `github.com/juju/ratelimit` | `v1.0.2` | `h1:sRxmtRiajbvrcLQT7S+JbqU0ntsb9W2yhSdNN8tWfaI=` |
-| `github.com/klauspost/compress` | `v1.17.4` | `h1:Ej5ixsIri7BrIjBkRZLTo6ghwrEtHFk7ijlczPW4fZ4=` |
-| `github.com/klauspost/cpuid/v2` | `v2.4.0` | `h1:S6Hrbc7+ywsr0r+RLapfGBHfyefhCTwEh3A0tV913Dw=` |
+| `github.com/klauspost/compress` | `v1.20.1` | `h1:T7kKElXUMXrUJ2E9QhQhxFtcK5rPyLdsGZvdbLMPdiQ=` |
+| `github.com/klauspost/cpuid/v2` | `v2.4.2` | `h1:xRw7IZEsAgVCp6trS/DgWbTAqpixhmywgVgBjYGg1bQ=` |
 | `github.com/koron/go-ssdp` | `v0.0.4` | `h1:1IDwrghSKYM7yLf7XCzbByg2sJ/JcNOZRXS2jczTwz0=` |
 | `github.com/kr/text` | `v0.2.0` | `h1:5Nx0Ya0ZqY2ygV366QzturHI13Jq95ApcVaJBhpS+AY=` |
 | `github.com/libp2p/go-nat` | `v1.0.1-0.20250821073202-01afc089f138` | `h1:YohuNPT/1k3VcThCQlBZ43PCPWPfMRS1zcxWBF2SLK8=` |
@@ -122,30 +122,34 @@ sum.golang.org прошла, лицензии прочитаны в архива
 | `github.com/pion/logging` | `v0.2.4` | `h1:tTew+7cmQ+Mc1pTBLKH2puKsOvhm32dROumOZ655zB8=` |
 | `github.com/pion/stun/v3` | `v3.1.7` | `h1:uRXMTlGLf89WgItGNyZ6aR5jMTX0NBbybXADpQCzn+E=` |
 | `github.com/pion/transport/v4` | `v4.1.0` | `h1:8S+nF2reM2cJuqC6g78OVy2BBgmbdns+acx3jA97BvQ=` |
-| `github.com/pires/go-proxyproto` | `v0.15.0` | `h1:dTshmNbFm/D+0+sbrxUuddPOZ5Y0B7c5NhtsBkm6LqI=` |
+| `github.com/pires/go-proxyproto` | `v0.16.0` | `h1:9KYT/fM3wpjT8bdMEj/7FBcoiUG1KyzEjRYnPu+vz7A=` |
 | `github.com/quic-go/qpack` | `v0.6.0` | `h1:g7W+BMYynC1LbYLSqRt8PBg5Tgwxn214ZZR34VIOjz8=` |
-| `github.com/refraction-networking/utls` | `v1.8.3-0.20260301010127-aa6edf4b11af` | `h1:er2acxbi3N1nvEq6HXHUAR1nTWEJmQfqiGR8EVT9rfs=` |
+| `github.com/refraction-networking/utls` | `v1.8.3-0.20261108164504-a13c59ffe98b` | `h1:Mi/DuaTxHeNIQ9g1ylZicAqa6Cb9wkHRiNtQH9uZ7Ts=` |
 | `github.com/robfig/cron/v3` | `v3.0.1` | `h1:WdRxkvbJztn8LMz/QEvLN5sBU+xKpSqwwUO1Pjr4qDs=` |
 | `github.com/vishvananda/netlink` | `v1.3.1` | `h1:3AEMt62VKqz90r0tmNhog0r/PpWKmrEShJU0wJW6bV0=` |
 | `github.com/vishvananda/netns` | `v0.0.5` | `h1:DfiHV+j8bA32MFM7bfEunvT8IAqQ/NzSJHtcmW5zdEY=` |
 | `github.com/wlynxg/anet` | `v0.0.5` | `h1:J3VJGi1gvo0JwZ/P1/Yc/8p63SoW98B5dHkYDmpgvvU=` |
-| `github.com/xtls/reality` | `v0.0.0-20260908062103-8cdf7bf9c7f0` | `h1:rb+fKQFhz+5I2PPuQsNYxI5mUU840XWYtRF0ZBjvkws=` |
+| `github.com/xtls/reality` | `v0.0.0-20261108101329-4bb46b2afd8b` | `h1:fAn11r21QiUY2oAGwENWb5ummjhWwMcs2WzkbjDMh+k=` |
 | `go4.org/netipx` | `v0.0.0-20231129151722-fdeea329fbba` | `h1:0b9z3AuHCjxk0x/opv64kcgZLBseWJUpBw5I82+2U4M=` |
-| `golang.org/x/crypto` | `v0.57.0` | `h1:3ZVCjf8Ggz7zneR/EHRVx68Ctf+2pmIMP2UFhh9cC6M=` |
+| `golang.org/x/crypto` | `v0.58.0` | `h1:COkYLr4k7nDI4r6QtMML2AfzeIswWHAJthLS6K/M/54=` |
 | `golang.org/x/exp` | `v0.0.0-20240506185415-9bf2ced13842` | `h1:vr/HnozRka3pE4EsMEg1lgkXJkTFJCVUX+S/ZT6wYzM=` |
-| `golang.org/x/net` | `v0.59.0` | `h1:5zfYln+w5XCxwrnMMJPufRgNoXEaGxl0wo5GqPXyues=` |
-| `golang.org/x/sync` | `v0.23.0` | `h1:KameEIfc1IkluZyXWLn39Wd4tURc6GbCiISGiZm2bQk=` |
-| `golang.org/x/sys` | `v0.48.0` | `h1:bbX/i/6MgT9BVLM9RT1thmxL04yeTAhbEz4SyadbXoo=` |
-| `golang.org/x/text` | `v0.42.0` | `h1:JbOZXgfeCPU9gacVtYliJqOhD+zhrEqK4LfdpmlUZqI=` |
+| `golang.org/x/net` | `v0.62.0` | `h1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=` |
+| `golang.org/x/sync` | `v0.24.0` | `h1:iqiDrGoDgyuvAKrhLQthUEzU/R378N78gXbBjxed7oA=` |
+| `golang.org/x/sys` | `v0.49.0` | `h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=` |
+| `golang.org/x/text` | `v0.43.0` | `h1:1QivrlhwAsnMOcqgOdl9my7s9OyZl8O5/UGUTJVXoWc=` |
 | `golang.org/x/time` | `v0.14.0` | `h1:MRx4UaLrDotUKUdCIqzPC48t1Y9hANFKIRpNx+Te8PI=` |
 | `golang.zx2c4.com/wintun` | `v0.0.0-20230126152724-0fa3db229ce2` | `h1:B82qJJgjvYKsXS9jeunTOisW56dUokqW/FOteYJJ/yg=` |
 | `golang.zx2c4.com/wireguard` | `v0.0.0-20250521234502-f333402bd9cb` | `h1:whnFRlWMcXI9d+ZbWg+4sHnLp52d5yiIPUxMBSt4X9A=` |
 | `golang.zx2c4.com/wireguard/windows` | `v1.1.1` | `h1:8/H97U1v1PNDNcBsMZgU3KFuND9MQdTsU2NOwmCXArE=` |
-| `google.golang.org/genproto/googleapis/rpc` | `v0.0.0-20260706201446-f0a921348800` | `h1:qEHAMpSaUhtD0p3NbEEI83HwNGFxEwaSJ1G9PLnCBZE=` |
-| `google.golang.org/grpc` | `v1.84.0` | `h1:soMyaPJ8pAak5PIQ0DGBUir0XRo2fRoMqhNWMLlLxO0=` |
+| `google.golang.org/genproto/googleapis/rpc` | `v0.0.0-20260817212433-ac3dfec99bb1` | `h1:utmqiUzZAEINbLmRyAt1QjVkMyLQ+lvIwCpLaB1rZfw=` |
+| `google.golang.org/grpc` | `v1.85.0` | `h1:BPBCfuVRQ1qvBhKDOq9uvQllMvO59rKsYhXpp7Dd8vw=` |
 | `gopkg.in/yaml.v2` | `v2.4.0` | `h1:D8xgwECY7CYvx+Y2n4sBz93Jn9JRvxdiyyo8CTfuKaY=` |
 | `gvisor.dev/gvisor` | `v0.0.0-20260122175437-89a5d21be8f0` | `h1:Lk6hARj5UPY47dBep70OD/TIMwikJ5fGUGX0Rm3Xigk=` |
 | `lukechampine.com/blake3` | `v1.4.1` | `h1:I3Smz7gso8w4/TunLKec6K2fn+kyKtDxr/xcQEN84Wg=` |
+| `github.com/molecule-man/go-brrr` | `v1.2.0` | `h1:dOJU45BC3Gc2WXoxAW0rgCAgVuu2gruAOGncfieA0Jw=` |
+| `github.com/yuin/gopher-lua` | `v1.1.2` | `h1:yF/FjE3hD65tBbt0VXLE13HWS9h34fdzJmrWRXwobGA=` |
+| `golang.org/x/crypto/x509roots/fallback` | `v0.0.0-20261020153306-9f2b28d4331a` | `h1:V5oicZXS0oqZx30gY/apgSVD7YvNBfrIOdcMnlelJY4=` |
+| `layeh.com/gopher-luar` | `v1.0.11` | `h1:8zJudpKI6HWkoh9eyyNFaTM79PY6CAPcIr6X/KTiliw=` |
 
 ### Геоданные (D-27, D-31)
 

@@ -28,6 +28,7 @@ import (
 	"github.com/xtls/xray-core/common/platform"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/stats"
+	"github.com/xtls/xray-core/infra/conf"
 	"github.com/xtls/xray-core/infra/conf/serial"
 
 	// Обработчики, транспорты и службы — те же, что у `xray`, которым
@@ -260,6 +261,9 @@ func build(config []byte) (*core.Config, *tunInbound, error) {
 	if err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
 	}
+	if err := checkConfigInput(jc); err != nil {
+		return nil, nil, err
+	}
 	cfg, err := jc.Build()
 	if err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
@@ -269,4 +273,41 @@ func build(config []byte) (*core.Config, *tunInbound, error) {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
 	}
 	return cfg, tunIn, nil
+}
+
+// Build upstream applies environment values before the protobuf policy can
+// examine it. Executable configuration must be refused at the input boundary.
+func checkConfigInput(config *conf.Config) error {
+	if len(config.Env) != 0 || config.Geodata != nil {
+		return fail(KindConfig, "мост: настройки среды и загрузка геоданных запрещены (D-132)")
+	}
+	if (config.DNSConfig != nil && config.DNSConfig.Script != "") ||
+		(config.RouterConfig != nil && config.RouterConfig.Script != "") {
+		return fail(KindConfig, "мост: исполняемые настройки DNS и маршрутизации запрещены (D-132)")
+	}
+	checkStream := func(stream *conf.StreamConfig) error {
+		if stream == nil || stream.FinalMask == nil {
+			return nil
+		}
+		if len(stream.FinalMask.Tcp) != 0 {
+			return fail(KindConfig, "мост: параметры маски TCP не поддерживаются (D-132)")
+		}
+		for _, mask := range stream.FinalMask.Udp {
+			if mask.Type != "salamander" && mask.Type != "udphop" {
+				return fail(KindConfig, "мост: допустимы только маски UDP из IR (D-132)")
+			}
+		}
+		return nil
+	}
+	for _, inbound := range config.InboundConfigs {
+		if err := checkStream(inbound.StreamSetting); err != nil {
+			return err
+		}
+	}
+	for _, outbound := range config.OutboundConfigs {
+		if err := checkStream(outbound.StreamSetting); err != nil {
+			return err
+		}
+	}
+	return nil
 }

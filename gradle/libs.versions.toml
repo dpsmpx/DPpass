@@ -28,12 +28,12 @@ robolectric-android-all = "16-robolectric-13921718-i7"
 robolectric-android-all-api26 = "8.0.0_r4-robolectric-r1-i7"
 robolectric-android-all-api29 = "10-robolectric-5803371-i7"
 
-# Ядро прокси (D-24): версия Xray и Go-модуль той же версии (тег v26.9.30
+# Ядро прокси (D-24): версия Xray и Go-модуль той же версии (тег v26.11.9
 # upstream XTLS/Xray-core). Из него tools/xray собирает ядро для проверки
 # компилятора на хосте; tools/xray/go.mod должен требовать именно его —
 # сверяют check_dependencies.py и check_xray.py (версия собранного ядра).
-xray = "26.9.30"
-xray-go-module = "v1.260327.1-0.20260930074004-b26a91de4f32"
+xray = "26.11.9"
+xray-go-module = "v1.260327.1-0.20261109052709-676eaf66f8f0"
 
 android-compileSdk = "36"
 android-targetSdk = "36"

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,28 +45,8 @@ func TestProtectedShareAuthenticatesBothDirectionsAndRevokesClient(t *testing.T)
 	}
 	port := portListener.Addr().(*net.TCPAddr).Port
 	portListener.Close()
-	start := func(raw string) *core.Instance {
-		t.Helper()
-		conf, err := serial.DecodeJSONConfig(strings.NewReader(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		pb, err := conf.Build()
-		if err != nil {
-			t.Fatal(err)
-		}
-		inst, err := core.New(pb)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { inst.Close() })
-		if err := inst.Start(); err != nil {
-			t.Fatal(err)
-		}
-		return inst
-	}
 	// Test-only loopback listener; production checkPolicy separately enforces private tether addresses.
-	start(fmt.Sprintf(`{"log":{"loglevel":"none"},"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"shadowsocks","settings":{"method":"2022-blake3-aes-256-gcm","password":%q,"clients":[{"password":%q}],"network":"tcp"}}],"outbounds":[{"protocol":"freedom","settings":{"finalRules":[{"action":"allow","ip":["127.0.0.1/32"]}]}}]}`, port, root, allowed))
+	startTestXray(t, fmt.Sprintf(`{"log":{"loglevel":"none"},"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"shadowsocks","settings":{"method":"2022-blake3-aes-256-gcm","password":%q,"clients":[{"password":%q}],"network":"tcp"}}],"outbounds":[{"protocol":"freedom","settings":{"finalRules":[{"action":"allow","ip":["127.0.0.1/32"]}]}}]}`, port, root, allowed))
 	for _, tc := range []struct {
 		name, root, client string
 		want               bool
@@ -73,7 +54,7 @@ func TestProtectedShareAuthenticatesBothDirectionsAndRevokesClient(t *testing.T)
 		{"paired", root, allowed, true}, {"revoked", root, revoked, false}, {"false gateway key", key(4), allowed, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client := start(fmt.Sprintf(`{"log":{"loglevel":"none"},"outbounds":[{"protocol":"shadowsocks","settings":{"address":"127.0.0.1","port":%d,"method":"2022-blake3-aes-256-gcm","password":%q}}]}`, port, tc.root+":"+tc.client))
+			client := startTestXray(t, fmt.Sprintf(`{"log":{"loglevel":"none"},"outbounds":[{"protocol":"shadowsocks","settings":{"address":"127.0.0.1","port":%d,"method":"2022-blake3-aes-256-gcm","password":%q}}]}`, port, tc.root+":"+tc.client))
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			conn, err := core.Dial(ctx, client, xnet.TCPDestination(xnet.LocalHostIP, xnet.Port(echo.Addr().(*net.TCPAddr).Port)))
@@ -94,6 +75,95 @@ func TestProtectedShareAuthenticatesBothDirectionsAndRevokesClient(t *testing.T)
 			ok := err == nil && bytes.Equal(got, message)
 			if ok != tc.want {
 				t.Fatalf("authenticated echo=%v, want %v; error=%v", ok, tc.want, err)
+			}
+		})
+	}
+}
+
+func startTestXray(t *testing.T, raw string) *core.Instance {
+	t.Helper()
+	conf, err := serial.DecodeJSONConfig(strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb, err := conf.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst, err := core.New(pb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { inst.Close() })
+	if err := inst.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return inst
+}
+
+// Sends a real application datagram over each cipher family, through a
+// separately running Xray server to an echo target beyond the proxy.
+func TestShadowsocksCarriesUDPClassicAnd2022(t *testing.T) {
+	armSockets(nil)
+	t.Cleanup(disarmSockets)
+	echo, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = echo.Close() })
+	go func() {
+		var buf [1500]byte
+		for {
+			n, from, err := echo.ReadFrom(buf[:])
+			if err != nil {
+				return
+			}
+			_, _ = echo.WriteTo(buf[:n], from)
+		}
+	}()
+	for _, tc := range []struct{ method, password string }{
+		{"aes-128-gcm", "test-classic:password"},
+		{"aes-256-gcm", "test-classic:password"},
+		{"chacha20-ietf-poly1305", "test-classic:password"},
+		{"2022-blake3-aes-256-gcm", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			portProbe, err := net.ListenPacket("udp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			serverPort := portProbe.LocalAddr().(*net.UDPAddr).Port
+			_ = portProbe.Close()
+			startTestXray(t, fmt.Sprintf(`{
+				"log":{"loglevel":"none"},
+				"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"shadowsocks",
+				"settings":{"method":%q,"password":%q,"network":"udp"}}],
+				"outbounds":[{"protocol":"freedom","settings":{"finalRules":[{"action":"allow","ip":["127.0.0.1/32"]}]}}]
+			}`, serverPort, tc.method, tc.password))
+			client := startTestXray(t, fmt.Sprintf(`{
+				"log":{"loglevel":"none"},
+				"outbounds":[{"protocol":"shadowsocks","settings":{"address":"127.0.0.1","port":%d,"method":%q,"password":%q}}]
+			}`, serverPort, tc.method, tc.password))
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			c, err := core.Dial(ctx, client, xnet.UDPDestination(xnet.LocalHostIP, xnet.Port(echo.LocalAddr().(*net.UDPAddr).Port)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			closeConn := sync.OnceFunc(func() { _ = c.Close() })
+			defer closeConn()
+			stop := context.AfterFunc(ctx, closeConn)
+			defer stop()
+			for _, size := range []int{32, 1200} {
+				payload := bytes.Repeat([]byte{byte(size)}, size)
+				if _, err := c.Write(payload); err != nil {
+					t.Fatal(err)
+				}
+				got := make([]byte, size+1)
+				n, err := c.Read(got)
+				if err != nil || !bytes.Equal(payload, got[:n]) {
+					t.Fatalf("UDP echo of %d bytes: got %d bytes, err=%v", size, n, err)
+				}
 			}
 		})
 	}
