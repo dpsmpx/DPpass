@@ -743,15 +743,20 @@ class DPpassVpnService : VpnService() {
         ) ?: return
         job.ensureActive()
         if (result.isFailure) {
-            if (result.exceptionOrNull() is RootCleanupRequired) {
+            val error = result.exceptionOrNull()
+            if (error is RootCleanupRequired) {
                 reportRootCleanupFailure()
+                return
+            }
+            if (error is RootPidfdUnavailable) {
+                fail(Diagnostic.error(DiagCode.ROOT_PIDFD_UNAVAILABLE, getString(error.failure.explanation), "root.pidfd.${error.failure.wire}"))
                 return
             }
             fail(
                 Diagnostic.error(
                     DiagCode.BACKEND_NOT_AVAILABLE,
                     name + ": " + (
-                        result.exceptionOrNull()?.message?.let { message ->
+                        error?.message?.let { message ->
                             if (message.contains("Permission denied") && message.contains("su")) {
                                 "root-доступ недоступен: Android отказал в запуске su"
                             } else {

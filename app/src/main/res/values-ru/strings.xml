@@ -59,6 +59,14 @@
     <string name="kind_route_compilation_failed">Правила маршрутизации не применены</string>
     <string name="kind_backend_validation_failed">Ядро прокси отвергло конфигурацию</string>
     <string name="kind_backend_start_failed">Ядро прокси не запустилось</string>
+    <string name="kind_root_pidfd_unavailable">Режим ROOT не запустился</string>
+    <string name="root_pidfd_unsupported">Ядро Android не предоставляет необходимые вызовы pidfd.</string>
+    <string name="root_pidfd_namespace_unverified">Не удалось подтвердить, что /proc показывает процессы из того же пространства PID. Это требуется для безопасного запуска ROOT.</string>
+    <string name="root_pidfd_open_denied">Android отказал в доступе к pidfd при открытии дескриптора процесса.</string>
+    <string name="root_pidfd_open_failed">Не удалось открыть pidfd для проверки процесса ROOT.</string>
+    <string name="root_pidfd_signal_denied">Android отказал в проверке разрешения на отправку сигнала через pidfd.</string>
+    <string name="root_pidfd_signal_failed">Не прошла проверка отправки сигнала через pidfd.</string>
+    <string name="root_pidfd_unknown">Не прошла проверка pidfd, необходимая для безопасного запуска ROOT.</string>
     <string name="kind_tun_start_failed">Интерфейс VPN не поднялся</string>
     <string name="kind_endpoint_unreachable">Сервер недоступен</string>
     <string name="kind_tls_handshake_failed">Не удалось защищённое соединение</string>

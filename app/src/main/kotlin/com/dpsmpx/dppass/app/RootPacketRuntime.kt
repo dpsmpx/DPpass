@@ -66,7 +66,9 @@ internal class RootPacketRuntime(private val context: Context) : AdmittedRootDpi
 
     private fun execute(script: String) {
         val result = run(script)
-        check(result.exitCode == 0) { "ROOT Packet: " + result.outputTail }
+        if (result.exitCode != 0) {
+            throw RootPidfdUnavailable.fromLaunchOutput(result.outputTail) ?: IllegalStateException("ROOT Packet: " + result.outputTail)
+        }
     }
 
     private fun run(script: String): RootCommandRunner.Result = RootCommandRunner.runScript(

@@ -543,6 +543,7 @@ internal object Ui {
         FailureKind.ROUTE_COMPILATION_FAILED -> R.string.kind_route_compilation_failed
         FailureKind.BACKEND_VALIDATION_FAILED -> R.string.kind_backend_validation_failed
         FailureKind.BACKEND_START_FAILED -> R.string.kind_backend_start_failed
+        FailureKind.ROOT_PIDFD_UNAVAILABLE -> R.string.kind_root_pidfd_unavailable
         FailureKind.TUN_START_FAILED -> R.string.kind_tun_start_failed
         FailureKind.ENDPOINT_UNREACHABLE -> R.string.kind_endpoint_unreachable
         FailureKind.TLS_HANDSHAKE_FAILED -> R.string.kind_tls_handshake_failed

@@ -124,7 +124,9 @@ internal class RootSocketRuntime(private val context: Context, private val tcpPl
 
     private fun execute(script: String) {
         val result = run(script)
-        check(result.exitCode == 0) { "ROOT Socket: " + result.outputTail }
+        if (result.exitCode != 0) {
+            throw RootPidfdUnavailable.fromLaunchOutput(result.outputTail) ?: IllegalStateException("ROOT Socket: " + result.outputTail)
+        }
     }
 
     private fun run(script: String): RootCommandRunner.Result = RootCommandRunner.runScript(
