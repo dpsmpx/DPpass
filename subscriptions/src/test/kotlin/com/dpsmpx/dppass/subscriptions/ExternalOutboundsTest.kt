@@ -1,8 +1,11 @@
 package com.dpsmpx.dppass.subscriptions
 
+import com.dpsmpx.dppass.config.ConfigValidator
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.SecuritySpec
 import com.dpsmpx.dppass.config.TransportSpec
+import com.dpsmpx.dppass.config.VlessFlow
+import com.dpsmpx.dppass.config.XHttpMode
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import java.util.Base64
 import kotlin.test.Test
@@ -72,5 +75,56 @@ class ExternalOutboundsTest {
         val duplicate = """{"outbounds":[],"outbounds":[]}"""
         assertFalse(PayloadDecoder.decode(duplicate.toByteArray(), "s", 10).isSuccess)
         assertFalse(PayloadDecoder.decode("""{"outbounds":{}}""".toByteArray(), "s", 10).isSuccess)
+    }
+
+    private val realityKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    private val xrayReality = """{"protocol":"vless","tag":"Vision","settings":{"vnext":[{"address":"192.0.2.20","port":443,"users":[{"id":"00000000-0000-4000-8000-000000000011","encryption":"none","flow":"xtls-rprx-vision"}]}]},"streamSettings":{"network":"raw","security":"reality","realitySettings":{"serverName":"example.com","password":"$realityKey","shortId":"01234567","fingerprint":"chrome"}}}"""
+    private val singReality = """{"type":"vless","server":"192.0.2.20","server_port":443,"uuid":"00000000-0000-4000-8000-000000000011","flow":"xtls-rprx-vision","tls":{"enabled":true,"server_name":"example.com","utls":{"enabled":true,"fingerprint":"chrome"},"reality":{"enabled":true,"public_key":"$realityKey","short_id":"01234567"}}}"""
+
+    @Test
+    fun realityVisionInBothDialects() {
+        val profiles = PayloadDecoder.decode(document(xrayReality, singReality).toByteArray(), "s", 10).valueOrNull()!!.profiles
+        assertEquals(2, profiles.size)
+        for (profile in profiles) {
+            assertEquals(VlessFlow.VISION, assertIs<ProtocolSpec.Vless>(profile.protocol).flow)
+            assertEquals(realityKey, assertIs<SecuritySpec.Reality>(profile.security).publicKey)
+            assertEquals(TransportSpec.Tcp, profile.transport)
+            assertTrue(ConfigValidator.validateProfile(profile, "p").none { it.isError })
+        }
+        assertEquals(profiles[0].id, profiles[1].id)
+    }
+
+    @Test
+    fun xhttpAndHttpUpgradeKeepTransportSettings() {
+        val xhttp = """{"protocol":"vless","settings":{"address":"192.0.2.20","port":443,"id":"00000000-0000-4000-8000-000000000011","encryption":"none"},"streamSettings":{"network":"xhttp","security":"tls","tlsSettings":{"serverName":"example.com"},"xhttpSettings":{"path":"/x","host":"example.com","mode":"stream-one","xPaddingBytes":"100-200"}}}"""
+        val upgrade = """{"type":"trojan","server":"192.0.2.20","server_port":443,"password":"test-password-2","tls":{"enabled":true,"server_name":"example.com"},"transport":{"type":"httpupgrade","path":"/u","host":"example.com"}}"""
+        val decoded = PayloadDecoder.decode(document(xhttp, upgrade).toByteArray(), "s", 10).valueOrNull()!!
+        assertEquals(2, decoded.profiles.size)
+        val x = assertIs<TransportSpec.XHttp>(decoded.profiles[0].transport)
+        assertEquals(XHttpMode.STREAM_ONE, x.mode)
+        assertEquals("/x", x.path)
+        assertEquals("100-200", x.extra.xPaddingBytes.toString())
+        assertEquals(TransportSpec.HttpUpgrade("/u", "example.com"), decoded.profiles[1].transport)
+    }
+
+    @Test
+    fun arraysKeepNestedPathsAndOneGlobalBudget() {
+        val array = """[${document(xrayReality, trojan)},$singReality,${document(hy2)}]"""
+        val result = PayloadDecoder.decode(array.toByteArray(), "s", 3)
+        val decoded = result.valueOrNull()!!
+        assertEquals(listOf("documents[0].outbounds[0]", "documents[0].outbounds[1]", "outbounds[1]"), decoded.paths)
+        assertTrue(result.diagnostics.any { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED })
+        val encoded = Base64.getEncoder().encode(array.toByteArray())
+        assertEquals(decoded, PayloadDecoder.decode(encoded, "s", 3).valueOrNull())
+    }
+
+    @Test
+    fun rejectsConflictingRealityAndTransportOptions() {
+        val bothKeys = xrayReality.replace("\"password\":", "\"publicKey\":\"$realityKey\",\"password\":")
+        val missingFingerprint = singReality.replace("\"fingerprint\":\"chrome\"", "\"fingerprint\":\"unknown\"")
+        val conflicting = trojan.replace("\"grpcSettings\":", "\"xhttpSettings\":{},\"grpcSettings\":")
+        val result = PayloadDecoder.decode(document(bothKeys, missingFingerprint, conflicting, singReality).toByteArray(), "s", 10)
+        assertEquals(listOf("outbounds[3]"), result.valueOrNull()!!.paths)
+        assertEquals(3, result.diagnostics.count { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED })
     }
 }

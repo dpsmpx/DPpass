@@ -8,6 +8,7 @@ import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.core.Checksums
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.Json
+import com.dpsmpx.dppass.core.JsonArray
 import com.dpsmpx.dppass.core.JsonObject
 import com.dpsmpx.dppass.core.JsonParseException
 import com.dpsmpx.dppass.core.JsonString
@@ -57,11 +58,12 @@ object PayloadDecoder {
     fun decode(bytes: ByteArray, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF").trim()
         if (text.isEmpty()) return Outcome.failure(DiagCode.SUBSCRIPTION_EMPTY, "подписка пуста")
-        if (text.startsWith("{")) return document(text, idPrefix, maxEntries)
+        if (text.startsWith("{") || text.startsWith("[")) return document(text, idPrefix, maxEntries)
         if (looksLikeLinkList(text)) return links(text, idPrefix, maxEntries)
         val decoded = base64(text) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "формат подписки не распознан")
         if (looksLikeLinkList(decoded)) return links(decoded, idPrefix, maxEntries)
-        if (decoded.trim().startsWith("{")) return document(decoded.trim(), idPrefix, maxEntries)
+        val unwrapped = decoded.removePrefix("\uFEFF").trim()
+        if (unwrapped.startsWith("{") || unwrapped.startsWith("[")) return document(unwrapped, idPrefix, maxEntries)
         return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "после base64 — неизвестный формат")
     }
 
@@ -70,10 +72,12 @@ object PayloadDecoder {
             return Outcome.failure(DiagCode.SUBSCRIPTION_TOO_LARGE, "документ подписки превышает предел размера")
         }
         val root = try {
-            Json.parse(text, ConfigLimits().maxDepth) as? JsonObject
+            Json.parse(text, ConfigLimits().maxDepth)
         } catch (_: JsonParseException) {
             null
         } ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "некорректный JSON подписки")
+        if (root is JsonArray) return ExternalOutbounds.decodeArray(root, idPrefix, maxEntries)
+        if (root !is JsonObject) return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался JSON-объект или массив")
         if (root["format"] == JsonString(ConfigFormat.MARKER)) return native(text)
         if (root["format"] == null && root["outbounds"] != null) return ExternalOutbounds.decode(root, idPrefix, maxEntries)
         return native(text)

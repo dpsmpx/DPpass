@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.subscriptions
 
 import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.core.Json
 import com.dpsmpx.dppass.core.JsonArray
 import com.dpsmpx.dppass.core.JsonBool
 import com.dpsmpx.dppass.core.JsonNumber
@@ -19,17 +20,46 @@ internal object ExternalOutbounds {
     fun decode(root: JsonObject, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         val entries = (root["outbounds"] as? JsonArray)?.items
             ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался массив outbounds")
+        return decodeEntries(entries.asSequence().mapIndexed { index, value -> "outbounds[$index]" to value }, prefix, maxEntries, root.fields.keys.any { it != "outbounds" })
+    }
+
+    /** Массив отдельных конфигураций Xray либо отдельных outbounds. */
+    fun decodeArray(root: JsonArray, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
+        val entries = root.items.asSequence().flatMapIndexed { index, value ->
+            val item = value as? JsonObject
+            val outbounds = item?.get("outbounds") as? JsonArray
+            if (item != null && item["format"] == null && outbounds != null) {
+                // Пустой документ также занимает одну запись в бюджете.
+                if (outbounds.items.isEmpty()) sequenceOf("documents[$index]" to value)
+                else outbounds.items.asSequence().mapIndexed { entry, outbound -> "documents[$index].outbounds[$entry]" to outbound }
+            } else {
+                sequenceOf("outbounds[$index]" to value)
+            }
+        }
+        return decodeEntries(entries, prefix, maxEntries, root.items.any { (it as? JsonObject)?.get("outbounds") != null })
+    }
+
+    private fun decodeEntries(
+        entries: Sequence<Pair<String, JsonValue>>,
+        prefix: String,
+        maxEntries: Int,
+        ignoredSections: Boolean,
+    ): Outcome<DecodedPayload> {
         val notes = mutableListOf<Diagnostic>()
         val profiles = mutableListOf<ServerProfile>()
         val paths = mutableListOf<String>()
-        if (root.fields.keys.any { it != "outbounds" }) {
+        if (ignoredSections) {
             notes += Diagnostic.warning(
                 DiagCode.SUBSCRIPTION_DIRECTIVE_IGNORED,
                 "импортируются только самостоятельные серверы; остальные разделы внешнего документа не применяются",
             )
         }
-        for ((index, entry) in entries.take(maxEntries.coerceAtLeast(0)).withIndex()) {
-            val path = "outbounds[$index]"
+        for ((index, pair) in entries.withIndex()) {
+            if (index >= maxEntries) {
+                notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "записей больше $maxEntries — остальные не читались")
+                break
+            }
+            val (path, entry) = pair
             val link = try {
                 val item = entry.obj()
                 val isXray = item["protocol"] != null
@@ -57,9 +87,6 @@ internal object ExternalOutbounds {
                     DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "внешний исходящий профиль отклонён", path,
                 ).copy(causes = parsed.diagnostics)
             }
-        }
-        if (entries.size > maxEntries) {
-            notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "записей больше $maxEntries — остальные не читались")
         }
         return Outcome.Success(DecodedPayload(profiles, emptyMap(), null, null, paths), notes)
     }
@@ -115,8 +142,16 @@ internal object ExternalOutbounds {
             require(stream.string("network") in setOf(null, "tcp", "raw"))
             require(stream.string("security") in setOf(null, "none"))
         } else {
-            stream.only("network", "security", "tlsSettings", "wsSettings", "grpcSettings")
+            stream.only("network", "security", "tlsSettings", "realitySettings", "wsSettings", "grpcSettings", "xhttpSettings", "httpupgradeSettings")
             val network = stream.string("network") ?: "tcp"
+            val transportKey = when (network) {
+                "ws" -> "wsSettings"
+                "grpc" -> "grpcSettings"
+                "xhttp", "splithttp" -> "xhttpSettings"
+                "httpupgrade" -> "httpupgradeSettings"
+                else -> null
+            }
+            require(listOf("wsSettings", "grpcSettings", "xhttpSettings", "httpupgradeSettings").all { it == transportKey || stream[it] == null })
             when (network) {
                 "tcp", "raw" -> require(stream["wsSettings"] == null && stream["grpcSettings"] == null)
                 "ws" -> {
@@ -137,10 +172,34 @@ internal object ExternalOutbounds {
                     q["type"] = "grpc"
                     q["servicename"] = grpc.required("serviceName")
                 }
+                "httpupgrade" -> {
+                    val upgrade = stream["httpupgradeSettings"].obj()
+                    upgrade.only("path", "host")
+                    q["type"] = "httpupgrade"
+                    upgrade.string("path")?.let { q["path"] = it }
+                    upgrade.string("host")?.let { q["host"] = it }
+                }
+                "xhttp", "splithttp" -> {
+                    val xhttp = stream["xhttpSettings"].obj()
+                    val extraKeys = setOf("xPaddingBytes", "scMaxEachPostBytes", "scMinPostsIntervalMs", "noGRPCHeader", "xmux")
+                    xhttp.only(*(setOf("path", "host", "mode", "extra") + extraKeys).toTypedArray())
+                    q["type"] = "xhttp"
+                    xhttp.string("path")?.let { q["path"] = it }
+                    xhttp.string("host")?.let { q["host"] = it }
+                    xhttp.string("mode")?.let { q["mode"] = it }
+                    val inlineExtra = xhttp.fields.filterKeys { it in extraKeys }
+                    val explicitExtra = xhttp["extra"]?.obj()
+                    require(explicitExtra == null || inlineExtra.isEmpty())
+                    val extra = explicitExtra ?: JsonObject(inlineExtra)
+                    extra.only(*extraKeys.toTypedArray())
+                    if (extra.fields.isNotEmpty()) q["extra"] = Json.write(extra, pretty = false)
+                }
                 else -> throw IllegalArgumentException()
             }
             val security = stream.string("security") ?: "none"
-            require(security in setOf("tls", "none"))
+            require(security in setOf("tls", "none", "reality"))
+            require(security == "tls" || stream["tlsSettings"] == null)
+            require(security == "reality" || stream["realitySettings"] == null)
             q["security"] = security
             if (security == "tls") {
                 val tls = stream.optionalObject("tlsSettings")
@@ -149,8 +208,17 @@ internal object ExternalOutbounds {
                 tls.string("serverName")?.let { q["sni"] = it }
                 tls.string("fingerprint")?.let { q["fp"] = it }
                 tls.alpn()?.let { q["alpn"] = it }
-            } else {
-                require(stream["tlsSettings"] == null)
+            } else if (security == "reality") {
+                require(protocol == "vless")
+                val reality = stream["realitySettings"].obj()
+                reality.only("serverName", "publicKey", "password", "shortId", "fingerprint", "spiderX", "show")
+                require(reality["show"] == null || reality["show"] == JsonBool(false))
+                require((reality["publicKey"] == null) != (reality["password"] == null))
+                q["sni"] = reality.required("serverName")
+                q["pbk"] = reality.string("publicKey") ?: reality.required("password")
+                q["fp"] = reality.required("fingerprint")
+                reality.string("shortId")?.let { q["sid"] = it }
+                reality.string("spiderX")?.let { q["spx"] = it }
             }
         }
         return link(protocol, password, server.required("address"), server.port("port"), q, tag)
@@ -189,12 +257,12 @@ internal object ExternalOutbounds {
         }
         if (type != "shadowsocks") {
             val tls = item.optionalObject("tls")
-            tls.only("enabled", "server_name", "insecure", "alpn", "utls")
+            tls.only("enabled", "server_name", "insecure", "alpn", "utls", "reality")
             val enabled = tls["enabled"] == JsonBool(true)
             require(tls["enabled"] == null || tls["enabled"] is JsonBool)
             require(tls["insecure"] == null || tls["insecure"] == JsonBool(false))
             if (type == "hysteria2") {
-                require(enabled && tls["utls"] == null)
+                require(enabled && tls["utls"] == null && tls["reality"] == null)
                 require(tls.alpn() in setOf(null, "h3"))
             } else {
                 q["security"] = if (enabled) "tls" else "none"
@@ -207,6 +275,21 @@ internal object ExternalOutbounds {
                 if (tls["utls"] != null) {
                     require(utls["enabled"] == JsonBool(true))
                     q["fp"] = utls.required("fingerprint")
+                }
+                if (tls["reality"] != null) {
+                    require(type == "vless")
+                    val reality = tls["reality"].obj()
+                    reality.only("enabled", "public_key", "short_id")
+                    require(reality["enabled"] is JsonBool)
+                    if (reality["enabled"] == JsonBool(true)) {
+                        require(tls["alpn"] == null && q["fp"] != null)
+                        q["security"] = "reality"
+                        q["sni"] = tls.required("server_name")
+                        q["pbk"] = reality.required("public_key")
+                        reality.string("short_id")?.let { q["sid"] = it }
+                    } else {
+                        reality.only("enabled")
+                    }
                 }
             } else {
                 tls.only("enabled", "insecure")
@@ -221,6 +304,12 @@ internal object ExternalOutbounds {
                         val headers = transport.optionalObject("headers")
                         headers.only("Host")
                         headers.string("Host")?.let { q["host"] = it }
+                    }
+                    "httpupgrade" -> {
+                        transport.only("type", "path", "host")
+                        q["type"] = "httpupgrade"
+                        transport.string("path")?.let { q["path"] = it }
+                        transport.string("host")?.let { q["host"] = it }
                     }
                     "grpc" -> {
                         transport.only("type", "service_name")
