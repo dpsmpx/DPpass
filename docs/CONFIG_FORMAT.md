@@ -1,4 +1,4 @@
-# Формат конфигурации DPpass, версия 7
+# Формат конфигурации DPpass, версия 8
 
 Собственный документ DPpass (D-06): JSON с маркером
 `"format": "dppass.config"` и версией формата, не связанной с версиями
@@ -37,7 +37,7 @@ TLS, управление перегрузкой Hysteria2 и настройки
 | Поле | Тип | Обяз. | Смысл |
 |---|---|---|---|
 | `format` | строка | да | ровно `dppass.config`, иначе `FORMAT_NOT_DPPASS` |
-| `format_version` | целое | да | `7`; `1`–`6` — через миграцию (§8); новее — `FORMAT_VERSION_UNSUPPORTED` «создано более новой версией» |
+| `format_version` | целое | да | `8`; `1`–`7` — через миграцию (§8); новее — `FORMAT_VERSION_UNSUPPORTED` «создано более новой версией» |
 | `name` | строка | нет | 1…128 символов после обрезки пробелов, без управляющих (`NAME_INVALID`) |
 | `profiles` | массив объектов | да | профили серверов, хотя бы один (`PROFILES_EMPTY`) |
 | `routing` | объект | нет | маршрутизация (§4); нет — всё через прокси, локальные сети мимо туннеля |
@@ -60,7 +60,7 @@ TLS, управление перегрузкой Hysteria2 и настройки
 
 | `type` | Поля | Правила |
 |---|---|---|
-| `vless` | `id` — UUID (секрет); `flow` — `none` (по умолчанию) или `vision` | нужна защита `tls` или `reality` (`SECURITY_REQUIRED`); `vision` — только транспорт `tcp` с `tls`/`reality` (`FLOW_REQUIRES_TCP_TLS`) |
+| `vless` | `id` — UUID (секрет); `flow` — `none` (по умолчанию), `vision` или `vision_udp443` (формат 8) | нужна защита `tls` или `reality` (`SECURITY_REQUIRED`); оба варианта Vision требуют `tcp` (`FLOW_REQUIRES_TCP_TLS`), `vision_udp443` разрешает UDP/443 (D-133) |
 | `vmess` | `id` — UUID (секрет); `cipher` — `auto`, `aes-128-gcm`, `chacha20-poly1305` | формат 4, только AEAD с TLS (D-127) |
 | `https-proxy` | `user`, `password` (секреты) | формат 5, TCP и TLS обязательны (D-128); HTTP CONNECT не поддерживает UDP |
 | `wireguard` | `private_key`, `public_key`, необязательный `preshared_key` (32-байтные ключи); `addresses`, `allowed_ips`, `mtu` (1420), `keepalive` (0), `remote_dns` | формат 6, native/none (собственное шифрование); один peer и полные маршруты (D-129) |
@@ -304,6 +304,7 @@ REALITY — только с `vless` и транспортом `tcp`, `xhttp` и�
 | 3 | `brutal` и `force-brutal`, `quic` и `hop` у Hysteria2 (D-107) | 2 → 3 — тождественная, по тем же причинам |
 | 4–6 | VMess AEAD с TLS, HTTPS CONNECT, WireGuard | 3 → 4 → 5 → 6 — тождественные |
 | 7 | классический Shadowsocks AEAD (D-131) | 6 → 7 — тождественная |
+| 8 | UDP/443 в VLESS Vision (D-133) | 7 → 8 — тождественная |
 
 Новое поле, новое значение в закрытом наборе, изменение смысла поля —
 это **новая версия формата**: `ConfigFormat.CURRENT_VERSION`, миграция с

@@ -49,3 +49,19 @@ SOCKS4 и обычный HTTP CONNECT поддерживают TCP. Для SOCKS
 Для Mihomo v1.19.34 и sing-box действует ограничение D-20 на встраивание
 в один процесс. Hysteria 2, wireguard-go и AmneziaWG-go остаются кандидатами
 на отдельные адаптеры после проверки графа зависимостей.
+
+## Проверки на Linux
+
+| Путь | Наблюдение |
+|---|---|
+| Xray 26.11.9 → отдельный userspace WireGuard | TCP и UDP по IPv4 и IPv6. Отказ защиты UDP-сокета закрывает путь. После остановки и перезапуска тот же peer снова доступен. |
+| Xray 26.11.9 → Shadowsocks | UDP-ответы с классическими AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 и SS-2022 AES-256-GCM. |
+| Xray 26.11.9 → Hysteria 2 v2.14.0 upstream | TCP и UDP, включая датаграммы до 1200 байт, с Salamander и без него. Самоподписанный сертификат принимался при явном доверии на стенде. Без доверия TLS отклонял соединение. |
+
+Hysteria 2 тестировался как отдельный сервер, а Xray — как движок
+клиента. Интеграция Hysteria 2 в DPpass как клиентского движка остаётся
+в B1. Стендовые результаты не закрывают Android TUN, DNS, смену сети,
+отказ платформенной защиты VPN и реальные подписки.
+
+Источники: [Hysteria 2 v2.14.0](https://github.com/HyNetworks/hysteria/releases/tag/app/v2.14.0)
+и [Xray 26.11.9](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9).
