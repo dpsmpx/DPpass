@@ -172,6 +172,15 @@ object ConfigValidator {
                 }
                 if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "VMess AEAD требует TLS", "$path.security")
             }
+            is ProtocolSpec.HttpsProxy -> {
+                secretPresent(proto.user, "$path.protocol.user")
+                secretPresent(proto.password, "$path.protocol.password")
+                if (proto.user.reveal().any { it == ':' || it.isISOControl() } || proto.password.reveal().any { it.isISOControl() }) {
+                    err(DiagCode.PASSWORD_FORMAT_INVALID, "непригодные данные HTTP Basic", "$path.protocol")
+                }
+                if (p.transport !is TransportSpec.Tcp) err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "HTTPS CONNECT требует tcp", "$path.transport")
+                if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "HTTPS CONNECT требует TLS", "$path.security")
+            }
             is ProtocolSpec.Trojan -> {
                 secretPresent(proto.password, "$path.protocol.password")
                 if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "Trojan требует TLS", "$path.security")

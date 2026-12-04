@@ -51,7 +51,7 @@ import java.util.Base64
  * UUID и ключи.
  */
 object ShareLinkParser {
-    private val SUPPORTED = setOf("vless", "trojan", "hysteria2", "hy2", "ss", "vmess")
+    private val SUPPORTED = setOf("vless", "trojan", "hysteria2", "hy2", "ss", "vmess", "https-proxy")
     private val KNOWN_OTHER = setOf("tuic", "wireguard", "wg", "amneziawg", "awg", "openvpn", "ovpn", "socks", "socks4", "socks5", "http", "https", "anytls", "naive+https", "naive+quic", "shadowtls", "hysteria")
 
     private val HYSTERIA2_PARAMS = setOf("sni", "obfs", "obfs-password", "insecure", "fm")
@@ -106,6 +106,7 @@ object ShareLinkParser {
                 ),
             )
         }
+        if (scheme == "https-proxy") return httpsProxy(text, idPrefix)
         if (scheme == "vmess" && '@' !in text) return vmessJson(text, idPrefix)
         val parts = split(text.substring(scheme.length + 3))
             ?: return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "ссылка $scheme:// без «секрет@хост:порт»")
@@ -195,6 +196,26 @@ object ShareLinkParser {
      * ALPN и отпечаток у Hysteria2 не задаются (`docs/CONFIG_FORMAT.md`, §3).
      * Порт — один: диапазоны портов IR не выражает.
      */
+    private fun httpsProxy(text: String, prefix: String): Outcome<ServerProfile> {
+        val rest = text.substringAfter("://")
+        val rawUserInfo = rest.substringBefore('#').substringBefore('?').substringBeforeLast('@')
+        val delimiter = rawUserInfo.indexOf(':')
+        if (delimiter <= 0) return unsupported("HTTPS CONNECT: user:password")
+        val user = percentDecode(rawUserInfo.substring(0, delimiter)) ?: return unsupported("HTTPS CONNECT: user")
+        val password = percentDecode(rawUserInfo.substring(delimiter + 1)) ?: return unsupported("HTTPS CONNECT: password")
+        val parts = split(rest) ?: return unsupported("HTTPS CONNECT URI")
+        val q = parts.query
+        if (q.keys.any { it !in setOf("sni", "security", "type", "insecure", "allowinsecure") }) return unsupported("HTTPS CONNECT: параметры")
+        if (q["security"] !in setOf(null, "tls") || q["type"] !in setOf(null, "tcp", "raw")) return unsupported("HTTPS CONNECT: только TCP/TLS")
+        if (listOf(q["insecure"], q["allowinsecure"]).any { it !in setOf(null, "0", "false") }) {
+            return Outcome.failure(DiagCode.INSECURE_TLS_REJECTED, "HTTPS CONNECT требует проверки TLS")
+        }
+        if (user.isEmpty() || password.isEmpty() || user.any { it == ':' || it.isISOControl() } || password.any { it.isISOControl() }) return unsupported("HTTPS CONNECT: данные HTTP Basic")
+        val host = Host.parse(parts.host) ?: return unsupported("HTTPS CONNECT: адрес")
+        val port = parts.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return unsupported("HTTPS CONNECT: порт")
+        return Outcome.Success(profile(text, parts, Endpoint(host, port), prefix, ProtocolSpec.HttpsProxy(Secret(user), Secret(password)), TransportSpec.Tcp, SecuritySpec.Tls(domainParam(q["sni"]), emptyList(), null)))
+    }
+
     private fun vmessJson(text: String, prefix: String): Outcome<ServerProfile> {
         val raw = decodeBase64(text.substringAfter("://")) ?: return unsupported("VMess JSON")
         val item = json(raw) ?: return unsupported("VMess JSON")

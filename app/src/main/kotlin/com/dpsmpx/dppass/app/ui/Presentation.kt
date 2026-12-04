@@ -164,6 +164,7 @@ object ServerList {
             when (p.protocol.kind) {
                 ProtocolKind.VLESS -> "VLESS"
                 ProtocolKind.VMESS -> "VMess AEAD"
+                ProtocolKind.HTTPS_PROXY -> "HTTPS CONNECT (TCP)"
                 ProtocolKind.TROJAN -> "Trojan"
                 ProtocolKind.SHADOWSOCKS -> "Shadowsocks 2022"
                 ProtocolKind.HYSTERIA2 -> "Hysteria2"

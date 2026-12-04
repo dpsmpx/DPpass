@@ -46,7 +46,7 @@ data class CandidateHints(
     val reachableUnderAllowlist: Boolean = false,
 )
 
-enum class ProtocolKind { VLESS, TROJAN, SHADOWSOCKS, HYSTERIA2, SOCKS, VMESS }
+enum class ProtocolKind { VLESS, TROJAN, SHADOWSOCKS, HYSTERIA2, SOCKS, VMESS, HTTPS_PROXY }
 
 /** VMess AEAD only; no legacy alterId or plaintext payload modes. */
 enum class VmessCipher(val wire: String) { AUTO("auto"), AES_128_GCM("aes-128-gcm"), CHACHA20_POLY1305("chacha20-poly1305") }
@@ -60,6 +60,11 @@ sealed interface ProtocolSpec {
 
     data class Vmess(val id: Secret, val cipher: VmessCipher = VmessCipher.AUTO) : ProtocolSpec {
         override val kind: ProtocolKind get() = ProtocolKind.VMESS
+    }
+
+    /** Authenticated HTTP CONNECT over verified TLS. TCP destinations only. */
+    data class HttpsProxy(val user: Secret, val password: Secret) : ProtocolSpec {
+        override val kind: ProtocolKind get() = ProtocolKind.HTTPS_PROXY
     }
 
     data class Trojan(val password: Secret) : ProtocolSpec {

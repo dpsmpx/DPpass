@@ -112,6 +112,15 @@ internal object ExternalOutbounds {
         val stream = item.optionalObject("streamSettings")
         val tag = item.string("tag")
         if (protocol == "hysteria") return xrayHysteria(settings, stream, tag)
+        if (protocol == "http") {
+            settings.only("address", "port", "user", "pass")
+            stream.only("network", "security", "tlsSettings")
+            require(stream.string("network") in setOf(null, "tcp", "raw") && stream.required("security") == "tls")
+            val tls = stream.optionalObject("tlsSettings")
+            tls.only("serverName", "allowInsecure")
+            require(tls["allowInsecure"] in setOf(null, JsonBool(false)))
+            return httpsLink(settings.required("user"), settings.required("pass"), settings.required("address"), settings.port("port"), tls.string("serverName"), tag)
+        }
         val q = linkedMapOf<String, String>()
         val server: JsonObject
         val password: String
@@ -277,6 +286,12 @@ internal object ExternalOutbounds {
     private fun clash(item: JsonObject): String {
         val protocol = item.required("type")
         val common = arrayOf("type", "name", "server", "port", "udp")
+        if (protocol == "http") {
+            item.only(*common, "username", "password", "tls", "sni", "skip-cert-verify")
+            require(item["tls"] == JsonBool(true) && item["skip-cert-verify"] in setOf(null, JsonBool(false)))
+            require(item["udp"] in setOf(null, JsonBool(false)))
+            return httpsLink(item.required("username"), item.required("password"), item.required("server"), item.port("port"), item.string("sni"), item.string("name"))
+        }
         // udp=false нельзя потерять: IR не выражает такой запрет.
         require(item["udp"] == null || item["udp"] == JsonBool(true))
         val q = linkedMapOf<String, String>()
@@ -365,6 +380,13 @@ internal object ExternalOutbounds {
     private fun singBox(item: JsonObject): String {
         val type = item.required("type")
         val common = arrayOf("type", "tag", "server", "server_port")
+        if (type == "http") {
+            item.only(*common, "username", "password", "tls")
+            val tls = item["tls"].obj()
+            tls.only("enabled", "server_name", "insecure")
+            require(tls["enabled"] == JsonBool(true) && tls["insecure"] in setOf(null, JsonBool(false)))
+            return httpsLink(item.required("username"), item.required("password"), item.required("server"), item.port("server_port"), tls.string("server_name"), item.string("tag"))
+        }
         val q = linkedMapOf<String, String>()
         val password = when (type) {
             "vmess" -> {
@@ -465,6 +487,13 @@ internal object ExternalOutbounds {
             }
         }
         return link(type, password, item.required("server"), item.port("server_port"), q, item.string("tag"))
+    }
+
+    private fun httpsLink(user: String, password: String, host: String, port: Int, sni: String?, tag: String?): String {
+        require(Host.parse(host) != null && host.none { it in "@/?#%" || it.isWhitespace() })
+        val address = if (':' in host && !host.startsWith("[")) "[$host]" else host
+        return "https-proxy://${encode(user)}:${encode(password)}@$address:$port" +
+            (sni?.let { "?sni=${encode(it)}" } ?: "") + (tag?.let { "#${encode(it)}" } ?: "")
     }
 
     private fun link(protocol: String, secret: String, host: String, port: Int, q: Map<String, String>, tag: String?): String {

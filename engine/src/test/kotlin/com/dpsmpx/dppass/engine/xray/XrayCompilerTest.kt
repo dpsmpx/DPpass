@@ -1330,4 +1330,13 @@ class XrayCompilerTest {
         assertTrue(rules(doc(false)).none { it["ruleTag"].text == "dppass:zapret2-https-unmatched" })
         assertTrue(rules(doc(true, withTun = false)).none { it["ruleTag"].text == "dppass:zapret2-https-unmatched" })
     }
+
+    @Test
+    fun httpsConnectCompilesWithVerifiedTlsAndCredentials() {
+        val profile = """{"id":"https-test","name":"HTTPS","server":"example.com","port":443,"protocol":{"type":"https-proxy","user":"synthetic-user","password":"synthetic-password"},"transport":{"type":"tcp"},"security":{"type":"tls","server_name":"example.com"}}"""
+        val proxy = outbound(payload(ir(profile)), "proxy")
+        assertEquals("http", proxy["protocol"].text)
+        assertEquals("synthetic-user", proxy["settings"]["user"].text)
+        assertEquals("tls", proxy["streamSettings"]["security"].text)
+    }
 }

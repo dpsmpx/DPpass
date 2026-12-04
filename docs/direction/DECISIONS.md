@@ -6127,6 +6127,17 @@ verification-metadata для тестов Robolectric. Используется 
 ядром. Публичное описание: https://xtls.github.io/en/config/outbounds/vmess.html.
 Приёмка на реальном сервере и hostcheck остаются открыты.
 
+### D-128 — HTTPS CONNECT (B1)
+
+Только authenticated HTTP CONNECT через проверяемый TLS и TCP. Формат
+5, отдельный ProtocolSpec.HttpsProxy; D-55 не меняется. Ядро Xray HTTP
+outbound не передаёт UDP, поэтому такой профиль не обещает QUIC, UDP DNS
+или игры; ошибку прокси нельзя заменять прямым выходом. URI
+https-proxy://user:password@host:port (отличается от HTTPS-адреса подписки).
+Открытый HTTP/SOCKS, SOCKS4 и TLS SOCKS с UDP остаются вне этого пакета.
+Источник: https://xtls.github.io/en/config/outbounds/http.html.
+Сетевые тесты TCP/UDP/DNS и hostcheck обязательны до приёмки.
+
 ## Отложено
 
 Вопросы, которые сознательно не решаются сейчас. У каждого — почему не
