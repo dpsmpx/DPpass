@@ -114,6 +114,10 @@ D-175: `PersonalVpnRendezvousAdmission` ограничивает exchange
 одной парой и capability до server MAC/registry check. Реальный
 HTTPS listener только в JVM fixture, не в production.
 
+D-176: `PersonalVpnRendezvousBroker` — закрытый bounded mailbox,
+локальная регистрация владельца, grants и отзыв очередей.
+Нет remote API или persistent registry.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.22 (D-176, частично): bounded local broker core, owner
+registration, отдельные случайные capabilities, выдача/отзыв
+grants, маршрутизация opaque mailbox и отмена ожидающих обменов,
+лимиты owners/clients/queue и submit/poll budget. D-175: CI
+6b35c05 7/7 PASS, включая TLS fixture. Новый CI ожидается.
+Нет remote broker API, регистрации с Android, сохранения
+реестра брокера и автоматического объявления endpoint.
+Следом — сетевой контракт и loopback broker integration.
+
 B5.21 (D-175, продолжение): client admission с отдельным
 capability и точной областью пары, отказ до вызова сервера,
 повторная проверка MAC и живого реестра. Реальный loopback HTTPS

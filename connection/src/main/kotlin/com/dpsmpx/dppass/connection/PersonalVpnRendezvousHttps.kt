@@ -118,7 +118,7 @@ class PersonalVpnRendezvousHttps internal constructor(
 }
 
 /** D-174: 256-bit capability in canonical base64url, no token in diagnostics. */
-private fun tokenDigest(secret: Secret): ByteArray? {
+internal fun tokenDigest(secret: Secret): ByteArray? {
     val text = secret.reveal()
     if (text.length != 43 || !text.matches(Regex("[A-Za-z0-9_-]{43}"))) return null
     val raw = try { Base64.getUrlDecoder().decode(text) } catch (_: IllegalArgumentException) { return null }

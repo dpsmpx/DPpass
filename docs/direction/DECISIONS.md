@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **176**); шапку с журналом сверяет
+  свободный номер (сейчас — **177**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7073,6 +7073,31 @@ credential, успешный обмен и отзыв. Отдельный сет
 
 **Проверка.** PersonalVpnRendezvousTlsTest: admission scope,
 MAC, live revoke и реальный HTTPS на loopback.
+
+### D-176 — ограниченное ядро брокера rendezvous
+
+**Решение (06.12.2026).** Внутрипроцессный broker владеет private
+mailbox, максимум 16 владельцев, 16 grants на владельца, 64
+незавершённых запросов глобально и один на пару. Регистрация
+только доверенным локальным администратором, без remote API.
+Owner и client capabilities генерируются SecureRandom (256 bit),
+хранится только digest, отдельно для каждой роли и пары.
+Выдача не заменяет существующий grant. Poll/reply требуют owner
+credential, submit/receive/cancel — client credential. Ticket и
+delivery — локальные identity handles; сетевой wire format для
+них ещё не определён. Отзыв grant/owner отменяет его очереди,
+включая уже доставленные ответы; повторная регистрация не
+восстанавливает их. TTL 30 s; 4 authenticated submit attempts
+на grant и 64 poll attempts на owner за фиксированное окно 30 s.
+Это reference limits, не production anti-abuse: внешние
+connection/IP limits, lifecycle, durable registry, remote TLS
+API и отдельное согласование deployment остаются открыты.
+Broker не проверяет MAC WireGuard и не знает private keys:
+конечные стороны D-168 проверяют криптографию и живой реестр.
+
+**Проверка.** PersonalVpnRendezvousBrokerTest: cross-owner/client
+access, revoke/reissue, one-shot reply/receive, expiry, budgets,
+registration limits и проверка зашифрованного назначения.
 
 ## Отложено
 
