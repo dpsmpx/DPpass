@@ -21,6 +21,7 @@ package bridge
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -96,6 +97,7 @@ var (
 	uplink   stats.Counter
 	downlink stats.Counter
 	assets   string
+	companion coreCompanion // retained until worker shutdown is confirmed
 )
 
 // Счётчики исходящего proxy: TrafficStats DPpass — трафик через сервер (D-25).
@@ -116,7 +118,7 @@ func SetAssetDir(dir string) error {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if current != nil {
+	if current != nil || companion != nil {
 		return fail(KindRunning, "каталог геоданных не меняется у запущенного ядра")
 	}
 	if err := os.Setenv(platform.AssetLocation, dir); err != nil {
@@ -140,7 +142,7 @@ func Validate(config []byte) (full bool, err error) {
 	if assets == "" {
 		return false, fail(KindContract, "каталог геоданных не задан (SetAssetDir)")
 	}
-	if current != nil {
+	if current != nil || companion != nil {
 		return false, nil
 	}
 	inst, err := core.New(cfg)
@@ -158,6 +160,19 @@ func Validate(config []byte) (full bool, err error) {
 // (protect.go). С TUN защитник обязателен; без TUN и без защитника сокеты
 // не трогаются. На Windows защитника нет: сокеты привязывает ядро (D-97).
 func Start(config []byte, tun Tun, p Protector) error {
+	return startCore(config, tun, p, nil)
+}
+
+// coreCompanion is an internal platform-owned backend generation. All methods
+// are called under mu; no subscription can construct or select it.
+type coreCompanion interface {
+	newCore(*core.Config) (*core.Instance, error)
+	retire()
+	stop() error
+	running() bool
+}
+
+func startCore(config []byte, tun Tun, p Protector, next coreCompanion) error {
 	cfg, tunIn, err := build(config)
 	if err != nil {
 		return err
@@ -174,7 +189,7 @@ func Start(config []byte, tun Tun, p Protector) error {
 	if assets == "" {
 		return fail(KindContract, "каталог геоданных не задан (SetAssetDir)")
 	}
-	if current != nil {
+	if current != nil || companion != nil {
 		return fail(KindRunning, "ядро уже запущено; сначала Stop")
 	}
 	coreFD, err := attachTun(tun)
@@ -182,10 +197,15 @@ func Start(config []byte, tun Tun, p Protector) error {
 		return &Error{Kind: KindStart, Err: err}
 	}
 	// Учёт соединений (D-106): обёртка диспетчера — всегда, учёт — по SetConnTracking.
-	inst, err := core.New(withConnTracking(cfg))
+	var inst *core.Instance
+	if next == nil {
+		inst, err = core.New(withConnTracking(cfg))
+	} else {
+		companion = next
+		inst, err = next.newCore(cfg)
+	}
 	if err != nil {
-		detachTun(coreFD, tun)
-		return &Error{Kind: KindConfig, Err: err}
+		return rollbackCoreStart(inst, coreFD, tun, &Error{Kind: KindConfig, Err: err})
 	}
 	sm, _ := inst.GetFeature(stats.ManagerType()).(stats.Manager)
 	var up, down stats.Counter
@@ -193,19 +213,50 @@ func Start(config []byte, tun Tun, p Protector) error {
 		up, down = sm.GetCounter(uplinkCounter), sm.GetCounter(downlinkCounter)
 	}
 	if up == nil || down == nil {
-		_ = inst.Close()
-		detachTun(coreFD, tun)
-		return fail(KindConfig, "нет счётчиков исходящего proxy (stats и policy.system.statsOutbound*): конфигурация собрана не компилятором DPpass")
+		return rollbackCoreStart(inst, coreFD, tun, fail(KindConfig, "нет счётчиков исходящего proxy (stats и policy.system.statsOutbound*): конфигурация собрана не компилятором DPpass"))
 	}
 	// Защитник — до Start: исходящие соединения могут начаться сразу.
 	armSockets(p)
 	if err := inst.Start(); err != nil {
-		_ = inst.Close()
-		disarmSockets()
-		detachTun(coreFD, tun)
-		return &Error{Kind: KindStart, Err: err}
+		return rollbackCoreStart(inst, coreFD, tun, &Error{Kind: KindStart, Err: err})
+	}
+	if next != nil && !next.running() {
+		return rollbackCoreStart(inst, coreFD, tun, fail(KindStart, "worker generation retired during startup"))
 	}
 	current, uplink, downlink = inst, up, down
+	return nil
+}
+
+// rollbackCoreStart is called under mu. A failed worker Stop must not make
+// the bridge available for a second core (including ordinary Xray Start).
+func rollbackCoreStart(inst *core.Instance, coreFD int, tun Tun, cause error) error {
+	if companion != nil {
+		companion.retire()
+	}
+	var closeErr error
+	if inst != nil {
+		closeErr = inst.Close()
+	}
+	disarmSockets()
+	detachTun(coreFD, tun)
+	unsetErr := clearTunEnv()
+	if stopErr := stopCompanion(); stopErr != nil {
+		return &Error{Kind: KindStart, Err: errors.Join(cause, closeErr, unsetErr, stopErr)}
+	}
+	if closeErr != nil || unsetErr != nil {
+		return &Error{Kind: KindStart, Err: errors.Join(cause, closeErr, unsetErr)}
+	}
+	return cause
+}
+
+func stopCompanion() error {
+	if companion == nil {
+		return nil
+	}
+	if err := companion.stop(); err != nil {
+		return err
+	}
+	companion = nil
 	return nil
 }
 
@@ -217,19 +268,22 @@ func Start(config []byte, tun Tun, p Protector) error {
 func Stop() error {
 	mu.Lock()
 	defer mu.Unlock()
-	if current == nil {
+	if current == nil && companion == nil {
 		return nil
 	}
-	err := current.Close()
-	current, uplink, downlink = nil, nil, nil
-	// Сокеты, которые остановленное ядро ещё успело бы открыть, не уходят никуда.
+	if companion != nil {
+		companion.retire()
+	}
+	var err error
+	if current != nil {
+		err = current.Close()
+		current, uplink, downlink = nil, nil, nil
+	}
+	// Deny new sockets before releasing the companion's ownership.
 	disarmSockets()
 	unsetErr := clearTunEnv()
-	if err != nil {
-		return &Error{Kind: KindStart, Err: err}
-	}
-	if unsetErr != nil {
-		return &Error{Kind: KindStart, Err: unsetErr}
+	if stopErr := stopCompanion(); err != nil || unsetErr != nil || stopErr != nil {
+		return &Error{Kind: KindStart, Err: errors.Join(err, unsetErr, stopErr)}
 	}
 	return nil
 }
@@ -238,7 +292,7 @@ func Stop() error {
 func Running() bool {
 	mu.Lock()
 	defer mu.Unlock()
-	return current != nil
+	return current != nil && (companion == nil || companion.running())
 }
 
 // Traffic — байты через исходящий proxy с запуска; ok=false — ядро не запущено.
