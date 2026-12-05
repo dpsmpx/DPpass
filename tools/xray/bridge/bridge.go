@@ -31,10 +31,25 @@ import (
 	"github.com/xtls/xray-core/infra/conf"
 	"github.com/xtls/xray-core/infra/conf/serial"
 
-	// Обработчики, транспорты и службы — те же, что у `xray`, которым
-	// шаг hostcheck «Xray» проверяет эталоны компилятора: конфигурацию
-	// принимает та же программа, что её запускает (D-24).
-	_ "github.com/xtls/xray-core/main/distro/all"
+	// Регистрируем обработчики встроенного ядра Xray (D-135). Пакет conf
+	// загружает конфигурацию, отдельный CLI проверяет эталоны компилятора.
+	_ "github.com/xtls/xray-core/app/dispatcher"
+	_ "github.com/xtls/xray-core/app/dns"
+	_ "github.com/xtls/xray-core/app/log"
+	_ "github.com/xtls/xray-core/app/policy"
+	_ "github.com/xtls/xray-core/app/proxyman/inbound"
+	_ "github.com/xtls/xray-core/app/proxyman/outbound"
+	_ "github.com/xtls/xray-core/app/router"
+	_ "github.com/xtls/xray-core/app/stats"
+	_ "github.com/xtls/xray-core/transport/internet/grpc"
+	_ "github.com/xtls/xray-core/transport/internet/httpupgrade"
+	_ "github.com/xtls/xray-core/transport/internet/reality"
+	_ "github.com/xtls/xray-core/transport/internet/splithttp"
+	_ "github.com/xtls/xray-core/transport/internet/tagged/taggedimpl"
+	_ "github.com/xtls/xray-core/transport/internet/tcp"
+	_ "github.com/xtls/xray-core/transport/internet/tls"
+	_ "github.com/xtls/xray-core/transport/internet/udp"
+	_ "github.com/xtls/xray-core/transport/internet/websocket"
 )
 
 // Kind — вид отказа. Числа — договор с engine.xray.XrayFailure.Kind (Kotlin).

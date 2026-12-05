@@ -104,7 +104,9 @@ HOST_MACHINES = {"x86_64": 62, "aarch64": 183}
 # стандартной библиотеки запрещает. Править модуль нельзя (replace запрещён,
 # check_dependencies.py), поэтому запрет снят только для сборки под Android;
 # сама ссылка проверяется компоновщиком (нет символа — сборка падает).
-LDFLAGS_ANDROID = f"-s -w -buildid= -checklinkname=0 -extldflags=-Wl,-z,max-page-size={PAGE_16K}"
+# APS2 поддерживается загрузчиком начиная с API 23, наш minSdk — 26 (D-135).
+ANDROID_ELF_FLAGS = f"-Wl,-z,max-page-size={PAGE_16K},--pack-dyn-relocs=android"
+LDFLAGS_ANDROID = f"-s -w -buildid= -checklinkname=0 -extldflags={ANDROID_ELF_FLAGS}"
 BUILD_FLAGS = ["-buildmode=c-shared", "-trimpath", "-buildvcs=false"]
 
 
@@ -412,7 +414,7 @@ def windows(out_dir, require_tests):
     if wine is None and require_tests:
         raise Missing("нет wine64 — тесты моста для Windows не выполнить (собраны: go test -c)")
     if wine:
-        wenv = dict(os.environ, WINEPREFIX=os.path.join(WINDOWS_OUT, "wine"), WINEDEBUG="-all")
+        wenv = dict(os.environ, WINEPREFIX=os.path.join(WINDOWS_OUT, "wine"), WINEDEBUG="-all", DPPASS_TEST_UNDER_WINE="1")
         r = subprocess.run([wine, test_exe, "-test.count=1"], cwd=TOOL, env=wenv, capture_output=True, text=True, timeout=600)
         if r.returncode != 0 or "PASS" not in r.stdout:
             tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-30:])
@@ -543,7 +545,7 @@ def root_helper_assets(out_dir, abis, kind):
             target.mkdir()
             binary = target / "helper.bin"
             env = dict(env0, GOOS="android", GOARCH=goarch, CC=str(cc), **extra)
-            flags = f"-s -w -buildid= -linkmode external -extldflags=-Wl,-z,max-page-size={PAGE_16K}"
+            flags = f"-s -w -buildid= -linkmode external -extldflags={ANDROID_ELF_FLAGS}"
             run(["go", "build", "-buildmode=pie", "-trimpath", "-buildvcs=false", f"-ldflags={flags}",
                  "-o", str(binary), f"./cmd/dppass-root-{kind}"], env, f"ROOT {kind} {abi}")
             if binary.stat().st_size > ROOT_HELPER_MAX_BYTES:

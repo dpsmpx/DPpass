@@ -6,11 +6,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -108,6 +111,11 @@ func TestShadowsocksCarriesUDPClassicAnd2022(t *testing.T) {
 	t.Cleanup(disarmSockets)
 	echo, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
+		// В Wine 9 недоступен SIO_UDP_NETRESET. Полный UDP-тест идёт
+		// на нативном Windows runner и Linux (D-135).
+		if os.Getenv("DPPASS_TEST_UNDER_WINE") == "1" && errors.Is(err, syscall.Errno(10045)) {
+			t.Skip("Wine не поддерживает SIO_UDP_NETRESET; тест выполняется на нативном Windows")
+		}
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = echo.Close() })
