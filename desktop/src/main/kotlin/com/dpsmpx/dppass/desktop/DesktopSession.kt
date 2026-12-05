@@ -195,6 +195,7 @@ class DesktopSession(
     private val recovery = RecoveryJobSlot()
 
     private val lock = Mutex()
+    private val archiveImport = AtomicBoolean(false)
 
     // Окно зовёт с потока EDT, автообновление (D-77) — из фона.
     @Volatile
@@ -227,12 +228,39 @@ class DesktopSession(
     @Volatile
     private var usageMeter: UsageMeter? = null
 
+    @Synchronized
     fun connect(preferred: ProfileId?) {
-        if (disconnectRequested.get() || job?.isActive == true) return
+        if (archiveImport.get() || disconnectRequested.get() || job?.isActive == true) return
         job = scope.launch {
             lock.withLock {
-                if (!disconnectRequested.get()) connectNow(preferred)
+                if (!archiveImport.get() && !disconnectRequested.get()) connectNow(preferred)
             }
+        }
+    }
+
+    /** Hold the same session lock as connect/reconnect until offline restore finishes. */
+    @Synchronized
+    private fun beginArchiveImport(): Boolean {
+        if (archiveImport.get() || disconnectRequested.get() || job?.isActive == true || !lock.tryLock()) return false
+        if (on || session != null || tunnel != null ||
+            (state.value != SessionStatus.Disconnected && state.value !is SessionStatus.Failed)
+        ) {
+            lock.unlock()
+            return false
+        }
+        archiveImport.set(true)
+        return true
+    }
+
+    internal suspend fun <T> withArchiveImport(block: suspend () -> Outcome<T>): Outcome<T> {
+        if (!beginArchiveImport()) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "остановите подключение перед импортом архива")
+        }
+        return try {
+            block()
+        } finally {
+            lock.unlock()
+            archiveImport.set(false)
         }
     }
 
@@ -273,7 +301,7 @@ class DesktopSession(
     fun reconnect(preferred: ProfileId?) = reconnectGuarded(preferred) { true }
 
     private fun reconnectGuarded(preferred: ProfileId?, stillCurrent: () -> Boolean) {
-        fun allowed() = !disconnectRequested.get() && stillCurrent()
+        fun allowed() = !archiveImport.get() && !disconnectRequested.get() && stillCurrent()
         if (!allowed()) return
         val running = job
         job = scope.launch {
@@ -325,7 +353,7 @@ class DesktopSession(
     }
 
     private fun restart() {
-        if (disconnectRequested.get()) return
+        if (archiveImport.get() || disconnectRequested.get()) return
         if (!canRestartInPlace()) {
             if (on) reconnect(prefs.selectedServer) else connect(prefs.selectedServer)
             return

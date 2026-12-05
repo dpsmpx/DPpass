@@ -1,0 +1,188 @@
+package com.dpsmpx.dppass.desktop.ui
+
+import com.dpsmpx.dppass.connection.PortableRegistrationMode
+import com.dpsmpx.dppass.connection.PortableSubscriptionArchive
+import com.dpsmpx.dppass.connection.PortableSubscriptionPreview
+import com.dpsmpx.dppass.desktop.DesktopGraph
+import com.dpsmpx.dppass.desktop.DesktopPrefs
+import com.dpsmpx.dppass.desktop.DesktopSession
+import com.dpsmpx.dppass.desktop.PortableArchiveFile
+import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.diagnostics.map
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.awt.Component
+import java.awt.GridLayout
+import java.io.File
+import javax.swing.JCheckBox
+import javax.swing.JFileChooser
+import javax.swing.JLabel
+import javax.swing.JOptionPane
+import javax.swing.JPanel
+import javax.swing.JPasswordField
+import javax.swing.filechooser.FileNameExtensionFilter
+
+/** One operation at a time; passwords and plaintext are never clipboard data. */
+internal class PortableArchiveFlow(
+    private val parent: Component,
+    private val graph: DesktopGraph,
+    private val prefs: DesktopPrefs,
+    private val session: DesktopSession,
+    private val scope: CoroutineScope,
+    private val changed: () -> Unit,
+) {
+    private var busy = false
+
+    fun menu() {
+        if (busy) return info("Операция с архивом уже выполняется.")
+        val choices = arrayOf("Экспорт…", "Импорт…", "Отмена")
+        when (JOptionPane.showOptionDialog(
+            parent, "Зашифрованный переносимый архив подписок DPpass.", TITLE,
+            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, choices, choices[0],
+        )) {
+            0 -> export()
+            1 -> importFile()
+        }
+    }
+
+    private fun chooser() = JFileChooser().apply {
+        fileFilter = FileNameExtensionFilter("DPpass (*.dppsub)", "dppsub")
+    }
+
+    private fun export() {
+        val chooser = chooser().apply { selectedFile = File("dppass-subscriptions.dppsub") }
+        if (chooser.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return
+        val selected = chooser.selectedFile
+        val target = if (selected.name.endsWith(".dppsub", ignoreCase = true)) selected else File(selected.parentFile, selected.name + ".dppsub")
+        val first = JPasswordField(24)
+        val second = JPasswordField(24)
+        val include = JCheckBox("Включить прежние идентификаторы регистрации")
+        val form = JPanel(GridLayout(0, 1, 0, Widgets.STEP)).apply {
+            add(note("Архив содержит секреты. Используйте длинный уникальный пароль. Утерянный пароль не восстанавливается. Существующий файл не заменяется."))
+            add(JLabel("Пароль (12–256 символов):"))
+            add(first)
+            add(JLabel("Повторите пароль:"))
+            add(second)
+            add(include)
+        }
+        val confirmed = confirm(form, "Экспорт архива")
+        val password = first.password
+        val repeat = second.password
+        first.text = ""
+        second.text = ""
+        val valid = password.size in 12..256 && password.contentEquals(repeat)
+        repeat.fill('\u0000')
+        if (!confirmed || !valid) {
+            password.fill('\u0000')
+            if (confirmed) info("Пароли не совпадают или имеют недопустимую длину.")
+            return
+        }
+        val preferred = prefs.selectedServer
+        val includeRegistration = include.isSelected
+        busy = true
+        scope.launch(Edt, start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val ok = withContext(Dispatchers.IO) {
+                    val result = graph.core.subscriptions.exportPortable(password, includeRegistration, preferred)
+                    val bytes = result.valueOrNull() ?: return@withContext false
+                    try {
+                        PortableArchiveFile.writeNew(target.toPath(), bytes)
+                    } finally {
+                        bytes.fill(0)
+                    }
+                }
+                info(if (ok) "Зашифрованный архив сохранён." else "Архив не сохранён. Проверьте пароль, данные и выберите новое имя файла.")
+            } finally {
+                password.fill('\u0000')
+                busy = false
+            }
+        }
+    }
+
+    private fun importFile() {
+        val chooser = chooser()
+        if (chooser.showOpenDialog(parent) != JFileChooser.APPROVE_OPTION) return
+        val path = chooser.selectedFile.toPath()
+        val field = JPasswordField(24)
+        val confirmed = confirm(field, "Пароль архива")
+        val password = field.password
+        field.text = ""
+        if (!confirmed) {
+            password.fill('\u0000')
+            return
+        }
+        busy = true
+        scope.launch(Edt, start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val checked = withContext(Dispatchers.IO) {
+                    val bytes = PortableArchiveFile.read(path) ?: return@withContext null
+                    try {
+                        PortableSubscriptionArchive.inspect(bytes, password).valueOrNull()
+                    } finally {
+                        bytes.fill(0)
+                    }
+                }
+                password.fill('\u0000')
+                if (checked == null) {
+                    info("Архив не прочитан: неверный пароль, формат или размер.")
+                } else {
+                    preview(checked)
+                }
+            } finally {
+                password.fill('\u0000')
+                busy = false
+            }
+        }
+    }
+
+    private suspend fun preview(preview: PortableSubscriptionPreview) {
+        val registration = JCheckBox("То же устройство; поставщик разрешает восстановить прежнюю регистрацию").apply {
+            isEnabled = preview.registrationCount > 0
+        }
+        val full = JCheckBox("Восстановить принятые профили и их маршрутизацию/DNS").apply {
+            isEnabled = preview.acceptedProfileCount > 0
+        }
+        val form = JPanel(GridLayout(0, 1, 0, Widgets.STEP)).apply {
+            add(JLabel("Подписок: ${preview.subscriptionCount}; регистраций: ${preview.registrationCount}; профилей: ${preview.acceptedProfileCount}"))
+            add(note("Существующие подписки не заменяются. Запросов поставщику и запуска VPN не будет. Полное восстановление требует пустой книги и истории активаций. На другом устройстве оставьте прежнюю регистрацию выключенной."))
+            add(registration)
+            add(full)
+        }
+        if (!confirm(form, "Подтвердите офлайн-импорт")) return
+        val mode = if (registration.isSelected) PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS else PortableRegistrationMode.NEW_REGISTRATION
+        val restoreProfiles = full.isSelected
+        val result = withContext(NonCancellable + Dispatchers.IO) {
+            session.withArchiveImport {
+                if (restoreProfiles) {
+                    graph.core.subscriptions.restorePortableWithConfig(preview, mode).map {
+                        prefs.selectedServer = it.selectedProfile
+                        "Восстановлено подписок: ${it.subscriptions}, профилей: ${it.profiles}. Автообновление выключено."
+                    }
+                } else {
+                    graph.core.subscriptions.mergePortableSources(preview, mode).map {
+                        "Добавлено: ${it.added}; существующих пропущено: ${it.skippedExisting}."
+                    }
+                }
+            }
+        }
+        changed()
+        when (result) {
+            is Outcome.Success -> info(result.value)
+            is Outcome.Failure -> info("Импорт не выполнен. Остановите VPN; проверьте конфликты и состояние хранилища. Полное восстановление требует пустого состояния.")
+        }
+    }
+
+    private fun confirm(content: Component, title: String): Boolean =
+        JOptionPane.showConfirmDialog(parent, content, title, JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION
+
+    private fun note(text: String) = Widgets.note().apply { this.text = text; columns = 48 }
+    private fun info(text: String) = JOptionPane.showMessageDialog(parent, note(text), TITLE, JOptionPane.INFORMATION_MESSAGE)
+
+    private companion object {
+        const val TITLE = "Резервная копия подписок"
+    }
+}

@@ -46,6 +46,7 @@ class SubscriptionsPanel(
      */
     private val applied: (SubscriptionRun) -> Unit = {},
     /** Смена маршрутизации без новых серверов (списки поставщика, D-94): переподключить, если туннель поднят. */
+    private val portableBackup: () -> Unit = {},
     private val reconnect: () -> Unit = {},
 ) : JPanel(BorderLayout()) {
     private val model = DefaultListModel<Subscription>()
@@ -90,6 +91,7 @@ class SubscriptionsPanel(
                             }
                         },
                     )
+                    add(Widgets.button("Резервная копия…") { portableBackup() })
                     add(Widgets.button("Удалить…") { remove() })
                 },
                 BorderLayout.CENTER,

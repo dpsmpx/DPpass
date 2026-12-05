@@ -60,9 +60,17 @@ class DesktopWindow(
             servers.refresh()
             connect.render(session.status.value)
         }
-        subscriptions = SubscriptionsPanel(graph, scope, changed, { run ->
-            session.reconnectAfterSubscriptionUpdate(run)
-        }) { session.reconnectIfConnected() }
+        lateinit var portable: PortableArchiveFlow
+        subscriptions = SubscriptionsPanel(
+            graph, scope, changed,
+            applied = { run -> session.reconnectAfterSubscriptionUpdate(run) },
+            portableBackup = { portable.menu() },
+            reconnect = { session.reconnectIfConnected() },
+        )
+        portable = PortableArchiveFlow(frame, graph, prefs, session, scope) {
+            subscriptions.reload()
+            changed()
+        }
         val import = ImportFlow(graph, scope, { frame }, subscriptions, changed, {
             relays?.let {
                 it.reload()
