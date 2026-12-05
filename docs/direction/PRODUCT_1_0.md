@@ -339,6 +339,21 @@ B2 CI 47531297869/47531297898 PASS, физическая приёмка
 
 ## B4 — прозрачная раздача VPN через Wi-Fi
 
+B4.1 (D-120): существующий код уже содержит ROOT claim/interlock,
+local-only AP, TUN handoff, ingress, DNS, IPv6/forward guards, egress,
+health/cleanup и RootHotspotManual device suite. Не переписывать.
+Production ShareScreen до сих пор только read-only: RuntimeFactory
+требует независимые AP ownership и traffic proof, activationAllowed
+в Readiness всегда false. Экспериментальный local-only AP не равен
+обычной системной точке доступа. Первый новый срез: отчёт раздельно
+показывает фактическую активность tethering, аппаратный HAL (stopped
+не равен disabled) и BPF, проверяет два одинаковых dumpsys snapshot,
+не выдаёт имена интерфейсов, IP или сырой dump и не меняет настройки.
+Следующий B4.2 — воспроизводимая физическая матрица двух устройств,
+подтверждение владения AP и отсутствия обхода (включая offload);
+затем решение о подключении production runtime. Без ROOT и для
+обычной системной AP нужна отдельная проверка возможностей OEM.
+
 - [ ] Продолжить действующее направление D-120. Получатель подключается
       к обычной системной точке доступа и получает интернет через
       выбранный VPN-выход DPpass без приложения, прокси, IP и порта.

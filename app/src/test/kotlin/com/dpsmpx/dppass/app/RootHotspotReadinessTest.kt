@@ -54,7 +54,8 @@ class RootHotspotReadinessTest {
                 "printf 'present" in script -> "absent\n"
                 "dumpsys tethering --short" in script ->
                     "Tethering:\nTether state:\nUpstream wanted: false\n" +
-                        "Current upstream interface(s): null\nHardware offload:\nfixture\nLog:\n<log removed for brevity>\n"
+                        "Current upstream interface(s): null\nHardware offload:\nOffload disabled\n" +
+                        "BPF offload:\nmIsBpfEnabled: false\nPolling not started\nLog:\n<log removed for brevity>\n"
                 "ip -o link show" in script -> "1: lo: <LOOPBACK> mtu 65536\n"
                 "ip -4 -o addr show" in script -> "1: lo inet 127.0.0.1/8 scope host lo\n"
                 else -> error("unexpected mutation")
@@ -63,7 +64,37 @@ class RootHotspotReadinessTest {
         })
         val report = RootHotspotReadiness(root).inspect()
         assertTrue(report.observationsReady)
+        assertTrue(RootHotspotReadiness.Check.OFFLOAD_DISABLED in report.passed)
+        assertEquals(RootHotspotReadiness.TetherActivity.IDLE, report.activity)
         assertEquals(RootHotspotReadiness.ClaimStatus.ABSENT, report.claim)
         assertFalse(report.activationAllowed)
+    }
+
+    @Test fun activeTetheringAndBpfVetoAreVisibleWithoutRawNetworkDetails() {
+        val root = RootHotspotRootAccess({ args, _ ->
+            val script = args.last()
+            val output = when {
+                "baseline_available" in script -> "baseline_available\n"
+                "printf 'present" in script -> "absent\n"
+                "dumpsys tethering --short" in script ->
+                    "Tethering:\nTether state:\nwlan7 - TetheredState - lastError = 0\nUpstream wanted: true\n" +
+                        "Current upstream interface(s): rmnet9\nHardware offload:\nOffload HALs not started\n" +
+                        "BPF offload:\nmIsBpfEnabled: true\nLog:\n<log removed for brevity>\n"
+                "ip -o link show" in script -> "1: lo: <LOOPBACK> mtu 65536\n"
+                "ip -4 -o addr show" in script -> "1: lo inet 127.0.0.1/8 scope host lo\n"
+                else -> error("unexpected mutation")
+            }
+            RootCommandRunner.CompleteResult(0, output)
+        })
+        val report = RootHotspotReadiness(root).inspect()
+        assertEquals(RootHotspotReadiness.TetherActivity.TETHERED, report.activity)
+        assertEquals(RootHotspotOffloadEvidence.Hardware.STOPPED, report.hardware)
+        assertEquals(RootHotspotOffloadEvidence.Bpf.ENABLED, report.bpf)
+        assertTrue(RootHotspotReadiness.Check.OFFLOAD_DISABLED in report.failed)
+        assertTrue(RootHotspotReadiness.Check.TETHER_IDLE in report.failed)
+        assertFalse(report.observationsReady)
+        assertFalse(report.activationAllowed)
+        assertFalse(report.toString().contains("wlan7"))
+        assertFalse(report.toString().contains("rmnet9"))
     }
 }

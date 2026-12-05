@@ -11,6 +11,7 @@ import android.view.View
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.PairingLink
 import com.dpsmpx.dppass.app.RootHotspotReadiness
+import com.dpsmpx.dppass.app.RootHotspotOffloadEvidence
 import com.dpsmpx.dppass.app.RootHotspotRootAccess
 import com.dpsmpx.dppass.app.RootHotspotWifiReadiness
 import com.dpsmpx.dppass.app.TetherInterfaces
@@ -394,6 +395,25 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
                         ),
                     )
                     line(R.string.root_share_tether_check, RootHotspotReadiness.Check.TETHER_IDLE in root.passed)
+                    appendLine(context.getString(R.string.root_share_activity, context.getString(when (root.activity) {
+                        RootHotspotReadiness.TetherActivity.IDLE -> R.string.root_share_activity_idle
+                        RootHotspotReadiness.TetherActivity.LOCAL_ONLY -> R.string.root_share_activity_local
+                        RootHotspotReadiness.TetherActivity.TETHERED -> R.string.root_share_activity_tethered
+                        RootHotspotReadiness.TetherActivity.OTHER -> R.string.root_share_activity_other
+                        RootHotspotReadiness.TetherActivity.UNKNOWN -> R.string.root_share_check_unconfirmed
+                    })))
+                    appendLine(context.getString(R.string.root_share_hw_offload, context.getString(when (root.hardware) {
+                        RootHotspotOffloadEvidence.Hardware.DISABLED -> R.string.root_share_offload_disabled
+                        RootHotspotOffloadEvidence.Hardware.STOPPED -> R.string.root_share_offload_stopped
+                        RootHotspotOffloadEvidence.Hardware.STARTED -> R.string.root_share_offload_enabled
+                        RootHotspotOffloadEvidence.Hardware.UNKNOWN -> R.string.root_share_check_unconfirmed
+                    })))
+                    appendLine(context.getString(R.string.root_share_bpf_offload, context.getString(when (root.bpf) {
+                        RootHotspotOffloadEvidence.Bpf.DISABLED -> R.string.root_share_offload_disabled
+                        RootHotspotOffloadEvidence.Bpf.ENABLED -> R.string.root_share_offload_enabled
+                        RootHotspotOffloadEvidence.Bpf.UNKNOWN -> R.string.root_share_check_unconfirmed
+                    })))
+                    line(R.string.root_share_offload_check, RootHotspotReadiness.Check.OFFLOAD_DISABLED in root.passed)
                     line(R.string.root_share_inventory_check, RootHotspotReadiness.Check.INVENTORY in root.passed)
                     append(context.getString(R.string.root_share_activation_blocked))
                 }
