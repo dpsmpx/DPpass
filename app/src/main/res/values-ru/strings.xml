@@ -1234,6 +1234,15 @@
     <string name="service_batch_stopping">Остановка после текущей пробы…</string>
     <string name="service_batch_complete">Серия измерений завершена.</string>
     <string name="service_batch_cancelled">Серия измерений остановлена.</string>
+    <string name="service_route_apply">Временно применить</string>
+    <string name="service_route_title">Временные маршруты сервисов</string>
+    <string name="service_route_confirm">Направлять новые TLS TCP/443 соединения к %1$s через %2$s до %3$d секунд? Только точные доменные назначения с совпадающим TLS SNI. DIRECT и BLOCK имеют приоритет. Существующие потоки и основной сервер не меняются.</string>
+    <string name="service_route_applied">Ядро приняло временное правило до %1$d секунд. Оно влияет только на новые подходящие потоки.</string>
+    <string name="service_route_unavailable">Ядро не подтвердило временный маршрут.</string>
+    <string name="service_route_row">%1$s → %2$s, до %3$d секунд</string>
+    <string name="service_route_pending">Снятие не подтверждено; действует независимый нативный срок.</string>
+    <string name="service_route_empty">Нет временных маршрутов.</string>
+    <string name="service_route_clear">Вернуть базовые маршруты</string>
     <string name="service_probe_title">Проба сервиса</string>
     <string name="service_probe_unavailable">Нужны обычное подключение Xray в режиме локального прокси, включённое обучение и точный разрешённый домен в активном профиле.</string>
     <string name="service_probe_confirm">Отправить один HTTPS HEAD-запрос к %1$s:443? До 10 секунд и 16 КиБ TLS-потока. DNS и накладные расходы туннеля не входят в лимит. Штатная маршрутизация; без смены сервера.</string>

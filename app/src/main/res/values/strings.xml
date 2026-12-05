@@ -1205,6 +1205,15 @@
     <string name="service_batch_stopping">Stopping after the current probe…</string>
     <string name="service_batch_complete">Measurement series completed.</string>
     <string name="service_batch_cancelled">Measurement series stopped.</string>
+    <string name="service_route_apply">Temporarily apply</string>
+    <string name="service_route_title">Temporary service routes</string>
+    <string name="service_route_confirm">Route new TLS TCP/443 connections to %1$s via %2$s for up to %3$d seconds? Only exact domain destinations with matching TLS SNI. DIRECT and BLOCK take precedence. Existing flows and the main server do not change.</string>
+    <string name="service_route_applied">The core accepted the temporary rule for up to %1$d seconds. Only new matching flows are affected.</string>
+    <string name="service_route_unavailable">The core did not acknowledge the temporary route.</string>
+    <string name="service_route_row">%1$s → %2$s, up to %3$d seconds</string>
+    <string name="service_route_pending">Removal not confirmed; independent native expiry still applies.</string>
+    <string name="service_route_empty">No temporary routes.</string>
+    <string name="service_route_clear">Restore base routes</string>
     <string name="service_probe_title">Measure service</string>
     <string name="service_probe_unavailable">Requires an ordinary Xray local proxy session, learning enabled, and an exact allowed domain in the active profile.</string>
     <string name="service_probe_confirm">Send one HTTPS HEAD request to %1$s:443? Up to 10 seconds and 16 KiB of TLS stream data. DNS and tunnel overhead are excluded. Normal routing is used; no server switching.</string>

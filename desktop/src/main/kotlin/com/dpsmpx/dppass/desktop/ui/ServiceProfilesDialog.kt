@@ -9,6 +9,8 @@ import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.connection.ServiceProbeChoice
 import com.dpsmpx.dppass.connection.ServiceProbeBatch
 import com.dpsmpx.dppass.connection.ServiceProbeBatchStatus
+import com.dpsmpx.dppass.connection.ServiceRouteChoice
+import com.dpsmpx.dppass.connection.ServiceRouteApplyStatus
 import com.dpsmpx.dppass.connection.ServiceProbeRequestResult
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JButton
@@ -70,7 +72,7 @@ class ServiceProfilesDialog(
         if (busy) return
         busy = true
         scope.launch(Edt) {
-            val result = withContext(Dispatchers.IO) { action() }
+            val result = withContext(Dispatchers.IO) { action().also { probes.reconcileRoutes() } }
             busy = false
             if (result is Outcome.Failure) error(result.errors.first().message)
             show()
@@ -203,7 +205,9 @@ class ServiceProfilesDialog(
         if (busy) return
         busy = true
         scope.launch(Edt) {
-            val (comparison, names) = withContext(Dispatchers.IO) { probes.compare(choice) to candidateNames() }
+            val (comparison, names, route) = withContext(Dispatchers.IO) {
+                Triple(probes.compare(choice), candidateNames(), probes.prepareRoute(choice))
+            }
             busy = false
             val rows = comparison.candidates.map { row ->
                 val name = names[row.profileId] ?: row.profileId.value
@@ -215,7 +219,62 @@ class ServiceProfilesDialog(
             } ?: "Достаточного преимущества не подтверждено; переключение не предлагается."
             val note = "Только успешные HTTPS-ответы за последние 30 минут или меньше, в той же наблюдаемой сети и конфигурации. Сделайте замеры, вручную смените сервер и повторите. Это не скорость, игровой пинг или вероятность успеха."
             val message = (listOf(choice.host, note) + rows.ifEmpty { listOf("Нет свежих замеров.") } + advice).joinToString("\n\n")
-            JOptionPane.showMessageDialog(parent, message, "Сравнение сервисных задержек", JOptionPane.INFORMATION_MESSAGE)
+            if (route == null) {
+                JOptionPane.showMessageDialog(parent, message, "Сравнение сервисных задержек", JOptionPane.INFORMATION_MESSAGE)
+                show()
+            } else {
+                val selected = JOptionPane.showOptionDialog(parent, message, "Сравнение сервисных задержек",
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null,
+                    arrayOf("Закрыть", "Временно применить"), "Закрыть")
+                if (selected == 1) reviewRoute(route, names[route.candidate] ?: route.candidate.value) else show()
+            }
+        }
+    }
+
+    private fun reviewRoute(route: ServiceRouteChoice, name: String) {
+        if (busy) return
+        if (!confirm("Временно направлять новые TLS TCP/443 соединения к ${route.host} через «$name» до ${(route.maxMillis + 999) / 1000} сек? " +
+                "Только точное доменное назначение с совпадающим TLS SNI. DIRECT/BLOCK имеют приоритет. Существующие потоки и основной сервер не меняются.")) return
+        busy = true
+        scope.launch(Edt) {
+            val result = withContext(Dispatchers.IO) { probes.applyRoute(route) }
+            busy = false
+            val message = when (result.status) {
+                ServiceRouteApplyStatus.APPLIED -> "Временное правило принято ядром до ${(result.ttlMillis + 999) / 1000} сек. Оно действует только на новые подходящие потоки."
+                ServiceRouteApplyStatus.STALE -> "Рекомендация устарела. Повторите сравнение."
+                ServiceRouteApplyStatus.BUSY -> "Достигнут лимит правил или ожидается снятие."
+                ServiceRouteApplyStatus.UNAVAILABLE -> "Ядро не подтвердило временный маршрут."
+            }
+            JOptionPane.showMessageDialog(parent, message, "Временные маршруты", JOptionPane.INFORMATION_MESSAGE)
+            show()
+        }
+    }
+
+    private fun showRoutes() {
+        if (busy) return
+        busy = true
+        scope.launch(Edt) {
+            val (routes, names) = withContext(Dispatchers.IO) { probes.routeStatuses() to candidateNames() }
+            busy = false
+            val rows = routes.map {
+                "${it.host} → ${names[it.candidate] ?: it.candidate.value}, до ${(it.remainingMillis + 999) / 1000} сек" +
+                    if (it.removalPending) " · снятие не подтверждено" else ""
+            }
+            val message = rows.ifEmpty { listOf("Нет временных маршрутов.") }.joinToString("\n\n")
+            if (routes.isEmpty()) {
+                JOptionPane.showMessageDialog(parent, message, "Временные маршруты", JOptionPane.INFORMATION_MESSAGE)
+                show()
+                return@launch
+            }
+            val selected = JOptionPane.showOptionDialog(parent, message, "Временные маршруты",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null,
+                arrayOf("Закрыть", "Вернуть базовые маршруты"), "Закрыть")
+            if (selected == 1) {
+                busy = true
+                val ok = withContext(Dispatchers.IO) { probes.clearRoutes() }
+                busy = false
+                if (!ok) JOptionPane.showMessageDialog(parent, "Снятие не подтверждено; правила истекут по нативному сроку.")
+            }
             show()
         }
     }
@@ -276,6 +335,7 @@ class ServiceProfilesDialog(
             actions += "Проба сервиса" to { chooseProbe(s) }
             actions += "Сравнение сервисных задержек" to { chooseProbe(s, compare = true) }
         }
+        actions += "Временные маршруты" to { showRoutes() }
         actions += "Сбросить наблюдения" to {
             if (confirm("Удалить локальные агрегаты обучения и результаты проб?")) {
                 busy = true

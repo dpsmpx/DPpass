@@ -15,6 +15,8 @@ import com.dpsmpx.dppass.connection.ServiceProfileEditor
 import com.dpsmpx.dppass.connection.ServiceProbeChoice
 import com.dpsmpx.dppass.connection.ServiceProbeBatch
 import com.dpsmpx.dppass.connection.ServiceProbeBatchStatus
+import com.dpsmpx.dppass.connection.ServiceRouteChoice
+import com.dpsmpx.dppass.connection.ServiceRouteApplyStatus
 import com.dpsmpx.dppass.connection.ServiceProbeRequestResult
 import com.dpsmpx.dppass.core.ProfileId
 import java.util.concurrent.atomic.AtomicBoolean
@@ -50,7 +52,9 @@ class ServiceProfilesDialog(private val host: Host) {
 
     private fun save(action: () -> Outcome<ServiceProfileState>) {
         host.scope.launch {
-            val result = withContext(Dispatchers.IO) { action() }
+            val result = withContext(Dispatchers.IO) {
+                action().also { host.graph?.core?.serviceProbeController?.reconcileRoutes() }
+            }
             if (result is Outcome.Failure) host.problem(label(R.string.settings_not_applied), result.errors.first())
             show()
         }
@@ -173,9 +177,10 @@ class ServiceProfilesDialog(private val host: Host) {
     private fun showComparison(choice: ServiceProbeChoice) {
         val core = host.graph?.core ?: return
         host.scope.launch {
-            val (comparison, names) = withContext(Dispatchers.IO) {
-                core.serviceProbeController.compare(choice) to
-                    core.activation.state.activeConfig?.profiles.orEmpty().associate { it.id to it.name }
+            val (comparison, names, route) = withContext(Dispatchers.IO) {
+                Triple(core.serviceProbeController.compare(choice),
+                    core.activation.state.activeConfig?.profiles.orEmpty().associate { it.id to it.name },
+                    core.serviceProbeController.prepareRoute(choice))
             }
             val rows = comparison.candidates.map { row ->
                 val name = names[row.profileId] ?: row.profileId.value
@@ -187,8 +192,57 @@ class ServiceProfilesDialog(private val host: Host) {
             } ?: label(R.string.service_compare_no_advice)
             val message = (listOf(choice.host, label(R.string.service_compare_note)) +
                 rows.ifEmpty { listOf(label(R.string.service_compare_empty)) } + advice).joinToString("\n\n")
-            dialog(AlertDialog.Builder(context).setTitle(R.string.service_compare_title).setMessage(message)
-                .setPositiveButton(android.R.string.ok) { _, _ -> show() })
+            val builder = AlertDialog.Builder(context).setTitle(R.string.service_compare_title).setMessage(message)
+                .setPositiveButton(android.R.string.ok) { _, _ -> show() }
+            if (route != null) builder.setNeutralButton(R.string.service_route_apply) { _, _ ->
+                reviewRoute(route, names[route.candidate] ?: route.candidate.value)
+            }
+            dialog(builder)
+        }
+    }
+
+    private fun reviewRoute(route: ServiceRouteChoice, name: String) {
+        val core = host.graph?.core ?: return
+        val message = context.getString(R.string.service_route_confirm, route.host, name, (route.maxMillis + 999) / 1000)
+        dialog(AlertDialog.Builder(context).setTitle(R.string.service_route_apply).setMessage(message)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                host.scope.launch {
+                    val result = withContext(Dispatchers.IO) { core.serviceProbeController.applyRoute(route) }
+                    val status = when (result.status) {
+                        ServiceRouteApplyStatus.APPLIED -> context.getString(R.string.service_route_applied, (result.ttlMillis + 999) / 1000)
+                        ServiceRouteApplyStatus.STALE -> label(R.string.service_probe_stale)
+                        ServiceRouteApplyStatus.BUSY -> label(R.string.service_probe_busy)
+                        ServiceRouteApplyStatus.UNAVAILABLE -> label(R.string.service_route_unavailable)
+                    }
+                    dialog(AlertDialog.Builder(context).setTitle(R.string.service_route_title).setMessage(status)
+                        .setPositiveButton(android.R.string.ok) { _, _ -> show() })
+                }
+            }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun showRoutes() {
+        val core = host.graph?.core ?: return
+        host.scope.launch {
+            val (routes, names) = withContext(Dispatchers.IO) {
+                core.serviceProbeController.routeStatuses() to
+                    core.activation.state.activeConfig?.profiles.orEmpty().associate { it.id to it.name }
+            }
+            val rows = routes.map {
+                context.getString(R.string.service_route_row, it.host, names[it.candidate] ?: it.candidate.value,
+                    (it.remainingMillis + 999) / 1000) + if (it.removalPending) " · " + label(R.string.service_route_pending) else ""
+            }
+            val builder = AlertDialog.Builder(context).setTitle(R.string.service_route_title)
+                .setMessage(rows.ifEmpty { listOf(label(R.string.service_route_empty)) }.joinToString("\n\n"))
+                .setPositiveButton(android.R.string.ok) { _, _ -> show() }
+            if (routes.isNotEmpty()) builder.setNeutralButton(R.string.service_route_clear) { _, _ ->
+                host.scope.launch {
+                    val ok = withContext(Dispatchers.IO) { core.serviceProbeController.clearRoutes() }
+                    if (!ok) dialog(AlertDialog.Builder(context).setTitle(R.string.service_route_title)
+                        .setMessage(R.string.service_route_pending).setPositiveButton(android.R.string.ok) { _, _ -> show() })
+                    else show()
+                }
+            }
+            dialog(builder)
         }
     }
 
@@ -246,6 +300,7 @@ class ServiceProfilesDialog(private val host: Host) {
             actions += label(R.string.service_probe_title) to { chooseProbe(state) }
             actions += label(R.string.service_compare_title) to { chooseProbe(state, compare = true) }
         }
+        actions += label(R.string.service_route_title) to { showRoutes() }
         actions += label(R.string.service_reset) to {
             confirm(R.string.service_reset) {
                 host.scope.launch {
