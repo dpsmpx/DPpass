@@ -5,6 +5,7 @@ import com.dpsmpx.dppass.connection.ServiceFirewallStatus
 import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.connection.ServiceProfileEditor
 import com.dpsmpx.dppass.connection.ServiceProbeController
+import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.connection.ServiceProbeChoice
 import com.dpsmpx.dppass.connection.ServiceProbeRequestStatus
 import com.dpsmpx.dppass.connection.ServiceProfileState
@@ -39,6 +40,7 @@ class ServiceProfilesDialog(
     private val scope: CoroutineScope,
     private val firewall: ServiceFirewallController,
     private val probes: ServiceProbeController,
+    private val candidateNames: () -> Map<ProfileId, String>,
 ) {
     private val editor = ServiceProfileEditor(service)
     private var busy = false
@@ -89,7 +91,7 @@ class ServiceProfilesDialog(
         return "Область: $area; правил: ${applied.ruleCount}; применённая ревизия: ${current.appliedSavedRevision}. $status"
     }
 
-    private fun chooseProbe(s: ServiceProfileState) {
+    private fun chooseProbe(s: ServiceProfileState, compare: Boolean = false) {
         if (busy) return
         busy = true
         scope.launch(Edt) {
@@ -104,7 +106,32 @@ class ServiceProfilesDialog(
                 "Выберите явно настроенный точный домен.")
             if (i < 0) return@launch
             val choice = choices[i]
+            if (compare) {
+                showComparison(choice)
+                return@launch
+            }
             if (confirm("Один HTTPS HEAD-запрос к ${choice.host}:443? До 10 секунд и 16 КиБ TLS-потока. DNS и накладные расходы туннеля не включены. Запрос идёт по штатной маршрутизации; смены сервера не будет.")) runProbe(choice)
+        }
+    }
+
+    private fun showComparison(choice: ServiceProbeChoice) {
+        if (busy) return
+        busy = true
+        scope.launch(Edt) {
+            val (comparison, names) = withContext(Dispatchers.IO) { probes.compare(choice) to candidateNames() }
+            busy = false
+            val rows = comparison.candidates.map { row ->
+                val name = names[row.profileId] ?: row.profileId.value
+                "$name: ${row.samples} замеров, медиана ${row.medianMillis} мс, диапазон ${row.minMillis}–${row.maxMillis} мс" +
+                    if (row.incumbent) " (текущий)" else ""
+            }
+            val advice = comparison.suggested?.let {
+                "По HTTPS-задержке стоит проверить сервер «${names[it] ?: it.value}». Подключение не изменено."
+            } ?: "Достаточного преимущества не подтверждено; переключение не предлагается."
+            val note = "Только успешные HTTPS-ответы за последние 30 минут или меньше, в той же наблюдаемой сети и конфигурации. Сделайте замеры, вручную смените сервер и повторите. Это не скорость, игровой пинг или вероятность успеха."
+            val message = (listOf(choice.host, note) + rows.ifEmpty { listOf("Нет свежих замеров.") } + advice).joinToString("\n\n")
+            JOptionPane.showMessageDialog(parent, message, "Сравнение сервисных задержек", JOptionPane.INFORMATION_MESSAGE)
+            show()
         }
     }
 
@@ -153,7 +180,10 @@ class ServiceProfilesDialog(
         actions += (if (s.learningEnabled) "Выключить обучение" else "Включить обучение") to {
             if (s.learningEnabled || confirm(LEARNING)) save { editor.learning(s, !s.learningEnabled) }
         }
-        if (s.learningEnabled) actions += "Проба сервиса" to { chooseProbe(s) }
+        if (s.learningEnabled) {
+            actions += "Проба сервиса" to { chooseProbe(s) }
+            actions += "Сравнение сервисных задержек" to { chooseProbe(s, compare = true) }
+        }
         actions += "Сбросить наблюдения" to {
             if (confirm("Удалить локальные агрегаты обучения и результаты проб?")) {
                 busy = true

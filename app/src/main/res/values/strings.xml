@@ -1186,6 +1186,13 @@
     <string name="portable_confirm">Confirm offline import</string>
     <string name="portable_full_done">Restored %1$d subscriptions and %2$d profiles. Auto-update is off.</string>
     <string name="portable_merge_done">Added: %1$d; existing skipped: %2$d. No network request made.</string>
+    <string name="service_compare_title">Compare service latency</string>
+    <string name="service_compare_note">Only successful HTTPS responses from the last 30 minutes or less, in the same observed network and configuration. Measure, switch servers manually, then measure again. This is not download speed, game ping or success probability.</string>
+    <string name="service_compare_row">%1$s: %2$d samples, median %3$d ms, range %4$d–%5$d ms</string>
+    <string name="service_compare_current"> (current)</string>
+    <string name="service_compare_suggest">Consider testing server %1$s for lower HTTPS latency. Connection unchanged.</string>
+    <string name="service_compare_no_advice">No sufficient advantage established; no switch suggested.</string>
+    <string name="service_compare_empty">No recent measurements.</string>
     <string name="service_probe_title">Measure service</string>
     <string name="service_probe_unavailable">Requires an ordinary Xray local proxy session, learning enabled, and an exact allowed domain in the active profile.</string>
     <string name="service_probe_confirm">Send one HTTPS HEAD request to %1$s:443? Up to 10 seconds and 16 KiB of TLS stream data. DNS and tunnel overhead are excluded. Normal routing is used; no server switching.</string>

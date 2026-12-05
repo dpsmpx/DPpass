@@ -68,7 +68,7 @@ class ServiceProfilesDialog(private val host: Host) {
         }
     }
 
-    private fun chooseProbe(state: ServiceProfileState) {
+    private fun chooseProbe(state: ServiceProfileState, compare: Boolean = false) {
         val core = host.graph?.core ?: return
         host.scope.launch {
             val choices = withContext(Dispatchers.IO) { core.serviceProbeController.choices(state.revision) }
@@ -80,11 +80,37 @@ class ServiceProfilesDialog(private val host: Host) {
             dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_title)
                 .setItems(choices.map { "${it.groupName} · ${it.host}" }.toTypedArray()) { _, i ->
                     val choice = choices[i]
+                    if (compare) {
+                        showComparison(choice)
+                        return@setItems
+                    }
                     dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_title)
                         .setMessage(context.getString(R.string.service_probe_confirm, choice.host))
                         .setPositiveButton(android.R.string.ok) { _, _ -> runProbe(choice) }
                         .setNegativeButton(android.R.string.cancel, null))
                 }.setNegativeButton(android.R.string.cancel, null))
+        }
+    }
+
+    private fun showComparison(choice: ServiceProbeChoice) {
+        val core = host.graph?.core ?: return
+        host.scope.launch {
+            val (comparison, names) = withContext(Dispatchers.IO) {
+                core.serviceProbeController.compare(choice) to
+                    core.activation.state.activeConfig?.profiles.orEmpty().associate { it.id to it.name }
+            }
+            val rows = comparison.candidates.map { row ->
+                val name = names[row.profileId] ?: row.profileId.value
+                context.getString(R.string.service_compare_row, name, row.samples, row.medianMillis, row.minMillis, row.maxMillis) +
+                    if (row.incumbent) label(R.string.service_compare_current) else ""
+            }
+            val advice = comparison.suggested?.let {
+                context.getString(R.string.service_compare_suggest, names[it] ?: it.value)
+            } ?: label(R.string.service_compare_no_advice)
+            val message = (listOf(choice.host, label(R.string.service_compare_note)) +
+                rows.ifEmpty { listOf(label(R.string.service_compare_empty)) } + advice).joinToString("\n\n")
+            dialog(AlertDialog.Builder(context).setTitle(R.string.service_compare_title).setMessage(message)
+                .setPositiveButton(android.R.string.ok) { _, _ -> show() })
         }
     }
 
@@ -132,7 +158,10 @@ class ServiceProfilesDialog(private val host: Host) {
             if (state.learningEnabled) save { editor.learning(state, false) }
             else confirm(R.string.service_learning_note) { save { editor.learning(state, true) } }
         }
-        if (state.learningEnabled) actions += label(R.string.service_probe_title) to { chooseProbe(state) }
+        if (state.learningEnabled) {
+            actions += label(R.string.service_probe_title) to { chooseProbe(state) }
+            actions += label(R.string.service_compare_title) to { chooseProbe(state, compare = true) }
+        }
         actions += label(R.string.service_reset) to {
             confirm(R.string.service_reset) {
                 host.scope.launch {
