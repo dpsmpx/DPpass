@@ -16,6 +16,7 @@ import com.dpsmpx.dppass.diagnostics.map
 import com.dpsmpx.dppass.engine.ConnNetwork
 import com.dpsmpx.dppass.engine.ConnState
 import com.dpsmpx.dppass.engine.EngineConnection
+import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.ProxyEngine
 import com.dpsmpx.dppass.engine.RouteKind
 import com.dpsmpx.dppass.storage.BlobStore

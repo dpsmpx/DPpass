@@ -9,6 +9,7 @@ import com.dpsmpx.dppass.routing.ServiceAccess
 import com.dpsmpx.dppass.routing.ServiceDecision
 import com.dpsmpx.dppass.routing.ServiceObservation
 import com.dpsmpx.dppass.routing.ServicePolicy
+import com.dpsmpx.dppass.routing.ServiceStrategy
 import com.dpsmpx.dppass.storage.BlobStore
 
 /** Metadata aggregates only. Executor is a closed enum, never an arbitrary label. */
@@ -53,6 +54,28 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
     /** Cheap consent check for polling loops; no copy or disk write. */
     @Synchronized
     fun learningRevision(): Long? = load().valueOrNull()?.state?.takeIf { it.learningEnabled }?.revision
+
+    /**
+     * Authorize scheduling, not networking. Only a selected, explicitly
+     * configured service with adaptation enabled can request a probe.
+     * The selected selector is independently checked, not supplied by
+     * a caller as a claimed classification.
+     */
+    @Synchronized
+    internal fun probeIntent(expectedRevision: Long, observation: ServiceObservation, selectorId: String): ServiceProbeIntent? {
+        val s = load().valueOrNull() ?: return null
+        if (!s.state.learningEnabled || expectedRevision != s.state.revision) return null
+        val d = s.policy.decide(observation)
+        val group = d.selectedGroup ?: return null
+        if (d.access != ServiceAccess.KEEP_BASE_POLICY || d.confidence != ClassificationConfidence.CONFIRMED_SELECTOR ||
+            d.strategy == ServiceStrategy.OFF || selectorId !in d.matchedSelectors
+        ) return null
+        val profile = s.state.profiles.single { it.id == s.state.activeId }
+        val selected = profile.groups.single { it.id == group }.selectors.singleOrNull { it.id == selectorId } ?: return null
+        // A port-only or IP-only selector is not a service identity.
+        if (selected.conditions.domains.isEmpty() && selected.conditions.apps.isEmpty()) return null
+        return ServiceProbeIntent(expectedRevision, profile.id, group, selectorId, d.priority, d.strategy, profile.observationWindowMillis)
+    }
 
     /** Explicit edit: callers pass the revision they actually reviewed. */
     @Synchronized

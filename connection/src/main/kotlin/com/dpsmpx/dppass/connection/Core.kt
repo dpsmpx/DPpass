@@ -159,6 +159,9 @@ class DPpassCore(
     /** B3 saved service policy intent and opt-in ephemeral aggregates. */
     val serviceProfiles = ServiceProfiles(store, clock)
 
+    /** In-memory scheduler contract; no network executor is registered yet. */
+    val serviceProbes = ServiceProbeScheduler(serviceProfiles)
+
     fun restore(): List<Diagnostic> = activation.restore().also { it.forEach(log::diagnostic) }
 
     /** Android startup awaits ongoing activation, rather than reporting a transient race as fatal. */

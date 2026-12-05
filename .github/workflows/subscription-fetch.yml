@@ -10,6 +10,8 @@ on:
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ServiceProfilesTest.kt'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/ServiceFlowSampler.kt'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/ServiceStrategyScore.kt'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/ServiceProbeScheduler.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ServiceProbeSchedulerTest.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ServiceFlowSamplerTest.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PortableSubscriptionArchiveTest.kt'
       - 'config/**'
@@ -41,7 +43,7 @@ jobs:
           bash tools/ci/gradle-resolution-retry.sh :storage:test --tests '*PortableArchiveCipherTest'
           bash tools/ci/gradle-resolution-retry.sh :connection:test --tests '*PortableSubscriptionArchiveTest'
       - name: Verify revisioned service profiles and opt-in learning
-        run: bash tools/ci/gradle-resolution-retry.sh :connection:test --tests '*ServiceProfilesTest' --tests '*ServiceFlowSamplerTest' --tests '*AnalyzerTest'
+        run: bash tools/ci/gradle-resolution-retry.sh :connection:test --tests '*ServiceProfilesTest' --tests '*ServiceFlowSamplerTest' --tests '*AnalyzerTest' --tests '*ServiceProbeSchedulerTest'
       - name: Verify manual import classification
         run: bash tools/ci/gradle-resolution-retry.sh :connection:test --tests com.dpsmpx.dppass.connection.ImportClassifierTest
       - name: Verify desktop retry schedule integration
