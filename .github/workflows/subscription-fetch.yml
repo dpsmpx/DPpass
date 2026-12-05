@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'subscriptions/**'
+      - 'storage/**'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/PortableSubscriptionArchive.kt'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Subscriptions.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PortableSubscriptionArchiveTest.kt'
       - 'config/**'
       - 'engine/**'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Import.kt'
@@ -26,6 +30,10 @@ jobs:
         run: bash tools/ci/gradle-resolution-retry.sh :config:test :engine:test
       - name: Verify subscription fetch and decoding
         run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test
+      - name: Verify encrypted portable subscription archives
+        run: |
+          bash tools/ci/gradle-resolution-retry.sh :storage:test --tests '*PortableArchiveCipherTest'
+          bash tools/ci/gradle-resolution-retry.sh :connection:test --tests '*PortableSubscriptionArchiveTest'
       - name: Verify manual import classification
         run: bash tools/ci/gradle-resolution-retry.sh :connection:test --tests com.dpsmpx.dppass.connection.ImportClassifierTest
       - name: Verify desktop retry schedule integration

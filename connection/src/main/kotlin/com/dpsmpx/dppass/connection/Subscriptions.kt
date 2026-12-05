@@ -171,6 +171,39 @@ class SubscriptionService(
     }
 
     /**
+     * Explicit encrypted export; snapshot selection is serialized with
+     * subscription mutations, expensive password derivation is outside the lock.
+     */
+    fun exportPortable(password: CharArray, includeRegistration: Boolean, selected: ProfileId?): Outcome<ByteArray> {
+        val snapshot = mutate {
+            state().map { it to core.activation.state }
+        }
+        if (snapshot is Outcome.Failure) return snapshot
+        val (subscriptions, activation) = checkNotNull(snapshot.valueOrNull())
+        return PortableSubscriptionArchive.export(subscriptions, activation, selected, includeRegistration, password)
+    }
+
+    /**
+     * First restore slice: append nothing to an existing book, replace
+     * nothing, and never perform a request or activate configuration.
+     * The preview was fully authenticated before entering this transaction.
+     */
+    fun restorePortableSources(preview: PortableSubscriptionPreview, mode: PortableRegistrationMode): Outcome<SubscriptionsState> = mutate {
+        when (val current = state()) {
+            is Outcome.Failure -> current
+            is Outcome.Success -> {
+                if (current.value.items.isNotEmpty() || current.diagnostics.isNotEmpty() ||
+                    core.activation.state.activeConfig != null
+                ) {
+                    Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "восстановление требует пустого хранилища подписок")
+                } else {
+                    commit(PortableSubscriptionArchive.restoredSources(preview, mode))
+                }
+            }
+        }
+    }
+
+    /**
      * Новая подписка по адресу `https://…`. Ничего не загружает: это делает
      * [refresh]. Без имени — имя по хосту адреса.
      */
