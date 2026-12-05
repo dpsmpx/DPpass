@@ -22,6 +22,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'tools/xray/bridge/**'
+      - 'tools/xray/workerproc/**'
       - 'tools/xray/zapret2/**'
       - 'tools/xray/localdpi/**'
       - 'tools/localdpi/**'
@@ -125,7 +126,7 @@ jobs:
         run: go test -run '^$' -fuzz '^FuzzPlanTCPWindow$' -fuzztime 10s -parallel 2 ./localdpi
       - name: Run protected TCP/QUIC AUTO, planner and Alpine tests
         working-directory: tools/xray
-        run: go test -count=1 ./localdpi ./localdpi/native ./bridge ./zapret2 ./cmd/zapret2-alpine
+        run: go test -count=1 ./localdpi ./localdpi/native ./bridge ./zapret2 ./cmd/zapret2-alpine ./workerproc
       - name: Race-check connection analyzer privacy and lifecycle
         working-directory: tools/xray
         run: go test -race -count=3 -run '^(TestConnTracker|TestDispatchLinksEndTheConnection|TestDispatchFailureKeepsTheRoute)' ./bridge
@@ -173,7 +174,7 @@ jobs:
           cache-dependency-path: tools/xray/go.sum
       - name: Test shared library and unavailable native stub on Windows
         working-directory: tools/xray
-        run: go test -count=1 ./localdpi ./localdpi/native ./zapret2
+        run: go test -count=1 ./localdpi ./localdpi/native ./zapret2 ./workerproc
       - name: Test WFP configuration and Shadowsocks UDP on native Windows
         working-directory: tools/xray
         run: go test -count=1 -run '^(TestWindowsPolicyAcceptsOnlyCompilerSystemTun|TestShadowsocksCarriesUDPClassicAnd2022)$' ./bridge
