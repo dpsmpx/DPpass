@@ -118,6 +118,10 @@ D-176: `PersonalVpnRendezvousBroker` — закрытый bounded mailbox,
 локальная регистрация владельца, grants и отзыв очередей.
 Нет remote API или persistent registry.
 
+D-177: `PersonalVpnRendezvousBrokerApi` и explicit broker session
+задают бинарный exchange contract без listener и remote
+administration. Wire handles не заменяют credential.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

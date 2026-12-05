@@ -39,3 +39,27 @@ Xray listener не предоставляет такой публичный API 
    размещение, сроки хранения и бюджет.
 5. Физическая приёмка: две сети, CGNAT, UDP loss/filtering, Wi-Fi/LTE,
    reconnect с теми же ключами, состояние TCP/UDP потоков.
+
+## D-177: контракт broker exchange (черновой)
+
+Все операции POST, точный path, application/octet-stream,
+Authorization: Bearer с заранее выданным capability.
+Ответы 200 с телом, 204 без тела, 400 malformed,
+403 отказ, 404 неизвестный path. Не передавать credentials
+в URI, не журналировать заголовки или тела.
+
+| Path | Тело запроса | Успех |
+|---|---|---|
+| /v1/submit | request 129 B | 200: ticket 43 B |
+| /v1/receive | ticket 43 B | 200: encrypted reply или 204 |
+| /v1/cancel | ticket 43 B | 204 |
+| /v1/poll | server key 32 B raw | 200: reply handle 43 B + request 129 B или 204 |
+| /v1/respond | server key 32 B + reply handle 43 B + encrypted reply 30..2304 B | 204 |
+
+Handles — canonical unpadded base64url ASCII, не авторизация.
+Максимум тела запроса 2379 B. HTTP оболочка обязана проверять
+размер до allocation, TLS, дедлайн и отсутствие неоднозначных
+headers. Повторный receive после успешного получения не
+возвращает ответ. Сетевой listener и remote provisioning
+пока отсутствуют, /v1/exchange D-174 остаётся отдельным
+синхронным контрактом, не подключённым к этому dispatch.

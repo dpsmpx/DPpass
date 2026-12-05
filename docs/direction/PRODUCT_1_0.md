@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.22 (D-177, продолжение): бинарный POST dispatch для
+submit/receive/cancel/poll/respond, отдельный credential на
+каждой операции, opaque wire handles и explicit session API.
+Сквозной локальный fixture проверяет зашифрованное назначение,
+cross-role, revoke/expiry и malformed frames. D-176: CI
+908dce5 6/7 PASS, Subscription fetch остановлен на Maven 429.
+Новый CI ожидается. Реальный HTTP listener/client binding,
+provisioning и persistent registry ещё открыты.
+
 B5.22 (D-176, частично): bounded local broker core, owner
 registration, отдельные случайные capabilities, выдача/отзыв
 grants, маршрутизация opaque mailbox и отмена ожидающих обменов,

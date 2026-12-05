@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **177**); шапку с журналом сверяет
+  свободный номер (сейчас — **178**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7098,6 +7098,28 @@ Broker не проверяет MAC WireGuard и не знает private keys:
 **Проверка.** PersonalVpnRendezvousBrokerTest: cross-owner/client
 access, revoke/reissue, one-shot reply/receive, expiry, budgets,
 registration limits и проверка зашифрованного назначения.
+
+### D-177 — бинарный API broker exchange
+
+**Решение (06.12.2026).** Уже provisioned broker получает
+POST dispatch для submit/receive/cancel/poll/respond. Тело
+строго ограничено: request 129 B, handle 43 ASCII canonical
+base64url, server key 32 B, reply 30..2304 B. Ticket id и
+delivery reply из закрытого mailbox — opaque handles; каждый
+вызов повторно проверяет отдельный credential. Никаких remote
+register/issue, адресов по умолчанию, новых постоянных записей
+или передачи private key. Receive/poll возвращают 204 и при
+отсутствии доступной записи, и при неверных полномочиях; нет
+выдачи чужой очереди. Session выполняет только явно запрошенные
+операции, без polling loop. TLS listener и HTTP client binding
+отдельно: обязательны ограничение чтения до allocation,
+проверка единственности headers, timeouts, TLS, anti-abuse.
+Пока это dispatch контракт и локальный сквозной fixture, а не
+публичный сервис или автоматическое восстановление.
+
+**Проверка.** PersonalVpnRendezvousBrokerApiTest: сквозной
+challenge/response, cross-role, revoke, expiry, malformed frames,
+one-shot handles и отсутствие remote administration.
 
 ## Отложено
 

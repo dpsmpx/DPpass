@@ -17,8 +17,8 @@ import java.util.Base64
 class PersonalVpnRendezvousBroker(
     private val clock: Clock = Clock.MONOTONIC,
 ) {
-    class Ticket internal constructor()
-    class Delivery internal constructor(private val bytes: ByteArray) {
+    class Ticket internal constructor(internal val handle: String)
+    class Delivery internal constructor(internal val handle: String, private val bytes: ByteArray) {
         fun wire(): ByteArray = bytes.copyOf()
     }
 
@@ -104,7 +104,7 @@ class PersonalVpnRendezvousBroker(
             pending.size >= MAX_PENDING || pending.values.any { it.server == server && it.client == client }
         ) return null
         val ticket = mailbox.submit(snapshot) ?: return null
-        return Ticket().also { pending[it] = Pending(server, client, now, ticket) }
+        return Ticket(ticket.id).also { pending[it] = Pending(server, client, now, ticket) }
     }
 
     @Synchronized fun poll(server: String, credential: Secret): Delivery? {
@@ -113,7 +113,7 @@ class PersonalVpnRendezvousBroker(
         if (!owner.polls.take(clock.nowMillis(), MAX_POLLS)) return null
         val item = mailbox.next(server) ?: return null
         val entry = pending.values.singleOrNull { it.mailboxTicket.id == item.id && it.server == server } ?: return null
-        val delivery = Delivery(item.wire.copyOf())
+        val delivery = Delivery(item.reply, item.wire.copyOf())
         entry.mailboxDelivery = item
         entry.delivery = delivery
         return delivery
@@ -143,6 +143,29 @@ class PersonalVpnRendezvousBroker(
         mailbox.cancel(entry.mailboxTicket)
         pending.remove(ticket)
         return true
+    }
+
+    // D-177: opaque wire handles resolve only against live bounded entries.
+    // The existing methods still verify credentials and consume handles atomically.
+    @Synchronized internal fun receiveByHandle(credential: Secret, handle: String): ByteArray? {
+        expire()
+        val ticket = pending.keys.singleOrNull { it.handle == handle } ?: return null
+        return receive(credential, ticket)
+    }
+
+    @Synchronized internal fun cancelByHandle(credential: Secret, handle: String): Boolean {
+        expire()
+        val ticket = pending.keys.singleOrNull { it.handle == handle } ?: return false
+        return cancel(credential, ticket)
+    }
+
+    @Synchronized internal fun respondByHandle(
+        server: String, credential: Secret, handle: String, wire: ByteArray,
+    ): Boolean {
+        expire()
+        val delivery = pending.values.singleOrNull { it.server == server && it.delivery?.handle == handle }?.delivery
+            ?: return false
+        return respond(server, credential, delivery, wire)
     }
 
     private fun owner(server: String, credential: Secret): Owner? =
