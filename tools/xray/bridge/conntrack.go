@@ -231,6 +231,7 @@ type trackingDispatcher struct {
 	inner     *dispatcher.DefaultDispatcher
 	outbounds outbound.Manager
 	router routing.Router
+	serviceRoutes serviceRouteBook
 }
 
 func init() {
@@ -285,6 +286,7 @@ func (d *trackingDispatcher) forcedRoute(ctx context.Context) string {
 func (d *trackingDispatcher) Dispatch(ctx context.Context, dest xnet.Destination) (*transport.Link, error) {
 	ctx, flow, err := d.admission.admit(ctx, dest)
 	if err != nil { return nil, err }
+	ctx = d.serviceRouteContext(ctx, dest)
 	var c *trackedConn
 	if ctx.Value(serviceProbeContextKey{}) == nil {
 		ctx, c = tracker.open(ctx, dest, d.forcedRoute(ctx))

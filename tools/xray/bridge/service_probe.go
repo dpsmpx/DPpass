@@ -152,6 +152,13 @@ func (d *trackingDispatcher) serviceCandidateAllowed(ctx context.Context, dest x
 		d.admission.blocks(ctx, dest) || d.outbounds.GetHandler(tag) == nil || d.router == nil {
 		return false
 	}
+	return d.serviceBaseProxy(ctx)
+}
+
+// Only an ordinary proxy decision may be refined; a router error never
+// grants permission. Never override an explicit forced outbound.
+func (d *trackingDispatcher) serviceBaseProxy(ctx context.Context) bool {
+	if d.router == nil || session.GetForcedOutboundTagFromContext(ctx) != "" { return false }
 	route, err := d.router.PickRoute(routingsession.AsRoutingContext(ctx))
 	if err == nil {
 		return route.GetOutboundTag() == proxyTag && d.outbounds.GetHandler(proxyTag) != nil
