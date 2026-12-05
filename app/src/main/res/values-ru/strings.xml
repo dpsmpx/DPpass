@@ -1188,4 +1188,14 @@
     <string name="dpts_field_subscription">VPN по подписке</string>
     <string name="dpts_field_vpn_quic">VPN AUTO: QUIC → TCP</string>
     <string name="dpts_field_legacy_note">Журнал старого формата (только чтение). Экспортируйте его перед созданием нового журнала для актуальных режимов.</string>
+    <string name="protocol_support_title">Совместимость протоколов</string>
+    <string name="protocol_support_note">Показаны только реализованные подмножества. Сервер, транспорт, TLS, DNS и IPv4/IPv6 могут иметь дополнительные ограничения. Возможность UDP не доказывает работоспособность подключения. Base64 может оборачивать поддерживаемые текстовые форматы.</string>
+    <string name="protocol_support_partial">Частичная поддержка</string>
+    <string name="protocol_support_unavailable">Не поддерживается</string>
+    <string name="protocol_support_udp_capable">Реализован; зависит от сервера</string>
+    <string name="protocol_support_udp_conditional">Условно (зависит от профиля и сервера)</string>
+    <string name="protocol_support_udp_tcp_only">Нет (только TCP)</string>
+    <string name="protocol_support_engine_value">Ядро: %1$s</string>
+    <string name="protocol_support_import_value">Импорт: %1$s</string>
+    <string name="protocol_support_udp_value">UDP приложений: %1$s</string>
 </resources>

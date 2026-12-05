@@ -1159,4 +1159,14 @@
     <string name="dpts_field_subscription">Subscription VPN</string>
     <string name="dpts_field_vpn_quic">VPN AUTO QUIC → TCP setting</string>
     <string name="dpts_field_legacy_note">Legacy journal (read-only). Export it before starting a new journal for the current modes.</string>
+    <string name="protocol_support_title">Protocol compatibility</string>
+    <string name="protocol_support_note">Implementation and import subsets only. Server, transport, TLS, DNS and IPv4/IPv6 combinations may have additional limits. UDP support is not proof of a working connection. Base64 may wrap supported textual formats.</string>
+    <string name="protocol_support_partial">Partial support</string>
+    <string name="protocol_support_unavailable">Not supported</string>
+    <string name="protocol_support_udp_capable">Implemented; server-dependent</string>
+    <string name="protocol_support_udp_conditional">Conditional (profile/server dependent)</string>
+    <string name="protocol_support_udp_tcp_only">No (TCP only)</string>
+    <string name="protocol_support_engine_value">Engine: %1$s</string>
+    <string name="protocol_support_import_value">Import: %1$s</string>
+    <string name="protocol_support_udp_value">Application UDP: %1$s</string>
 </resources>

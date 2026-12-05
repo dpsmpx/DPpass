@@ -58,6 +58,13 @@ class AboutScreen(host: Host) : SubScreen(host, R.string.about_title) {
                     Ui.matchWidth(),
                 )
                 addView(Ui.divider(context))
+                addView(
+                    Ui.ListRow(context, R.drawable.ic_file, context.getString(R.string.protocol_support_title))
+                        .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
+                        .onClick { host.push(ProtocolSupportScreen(host)) },
+                    Ui.matchWidth(),
+                )
+                addView(Ui.divider(context))
                 addView(Ui.ListRow(context, R.drawable.ic_dns, context.getString(R.string.about_geodata)).subtitle(host.graph?.geodata ?: "—"), Ui.matchWidth())
                 addView(Ui.divider(context))
                 addView(

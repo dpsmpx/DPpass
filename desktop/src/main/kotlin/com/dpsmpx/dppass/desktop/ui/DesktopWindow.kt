@@ -145,6 +145,10 @@ class DesktopWindow(
             JMenu("Импорт").apply {
                 add(item("Из буфера обмена", KeyEvent.VK_V) { import.fromClipboard() })
                 add(item("Из файла…", KeyEvent.VK_O) { import.fromFile() })
+                addSeparator()
+                add(JMenuItem("Совместимость протоколов…").apply {
+                    addActionListener { ProtocolSupportDialog.show(frame) }
+                })
             },
         )
         add(
