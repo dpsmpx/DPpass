@@ -17,6 +17,7 @@ import com.dpsmpx.dppass.connection.ServiceProbeBatch
 import com.dpsmpx.dppass.connection.ServiceProbeBatchStatus
 import com.dpsmpx.dppass.connection.ServiceRouteChoice
 import com.dpsmpx.dppass.connection.ServiceRouteApplyStatus
+import com.dpsmpx.dppass.connection.ServiceAutomaticState
 import com.dpsmpx.dppass.connection.ServiceProbeRequestResult
 import com.dpsmpx.dppass.core.ProfileId
 import java.util.concurrent.atomic.AtomicBoolean
@@ -40,12 +41,13 @@ class ServiceProfilesDialog(private val host: Host) {
     fun show() {
         val core = host.graph?.core ?: return
         host.scope.launch {
-            val (state, live) = withContext(Dispatchers.IO) {
-                core.serviceProfiles.state() to core.serviceFirewall.current()?.status()?.valueOrNull()
+            val (state, live, automatic) = withContext(Dispatchers.IO) {
+                Triple(core.serviceProfiles.state(), core.serviceFirewall.current()?.status()?.valueOrNull(),
+                    core.serviceProbeController.automaticState())
             }
             when (state) {
                 is Outcome.Failure -> host.problem(label(R.string.service_title), state.errors.first())
-                is Outcome.Success -> menu(ServiceProfileEditor(core.serviceProfiles), state.value, live)
+                is Outcome.Success -> menu(ServiceProfileEditor(core.serviceProfiles), state.value, live, automatic)
             }
         }
     }
@@ -229,7 +231,9 @@ class ServiceProfilesDialog(private val host: Host) {
             }
             val rows = routes.map {
                 context.getString(R.string.service_route_row, it.host, names[it.candidate] ?: it.candidate.value,
-                    (it.remainingMillis + 999) / 1000) + if (it.removalPending) " · " + label(R.string.service_route_pending) else ""
+                    (it.remainingMillis + 999) / 1000) +
+                    (if (it.automatic) " · " + label(R.string.service_auto_route) else "") +
+                    (if (it.removalPending) " · " + label(R.string.service_route_pending) else "")
             }
             val builder = AlertDialog.Builder(context).setTitle(R.string.service_route_title)
                 .setMessage(rows.ifEmpty { listOf(label(R.string.service_route_empty)) }.joinToString("\n\n"))
@@ -239,7 +243,8 @@ class ServiceProfilesDialog(private val host: Host) {
                     val ok = withContext(Dispatchers.IO) { core.serviceProbeController.clearRoutes() }
                     if (!ok) dialog(AlertDialog.Builder(context).setTitle(R.string.service_route_title)
                         .setMessage(R.string.service_route_pending).setPositiveButton(android.R.string.ok) { _, _ -> show() })
-                    else show()
+                    else dialog(AlertDialog.Builder(context).setTitle(R.string.service_route_title)
+                        .setMessage(R.string.service_auto_cleared).setPositiveButton(android.R.string.ok) { _, _ -> show() })
                 }
             }
             dialog(builder)
@@ -265,7 +270,7 @@ class ServiceProfilesDialog(private val host: Host) {
         ServiceProbeRequestStatus.UNVERIFIED -> label(R.string.service_probe_unverified)
     }
 
-    private fun menu(editor: ServiceProfileEditor, state: ServiceProfileState, live: ServiceFirewallStatus?) {
+    private fun menu(editor: ServiceProfileEditor, state: ServiceProfileState, live: ServiceFirewallStatus?, automatic: ServiceAutomaticState) {
         val active = editor.active(state) ?: return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         actions += label(if (state.firewallEnabled) R.string.service_firewall_off else R.string.service_firewall_on) to {
@@ -296,6 +301,18 @@ class ServiceProfilesDialog(private val host: Host) {
             actions += label(if (state.alternativeProbesEnabled) R.string.service_alternative_off else R.string.service_alternative_on) to {
                 if (state.alternativeProbesEnabled) save { editor.alternatives(state, false) }
                 else confirm(R.string.service_alternative_note) { save { editor.alternatives(state, true) } }
+            }
+            if (state.alternativeProbesEnabled) {
+                val status = when (automatic) {
+                    ServiceAutomaticState.OFF -> R.string.service_auto_off
+                    ServiceAutomaticState.PAUSED -> R.string.service_auto_paused
+                    ServiceAutomaticState.WAITING_FOR_LOCAL_SESSION -> R.string.service_auto_waiting
+                    ServiceAutomaticState.ENABLED -> R.string.service_auto_enabled
+                }
+                actions += label(status) to {
+                    if (state.automaticAdaptationEnabled) save { editor.automatic(state, false) }
+                    else confirm(R.string.service_auto_consent) { save { editor.automatic(state, true) } }
+                }
             }
             actions += label(R.string.service_probe_title) to { chooseProbe(state) }
             actions += label(R.string.service_compare_title) to { chooseProbe(state, compare = true) }

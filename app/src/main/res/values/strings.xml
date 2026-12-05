@@ -1205,6 +1205,13 @@
     <string name="service_batch_stopping">Stopping after the current probe…</string>
     <string name="service_batch_complete">Measurement series completed.</string>
     <string name="service_batch_cancelled">Measurement series stopped.</string>
+    <string name="service_auto_off">Automatic adaptation: off (enable)</string>
+    <string name="service_auto_paused">Automatic adaptation: paused (disable)</string>
+    <string name="service_auto_waiting">Automatic adaptation: waiting for local session (disable)</string>
+    <string name="service_auto_enabled">Automatic adaptation: permitted (disable)</string>
+    <string name="service_auto_route">automatic</string>
+    <string name="service_auto_cleared">Base routes restored. Automatic adaptation is paused until renewed consent or process restart.</string>
+    <string name="service_auto_consent">Allow automatic HTTPS HEAD probes of explicitly configured exact LOW_LATENCY domains and temporary routes when an advantage is verified? One server pair per hour, five probes each, no more than one request every 30 seconds. Up to 160 KiB TLS stream per hour automatically, 192 KiB shared with manual probes; DNS and overhead excluded. Ordinary local Xray only. New matching TLS TCP/443 flows may use the alternative for up to 5 minutes. Main server and DIRECT/BLOCK stay unchanged. Profile edits revoke consent.</string>
     <string name="service_route_apply">Temporarily apply</string>
     <string name="service_route_title">Temporary service routes</string>
     <string name="service_route_confirm">Route new TLS TCP/443 connections to %1$s via %2$s for up to %3$d seconds? Only exact domain destinations with matching TLS SNI. DIRECT and BLOCK take precedence. Existing flows and the main server do not change.</string>

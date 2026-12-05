@@ -11,6 +11,7 @@ import com.dpsmpx.dppass.connection.ServiceProbeBatch
 import com.dpsmpx.dppass.connection.ServiceProbeBatchStatus
 import com.dpsmpx.dppass.connection.ServiceRouteChoice
 import com.dpsmpx.dppass.connection.ServiceRouteApplyStatus
+import com.dpsmpx.dppass.connection.ServiceAutomaticState
 import com.dpsmpx.dppass.connection.ServiceProbeRequestResult
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JButton
@@ -57,13 +58,13 @@ class ServiceProfilesDialog(
         if (busy) return
         busy = true
         scope.launch(Edt) {
-            val (result, live) = withContext(Dispatchers.IO) {
-                service.state() to firewall.current()?.status()?.valueOrNull()
+            val (result, live, automatic) = withContext(Dispatchers.IO) {
+                Triple(service.state(), firewall.current()?.status()?.valueOrNull(), probes.automaticState())
             }
             busy = false
             when (result) {
                 is Outcome.Failure -> error(result.errors.first().message)
-                is Outcome.Success -> menu(result.value, live)
+                is Outcome.Success -> menu(result.value, live, automatic)
             }
         }
     }
@@ -258,7 +259,8 @@ class ServiceProfilesDialog(
             busy = false
             val rows = routes.map {
                 "${it.host} → ${names[it.candidate] ?: it.candidate.value}, до ${(it.remainingMillis + 999) / 1000} сек" +
-                    if (it.removalPending) " · снятие не подтверждено" else ""
+                    (if (it.automatic) " · автоматически" else "") +
+                    (if (it.removalPending) " · снятие не подтверждено" else "")
             }
             val message = rows.ifEmpty { listOf("Нет временных маршрутов.") }.joinToString("\n\n")
             if (routes.isEmpty()) {
@@ -274,6 +276,7 @@ class ServiceProfilesDialog(
                 val ok = withContext(Dispatchers.IO) { probes.clearRoutes() }
                 busy = false
                 if (!ok) JOptionPane.showMessageDialog(parent, "Снятие не подтверждено; правила истекут по нативному сроку.")
+                else JOptionPane.showMessageDialog(parent, "Базовые маршруты восстановлены. Автоадаптация приостановлена до повторного согласия или перезапуска процесса.")
             }
             show()
         }
@@ -300,7 +303,7 @@ class ServiceProfilesDialog(
         ServiceProbeRequestStatus.UNVERIFIED -> "Подтверждённого результата нет. Рейтинг сервера не изменён."
     }
 
-    private fun menu(s: ServiceProfileState, live: ServiceFirewallStatus?) {
+    private fun menu(s: ServiceProfileState, live: ServiceFirewallStatus?, automatic: ServiceAutomaticState) {
         val active = editor.active(s) ?: return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         actions += (if (s.firewallEnabled) "Выключить фаервол" else "Включить фаервол") to {
@@ -330,6 +333,19 @@ class ServiceProfilesDialog(
             actions += (if (s.alternativeProbesEnabled) "Выключить пробы альтернатив" else "Разрешить пробы альтернатив") to {
                 if (s.alternativeProbesEnabled || confirm("При следующем обычном локальном подключении подготовить до четырёх допустимых альтернатив? Сетевой запрос будет только после выбора сервера и назначения. Без второго ядра и смены текущего сервера.")) {
                     save { editor.alternatives(s, !s.alternativeProbesEnabled) }
+                }
+            }
+            if (s.alternativeProbesEnabled) {
+                val status = when (automatic) {
+                    ServiceAutomaticState.OFF -> "Автоадаптация: выключена (включить)"
+                    ServiceAutomaticState.PAUSED -> "Автоадаптация: приостановлена (выключить)"
+                    ServiceAutomaticState.WAITING_FOR_LOCAL_SESSION -> "Автоадаптация: ждёт локальную сессию (выключить)"
+                    ServiceAutomaticState.ENABLED -> "Автоадаптация: разрешена (выключить)"
+                }
+                actions += status to {
+                    if (s.automaticAdaptationEnabled || confirm("Разрешить автоматические HTTPS HEAD-пробы только явно настроенных точных доменов LOW_LATENCY и временные маршруты при подтверждённом преимуществе? Одна пара серверов за час, по пять проб на каждый, не чаще одного запроса за 30 секунд. До 160 КиБ TLS-потока автоматических проб в час, общий лимит с ручными — 192 КиБ; DNS и накладные расходы не включены. Только обычный локальный Xray. Новые подходящие TLS TCP/443 потоки могут направляться через альтернативу до 5 минут. Основной сервер и DIRECT/BLOCK не меняются. Правка профиля отзывает согласие.")) {
+                        save { editor.automatic(s, !s.automaticAdaptationEnabled) }
+                    }
                 }
             }
             actions += "Проба сервиса" to { chooseProbe(s) }
