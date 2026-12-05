@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# D-142: stand only, no APK/native packaging, no Xray in the candidate.
+# Stand only, no APK/native packaging; Xray and V2Fly remain separate binaries.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 tmp="$(mktemp -d)"
@@ -27,5 +27,7 @@ if grep -q '^github.com/xtls/xray-core' <<< "$deps"; then
 fi
 # Record the actual linked dependency versions for the separate license audit.
 go list -deps -f '{{with .Module}}{{.Path}} {{.Version}}{{end}}' ./dppass-worker | sort -u
-DPPASS_V2FLY_WORKER="$tmp/dppass-v2fly" go test -v -count=1 -timeout=90s ./dppass-worker
+# Build the bridge in its own module; never import both cores in one binary.
+(cd "$root/tools/xray" && CGO_ENABLED=1 go test -c -tags dppass_v2fly_fixture -o "$tmp/dppass-xray-fixture" ./bridge)
+DPPASS_V2FLY_WORKER="$tmp/dppass-v2fly" DPPASS_XRAY_FIXTURE="$tmp/dppass-xray-fixture" go test -v -count=1 -timeout=150s ./dppass-worker
 echo 'V2Fly isolated candidate tests passed; not an APK acceptance'

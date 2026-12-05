@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -279,6 +280,64 @@ func TestVMessTLSWorkerEcho(t *testing.T) {
 			if f.Kind!=workerproc.CloseFlow || f.Flow!=1 { t.Fatal("invalid TLS did not close the flow") }
 			tlsSend(t,ctx,c,workerproc.Frame{Kind:workerproc.CloseFlow,Flow:1})
 			if calls.Load()==0 || tcpHits.Load()!=before { t.Fatal("TLS negative test did not fail closed") }
+		})
+	}
+}
+
+// A fixture-only shell launcher injects a temporary test CA, then execs
+// the pinned worker without changing its PID or inherited descriptors.
+// The production launcher does not accept a CA path.
+func xrayFixtureLauncher(t *testing.T, exe, ca, empty string) string {
+	t.Helper()
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+	path := filepath.Join(t.TempDir(), "worker-fixture")
+	script := "#!/bin/sh\nexport SSL_CERT_FILE=" + quote(ca) +
+		"\nexport SSL_CERT_DIR=" + quote(empty) + "\nexec " + quote(exe) + " --data\n"
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestXrayToRealV2Fly(t *testing.T) {
+	exe := os.Getenv("DPPASS_V2FLY_WORKER")
+	bridge := os.Getenv("DPPASS_XRAY_FIXTURE")
+	if exe == "" || bridge == "" {
+		t.Fatal("separate fixture binaries not provided")
+	}
+	port, ca, empty := vmessTLSServer(t)
+	var tcpHits, udpHits atomic.Int32
+	tcp := tcpEchoFixture(t, 1028, &tcpHits)
+	udp := udpEchoFixture(t, &udpHits)
+	launcher := xrayFixtureLauncher(t, exe, ca, empty)
+	for _, tc := range []struct {
+		mode, worker string
+		tcpDelta, udpDelta int32
+	}{
+		{"trusted", launcher, 2, 6},
+		{"denied", launcher, 0, 0},
+		{"untrusted", exe, 0, 0},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+			defer cancel()
+			beforeTCP, beforeUDP := tcpHits.Load(), udpHits.Load()
+			cmd := exec.CommandContext(ctx, bridge, "-test.v", "-test.run=^TestWorkerOutboundRealV2Fly$", "-test.timeout=30s")
+			cmd.Env = []string{
+				"DPPASS_FIXTURE_WORKER=" + tc.worker,
+				"DPPASS_FIXTURE_MODE=" + tc.mode,
+				"DPPASS_FIXTURE_TCP_PORT=" + strconv.Itoa(int(tcp.Port())),
+				"DPPASS_FIXTURE_UDP_PORT=" + strconv.Itoa(int(udp.Port())),
+				"DPPASS_FIXTURE_VM_PORT=" + strconv.Itoa(port),
+			}
+			out, err := cmd.CombinedOutput()
+			t.Log(string(out))
+			if err != nil {
+				t.Fatal("separate Xray fixture failed", err)
+			}
+			if tcpHits.Load()-beforeTCP != tc.tcpDelta || udpHits.Load()-beforeUDP != tc.udpDelta {
+				t.Fatal("unexpected real target traffic", tcpHits.Load()-beforeTCP, udpHits.Load()-beforeUDP)
+			}
 		})
 	}
 }
