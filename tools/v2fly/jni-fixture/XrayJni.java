@@ -14,6 +14,8 @@ public final class XrayJni {
     static native byte[] nativeStop();
     static native long[] nativeTraffic();
     static native byte[] nativeStart(byte[] cfg, int fd, int mtu, SocketProtector protector);
+    static native byte[] nativeStartWithServiceAdmission(byte[] cfg, int fd, int mtu, SocketProtector protector, byte[] policy);
+    static native byte[] nativeSetServiceAdmission(byte[] policy);
 
     static byte[] utf8(String s) { return s.getBytes(StandardCharsets.UTF_8); }
     static void status(byte[] result, int expected) {
@@ -50,8 +52,28 @@ public final class XrayJni {
             status(nativeStop(),0);
             status(nativeStartVerifiedWorker(config,payload,exe,digest,-1,0,protector),0);
             status(nativeStop(),0);
+            // No inbound: even a syntactically valid local policy must fail.
+            status(nativeStartWithServiceAdmission(config,-1,0,null,utf8("v1\t0\t1\tlocal")),1);
+            status(nativeStartWithServiceAdmission(config,-1,0,null,new byte[0]),1);
+            check(!nativeRunning() && nativeTraffic() == null);
             status(nativeStart(config,-1,0,null),0);
             status(nativeStop(),0);
+
+            int port;
+            try (java.net.ServerSocket socket = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))) {
+                port = socket.getLocalPort();
+            }
+            String local = new String(config, StandardCharsets.UTF_8);
+            byte[] localConfig = utf8(local.substring(0, local.length()-1) +
+                ",\"inbounds\":[{\"tag\":\"dppass:local\",\"listen\":\"127.0.0.1\",\"port\":" + port +
+                ",\"protocol\":\"socks\",\"settings\":{\"auth\":\"password\",\"accounts\":[{\"user\":\"test\",\"pass\":\"test\"}],\"udp\":true}}]}");
+            status(nativeStartWithServiceAdmission(localConfig,-1,0,null,utf8("v1\t1\t2\tlocal")),1);
+            status(nativeStartWithServiceAdmission(localConfig,-1,0,null,utf8("v1\t0\t1\tlocal")),0);
+            check(nativeTraffic() != null);
+            check(nativeSetServiceAdmission(utf8("v1\t0\t2\tlocal"))[0] != 0);
+            status(nativeSetServiceAdmission(utf8("v1\t1\t2\tlocal")),0);
+            status(nativeStop(),0);
+            check(nativeTraffic() == null);
         } finally {
             nativeStop();
         }

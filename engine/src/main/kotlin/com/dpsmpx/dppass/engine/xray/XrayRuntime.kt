@@ -38,6 +38,11 @@ interface XrayRuntime {
      */
     fun start(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): XrayResult
 
+    /** Explicit initial policy; legacy runtimes must refuse, never fall back to start(). */
+    fun startWithServiceAdmission(
+        config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?, policy: ByteArray,
+    ): XrayResult = XrayResult.Failed(XrayFailureKind.CONTRACT, "initial service firewall unavailable")
+
     /** Остановка; без запущенного ядра — [XrayResult.Ok]. */
     fun stop(): XrayResult
 
@@ -197,6 +202,10 @@ internal object XrayJni {
     @JvmStatic external fun nativeValidate(config: ByteArray): ByteArray
 
     @JvmStatic external fun nativeStart(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): ByteArray
+
+    @JvmStatic external fun nativeStartWithServiceAdmission(
+        config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?, policy: ByteArray,
+    ): ByteArray
 
     @JvmStatic external fun nativeStartVerifiedWorker(
         config: ByteArray, payload: ByteArray, executable: ByteArray, digest: ByteArray,
@@ -397,6 +406,14 @@ class JniXrayRuntime private constructor() : XrayRuntime {
 
     override fun start(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): XrayResult =
         XrayJni.decode(XrayJni.nativeStart(config, tunFd, tunMtu, protector))
+
+    override fun startWithServiceAdmission(
+        config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?, policy: ByteArray,
+    ): XrayResult = try {
+        XrayJni.decode(XrayJni.nativeStartWithServiceAdmission(config, tunFd, tunMtu, protector, policy))
+    } catch (_: UnsatisfiedLinkError) {
+        XrayResult.Failed(XrayFailureKind.CONTRACT, "initial service firewall unavailable")
+    }
 
     /**
      * Internal experimental entry point. The platform supplies an absolute

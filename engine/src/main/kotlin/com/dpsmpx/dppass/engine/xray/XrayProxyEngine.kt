@@ -13,6 +13,7 @@ import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.NewFlowFirewallSession
+import com.dpsmpx.dppass.engine.ServiceFirewallApplied
 import com.dpsmpx.dppass.engine.ServiceFirewallUpdate
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ProxyEngine
@@ -65,7 +66,23 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
         }
     }
 
-    override suspend fun start(config: CompiledConfig, tun: TunInput?): Outcome<EngineSession> {
+    override suspend fun start(config: CompiledConfig, tun: TunInput?): Outcome<EngineSession> =
+        startOrdinary(config, tun, null)
+
+    /** Explicit ordinary Xray start with admission installed before core.Start.
+     * Unsupported legacy libraries refuse; no unprotected retry. */
+    suspend fun startWithServiceFirewall(
+        config: CompiledConfig, tun: TunInput?, initial: ServiceFirewallUpdate,
+    ): Outcome<EngineSession> {
+        if (initial.expectedRevision != 0L) {
+            return Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "начальная ревизия фаервола должна начинаться с нуля")
+        }
+        return startOrdinary(config, tun, initial)
+    }
+
+    private fun startOrdinary(
+        config: CompiledConfig, tun: TunInput?, initial: ServiceFirewallUpdate?,
+    ): Outcome<EngineSession> {
         foreign<EngineSession>(config)?.let { return it }
         val rt = when (runtime) {
             is Outcome.Failure -> return unavailable()
@@ -76,9 +93,20 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
             if (current != null || hotspot != null || candidate != null) {
                 return Outcome.failure(DiagCode.BACKEND_ALREADY_RUNNING, "ядро уже запущено; сначала stop()")
             }
-            val r = rt.start(payload, tun?.fd ?: NO_TUN, tun?.mtu ?: 0, tun?.protector)
+            val r = try {
+                if (initial == null) {
+                    rt.start(payload, tun?.fd ?: NO_TUN, tun?.mtu ?: 0, tun?.protector)
+                } else {
+                    rt.startWithServiceAdmission(payload, tun?.fd ?: NO_TUN, tun?.mtu ?: 0, tun?.protector, initial.bytes())
+                }
+            } finally {
+                payload.fill(0)
+            }
             if (r is XrayResult.Failed) return failed(r, "ядро Xray не запустилось")
-            val session = Session(config, rt)
+            if (initial != null && r != XrayResult.Ok) {
+                return Outcome.failure(DiagCode.BACKEND_START_FAILED, "запуск с фаерволом не подтверждён")
+            }
+            val session = Session(config, rt, initial?.let { ServiceFirewallApplied(it.scope, it.revision, it.ruleCount) })
             current = session
             return Outcome.Success(session)
         }
@@ -359,7 +387,11 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
 
     override fun zapret2Stages(): Zapret2Stages? = (runtime as? Outcome.Success)?.value?.zapret2Stages()
 
-    private inner class Session(override val compiled: CompiledConfig, private val rt: XrayRuntime) : EngineSession, NewFlowFirewallSession {
+    private inner class Session(
+        override val compiled: CompiledConfig,
+        private val rt: XrayRuntime,
+        private var confirmedFirewall: ServiceFirewallApplied?,
+    ) : EngineSession, NewFlowFirewallSession {
         @Volatile
         private var state = EngineState.RUNNING
 
@@ -373,12 +405,23 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
             return last
         }
 
+        override fun lastConfirmedServiceFirewall(): ServiceFirewallApplied? = synchronized(lock) {
+            confirmedFirewall.takeIf { current === this && state == EngineState.RUNNING }
+        }
+
         override fun applyNewFlowFirewall(update: ServiceFirewallUpdate): Outcome<Unit> = synchronized(lock) {
             if (current !== this || state != EngineState.RUNNING) {
                 return@synchronized Outcome.failure(DiagCode.BACKEND_NOT_AVAILABLE, "сессия фаервола не активна")
             }
+            val confirmed = confirmedFirewall
+            if (update.expectedRevision != (confirmed?.revision ?: 0L) || (confirmed != null && update.scope != confirmed.scope)) {
+                return@synchronized Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "устаревшая или несовместимая ревизия фаервола")
+            }
             when (val r = rt.setServiceAdmission(update.bytes())) {
-                XrayResult.Ok -> Outcome.Success(Unit)
+                XrayResult.Ok -> {
+                    confirmedFirewall = ServiceFirewallApplied(update.scope, update.revision, update.ruleCount)
+                    Outcome.Success(Unit)
+                }
                 XrayResult.Partial -> Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "фаервол не применён полностью")
                 is XrayResult.Failed -> failed(r, "правила фаервола не применены")
             }

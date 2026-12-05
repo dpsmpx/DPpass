@@ -17,10 +17,15 @@ import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.InboundKind
 import com.dpsmpx.dppass.engine.RouteKind
+import com.dpsmpx.dppass.engine.NewFlowFirewallSession
+import com.dpsmpx.dppass.engine.ServiceFirewallApplied
+import com.dpsmpx.dppass.engine.ServiceFirewallCompiler
+import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.engine.TunInput
 import com.dpsmpx.dppass.engine.mock.MockBackendCompiler
+import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
 import com.dpsmpx.dppass.routing.Conditions
 import com.dpsmpx.dppass.routing.DomainMatcher
 import com.dpsmpx.dppass.routing.RouteAction
@@ -47,6 +52,10 @@ private class FakeRuntime : XrayRuntime {
     var traffic = TrafficStats(0, 0)
     val starts = mutableListOf<Triple<Int, Int, SocketProtector?>>()
     var stops = 0
+    var initialAnswer: XrayResult = XrayResult.Failed(XrayFailureKind.CONTRACT, "legacy runtime")
+    var firewallAnswer: XrayResult = XrayResult.Ok
+    val initialPolicies = mutableListOf<String>()
+    val updates = mutableListOf<String>()
 
     override fun version(): String = XrayBackend.VERSION
 
@@ -57,6 +66,19 @@ private class FakeRuntime : XrayRuntime {
         starts += Triple(tunFd, tunMtu, protector)
         if (startAnswer == XrayResult.Ok) running = true
         return startAnswer
+    }
+
+    override fun startWithServiceAdmission(
+        config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?, policy: ByteArray,
+    ): XrayResult {
+        initialPolicies += policy.decodeToString()
+        if (initialAnswer == XrayResult.Ok) running = true
+        return initialAnswer
+    }
+
+    override fun setServiceAdmission(policy: ByteArray): XrayResult {
+        updates += policy.decodeToString()
+        return firewallAnswer
     }
 
     override fun stop(): XrayResult {
@@ -167,6 +189,48 @@ class XrayProxyEngineTest {
         val note = v.diagnostics.single()
         assertEquals(DiagCode.BACKEND_VALIDATION_PARTIAL, note.code)
         assertEquals(Severity.INFO, note.severity)
+    }
+
+    @Test
+    fun initialFirewallNeverFallsBackAndTracksOnlyAcknowledgedRevisions() = runBlocking {
+        val rt = FakeRuntime()
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        val tun = TunInput(42, 1500) { true }
+        val scope = ServiceFirewallScope.TUN_IP
+        val profile = AdaptiveConnectionProfile.defaults()
+        fun update(expected: Long, revision: Long, selectedScope: ServiceFirewallScope = scope) =
+            checkNotNull(ServiceFirewallCompiler.compile(profile, selectedScope, expected, revision).valueOrNull())
+
+        assertFalse(engine.startWithServiceFirewall(compiled, tun, update(1, 2)).isSuccess)
+        assertTrue(rt.initialPolicies.isEmpty())
+        assertFalse(engine.startWithServiceFirewall(compiled, tun, update(0, 1)).isSuccess)
+        assertEquals(listOf("v1\t0\t1\ttun"), rt.initialPolicies)
+        assertTrue(rt.starts.isEmpty())
+        assertFalse(rt.running)
+
+        rt.initialAnswer = XrayResult.Ok
+        val first = checkNotNull(engine.startWithServiceFirewall(compiled, tun, update(0, 1)).valueOrNull())
+        val firewall = assertIs<NewFlowFirewallSession>(first)
+        assertEquals(ServiceFirewallApplied(scope, 1, 0), firewall.lastConfirmedServiceFirewall())
+        assertFalse(firewall.applyNewFlowFirewall(update(0, 2)).isSuccess)
+        assertFalse(firewall.applyNewFlowFirewall(update(1, 2, ServiceFirewallScope.LOCAL_DESTINATION)).isSuccess)
+        assertTrue(rt.updates.isEmpty())
+
+        rt.firewallAnswer = XrayResult.Failed(XrayFailureKind.CONTRACT, "rejected")
+        assertFalse(firewall.applyNewFlowFirewall(update(1, 2)).isSuccess)
+        assertEquals(ServiceFirewallApplied(scope, 1, 0), firewall.lastConfirmedServiceFirewall())
+        rt.firewallAnswer = XrayResult.Ok
+        assertTrue(firewall.applyNewFlowFirewall(update(1, 2)).isSuccess)
+        assertEquals(ServiceFirewallApplied(scope, 2, 0), firewall.lastConfirmedServiceFirewall())
+        assertFalse(engine.startWithServiceFirewall(compiled, tun, update(0, 1)).isSuccess)
+        first.stop()
+        assertNull(firewall.lastConfirmedServiceFirewall())
+
+        val second = checkNotNull(engine.startWithServiceFirewall(compiled, tun, update(0, 1)).valueOrNull())
+        assertFalse(firewall.applyNewFlowFirewall(update(2, 3)).isSuccess)
+        assertEquals(ServiceFirewallApplied(scope, 1, 0), assertIs<NewFlowFirewallSession>(second).lastConfirmedServiceFirewall())
+        assertEquals(2, rt.updates.size)
+        second.stop()
     }
 
     @Test

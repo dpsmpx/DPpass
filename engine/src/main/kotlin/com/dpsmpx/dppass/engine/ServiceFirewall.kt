@@ -32,7 +32,18 @@ class ServiceFirewallUpdate internal constructor(
  * and traffic outside the declared scope are not covered. */
 interface NewFlowFirewallSession {
     fun applyNewFlowFirewall(update: ServiceFirewallUpdate): Outcome<Unit>
+
+    /** Last acknowledged revision for this exact active session, not a
+     * persisted profile revision or an independent OS firewall audit. */
+    fun lastConfirmedServiceFirewall(): ServiceFirewallApplied? = null
 }
+
+/** No destinations or rule payload in the session status. */
+data class ServiceFirewallApplied(
+    val scope: ServiceFirewallScope,
+    val revision: Long,
+    val ruleCount: Int,
+)
 
 object ServiceFirewallCompiler {
     const val MAX_BYTES = 2 * 1024 * 1024

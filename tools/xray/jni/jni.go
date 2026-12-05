@@ -276,6 +276,22 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeValidate(env *C.JNIEnv, _ 
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStart(
 	env *C.JNIEnv, _ C.jclass, config C.jbyteArray, tunFd C.jint, tunMtu C.jint, protector C.jobject,
 ) C.jbyteArray {
+	return startOrdinary(env, config, tunFd, tunMtu, protector, nil)
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartWithServiceAdmission
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartWithServiceAdmission(
+	env *C.JNIEnv, _ C.jclass, config C.jbyteArray, tunFd C.jint, tunMtu C.jint, protector C.jobject, policy C.jbyteArray,
+) C.jbyteArray {
+	if n := C.dppass_length(env, policy); n <= 0 || n > 2*1024*1024 {
+		return status(env, byte(bridge.KindConfig), "service firewall: invalid initial policy size")
+	}
+	return startOrdinary(env, config, tunFd, tunMtu, protector, bytesOf(env, policy))
+}
+
+// startOrdinary owns the JNI protector reference under the existing
+// lifecycle mutex. A rejected initial snapshot never uses plain Start.
+func startOrdinary(env *C.JNIEnv, config C.jbyteArray, tunFd C.jint, tunMtu C.jint, protector C.jobject, initial []byte) C.jbyteArray {
 	jmu.Lock()
 	defer jmu.Unlock()
 	var p bridge.Protector
@@ -288,7 +304,15 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStart(
 		p = jvmProtector{ref: ref}
 	}
 	tun := bridge.Tun{FD: int(tunFd), MTU: int(tunMtu)}
-	if err := bridge.Start(bytesOf(env, config), tun, p); err != nil {
+	cfg := bytesOf(env, config)
+	defer clear(cfg)
+	var err error
+	if initial == nil {
+		err = bridge.Start(cfg, tun, p)
+	} else {
+		err = bridge.StartWithServiceAdmission(cfg, tun, p, initial)
+	}
+	if err != nil {
 		if ref != 0 {
 			C.dppass_release(env, ref)
 		}
