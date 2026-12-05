@@ -230,6 +230,11 @@ func run() error {
 		return errDial
 	}
 	defer client.Close()
+	if len(os.Args) == 2 && os.Args[1] == "--verified-data" {
+		// The parent used the pinned executable fd only for exec.
+		if err := syscall.Close(workerproc.VerifiedExecutableFD); err != nil { return errConfig }
+		return runData(client)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--data" {
 		return runData(client)
 	}

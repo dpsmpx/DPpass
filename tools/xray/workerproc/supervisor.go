@@ -36,6 +36,7 @@ type Supervisor struct {
 	executable string
 	args []string
 	current *child
+	prepareExecutable func(context.Context, *exec.Cmd) (io.Closer, error)
 }
 
 // Attachment belongs to exactly one child; it is prepared before exec,
@@ -145,6 +146,16 @@ func (s *Supervisor) start(ctx context.Context, config []byte, prepare func() (a
 			return ErrStart
 		}
 		extra.attach(cmd)
+	}
+	if s.prepareExecutable != nil {
+		file, err := s.prepareExecutable(ctx, cmd)
+		if err != nil {
+			if extra != nil { extra.close() }
+			_ = inWrite.Close()
+			_ = outRead.Close()
+			return ErrStart
+		}
+		defer file.Close()
 	}
 	if err := cmd.Start(); err != nil {
 		if extra != nil {

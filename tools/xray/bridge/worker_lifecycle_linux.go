@@ -5,6 +5,7 @@ package bridge
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/dpsmpx/dppass/tools/xray/workerproc"
 	"github.com/xtls/xray-core/core"
@@ -101,4 +102,20 @@ func startWorkerCore(ctx context.Context, config []byte, tun Tun, p Protector, w
 		c.startup = nil
 	}()
 	return startCore(config, tun, p, c)
+}
+
+// StartVerifiedWorker is an explicit platform-only JNI boundary. The
+// digest must be obtained from a trusted release manifest; neither
+// path nor digest can be read from a subscription. No fallback.
+func StartVerifiedWorker(config, payload []byte, executable string, digest []byte, tun Tun, p Protector) error {
+	if p == nil || len(payload) == 0 || len(payload) > 256*1024 || len(config) == 0 || len(config) > 4*1024*1024 {
+		return fail(KindContract, "worker: invalid start parameters")
+	}
+	worker, err := workerproc.NewVerifiedWorkerSession(executable, digest)
+	if err != nil {
+		return fail(KindContract, "worker: invalid artifact identity")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	return startWorkerCore(ctx, config, tun, p, worker, payload)
 }

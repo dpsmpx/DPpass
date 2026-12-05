@@ -15,6 +15,7 @@ import com.dpsmpx.dppass.engine.RouteKind
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.engine.Zapret2Stages
+import com.dpsmpx.dppass.engine.v2fly.V2FlyCandidateConfig
 
 /**
  * Нативная граница ядра Xray (D-25): то, что умеет мост `libdppassxray`
@@ -193,6 +194,13 @@ internal object XrayJni {
     @JvmStatic external fun nativeValidate(config: ByteArray): ByteArray
 
     @JvmStatic external fun nativeStart(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): ByteArray
+
+    @JvmStatic external fun nativeStartVerifiedWorker(
+        config: ByteArray, payload: ByteArray, executable: ByteArray, digest: ByteArray,
+        tunFd: Int, tunMtu: Int, protector: SocketProtector,
+    ): ByteArray
+
+    @JvmStatic external fun nativeRunning(): Boolean
 
     @JvmStatic external fun nativeStop(): ByteArray
 
@@ -384,6 +392,33 @@ class JniXrayRuntime private constructor() : XrayRuntime {
 
     override fun start(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): XrayResult =
         XrayJni.decode(XrayJni.nativeStart(config, tunFd, tunMtu, protector))
+
+    /**
+     * Internal experimental entry point. The platform supplies an absolute
+     * path and SHA-256 from the trusted artifact manifest, not from IR.
+     * The native bridge independently verifies the file before exec.
+     */
+    internal fun startV2FlyCandidate(
+        config: V2FlyCandidateConfig,
+        executable: String,
+        digest: ByteArray,
+        tunFd: Int,
+        tunMtu: Int,
+        protector: SocketProtector,
+    ): XrayResult {
+        val bridge = config.bridgePayloadForEngine().encodeToByteArray()
+        val worker = config.workerPayloadForEngine().encodeToByteArray()
+        return try {
+            XrayJni.decode(XrayJni.nativeStartVerifiedWorker(
+                bridge, worker, executable.encodeToByteArray(), digest, tunFd, tunMtu, protector,
+            ))
+        } finally {
+            bridge.fill(0)
+            worker.fill(0)
+        }
+    }
+
+    internal fun candidateRunning(): Boolean = XrayJni.nativeRunning()
 
     override fun stop(): XrayResult = XrayJni.decode(XrayJni.nativeStop())
 

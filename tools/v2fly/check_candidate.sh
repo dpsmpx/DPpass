@@ -30,4 +30,12 @@ go list -deps -f '{{with .Module}}{{.Path}} {{.Version}}{{end}}' ./dppass-worker
 # Build the bridge in its own module; never import both cores in one binary.
 (cd "$root/tools/xray" && CGO_ENABLED=1 go test -c -tags dppass_v2fly_fixture -o "$tmp/dppass-xray-fixture" ./bridge)
 DPPASS_V2FLY_WORKER="$tmp/dppass-v2fly" DPPASS_XRAY_FIXTURE="$tmp/dppass-xray-fixture" go test -v -count=1 -timeout=150s ./dppass-worker
+# Native JNI smoke without an additional Gradle build. Use the same
+# pinned worker binary, not a mock executable or the TLS launcher.
+chmod 0555 "$tmp/dppass-v2fly"
+jdk="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
+(cd "$root/tools/xray" && CGO_ENABLED=1 CGO_CFLAGS="-I$jdk/include -I$jdk/include/linux" go build -buildmode=c-shared -o "$tmp/libdppassxray.so" ./jni)
+mkdir "$tmp/jni-classes" "$tmp/jni-assets"
+"$jdk/bin/javac" -d "$tmp/jni-classes" "$root/tools/v2fly/jni-fixture/SocketProtector.java" "$root/tools/v2fly/jni-fixture/XrayJni.java"
+"$jdk/bin/java" -cp "$tmp/jni-classes" com.dpsmpx.dppass.engine.xray.XrayJni "$tmp/libdppassxray.so" "$tmp/dppass-v2fly" "$tmp/jni-assets"
 echo 'V2Fly isolated candidate tests passed; not an APK acceptance'

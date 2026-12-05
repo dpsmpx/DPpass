@@ -298,6 +298,46 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStart(
 	return status(env, statusOK, "")
 }
 
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartVerifiedWorker
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartVerifiedWorker(
+	env *C.JNIEnv, _ C.jclass, config C.jbyteArray, payload C.jbyteArray, executable C.jbyteArray, digest C.jbyteArray,
+	tunFd C.jint, tunMtu C.jint, protector C.jobject,
+) C.jbyteArray {
+	jmu.Lock()
+	defer jmu.Unlock()
+	cn, pn, en := C.dppass_length(env, config), C.dppass_length(env, payload), C.dppass_length(env, executable)
+	if cn <= 0 || cn > 4*1024*1024 || pn <= 0 || pn > 256*1024 ||
+		en <= 0 || en > 4096 || C.dppass_length(env, digest) != 32 || protector == 0 {
+		return status(env, byte(bridge.KindContract), "worker: invalid JNI parameters")
+	}
+	ref := C.dppass_hold_protector(env, protector)
+	if ref == 0 {
+		return status(env, byte(bridge.KindContract), "worker: protector not accepted")
+	}
+	cfg, worker := bytesOf(env, config), bytesOf(env, payload)
+	defer clear(cfg)
+	defer clear(worker)
+	err := bridge.StartVerifiedWorker(cfg, worker, string(bytesOf(env, executable)), bytesOf(env, digest),
+		bridge.Tun{FD:int(tunFd), MTU:int(tunMtu)}, jvmProtector{ref:ref})
+	if err != nil {
+		// The bridge retires its protection gate before returning failure.
+		C.dppass_release(env, ref)
+		var be *bridge.Error
+		if errors.As(err, &be) {
+			return status(env, byte(be.Kind), "worker: start rejected")
+		}
+		return status(env, byte(bridge.KindStart), "worker: start rejected")
+	}
+	session = ref
+	return status(env, statusOK, "")
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeRunning
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeRunning(env *C.JNIEnv, _ C.jclass) C.jboolean {
+	if bridge.Running() { return C.JNI_TRUE }
+	return C.JNI_FALSE
+}
+
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStop
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStop(env *C.JNIEnv, _ C.jclass) C.jbyteArray {
 	jmu.Lock()
