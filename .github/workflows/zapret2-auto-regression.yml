@@ -138,7 +138,7 @@ jobs:
         run: go test -race -count=3 -run '^(TestConnTracker|TestDispatchLinksEndTheConnection|TestDispatchFailureKeepsTheRoute)' ./bridge
       - name: Race-check socket evidence ownership and TCP duplex lifecycle
         working-directory: tools/xray
-        run: CGO_ENABLED=1 go test -race -count=2 -run '^(TestSocketEvidenceGate|TestSocketLateReplyAfterTimeout|TestEstablishedTCPDuplex|TestInitialTCPReadiness|TestInitialTCPClose|TestTCPHalfClose|TestAdaptiveExecutor|TestDesyncDialGeneration|TestRootSocketModel)' ./bridge
+        run: CGO_ENABLED=1 go test -race -count=2 -run '^(TestSocketEvidenceGate|TestSocketLateReplyAfterTimeout|TestEstablishedTCPDuplex|TestInitialTCPReadiness|TestInitialTCPClose|TestTCPHalfClose|TestAdaptiveExecutor|TestDesyncDialGeneration|TestRootSocketModel|TestWorkerOutbound)' ./bridge
       - name: Race-check Alpine connection admission and cleanup
         working-directory: tools/xray
         run: CGO_ENABLED=1 go test -race -count=3 ./cmd/zapret2-alpine
