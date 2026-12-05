@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **178**); шапку с журналом сверяет
+  свободный номер (сейчас — **179**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7120,6 +7120,25 @@ register/issue, адресов по умолчанию, новых постоя�
 **Проверка.** PersonalVpnRendezvousBrokerApiTest: сквозной
 challenge/response, cross-role, revoke, expiry, malformed frames,
 one-shot handles и отсутствие remote administration.
+
+### D-178 — HTTPS binding бинарного broker API
+
+**Решение (06.12.2026).** Явный HTTPS origin без path кроме /
+и без userinfo/query/fragment. Только пять известных POST путей,
+точные пределы request/response на операцию, 204 только для
+операций без обязательного ответа. D-174 и D-178 используют
+одну HTTP границу: системная TLS, no redirect, fixed length,
+no cache, ограниченное чтение, best-effort deadline 15 s.
+Receipt/delivery проверяются на canonical handle; poll дополнительно
+проверяет lookup key в wire (не замена MAC). TLS fixture подключает
+брокер к loopback HTTPS с проверкой метода, длины и единичных
+authorization/content-type/length headers, без transfer encoding.
+Production listener, persistent registry, server I/O deadlines,
+remote provisioning и Android lifecycle не добавлены.
+
+**Проверка.** PersonalVpnRendezvousTlsTest: реальный HTTPS
+broker exchange, недоверенный сертификат, чужой credential,
+poll/reply, cancel, revoke, прежние тесты D-174/D-177.
 
 ## Отложено
 

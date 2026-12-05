@@ -122,6 +122,10 @@ D-177: `PersonalVpnRendezvousBrokerApi` и explicit broker session
 задают бинарный exchange contract без listener и remote
 administration. Wire handles не заменяют credential.
 
+D-178: `PersonalVpnRendezvousBrokerHttps` связывает explicit
+broker session с HTTPS origin, общая ограниченная HTTP граница
+D-174. Server HTTPS только в test fixture.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

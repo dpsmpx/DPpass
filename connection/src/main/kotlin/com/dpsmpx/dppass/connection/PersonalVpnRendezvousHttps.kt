@@ -31,69 +31,15 @@ class PersonalVpnRendezvousHttps internal constructor(
 ) : PersonalVpnRendezvousExchange.Transport {
     override fun exchange(request: ByteArray): Outcome<ByteArray> {
         val url = endpointUrl(endpoint) ?: return refused()
-        val token = credential.reveal()
-        if (tokenDigest(credential) == null || PersonalVpnRendezvous.requestedClient(request) == null) return refused()
-        val start = clock.nowMillis()
-        val expired = AtomicBoolean(false)
-        val c = try {
-            open(url)
-        } catch (_: IOException) {
-            return refused()
-        }
-        val timer = deadlines.schedule({
-            expired.set(true)
-            c.disconnect()
-        }, TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
-        fun check() {
-            if (expired.get() || Thread.currentThread().isInterrupted ||
-                clock.nowMillis() - start !in 0L until TIMEOUT_MS.toLong()
-            ) throw IOException("истёк срок rendezvous")
-        }
-        return try {
-            check()
-            c.instanceFollowRedirects = false
-            c.useCaches = false
-            c.connectTimeout = TIMEOUT_MS
-            c.readTimeout = TIMEOUT_MS
-            c.requestMethod = "POST"
-            c.doOutput = true
-            c.setFixedLengthStreamingMode(PersonalVpnRendezvous.REQUEST_BYTES)
-            c.setRequestProperty("Authorization", "Bearer $token")
-            c.setRequestProperty("Content-Type", MEDIA_TYPE)
-            c.setRequestProperty("Accept", MEDIA_TYPE)
-            c.setRequestProperty("Accept-Encoding", "identity")
-            c.setRequestProperty("Cache-Control", "no-store")
-            c.outputStream.use { it.write(request) }
-            check()
-            if (c.responseCode != 200 ||
-                c.getHeaderField("Content-Type")?.trim()?.lowercase() != MEDIA_TYPE ||
-                c.getHeaderField("Content-Range") != null ||
-                c.getHeaderField("Content-Encoding")?.trim()?.lowercase()?.let { it != "identity" } == true
-            ) return refused()
-            val length = c.getHeaderField("Content-Length")
-            if (length != null && length.toIntOrNull()?.let { it in 30..PersonalVpnRendezvous.MAX_RESPONSE } != true) return refused()
-            val response = c.inputStream.use {
-                HttpsSubscriptionFetcher.readLimited(it, PersonalVpnRendezvous.MAX_RESPONSE, ::check)
-            } ?: return refused()
-            check()
-            if (response.size !in 30..PersonalVpnRendezvous.MAX_RESPONSE ||
-                (length != null && length.toIntOrNull() != response.size)
-            ) refused() else Outcome.Success(response)
-        } catch (_: IOException) {
-            // Адрес, токен, HTTP body и исключение провайдера не журналируются.
-            refused()
-        } finally {
-            timer.cancel(false)
-            c.disconnect()
-        }
+        if (PersonalVpnRendezvous.requestedClient(request) == null) return refused()
+        val response = rendezvousPost(
+            url, credential, request, 30, PersonalVpnRendezvous.MAX_RESPONSE, false, clock, open,
+        )
+        return if (response.status == 200) Outcome.Success(response.body()) else refused()
     }
 
     companion object {
         const val MEDIA_TYPE = "application/octet-stream"
-        private const val TIMEOUT_MS = 15_000
-        private val deadlines = ScheduledThreadPoolExecutor(1) { work ->
-            Thread(work, "dppass-rendezvous-deadline").apply { isDaemon = true }
-        }.apply { removeOnCancelPolicy = true }
 
         /** Только явная настройка владельца; никаких встроенных брокеров. */
         fun create(endpoint: String, credential: Secret): Outcome<PersonalVpnRendezvousHttps> =
@@ -217,5 +163,134 @@ class PersonalVpnRendezvousAdmission private constructor(
         }
 
         private fun refused() = Outcome.failure(DiagCode.PAIRING_REFUSED, "допуск rendezvous не подтверждён")
+    }
+}
+
+/** D-178: one HTTPS origin, one credential, explicit bounded broker operations. */
+class PersonalVpnRendezvousBrokerHttps internal constructor(
+    private val origin: String,
+    private val credential: Secret,
+    private val clock: Clock = Clock.MONOTONIC,
+    private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpsURLConnection },
+) {
+    fun session(): PersonalVpnRendezvousBrokerSession =
+        PersonalVpnRendezvousBrokerSession(::post)
+
+    internal fun post(path: String, body: ByteArray): PersonalVpnRendezvousBrokerApi.Reply {
+        val a = PersonalVpnRendezvousBrokerApi
+        val bounds = when (path) {
+            a.SUBMIT -> if (body.size == PersonalVpnRendezvous.REQUEST_BYTES) a.HANDLE_BYTES..a.HANDLE_BYTES else null
+            a.RECEIVE -> if (body.size == a.HANDLE_BYTES) 30..PersonalVpnRendezvous.MAX_RESPONSE else null
+            a.POLL -> if (body.size == a.KEY_BYTES) {
+                val n = a.HANDLE_BYTES + PersonalVpnRendezvous.REQUEST_BYTES
+                n..n
+            } else null
+            a.CANCEL -> if (body.size == a.HANDLE_BYTES) 0..0 else null
+            a.RESPOND -> if (body.size in (a.KEY_BYTES + a.HANDLE_BYTES + 30)..a.MAX_BODY) 0..0 else null
+            else -> null
+        } ?: return PersonalVpnRendezvousBrokerApi.Reply(400)
+        val root = originUri(origin) ?: return PersonalVpnRendezvousBrokerApi.Reply(0)
+        return rendezvousPost(
+            root.resolve(path).toURL(), credential, body, bounds.first, bounds.last,
+            path != a.SUBMIT, clock, open,
+        )
+    }
+
+    companion object {
+        fun create(origin: String, credential: Secret): Outcome<PersonalVpnRendezvousBrokerHttps> =
+            if (originUri(origin) == null || tokenDigest(credential) == null) {
+                Outcome.failure(DiagCode.PAIRING_REFUSED, "адрес или полномочия брокера не подтверждены")
+            } else Outcome.Success(PersonalVpnRendezvousBrokerHttps(origin, credential))
+
+        private fun originUri(text: String): URI? {
+            if (text.length !in 1..2048) return null
+            return try {
+                val uri = URI(text)
+                uri.takeIf {
+                    it.scheme == "https" && !it.host.isNullOrEmpty() &&
+                        it.rawUserInfo == null && it.rawQuery == null && it.rawFragment == null &&
+                        it.port in -1..65535 && it.port != 0 &&
+                        (it.rawPath.isNullOrEmpty() || it.rawPath == "/")
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+}
+
+private const val RENDEZVOUS_TIMEOUT_MS = 15_000
+private val rendezvousDeadlines = ScheduledThreadPoolExecutor(1) { work ->
+    Thread(work, "dppass-rendezvous-deadline").apply { isDaemon = true }
+}.apply { removeOnCancelPolicy = true }
+
+/** Shared D-174/D-178 HTTP boundary; status 0 is a local refusal, not HTTP. */
+private fun rendezvousPost(
+    url: URL,
+    credential: Secret,
+    body: ByteArray,
+    minResponse: Int,
+    maxResponse: Int,
+    allowEmpty: Boolean,
+    clock: Clock,
+    open: (URL) -> HttpURLConnection,
+): PersonalVpnRendezvousBrokerApi.Reply {
+    fun refused() = PersonalVpnRendezvousBrokerApi.Reply(0)
+    if (tokenDigest(credential) == null || body.size > PersonalVpnRendezvousBrokerApi.MAX_BODY) return refused()
+    val start = clock.nowMillis()
+    val expired = AtomicBoolean(false)
+    val c = try { open(url) } catch (_: IOException) { return refused() }
+    val timer = rendezvousDeadlines.schedule({
+        expired.set(true)
+        c.disconnect()
+    }, RENDEZVOUS_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+    fun check() {
+        if (expired.get() || Thread.currentThread().isInterrupted ||
+            clock.nowMillis() - start !in 0L until RENDEZVOUS_TIMEOUT_MS.toLong()
+        ) throw IOException("истёк срок rendezvous")
+    }
+    return try {
+        check()
+        c.instanceFollowRedirects = false
+        c.useCaches = false
+        c.connectTimeout = RENDEZVOUS_TIMEOUT_MS
+        c.readTimeout = RENDEZVOUS_TIMEOUT_MS
+        c.requestMethod = "POST"
+        c.doOutput = true
+        c.setFixedLengthStreamingMode(body.size)
+        c.setRequestProperty("Authorization", "Bearer ${credential.reveal()}")
+        c.setRequestProperty("Content-Type", PersonalVpnRendezvousHttps.MEDIA_TYPE)
+        c.setRequestProperty("Accept", PersonalVpnRendezvousHttps.MEDIA_TYPE)
+        c.setRequestProperty("Accept-Encoding", "identity")
+        c.setRequestProperty("Cache-Control", "no-store")
+        c.outputStream.use { it.write(body) }
+        check()
+        val status = c.responseCode
+        check()
+        if (c.getHeaderField("Content-Range") != null ||
+            c.getHeaderField("Content-Encoding")?.trim()?.lowercase()?.let { it != "identity" } == true
+        ) return refused()
+        if (status == 204 && allowEmpty) {
+            val length = c.getHeaderField("Content-Length")
+            if (length != null && length != "0") return refused()
+            return PersonalVpnRendezvousBrokerApi.Reply(204)
+        }
+        if (status != 200 || maxResponse == 0 ||
+            c.getHeaderField("Content-Type")?.trim()?.lowercase() != PersonalVpnRendezvousHttps.MEDIA_TYPE
+        ) return refused()
+        val length = c.getHeaderField("Content-Length")
+        if (length != null && length.toIntOrNull()?.let { it in minResponse..maxResponse } != true) return refused()
+        val bytes = c.inputStream.use {
+            HttpsSubscriptionFetcher.readLimited(it, maxResponse, ::check)
+        } ?: return refused()
+        check()
+        if (bytes.size !in minResponse..maxResponse ||
+            (length != null && length.toIntOrNull() != bytes.size)
+        ) refused() else PersonalVpnRendezvousBrokerApi.Reply(200, bytes)
+    } catch (_: IOException) {
+        refused()
+    } finally {
+        timer.cancel(false)
+        c.disconnect()
     }
 }

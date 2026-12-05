@@ -26,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PersonalVpnRendezvousTlsTest {
@@ -139,6 +140,41 @@ class PersonalVpnRendezvousTlsTest {
                     http.close()
                 }
             }
+            val broker = PersonalVpnRendezvousBroker()
+            val brokerOwner = assertNotNull(broker.register(old.serverPublicKey))
+            val brokerGrant = assertNotNull(broker.issue(old.serverPublicKey, brokerOwner, old.clientPublicKey))
+            val brokerApi = PersonalVpnRendezvousBrokerApi(broker)
+            server.createContext("/v1/") { http ->
+                try {
+                    val headers = http.requestHeaders
+                    val auth = headers["Authorization"]?.singleOrNull()
+                    val length = headers["Content-Length"]?.singleOrNull()?.toIntOrNull()
+                    if (http.requestMethod != "POST" || http.requestURI.rawQuery != null ||
+                        auth == null || !auth.startsWith("Bearer ") || length == null ||
+                        length !in 1..PersonalVpnRendezvousBrokerApi.MAX_BODY ||
+                        headers["Transfer-Encoding"] != null ||
+                        headers["Content-Type"]?.singleOrNull() != PersonalVpnRendezvousHttps.MEDIA_TYPE
+                    ) {
+                        http.sendResponseHeaders(400, -1)
+                    } else {
+                        val body = http.requestBody.readNBytes(length + 1)
+                        if (body.size != length) {
+                            http.sendResponseHeaders(400, -1)
+                        } else {
+                            val reply = brokerApi.post(http.requestURI.rawPath, Secret(auth.removePrefix("Bearer ")), body)
+                            val bytes = reply.body()
+                            if (bytes.isEmpty()) http.sendResponseHeaders(reply.status, -1)
+                            else {
+                                http.responseHeaders.set("Content-Type", PersonalVpnRendezvousHttps.MEDIA_TYPE)
+                                http.sendResponseHeaders(reply.status, bytes.size.toLong())
+                                http.responseBody.write(bytes)
+                            }
+                        }
+                    }
+                } finally {
+                    http.close()
+                }
+            }
             server.start()
             try {
                 val url = "https://127.0.0.1:${server.address.port}/v1/exchange"
@@ -157,6 +193,33 @@ class PersonalVpnRendezvousTlsTest {
                 val updated = assertNotNull(exchange.refresh(transport()).valueOrNull())
                 assertEquals(next, updated.assignment)
                 assertEquals(client.publicKey, updated.identity.publicKey)
+                val origin = url.removeSuffix("/v1/exchange")
+                assertFalse(PersonalVpnRendezvousBrokerHttps.create(url, brokerGrant).isSuccess)
+                assertFalse(PersonalVpnRendezvousBrokerHttps.create(origin.replace("https:", "http:"), brokerGrant).isSuccess)
+                fun brokerSession(secret: Secret) = PersonalVpnRendezvousBrokerHttps(origin, secret, open = {
+                    (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
+                }).session()
+                val c = brokerSession(brokerGrant)
+                val s = brokerSession(brokerOwner)
+                val challenge = request()
+                assertNull(brokerSession(credential(13)).submit(challenge.wire()))
+                assertNull(assertNotNull(PersonalVpnRendezvousBrokerHttps.create(origin, brokerGrant).valueOrNull()).session().submit(challenge.wire()))
+                val receipt = assertNotNull(c.submit(challenge.wire()))
+                assertNull(c.receive(receipt))
+                assertNull(c.poll(old.serverPublicKey))
+                val delivery = assertNotNull(s.poll(old.serverPublicKey))
+                val response = assertNotNull(answer(delivery.wire()).valueOrNull())
+                assertFalse(c.respond(old.serverPublicKey, delivery, response))
+                assertTrue(s.respond(old.serverPublicKey, delivery, response))
+                assertEquals(next, challenge.complete(assertNotNull(c.receive(receipt))).valueOrNull()?.assignment)
+                assertNull(c.receive(receipt))
+                val cancelled = assertNotNull(c.submit(request().wire()))
+                assertTrue(c.cancel(cancelled))
+                assertNull(s.poll(old.serverPublicKey))
+                val pending = assertNotNull(c.submit(request().wire()))
+                assertTrue(broker.revoke(old.serverPublicKey, brokerOwner, old.clientPublicKey))
+                assertNull(c.receive(pending))
+                assertNull(s.poll(old.serverPublicKey))
                 assertTrue(manager.revoke(client.publicKey).isSuccess)
                 assertFalse(exchange.refresh(transport()).isSuccess)
                 assertEquals(next, pairs.load().valueOrNull()?.assignment)

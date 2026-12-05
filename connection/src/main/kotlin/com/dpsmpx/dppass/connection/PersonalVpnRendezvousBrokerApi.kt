@@ -67,7 +67,7 @@ class PersonalVpnRendezvousBrokerApi(private val broker: PersonalVpnRendezvousBr
             return key.takeIf { WireGuardKeys.canonical(it) == it }
         }
 
-        private fun decodeHandle(bytes: ByteArray): String? {
+        internal fun decodeHandle(bytes: ByteArray): String? {
             if (bytes.size != HANDLE_BYTES) return null
             val text = bytes.decodeToString()
             if (!text.matches(Regex("[A-Za-z0-9_-]{43}"))) return null
@@ -95,7 +95,7 @@ class PersonalVpnRendezvousBrokerSession(
         if (wire.size != PersonalVpnRendezvous.REQUEST_BYTES) return null
         val reply = post(PersonalVpnRendezvousBrokerApi.SUBMIT, wire.copyOf())
         val body = reply.body()
-        return if (reply.status == 200 && body.size == PersonalVpnRendezvousBrokerApi.HANDLE_BYTES) Receipt(body) else null
+        return if (reply.status == 200 && PersonalVpnRendezvousBrokerApi.decodeHandle(body) != null) Receipt(body) else null
     }
 
     fun receive(receipt: Receipt): ByteArray? {
@@ -112,7 +112,11 @@ class PersonalVpnRendezvousBrokerSession(
         val reply = post(PersonalVpnRendezvousBrokerApi.POLL, key)
         val bytes = reply.body()
         val n = PersonalVpnRendezvousBrokerApi.HANDLE_BYTES
-        return if (reply.status == 200 && bytes.size == n + PersonalVpnRendezvous.REQUEST_BYTES) {
+        return if (reply.status == 200 && bytes.size == n + PersonalVpnRendezvous.REQUEST_BYTES &&
+            PersonalVpnRendezvousBrokerApi.decodeHandle(bytes.copyOfRange(0, n)) != null &&
+            PersonalVpnRendezvous.requestedClient(bytes.copyOfRange(n, bytes.size)) != null &&
+            bytes.copyOfRange(n + 1, n + 33).contentEquals(key)
+        ) {
             Request(bytes.copyOfRange(0, n), bytes.copyOfRange(n, bytes.size))
         } else null
     }
