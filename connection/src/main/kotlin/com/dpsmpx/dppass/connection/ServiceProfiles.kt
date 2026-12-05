@@ -64,6 +64,10 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
     internal fun alternativesAllowed(revision: Long): Boolean =
         load().valueOrNull()?.state?.let { it.revision == revision && it.learningEnabled && it.alternativeProbesEnabled } == true
 
+    @Synchronized
+    internal fun automaticRevision(): Long? =
+        load().valueOrNull()?.state?.takeIf { it.learningEnabled && it.alternativeProbesEnabled && it.automaticAdaptationEnabled }?.revision
+
     /**
      * Authorize scheduling, not networking. Only a selected, explicitly
      * configured service with adaptation enabled can request a probe.
@@ -112,6 +116,7 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         learningEnabled: Boolean,
         firewallEnabled: Boolean? = null,
         alternativeProbesEnabled: Boolean? = null,
+        automaticAdaptationEnabled: Boolean? = null,
     ): Outcome<ServiceProfileState> {
         val loaded = load()
         if (loaded is Outcome.Failure) return loaded
@@ -119,9 +124,15 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         if (current.state.revision != expectedRevision || expectedRevision >= Long.MAX_VALUE - 1) {
             return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "ревизия профилей изменилась; повторите правку")
         }
+        val alternatives = learningEnabled && (alternativeProbesEnabled ?: current.state.alternativeProbesEnabled)
+        // New/edited rules and profile switches must be reviewed again before
+        // automatic networking or routing. Names alone are also a revision.
+        val unchanged = activeId == current.state.activeId && profiles == current.state.profiles &&
+            (firewallEnabled ?: current.state.firewallEnabled) == current.state.firewallEnabled
+        val automatic = alternatives && unchanged && (automaticAdaptationEnabled ?: current.state.automaticAdaptationEnabled)
         val proposed = ServiceProfileState(
             expectedRevision + 1, activeId, profiles, learningEnabled, firewallEnabled ?: current.state.firewallEnabled,
-            learningEnabled && (alternativeProbesEnabled ?: current.state.alternativeProbesEnabled),
+            alternatives, automatic,
         )
         val encoded = ServiceProfileCodec.encode(proposed)
         if (encoded is Outcome.Failure) return encoded

@@ -96,11 +96,32 @@ class ServiceProfilesTest {
     }
 
     @Test
+    fun automaticConsentMigratesOffAndRequiresReviewAfterEditing() {
+        val raw = InMemoryBlobStore()
+        val service = ServiceProfiles(raw, clock)
+        val encoded = assertNotNull(ServiceProfileCodec.encode(ServiceProfileState(learningEnabled = true, alternativeProbesEnabled = true)).valueOrNull()).decodeToString()
+        val v3 = encoded.replace("\"version\":4", "\"version\":3").replace(",\"automatic_adaptation\":false", "")
+        assertTrue(raw.write(ServiceProfiles.KEY, v3.encodeToByteArray()).isSuccess)
+        val initial = assertNotNull(service.state().valueOrNull())
+        assertFalse(initial.automaticAdaptationEnabled)
+        val editor = ServiceProfileEditor(service)
+        val enabled = assertNotNull(editor.automatic(initial, true).valueOrNull())
+        assertEquals(enabled.revision, service.automaticRevision())
+        assertTrue(ServiceProfiles(raw, clock).state().valueOrNull()!!.automaticAdaptationEnabled)
+        val edited = assertNotNull(editor.rename(enabled, "Edited").valueOrNull())
+        assertFalse(edited.automaticAdaptationEnabled)
+        val restored = assertNotNull(editor.automatic(edited, true).valueOrNull())
+        val disabled = assertNotNull(editor.alternatives(restored, false).valueOrNull())
+        assertFalse(disabled.automaticAdaptationEnabled)
+        assertNull(service.automaticRevision())
+    }
+
+    @Test
     fun alternativeConsentMigratesOffAndRevokingLearningDisablesIt() {
         val raw = InMemoryBlobStore()
         val service = ServiceProfiles(raw, clock)
         val encoded = assertNotNull(ServiceProfileCodec.encode(ServiceProfileState(learningEnabled = true)).valueOrNull()).decodeToString()
-        val v2 = encoded.replace("\"version\":3", "\"version\":2").replace(",\"alternative_probes\":false", "")
+        val v2 = encoded.replace("\"version\":4", "\"version\":2").replace(",\"alternative_probes\":false", "").replace(",\"automatic_adaptation\":false", "")
         assertTrue(raw.write(ServiceProfiles.KEY, v2.encodeToByteArray()).isSuccess)
         val initial = assertNotNull(service.state().valueOrNull())
         assertFalse(initial.alternativeProbesEnabled)
@@ -119,8 +140,8 @@ class ServiceProfilesTest {
         val raw = InMemoryBlobStore()
         val service = ServiceProfiles(raw, clock)
         val encoded = assertNotNull(ServiceProfileCodec.encode(ServiceProfileState()).valueOrNull()).decodeToString()
-        val legacy = encoded.replace("\"version\":3", "\"version\":1")
-            .replace(",\"firewall\":false", "").replace(",\"alternative_probes\":false", "")
+        val legacy = encoded.replace("\"version\":4", "\"version\":1")
+            .replace(",\"firewall\":false", "").replace(",\"alternative_probes\":false", "").replace(",\"automatic_adaptation\":false", "")
         assertTrue(raw.write(ServiceProfiles.KEY, legacy.encodeToByteArray()).isSuccess)
         val initial = assertNotNull(service.state().valueOrNull())
         assertFalse(initial.firewallEnabled)
