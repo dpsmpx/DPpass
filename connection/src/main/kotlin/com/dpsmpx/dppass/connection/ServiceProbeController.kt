@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.core.Clock
+import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
@@ -15,6 +16,7 @@ class ServiceProbeChoice internal constructor(
     val host: String,
     internal val approval: ServiceProbeApproval,
 ) {
+    val candidate: ProfileId get() = approval.key.candidate
     private val used = AtomicBoolean(false)
     internal fun consume(): Boolean = used.compareAndSet(false, true)
     override fun toString(): String = "ServiceProbeChoice"
@@ -138,7 +140,7 @@ class ServiceProbeController(
         val scope = comparisonScope(live) ?: return
         val intent = profiles.approvedProbeIntent(approval.revision, approval.host, approval.key.selector) ?: return
         if (intent.profile != approval.key.profile || intent.group != approval.key.group) return
-        comparison.record(scope, target(approval), approval.key.candidate, live.session.compiled.checksum, elapsed, intent.windowMillis)
+        comparison.record(scope, target(approval), approval.key.candidate, approval.candidateChecksum, elapsed, intent.windowMillis)
     }
 
     fun choices(reviewedRevision: Long): List<ServiceProbeChoice> {
@@ -159,6 +161,23 @@ class ServiceProbeController(
         return choices
     }
 
+    /** Reviewable alternatives in the already running compiled session.
+     * No additional connections until a distinct choice is explicitly run. */
+    fun alternatives(choice: ServiceProbeChoice): List<ServiceProbeChoice> {
+        val approval = choice.approval
+        val live = current() ?: return emptyList()
+        if (live.session !== approval.session || live.scope != approval.scope ||
+            profiles.learningRevision() != approval.revision || comparisonScope(live) == null
+        ) return emptyList()
+        val engine = live.session as? ServiceProbeEngineSession ?: return emptyList()
+        return engine.serviceCandidates().take(4).mapNotNull { candidate ->
+            val reviewed = executor.approve(live, approval.revision, approval.key.selector, approval.host, candidate.profileId)
+                ?: return@mapNotNull null
+            if (reviewed.key.group != approval.key.group || reviewed.key.profile != approval.key.profile) null
+            else ServiceProbeChoice(choice.groupName, choice.host, reviewed)
+        }
+    }
+
     suspend fun run(choice: ServiceProbeChoice): ServiceProbeRequestResult {
         if (!request.tryLock()) return result(ServiceProbeRequestStatus.BUSY)
         try {
@@ -175,7 +194,9 @@ class ServiceProbeController(
             } ?: return result(ServiceProbeRequestStatus.LIMIT)
             var measurement: ServiceProbeOutcome? = null
             val status = executor.execute(ticket, approval, ::current, ServiceProbeTransport { session, host, bytes, remaining ->
-                transport.measure(session, host, bytes, remaining).also { measurement = it }
+                val sample = if (approval.key.candidate == session.compiled.profileId) transport.measure(session, host, bytes, remaining)
+                else EngineServiceProbeTransport.measureCandidate(session, approval.key.candidate, host, bytes, remaining)
+                sample.also { measurement = it }
             })
             return when (status) {
                 ServiceProbeExecution.RECORDED -> {

@@ -2,6 +2,8 @@ package com.dpsmpx.dppass.engine.xray
 
 import com.dpsmpx.dppass.config.ConfigLoader
 import com.dpsmpx.dppass.core.IpAddress
+import com.dpsmpx.dppass.core.ProfileId
+import com.dpsmpx.dppass.engine.CompiledServiceCandidate
 import com.dpsmpx.dppass.core.RuleId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
@@ -61,6 +63,12 @@ private class FakeRuntime : XrayRuntime {
     var serviceToken = 0L
     var serviceMeasurement: ServiceEndpointMeasurement? = null
     val serviceCalls = mutableListOf<Long>()
+    val candidateCalls = mutableListOf<Pair<Long, Int>>()
+
+    override fun measureServiceCandidate(token: Long, slot: Int, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? {
+        candidateCalls += token to slot
+        return serviceMeasurement.takeIf { running && token == serviceToken }
+    }
 
     override fun serviceProbeToken(): Long = serviceToken
 
@@ -231,6 +239,28 @@ class XrayProxyEngineTest {
         assertTrue(next.serviceProbeAvailable())
         assertEquals(listOf(17L, 17L), rt.serviceCalls)
         assertIs<EngineSession>(next).stop()
+    }
+
+    @Test
+    fun candidateMeasurementUsesOnlyExplicitCompiledSlotAndNeverMainProbe() = runBlocking {
+        val rt = FakeRuntime().apply {
+            serviceToken = 19L
+            serviceMeasurement = ServiceEndpointMeasurement(123, 1024)
+        }
+        val alternate = CompiledServiceCandidate(ProfileId("alternate"), "dppass:service-probe:0", "sha")
+        val prepared = CompiledConfig(compiled.backendId, compiled.backendVersion, compiled.profileId,
+            compiled.payloadForEngine(), compiled.checksum, listOf(alternate))
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        val session = assertIs<ServiceProbeEngineSession>(engine.start(prepared, null).valueOrNull())
+        assertEquals(listOf(alternate), session.serviceCandidates())
+        assertNull(session.measureServiceCandidate(ProfileId("missing"), "example.test", 4096, 1000))
+        assertEquals(ServiceEndpointMeasurement(123, 1024), session.measureServiceCandidate(alternate.profileId, "example.test", 4096, 1000))
+        assertTrue(rt.serviceCalls.isEmpty())
+        assertEquals(listOf(19L to 0), rt.candidateCalls)
+        assertIs<EngineSession>(session).stop()
+        assertTrue(session.serviceCandidates().isEmpty())
+        assertNull(session.measureServiceCandidate(alternate.profileId, "example.test", 4096, 1000))
+        assertEquals(1, rt.candidateCalls.size)
     }
 
     @Test

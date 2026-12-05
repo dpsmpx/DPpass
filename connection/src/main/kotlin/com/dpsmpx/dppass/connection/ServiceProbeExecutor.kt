@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.core.Clock
+import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
@@ -19,6 +20,7 @@ class ServiceProbeApproval internal constructor(
     internal val revision: Long,
     internal val key: ServiceProbeKey,
     internal val host: String,
+    internal val candidateChecksum: String,
 ) {
     override fun toString(): String = "ServiceProbeApproval(revision=$revision)"
 }
@@ -41,6 +43,13 @@ object EngineServiceProbeTransport : ServiceProbeTransport {
         val result = probe.measureServiceEndpoint(host, maxBytes, timeoutMillis) ?: return null
         return ServiceProbeOutcome(ServiceProbeResult.VERIFIED_SUCCESS, result.elapsedMillis, result.streamBytes)
     }
+
+    internal suspend fun measureCandidate(session: EngineSession, candidate: ProfileId, host: String, maxBytes: Int, timeoutMillis: Long): ServiceProbeOutcome? {
+        val probe = session as? ServiceProbeEngineSession ?: return null
+        if (!probe.serviceProbeAvailable() || probe.serviceCandidates().none { it.profileId == candidate }) return null
+        val result = probe.measureServiceCandidate(candidate, host, maxBytes, timeoutMillis) ?: return null
+        return ServiceProbeOutcome(ServiceProbeResult.VERIFIED_SUCCESS, result.elapsedMillis, result.streamBytes)
+    }
 }
 
 enum class ServiceProbeExecution { RECORDED, REJECTED, BUSY }
@@ -54,21 +63,22 @@ class ServiceProbeExecutor(
     private val running = Mutex()
 
     /** Called only after explicit user review of this HTTPS host. */
-    fun approve(current: ServiceProbeSession, revision: Long, selectorId: String, host: String): ServiceProbeApproval? {
+    fun approve(current: ServiceProbeSession, revision: Long, selectorId: String, host: String,
+                candidate: ProfileId = current.session.compiled.profileId): ServiceProbeApproval? {
         if (current.session.state() != EngineState.RUNNING || current.scope.executor != ServiceExecutor.XRAY ||
             current.scope.generation < 0
         ) return null
         val intent = profiles.approvedProbeIntent(revision, host, selectorId) ?: return null
-        val candidate = current.session.compiled.profileId
+        val checksum = candidateChecksum(current.session, candidate) ?: return null
         return ServiceProbeApproval(current.session, current.scope, revision,
-            ServiceProbeKey(intent.profile, intent.group, intent.selector, candidate), host)
+            ServiceProbeKey(intent.profile, intent.group, intent.selector, candidate), host, checksum)
     }
 
     suspend fun execute(
         ticket: ServiceProbeTicket,
         approval: ServiceProbeApproval,
         current: () -> ServiceProbeSession?,
-        transport: ServiceProbeTransport = EngineServiceProbeTransport,
+        transport: ServiceProbeTransport? = null,
     ): ServiceProbeExecution {
         if (!running.tryLock()) return ServiceProbeExecution.BUSY
         try {
@@ -81,7 +91,10 @@ class ServiceProbeExecutor(
             if (now < 0 || ticket.deadlineMillis <= now) return ServiceProbeExecution.REJECTED
             val remaining = (ticket.deadlineMillis - now).coerceAtMost(ServiceProbeScheduler.PROBE_DEADLINE_MILLIS)
             val result = withTimeoutOrNull(remaining) {
-                transport.measure(before.session, approval.host, ticket.maxBytes, remaining)
+                if (transport != null) transport.measure(before.session, approval.host, ticket.maxBytes, remaining)
+                else if (approval.key.candidate == before.session.compiled.profileId)
+                    EngineServiceProbeTransport.measure(before.session, approval.host, ticket.maxBytes, remaining)
+                else EngineServiceProbeTransport.measureCandidate(before.session, approval.key.candidate, approval.host, ticket.maxBytes, remaining)
             } ?: return ServiceProbeExecution.REJECTED
             val after = current() ?: return ServiceProbeExecution.REJECTED
             if (!matches(after, approval) || !scheduler.isCurrent(after.scope, ticket)) return ServiceProbeExecution.REJECTED
@@ -94,9 +107,15 @@ class ServiceProbeExecutor(
         }
     }
 
+    private fun candidateChecksum(session: EngineSession, candidate: ProfileId): String? {
+        if (session.compiled.profileId == candidate) return session.compiled.checksum
+        val engine = session as? ServiceProbeEngineSession ?: return null
+        return engine.serviceCandidates().singleOrNull { it.profileId == candidate }?.checksum
+    }
+
     private fun matches(current: ServiceProbeSession, approved: ServiceProbeApproval): Boolean {
         if (current.session !== approved.session || current.session.state() != EngineState.RUNNING ||
-            current.scope != approved.scope || current.session.compiled.profileId != approved.key.candidate
+            current.scope != approved.scope || candidateChecksum(current.session, approved.key.candidate) != approved.candidateChecksum
         ) return false
         val intent = profiles.approvedProbeIntent(approved.revision, approved.host, approved.key.selector) ?: return false
         return intent.profile == approved.key.profile && intent.group == approved.key.group
