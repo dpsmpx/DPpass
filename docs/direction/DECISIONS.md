@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **180**); шапку с журналом сверяет
+  свободный номер (сейчас — **181**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7162,6 +7162,28 @@ production key management; они остаются отдельными зада
 **Проверка.** PersonalVpnRendezvousBrokerStoreTest: FileBlobStore
 restart, старые handles, revoke/reissue/remove, неверный ключ,
 tamper, malformed plaintext, отказ записи и fail-closed.
+
+### D-180 — lifecycle и эксклюзивная lease broker registry
+
+**Решение (06.12.2026).** File-backed broker открывается через
+PersonalVpnRendezvousBrokerHost: явно заданный доверенный приватный
+каталог, отдельный data/ и постоянный .rendezvous.lock. JVM gate
+на canonical root перед открытием канала и OS FileChannel.tryLock;
+второй экземпляр отклоняется без ожидания. Lease охватывает чтение
+и весь срок работы, освобождается при отказе открытия и close.
+Raw open encrypted store становится internal для тестов/host.
+Close под broker monitor аннулирует все pending, очищает digest
+и запрещает дальнейшие операции даже по старым API references,
+затем освобождает lock. Close повторяем; lock file не удаляется.
+Тестовый ephemeral broker остаётся доступен. Lock advisory,
+только для сотрудничающих процессов на локальной FS; доверенный
+оператор обязан не заменять каталог/lock и не открывать data
+в обход host. Нет защиты от rollback, production key provisioning,
+сетевого listener или управления Android lifecycle.
+
+**Проверка.** PersonalVpnRendezvousBrokerHostTest: concurrent JVM
+instances и отдельный Java process probe, close/reopen, stale
+references, неверный ключ/повреждённая запись и release on failure.
 
 ## Отложено
 

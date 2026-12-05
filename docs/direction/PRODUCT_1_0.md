@@ -392,6 +392,13 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.22 (D-180, продолжение): file-backed broker host, canonical
+directory JVM gate + OS file lock, exclusive lifecycle, stale
+API invalidation и release on failed open. Separate process
+lock probe и close/reopen fixtures. D-179: CI a480015 7/7 PASS,
+включая Android APK. Новый CI ожидается. Production server
+listener, key provisioning и rollback policy ещё открыты.
+
 B5.22 (D-179, продолжение): encrypted persistent broker registry,
 версионированный bounded binary format, atomic mutation, restart
 без повторной выдачи действующих capabilities, revoke/remove

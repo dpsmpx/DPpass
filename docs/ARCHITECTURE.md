@@ -130,6 +130,10 @@ D-179: optional encrypted broker registry, отдельный key
 `broker/personal-vpn-registry`, atomic mutations и fail-closed.
 Очереди не сохраняются; storage lease принадлежит оператору.
 
+D-180: `PersonalVpnRendezvousBrokerHost` владеет exclusive
+file lease до остановки broker. Отдельный data/; lock advisory,
+не удаляется. Нет listener или production key provisioning.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

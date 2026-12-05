@@ -68,10 +68,11 @@ class PersonalVpnRendezvousBroker private constructor(
     private val owners = LinkedHashMap<String, Owner>()
     private val pending = LinkedHashMap<Ticket, Pending>()
     private var storageFailed = false
+    private var closed = false
 
     /** Trusted local administrator only. Returns capability once, never replaces an owner. */
     @Synchronized fun register(server: String): Secret? {
-        if (storageFailed || WireGuardKeys.canonical(server) != server || owners.containsKey(server) || owners.size >= MAX_OWNERS) return null
+        if (closed || storageFailed || WireGuardKeys.canonical(server) != server || owners.containsKey(server) || owners.size >= MAX_OWNERS) return null
         val secret = generate() ?: return null
         owners[server] = Owner(tokenDigest(secret) ?: return null)
         return if (commitRegistry()) secret else null
@@ -90,14 +91,17 @@ class PersonalVpnRendezvousBroker private constructor(
 
     @Synchronized fun revoke(server: String, credential: Secret, client: String): Boolean {
         val owner = owner(server, credential) ?: return false
-        if (owner.grants.remove(client) == null) return false
+        val removed = owner.grants.remove(client) ?: return false
+        removed.digest.fill(0)
         discard { it.server == server && it.client == client }
         return commitRegistry()
     }
 
     @Synchronized fun removeOwner(server: String, credential: Secret): Boolean {
         if (owner(server, credential) == null) return false
-        owners.remove(server)
+        val removed = owners.remove(server) ?: return false
+        removed.digest.fill(0)
+        removed.grants.values.forEach { it.digest.fill(0) }
         discard { it.server == server }
         return commitRegistry()
     }
@@ -206,7 +210,7 @@ class PersonalVpnRendezvousBroker private constructor(
         if (saved.isSuccess) return true
         storageFailed = true
         discard { true }
-        owners.clear()
+        clearOwners()
         return false
     }
 
@@ -247,6 +251,23 @@ class PersonalVpnRendezvousBroker private constructor(
         } catch (_: Exception) {
             false
         }
+    }
+
+    /** Stop before releasing the process lease. Stale API/session references
+     * cannot mutate the registry or deliver pending envelopes after shutdown. */
+    @Synchronized internal fun stop() {
+        if (closed) return
+        closed = true
+        discard { true }
+        clearOwners()
+    }
+
+    private fun clearOwners() {
+        for (owner in owners.values) {
+            owner.digest.fill(0)
+            for (grant in owner.grants.values) grant.digest.fill(0)
+        }
+        owners.clear()
     }
 
     private fun owner(server: String, credential: Secret): Owner? =
@@ -296,7 +317,7 @@ class PersonalVpnRendezvousBroker private constructor(
          * record is a fresh registry; malformed/unreadable never falls back
          * to empty. No process lock or rollback protection is implied.
          */
-        fun open(store: EncryptingBlobStore, clock: Clock = Clock.MONOTONIC): Outcome<PersonalVpnRendezvousBroker> {
+        internal fun open(store: EncryptingBlobStore, clock: Clock = Clock.MONOTONIC): Outcome<PersonalVpnRendezvousBroker> {
             val broker = PersonalVpnRendezvousBroker(clock, store)
             val raw = when (val read = store.read(REGISTRY_KEY)) {
                 is Outcome.Failure -> return read
@@ -304,7 +325,10 @@ class PersonalVpnRendezvousBroker private constructor(
             }
             return try {
                 if (broker.restoreRegistry(raw)) Outcome.Success(broker)
-                else Outcome.failure(DiagCode.STORAGE_CORRUPTED, "реестр rendezvous повреждён")
+                else {
+                    broker.stop()
+                    Outcome.failure(DiagCode.STORAGE_CORRUPTED, "реестр rendezvous повреждён")
+                }
             } finally { raw.fill(0) }
         }
 
