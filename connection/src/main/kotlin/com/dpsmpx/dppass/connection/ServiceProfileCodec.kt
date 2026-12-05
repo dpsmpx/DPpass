@@ -28,14 +28,15 @@ data class ServiceProfileState(
     val activeId: String = "default",
     val profiles: List<AdaptiveConnectionProfile> = listOf(AdaptiveConnectionProfile.defaults()),
     val learningEnabled: Boolean = false,
+    val firewallEnabled: Boolean = false,
 ) {
     override fun toString(): String =
-        "ServiceProfileState(revision=$revision, profiles=${profiles.size}, learningEnabled=$learningEnabled)"
+        "ServiceProfileState(revision=$revision, profiles=${profiles.size}, learningEnabled=$learningEnabled, firewallEnabled=$firewallEnabled)"
 }
 
 object ServiceProfileCodec {
     const val FORMAT = "dppass.service-profiles"
-    const val VERSION = 1
+    const val VERSION = 2
     const val MAX_BYTES = 2 * 1024 * 1024
     const val MAX_PROFILES = 8
 
@@ -47,6 +48,7 @@ object ServiceProfileCodec {
             "revision" to Json.num(state.revision),
             "active" to Json.str(state.activeId),
             "learning" to Json.bool(state.learningEnabled),
+            "firewall" to Json.bool(state.firewallEnabled),
             "profiles" to Json.arr(state.profiles.map(::profile)),
         )
         val bytes = Json.write(root, pretty = false).encodeToByteArray()
@@ -59,12 +61,18 @@ object ServiceProfileCodec {
     fun decode(bytes: ByteArray): Outcome<ServiceProfileState> = try {
         require(bytes.size in 1..MAX_BYTES)
         val root = Json.parse(bytes.decodeToString(throwOnInvalidSequence = true), maxDepth = 16) as JsonObject
-        root.exact("format", "version", "revision", "active", "learning", "profiles")
-        require(root.string("format") == FORMAT && root.long("version") == VERSION.toLong())
+        require(root.string("format") == FORMAT)
+        val version = root.long("version")
+        when (version) {
+            1L -> root.exact("format", "version", "revision", "active", "learning", "profiles")
+            VERSION.toLong() -> root.exact("format", "version", "revision", "active", "learning", "firewall", "profiles")
+            else -> error("unsupported")
+        }
         val state = ServiceProfileState(
             root.long("revision"), root.string("active"),
             root.array("profiles", MAX_PROFILES).map { parseProfile(it as JsonObject) },
             (root["learning"] as JsonBool).value,
+            if (version == 1L) false else (root["firewall"] as JsonBool).value,
         )
         validate(state)
         Outcome.Success(state)

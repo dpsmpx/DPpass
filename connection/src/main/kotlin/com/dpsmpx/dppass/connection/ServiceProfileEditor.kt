@@ -24,6 +24,10 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
 
     fun learning(s: ServiceProfileState, on: Boolean) = service.replace(s.revision, s.activeId, s.profiles, on)
 
+    /** Separate opt-in for ordinary subscription connections. */
+    fun firewall(s: ServiceProfileState, on: Boolean) =
+        service.replace(s.revision, s.activeId, s.profiles, s.learningEnabled, firewallEnabled = on)
+
     fun create(s: ServiceProfileState, name: String): Outcome<ServiceProfileState> {
         val p = AdaptiveConnectionProfile.defaults(id("p"), name.trim())
         return service.replace(s.revision, p.id, s.profiles + p, s.learningEnabled)

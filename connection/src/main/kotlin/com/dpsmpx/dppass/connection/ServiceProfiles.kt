@@ -84,6 +84,7 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         activeId: String,
         profiles: List<AdaptiveConnectionProfile>,
         learningEnabled: Boolean,
+        firewallEnabled: Boolean? = null,
     ): Outcome<ServiceProfileState> {
         val loaded = load()
         if (loaded is Outcome.Failure) return loaded
@@ -91,7 +92,9 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         if (current.state.revision != expectedRevision || expectedRevision >= Long.MAX_VALUE - 1) {
             return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "ревизия профилей изменилась; повторите правку")
         }
-        val proposed = ServiceProfileState(expectedRevision + 1, activeId, profiles, learningEnabled)
+        val proposed = ServiceProfileState(
+            expectedRevision + 1, activeId, profiles, learningEnabled, firewallEnabled ?: current.state.firewallEnabled,
+        )
         val encoded = ServiceProfileCodec.encode(proposed)
         if (encoded is Outcome.Failure) return encoded
         val bytes = checkNotNull(encoded.valueOrNull())

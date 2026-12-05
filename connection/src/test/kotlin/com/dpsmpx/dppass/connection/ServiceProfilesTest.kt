@@ -96,6 +96,26 @@ class ServiceProfilesTest {
     }
 
     @Test
+    fun firewallConsentIsSeparateAndLegacyProfilesNeverEnableIt() {
+        val raw = InMemoryBlobStore()
+        val service = ServiceProfiles(raw, clock)
+        val encoded = assertNotNull(ServiceProfileCodec.encode(ServiceProfileState()).valueOrNull()).decodeToString()
+        val legacy = encoded.replace("\"version\":2", "\"version\":1").replace(",\"firewall\":false", "")
+        assertTrue(raw.write(ServiceProfiles.KEY, legacy.encodeToByteArray()).isSuccess)
+        val initial = assertNotNull(service.state().valueOrNull())
+        assertFalse(initial.firewallEnabled)
+        val enabled = assertNotNull(ServiceProfileEditor(service).firewall(initial, true).valueOrNull())
+        assertTrue(enabled.firewallEnabled)
+        val edited = assertNotNull(ServiceProfileEditor(service).learning(enabled, true).valueOrNull())
+        assertTrue(edited.firewallEnabled)
+        assertTrue(ServiceProfiles(raw, clock).state().valueOrNull()!!.firewallEnabled)
+        assertFalse(ServiceProfileEditor(service).firewall(enabled, false).isSuccess)
+        val disabled = assertNotNull(ServiceProfileEditor(service).firewall(edited, false).valueOrNull())
+        assertFalse(disabled.firewallEnabled)
+        assertTrue(disabled.learningEnabled)
+    }
+
+    @Test
     fun codecRejectsUnknownFieldsAndDuplicateIds() {
         val state = ServiceProfileState(1, "games", listOf(profile), true)
         val bytes = assertNotNull(ServiceProfileCodec.encode(state).valueOrNull())
