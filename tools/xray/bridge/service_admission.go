@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	xnet "github.com/xtls/xray-core/common/net"
@@ -43,6 +44,10 @@ type serviceAdmissionPolicy struct {
 type serviceAdmission struct {
 	scope string
 	policy atomic.Pointer[serviceAdmissionPolicy]
+	mu sync.Mutex
+	live map[*serviceFlow]struct{}
+	overflow bool
+	closed bool
 }
 
 func (a *serviceAdmission) replace(raw []byte) error {
@@ -50,28 +55,50 @@ func (a *serviceAdmission) replace(raw []byte) error {
 	if err != nil || scope != a.scope || a.scope == "" {
 		return errServicePolicy
 	}
+	a.mu.Lock()
 	old := a.policy.Load()
 	current := int64(0)
 	if old != nil { current = old.revision }
-	if expected != current || !a.policy.CompareAndSwap(old, next) {
+	// An untracked flow admitted before policy activation cannot be
+	// proven closed. Keep the old revision; never claim full coverage.
+	if a.closed || expected != current || (a.overflow && len(next.rules) > 0) {
+		a.mu.Unlock()
 		return errServicePolicy
 	}
+	var revoked []*serviceFlow
+	for flow := range a.live {
+		if next.blocksDestination(a.scope, flow.dest) {
+			flow.revoked.Store(true)
+			revoked = append(revoked, flow)
+		}
+	}
+	a.policy.Store(next)
+	a.mu.Unlock()
+	// Interrupt outside the admission lock: transport callbacks can
+	// complete a flow and remove it from the registry.
+	for _, flow := range revoked { flow.abort() }
 	return nil
 }
 
 func (a *serviceAdmission) blocks(ctx context.Context, dest xnet.Destination) bool {
 	p := a.policy.Load()
-	if p == nil || len(p.rules) == 0 { return false }
+	return a.covered(ctx) && p.blocksDestination(a.scope, dest)
+}
+
+func (a *serviceAdmission) covered(ctx context.Context) bool {
 	in := session.InboundFromContext(ctx)
-	if in == nil || !((a.scope == "tun" && in.Tag == "tun-in") ||
-		(a.scope == "local" && in.Tag == localTag)) { return false }
-	if dest.Address == nil { return false }
+	return in != nil && ((a.scope == "tun" && in.Tag == "tun-in") ||
+		(a.scope == "local" && in.Tag == localTag))
+}
+
+func (p *serviceAdmissionPolicy) blocksDestination(scope string, dest xnet.Destination) bool {
+	if p == nil || len(p.rules) == 0 || dest.Address == nil { return false }
 	protocol := dest.Network.SystemString()
 	port := uint16(dest.Port)
 	var name string
 	var ip netip.Addr
 	if dest.Address.Family().IsDomain() {
-		if a.scope == "local" {
+		if scope == "local" {
 			name = strings.TrimSuffix(strings.ToLower(dest.Address.Domain()), ".")
 			if !validServiceDomain(name) { name = "" }
 		}

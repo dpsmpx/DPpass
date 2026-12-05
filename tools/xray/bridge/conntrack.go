@@ -262,7 +262,10 @@ func (*trackingDispatcher) Type() interface{} { return routing.DispatcherType() 
 
 func (d *trackingDispatcher) Start() error { return d.inner.Start() }
 
-func (d *trackingDispatcher) Close() error { return d.inner.Close() }
+func (d *trackingDispatcher) Close() error {
+	d.admission.close()
+	return d.inner.Close()
+}
 
 // Forced routing is known before asynchronous dispatch. Preserve it when a
 // caller closes its pipe before we can safely read the dispatcher's session.
@@ -278,29 +281,43 @@ func (d *trackingDispatcher) forcedRoute(ctx context.Context) string {
 // Dispatch — входы прокси (раздача, без VPN): ядро отдаёт входу свою пару
 // каналов; учёт — на стороне входа: запись — к серверу, чтение — ответ.
 func (d *trackingDispatcher) Dispatch(ctx context.Context, dest xnet.Destination) (*transport.Link, error) {
-	if d.admission.blocks(ctx, dest) { return nil, errServiceAdmission }
+	ctx, flow, err := d.admission.admit(ctx, dest)
+	if err != nil { return nil, err }
 	ctx, c := tracker.open(ctx, dest, d.forcedRoute(ctx))
 	link, err := d.inner.Dispatch(ctx, dest)
-	if c == nil {
+	if err != nil || link == nil {
+		if c != nil { c.finish(true) }
+		if flow != nil {
+			if link != nil { flow.attach(link); flow.abort() } else { flow.finish() }
+		}
 		return link, err
 	}
-	if err != nil {
-		c.finish(true)
-		return link, err
+	if c != nil {
+		link = &transport.Link{
+			Reader: &countingReader{Reader: link.Reader, c: c, up: false, ends: true},
+			Writer: &countingWriter{Writer: link.Writer, c: c, up: true, owned: true},
+		}
 	}
-	return &transport.Link{
-		Reader: &countingReader{Reader: link.Reader, c: c, up: false, ends: true},
-		Writer: &countingWriter{Writer: link.Writer, c: c, up: true, owned: true},
-	}, nil
+	if flow != nil {
+		if !flow.attach(link) { flow.abort(); return nil, errServiceAdmission }
+		link = flow.wrap(link)
+	}
+	return link, nil
 }
 
 // DispatchLink — вход TUN и тестовый вход: каналы входа ядро передаёт
 // исходящему; чтение — от программы к серверу, запись — ответ.
 func (d *trackingDispatcher) DispatchLink(ctx context.Context, dest xnet.Destination, link *transport.Link) error {
-	if d.admission.blocks(ctx, dest) {
+	ctx, flow, admissionErr := d.admission.admit(ctx, dest)
+	if admissionErr != nil {
 		common.Interrupt(link.Reader)
 		common.Interrupt(link.Writer)
-		return errServiceAdmission
+		return admissionErr
+	}
+	if flow != nil {
+		defer flow.finish()
+		if !flow.attach(link) { flow.abort(); return errServiceAdmission }
+		link = flow.wrap(link)
 	}
 	ctx, c := tracker.open(ctx, dest, d.forcedRoute(ctx))
 	if c == nil {

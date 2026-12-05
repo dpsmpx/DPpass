@@ -26,8 +26,10 @@ class ServiceFirewallUpdate internal constructor(
 }
 
 /** Optional interface implemented by ordinary Xray sessions only.
- * Success means NEW dispatches are covered; it says nothing about
- * earlier flows, root/relay traffic, exclusions or existing sockets. */
+ * Native gate rejects new covered dispatches and requests cancellation
+ * and interruption of registered matching flows. Success is not proof
+ * that all underlying OS sockets are closed; root/relay/exclusions
+ * and traffic outside the declared scope are not covered. */
 interface NewFlowFirewallSession {
     fun applyNewFlowFirewall(update: ServiceFirewallUpdate): Outcome<Unit>
 }
