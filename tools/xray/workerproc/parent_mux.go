@@ -81,6 +81,13 @@ func (m *ParentMux) leave(){ <-m.writer }
 func (f *ParentFlow) ID() uint32 { return f.id }
 func (f *ParentFlow) Done() <-chan struct{} { return f.done }
 
+// Closed reports local cancellation or a retired generation, not remote FIN.
+func (f *ParentFlow) Closed() bool {
+	f.m.mu.Lock()
+	defer f.m.mu.Unlock()
+	return f.discard || f.m.stopped || f.m.ctx.Err()!=nil
+}
+
 func (m *ParentMux) Open(ctx context.Context, kind FrameKind, endpoint netip.AddrPort) (*ParentFlow,error) {
 	ctx,cancel:=context.WithTimeout(ctx,m.openLimit)
 	defer cancel()

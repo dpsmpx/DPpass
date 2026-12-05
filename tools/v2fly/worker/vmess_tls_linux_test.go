@@ -230,29 +230,37 @@ func TestVMessTLSWorkerEcho(t *testing.T) {
 		defer cancel()
 		var calls atomic.Int32
 		c := startTLSWorker(t,ctx,exe,ca,empty,"example.test",port,&calls)
-		tlsOpen(t,ctx,c,workerproc.OpenTCP,1,tcp)
-		tlsSend(t,ctx,c,workerproc.Frame{Kind:workerproc.TCPData,Flow:1,Data:payload})
-		var response []byte
-		for len(response)<len(payload) {
-			f:=tlsReceive(t,ctx,c)
-			if f.Kind!=workerproc.TCPData || f.Flow!=1 { t.Fatal("TCP response missing") }
-			response=append(response,f.Data...)
+		mux,err:=workerproc.NewParentMux(ctx,c)
+		if err!=nil { t.Fatal(err) }
+		defer mux.Close()
+		stream,err:=mux.DialTCP(ctx,tcp)
+		if err!=nil { t.Fatal(err) }
+		defer stream.Close()
+		if n,err:=stream.Write(ctx,payload); err!=nil || n!=len(payload) { t.Fatal("TCP write",n,err) }
+		response:=make([]byte,len(payload))
+		for pos:=0;pos<len(response); {
+			end:=min(pos+127,len(response))
+			n,err:=stream.Read(ctx,response[pos:end])
+			if err!=nil { t.Fatal("TCP read",err) }
+			pos+=n
 		}
 		want:=append([]byte(nil),payload...)
 		transformEcho(want)
 		if !bytes.Equal(response,want) || tcpHits.Load()!=1 { t.Fatal("TCP echo mismatch") }
-		tlsClose(t,ctx,c,1)
-		tlsOpen(t,ctx,c,workerproc.OpenUDP,2,udp)
-		for _,size:=range []int{1,1200,1400} {
+		_=stream.Close()
+		select { case <-stream.Done(): case <-ctx.Done(): t.Fatal(ctx.Err()) }
+		association,err:=mux.DialUDP(ctx,udp)
+		if err!=nil { t.Fatal(err) }
+		defer association.Close()
+		for _,size:=range []int{1,1200,workerproc.V2FlyMaxUDPData} {
 			data:=bytes.Repeat([]byte{byte(size)},size)
-			tlsSend(t,ctx,c,workerproc.Frame{Kind:workerproc.UDPData,Flow:2,Data:data})
-			f:=tlsReceive(t,ctx,c)
+			if err:=association.Send(ctx,data); err!=nil { t.Fatal(err) }
+			reply,err:=association.Receive(ctx)
 			transformEcho(data)
-			if f.Kind!=workerproc.UDPData || f.Flow!=2 || !bytes.Equal(f.Data,data) {
-				t.Fatalf("UDP datagram mismatch (%d bytes)",size)
-			}
+			if err!=nil || !bytes.Equal(reply,data) { t.Fatalf("UDP datagram mismatch (%d bytes): %v",size,err) }
 		}
-		tlsClose(t,ctx,c,2)
+		_=association.Close()
+		select { case <-association.Done(): case <-ctx.Done(): t.Fatal(ctx.Err()) }
 		if udpHits.Load()!=3 || calls.Load()<2 { t.Fatal("missing real echo or socket protection") }
 	})
 	for _, tc:=range []struct{name,root,hostname string}{

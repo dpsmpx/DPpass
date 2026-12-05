@@ -22,7 +22,7 @@ import (
 // VMess AEAD's packet encoder in the pinned core silently drops empty
 // buffers and packets exceeding its authentication chunk capacity.
 // Keep a conservative explicit subset, never split a UDP datagram.
-const candidateUDPMax = 1400
+const candidateUDPMax = workerproc.V2FlyMaxUDPData
 const candidateHalfCloseLimit = 5 * time.Second
 
 func runData(protector *workerproc.ProtectionClient) error {
