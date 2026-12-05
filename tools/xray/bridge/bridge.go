@@ -164,6 +164,16 @@ func Start(config []byte, tun Tun, p Protector) error {
 	return startCore(config, tun, p, nil)
 }
 
+// StartWithServiceAdmission installs an explicitly supplied session-local
+// policy before core.Start can open listeners or accept TUN dispatches.
+// Never retry without the policy after an error.
+func StartWithServiceAdmission(config []byte, tun Tun, p Protector, policy []byte) error {
+	if len(policy) == 0 {
+		return fail(KindConfig, "service firewall: missing initial policy")
+	}
+	return startCoreWithAdmission(config, tun, p, nil, policy)
+}
+
 // coreCompanion is an internal platform-owned backend generation. All methods
 // are called under mu; no subscription can construct or select it.
 type coreCompanion interface {
@@ -174,12 +184,35 @@ type coreCompanion interface {
 }
 
 func startCore(config []byte, tun Tun, p Protector, next coreCompanion) error {
+	return startCoreWithAdmission(config, tun, p, next, nil)
+}
+
+func startCoreWithAdmission(config []byte, tun Tun, p Protector, next coreCompanion, initial []byte) error {
 	cfg, tunIn, err := build(config)
 	if err != nil {
 		return err
 	}
 	if err := checkTun(tunIn, tun, p); err != nil {
 		return err
+	}
+	// Derive the supported scope from validated inbounds; never trust the
+	// policy header to select an inbound or broaden coverage.
+	scope := ""
+	if next == nil {
+		for _, in := range cfg.Inbound {
+			if in.Tag == "tun-in" && tunIn != nil {
+				scope = "tun"
+			}
+			if in.Tag == localTag && tunIn == nil {
+				scope = "local"
+			}
+		}
+	}
+	if initial != nil {
+		expected, requested, _, err := parseServiceAdmission(initial)
+		if err != nil || expected != 0 || scope == "" || requested != scope {
+			return fail(KindConfig, "service firewall: invalid initial policy or scope")
+		}
 	}
 	if err := installHook(); err != nil {
 		return &Error{Kind: KindStart, Err: err}
@@ -216,14 +249,18 @@ func startCore(config []byte, tun Tun, p Protector, next coreCompanion) error {
 	if up == nil || down == nil {
 		return rollbackCoreStart(inst, coreFD, tun, fail(KindConfig, "нет счётчиков исходящего proxy (stats и policy.system.statsOutbound*): конфигурация собрана не компилятором DPpass"))
 	}
-	// Scope is derived from actual validated inbounds, not from UI
-	// preferences. No firewall gate for companion/unknown configurations.
+	// Publish only to this instance, before any inbound is started.
+	// An unavailable dispatcher or rejected revision cannot open listeners.
 	if next == nil {
 		if d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher); ok {
-			for _, in := range cfg.Inbound {
-				if in.Tag == "tun-in" && tunIn != nil { d.admission.scope = "tun" }
-				if in.Tag == localTag && tunIn == nil { d.admission.scope = "local" }
+			d.admission.scope = scope
+			if initial != nil {
+				if err := d.admission.replace(initial); err != nil {
+					return rollbackCoreStart(inst, coreFD, tun, fail(KindConfig, "service firewall: initial policy rejected"))
+				}
 			}
+		} else if initial != nil {
+			return rollbackCoreStart(inst, coreFD, tun, fail(KindConfig, "service firewall: dispatcher unavailable"))
 		}
 	}
 	// Защитник — до Start: исходящие соединения могут начаться сразу.
