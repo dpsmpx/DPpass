@@ -156,6 +156,9 @@ class DPpassCore(
     /** Анализатор соединений ядра и журнал уникальных соединений (D-106). */
     val analyzer: ConnectionAnalyzer = ConnectionAnalyzer(engine, store, quarantine, clock)
 
+    /** B3 saved service policy intent and opt-in ephemeral aggregates. */
+    val serviceProfiles = ServiceProfiles(store, clock)
+
     fun restore(): List<Diagnostic> = activation.restore().also { it.forEach(log::diagnostic) }
 
     /** Android startup awaits ongoing activation, rather than reporting a transient race as fatal. */

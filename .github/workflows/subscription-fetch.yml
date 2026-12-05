@@ -6,6 +6,8 @@ on:
       - 'storage/**'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/PortableSubscriptionArchive.kt'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Subscriptions.kt'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/ServiceProfile*.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ServiceProfilesTest.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PortableSubscriptionArchiveTest.kt'
       - 'config/**'
       - 'routing/**'
@@ -35,6 +37,8 @@ jobs:
         run: |
           bash tools/ci/gradle-resolution-retry.sh :storage:test --tests '*PortableArchiveCipherTest'
           bash tools/ci/gradle-resolution-retry.sh :connection:test --tests '*PortableSubscriptionArchiveTest'
+      - name: Verify revisioned service profiles and opt-in learning
+        run: bash tools/ci/gradle-resolution-retry.sh :connection:test --tests '*ServiceProfilesTest'
       - name: Verify manual import classification
         run: bash tools/ci/gradle-resolution-retry.sh :connection:test --tests com.dpsmpx.dppass.connection.ImportClassifierTest
       - name: Verify desktop retry schedule integration
