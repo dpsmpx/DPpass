@@ -104,8 +104,8 @@
 
     <string name="add_title">Добавить</string>
     <string name="add_subscription_note">Ссылка https:// от поставщика</string>
-    <string name="add_clipboard_note">Ссылки на серверы, ссылка подписки или документ DPpass</string>
-    <string name="add_file_note">Текстовый файл со ссылками или документ DPpass</string>
+    <string name="add_clipboard_note">Ссылки, адрес подписки, JSON/YAML или документ DPpass</string>
+    <string name="add_file_note">Файл со ссылками, JSON/YAML или документ DPpass</string>
     <string name="import_clipboard">Вставить из буфера обмена</string>
     <string name="import_file">Открыть файл</string>
     <string name="import_file_failed">Файл не прочитан или больше 1 МБ</string>
@@ -113,7 +113,7 @@
     <string name="import_done">Конфигурация применена</string>
     <string name="import_failed">Не применено: %1$s</string>
     <string name="import_unrecognized">Не распознано</string>
-    <string name="import_unrecognized_text">Это не документ DPpass, не ссылка подписки https:// и не ссылки на серверы.</string>
+    <string name="import_unrecognized_text">Не распознан поддерживаемый формат серверов, документ DPpass или адрес HTTPS-подписки.</string>
     <string name="import_document_title">Документ DPpass</string>
     <string name="import_document_text">Серверы, маршрутизация и DNS из документа заменят текущие. Применить?</string>
     <string name="import_links_title">Свои серверы</string>
@@ -392,10 +392,10 @@
         <item quantity="other">Только %d приложения</item>
     </plurals>
     <plurals name="import_links_summary">
-        <item quantity="one">Пригодно %1$d из %2$d ссылки.</item>
-        <item quantity="few">Пригодно %1$d из %2$d ссылок.</item>
-        <item quantity="many">Пригодно %1$d из %2$d ссылок.</item>
-        <item quantity="other">Пригодно %1$d из %2$d ссылки.</item>
+        <item quantity="one">Разобрано записей: %1$d из %2$d.</item>
+        <item quantity="few">Разобрано записей: %1$d из %2$d.</item>
+        <item quantity="many">Разобрано записей: %1$d из %2$d.</item>
+        <item quantity="other">Разобрано записей: %1$d из %2$d.</item>
     </plurals>
     <plurals name="log_copied">
         <item quantity="one">Журнал скопирован в буфер обмена: %d символ</item>
@@ -1188,4 +1188,14 @@
     <string name="dpts_field_subscription">VPN по подписке</string>
     <string name="dpts_field_vpn_quic">VPN AUTO: QUIC → TCP</string>
     <string name="dpts_field_legacy_note">Журнал старого формата (только чтение). Экспортируйте его перед созданием нового журнала для актуальных режимов.</string>
+    <string name="protocol_support_title">Совместимость протоколов</string>
+    <string name="protocol_support_note">Показаны только реализованные подмножества. Сервер, транспорт, TLS, DNS и IPv4/IPv6 могут иметь дополнительные ограничения. Возможность UDP не доказывает работоспособность подключения. Base64 может оборачивать поддерживаемые текстовые форматы.</string>
+    <string name="protocol_support_partial">Частичная поддержка</string>
+    <string name="protocol_support_unavailable">Не поддерживается</string>
+    <string name="protocol_support_udp_capable">Реализован; зависит от сервера</string>
+    <string name="protocol_support_udp_conditional">Условно (зависит от профиля и сервера)</string>
+    <string name="protocol_support_udp_tcp_only">Нет (только TCP)</string>
+    <string name="protocol_support_engine_value">Ядро: %1$s</string>
+    <string name="protocol_support_import_value">Импорт: %1$s</string>
+    <string name="protocol_support_udp_value">UDP приложений: %1$s</string>
 </resources>

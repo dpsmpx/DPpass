@@ -1,10 +1,13 @@
 package com.dpsmpx.dppass.engine.xray
 
 import com.dpsmpx.dppass.config.ConfigIr
+import com.dpsmpx.dppass.config.ConfigValidator
 import com.dpsmpx.dppass.config.CountRange
 import com.dpsmpx.dppass.config.HopMode
+import com.dpsmpx.dppass.config.Hysteria2Backend
 import com.dpsmpx.dppass.config.Hysteria2Hop
 import com.dpsmpx.dppass.config.Hysteria2Quic
+import com.dpsmpx.dppass.config.PlainProxyKind
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.SecuritySpec
 import com.dpsmpx.dppass.config.ServerProfile
@@ -50,7 +53,7 @@ import com.dpsmpx.dppass.routing.SplitSites
 import com.dpsmpx.dppass.routing.TransportProtocol
 
 /**
- * IR → JSON Xray 26.9.30 ([XrayBackend]; работа 2 этапа 2 `ROADMAP`).
+ * IR → JSON Xray 26.11.9 ([XrayBackend]; работа 2 этапа 2 `ROADMAP`).
  *
  * Обязан сохранить смысл IR или отказать с путём (D-05). Всё, что ниже
  * названо «отказ», — то, что Xray принял бы, но понял иначе или молча
@@ -426,11 +429,71 @@ class XrayCompiler(
                         "id" to Json.str(proto.id.reveal().lowercase()),
                         // Без шифрования VLESS (его в IR нет) Xray требует явного "none".
                         "encryption" to Json.str("none"),
-                        // Vision: UDP/443 (QUIC) Xray отвергает — браузер уходит на TCP. Это
-                        // свойство самого flow; вариант -udp443 изменил бы поведение молча.
-                        "flow" to Json.str("xtls-rprx-vision").takeIf { proto.flow == VlessFlow.VISION },
+                        "flow" to when (proto.flow) {
+                            VlessFlow.NONE -> null
+                            VlessFlow.VISION -> Json.str("xtls-rprx-vision")
+                            VlessFlow.VISION_UDP443 -> Json.str("xtls-rprx-vision-udp443")
+                        },
                     ),
                     "streamSettings" to stream(p, path),
+                )
+                is ProtocolSpec.Vmess -> Json.obj(
+                    "tag" to Json.str(XrayBackend.TAG_PROXY),
+                    "protocol" to Json.str("vmess"),
+                    "settings" to Json.obj(
+                        "address" to address,
+                        "port" to port,
+                        "id" to Json.str(proto.id.reveal().lowercase()),
+                        "security" to Json.str(proto.cipher.wire),
+                    ),
+                    "streamSettings" to stream(p, path),
+                )
+                is ProtocolSpec.HttpsProxy -> Json.obj(
+                    "tag" to Json.str(XrayBackend.TAG_PROXY),
+                    "protocol" to Json.str("http"),
+                    "settings" to Json.obj(
+                        "address" to address,
+                        "port" to port,
+                        "user" to Json.str(proto.user.reveal()),
+                        "pass" to Json.str(proto.password.reveal()),
+                    ),
+                    "streamSettings" to stream(p, path),
+                )
+                is ProtocolSpec.PlainProxy -> {
+                    problems += ConfigValidator.validateProfile(p, path)
+                    Json.obj(
+                        "tag" to Json.str(XrayBackend.TAG_PROXY),
+                        "protocol" to Json.str(if (proto.variant == PlainProxyKind.SOCKS5) "socks" else "http"),
+                        "settings" to Json.obj(
+                            "address" to address,
+                            "port" to port,
+                            "user" to Json.str(proto.user?.reveal()),
+                            "pass" to Json.str(proto.password?.reveal()),
+                        ),
+                        "streamSettings" to stream(p, path),
+                    )
+                }
+                is ProtocolSpec.WireGuard -> Json.obj(
+                    "tag" to Json.str(XrayBackend.TAG_PROXY),
+                    "protocol" to Json.str("wireguard"),
+                    "settings" to Json.obj(
+                        "secretKey" to Json.str(com.dpsmpx.dppass.config.WireGuardKeys.canonical(proto.privateKey.reveal())),
+                        "address" to Json.strings(proto.addresses),
+                        "mtu" to Json.num(proto.mtu),
+                        "noKernelTun" to Json.bool(true),
+                        "remoteDNS" to proto.remoteDns.takeIf { it.isNotEmpty() }?.let(Json::strings),
+                        "peers" to Json.arr(
+                            listOf(
+                                Json.obj(
+                                    "publicKey" to Json.str(com.dpsmpx.dppass.config.WireGuardKeys.canonical(proto.publicKey.reveal())),
+                                    "preSharedKey" to Json.str(proto.presharedKey?.let { com.dpsmpx.dppass.config.WireGuardKeys.canonical(it.reveal()) }),
+                                    "endpoint" to Json.str(p.endpoint.toString()),
+                                    "allowedIPs" to Json.strings(proto.allowedIps),
+                                    "keepAlive" to Json.num(proto.keepalive),
+                                ),
+                            ),
+                        ),
+                    ),
                 )
                 is ProtocolSpec.Trojan -> Json.obj(
                     "tag" to Json.str(XrayBackend.TAG_PROXY),
@@ -445,7 +508,7 @@ class XrayCompiler(
                         "address" to address,
                         "port" to port,
                         "method" to Json.str(proto.method.wire),
-                        "password" to Json.str(ssKey(proto, path)),
+                        "password" to Json.str(if (proto.method.keyBytes == null) proto.password.reveal() else ssKey(proto, path)),
                     ),
                     "streamSettings" to stream(p, path),
                 )
@@ -500,6 +563,19 @@ class XrayCompiler(
                 if (tls.fingerprint != null) {
                     reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "у Hysteria2 нет отпечатка TLS — fingerprint не применится", "$path.security.fingerprint")
                 }
+            }
+            if (proto.backend == Hysteria2Backend.UPSTREAM) {
+                problems += ConfigValidator.validateProfile(p, path)
+                return Json.obj(
+                    "tag" to Json.str(XrayBackend.TAG_PROXY),
+                    "protocol" to Json.str("dppass:upstream-hysteria2"),
+                    "settings" to Json.obj(
+                        "address" to address,
+                        "port" to port,
+                        "auth" to Json.str(proto.password.reveal()),
+                        "server_name" to Json.str(tls?.serverName),
+                    ),
+                )
             }
             val obfs = proto.obfsPassword?.reveal()
             // Salamander требует ключ не короче 4 байт; Xray проверяет это только при соединении.
@@ -568,7 +644,7 @@ class XrayCompiler(
         }
 
         private fun stream(p: ServerProfile, path: String): JsonObject {
-            val vision = (p.protocol as? ProtocolSpec.Vless)?.flow == VlessFlow.VISION
+            val vision = (p.protocol as? ProtocolSpec.Vless)?.flow?.let { it != VlessFlow.NONE } == true
             // Xray проверяет это только в работе (proxy/vless/outbound): -test такое пропускает.
             if (vision && (p.transport !is TransportSpec.Tcp || p.security is SecuritySpec.None)) {
                 reject(DiagCode.FLOW_REQUIRES_TCP_TLS, "flow vision — только поверх tcp с TLS или REALITY", "$path.protocol.flow")
@@ -598,7 +674,7 @@ class XrayCompiler(
             }
             when (val s = p.security) {
                 SecuritySpec.None -> out["security"] = JsonString("none")
-                // Проверку сертификата не отключить: allowInsecure в 26.9.30 — ошибка
+                // Проверку сертификата не отключить: allowInsecure в 26.11.9 — ошибка
                 // сборки, а пиннинга в IR нет; поля, выключающие проверку, не пишутся (D-11, T5).
                 is SecuritySpec.Tls -> {
                     out["security"] = JsonString("tls")

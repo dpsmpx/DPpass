@@ -28,12 +28,28 @@ import (
 	"github.com/xtls/xray-core/common/platform"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/stats"
+	"github.com/xtls/xray-core/infra/conf"
 	"github.com/xtls/xray-core/infra/conf/serial"
 
-	// Обработчики, транспорты и службы — те же, что у `xray`, которым
-	// шаг hostcheck «Xray» проверяет эталоны компилятора: конфигурацию
-	// принимает та же программа, что её запускает (D-24).
-	_ "github.com/xtls/xray-core/main/distro/all"
+	// Регистрируем обработчики встроенного ядра Xray (D-135). Пакет conf
+	// загружает конфигурацию, отдельный CLI проверяет эталоны компилятора.
+	_ "github.com/xtls/xray-core/app/dispatcher"
+	_ "github.com/xtls/xray-core/app/dns"
+	_ "github.com/xtls/xray-core/app/log"
+	_ "github.com/xtls/xray-core/app/policy"
+	_ "github.com/xtls/xray-core/app/proxyman/inbound"
+	_ "github.com/xtls/xray-core/app/proxyman/outbound"
+	_ "github.com/xtls/xray-core/app/router"
+	_ "github.com/xtls/xray-core/app/stats"
+	_ "github.com/xtls/xray-core/transport/internet/grpc"
+	_ "github.com/xtls/xray-core/transport/internet/httpupgrade"
+	_ "github.com/xtls/xray-core/transport/internet/reality"
+	_ "github.com/xtls/xray-core/transport/internet/splithttp"
+	_ "github.com/xtls/xray-core/transport/internet/tagged/taggedimpl"
+	_ "github.com/xtls/xray-core/transport/internet/tcp"
+	_ "github.com/xtls/xray-core/transport/internet/tls"
+	_ "github.com/xtls/xray-core/transport/internet/udp"
+	_ "github.com/xtls/xray-core/transport/internet/websocket"
 )
 
 // Kind — вид отказа. Числа — договор с engine.xray.XrayFailure.Kind (Kotlin).
@@ -260,13 +276,64 @@ func build(config []byte) (*core.Config, *tunInbound, error) {
 	if err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
 	}
+	if err := checkConfigInput(jc); err != nil {
+		return nil, nil, err
+	}
+	upstream, err := prepareUpstreamHysteria(jc)
+	if err != nil {
+		return nil, nil, &Error{Kind: KindConfig, Err: err}
+	}
 	cfg, err := jc.Build()
 	if err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
+	}
+	if upstream != nil {
+		for _, outbound := range cfg.Outbound {
+			if outbound.Tag == "proxy" {
+				outbound.ProxySettings = upstream
+			}
+		}
 	}
 	tunIn, err := checkPolicy(cfg)
 	if err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
 	}
 	return cfg, tunIn, nil
+}
+
+// Build upstream applies environment values before the protobuf policy can
+// examine it. Executable configuration must be refused at the input boundary.
+func checkConfigInput(config *conf.Config) error {
+	if len(config.Env) != 0 || config.Geodata != nil {
+		return fail(KindConfig, "мост: настройки среды и загрузка геоданных запрещены (D-132)")
+	}
+	if (config.DNSConfig != nil && config.DNSConfig.Script != "") ||
+		(config.RouterConfig != nil && config.RouterConfig.Script != "") {
+		return fail(KindConfig, "мост: исполняемые настройки DNS и маршрутизации запрещены (D-132)")
+	}
+	checkStream := func(stream *conf.StreamConfig) error {
+		if stream == nil || stream.FinalMask == nil {
+			return nil
+		}
+		if len(stream.FinalMask.Tcp) != 0 {
+			return fail(KindConfig, "мост: параметры маски TCP не поддерживаются (D-132)")
+		}
+		for _, mask := range stream.FinalMask.Udp {
+			if mask.Type != "salamander" && mask.Type != "udphop" {
+				return fail(KindConfig, "мост: допустимы только маски UDP из IR (D-132)")
+			}
+		}
+		return nil
+	}
+	for _, inbound := range config.InboundConfigs {
+		if err := checkStream(inbound.StreamSetting); err != nil {
+			return err
+		}
+	}
+	for _, outbound := range config.OutboundConfigs {
+		if err := checkStream(outbound.StreamSetting); err != nil {
+			return err
+		}
+	}
+	return nil
 }

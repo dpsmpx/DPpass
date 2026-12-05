@@ -1,11 +1,17 @@
 package com.dpsmpx.dppass.subscriptions
 
+import com.dpsmpx.dppass.config.ConfigFormat
 import com.dpsmpx.dppass.config.ConfigLimits
 import com.dpsmpx.dppass.config.ConfigLoader
 import com.dpsmpx.dppass.config.ConfigValidator
 import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.core.Checksums
 import com.dpsmpx.dppass.core.Clock
+import com.dpsmpx.dppass.core.Json
+import com.dpsmpx.dppass.core.JsonArray
+import com.dpsmpx.dppass.core.JsonObject
+import com.dpsmpx.dppass.core.JsonParseException
+import com.dpsmpx.dppass.core.JsonString
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
@@ -50,13 +56,62 @@ data class DecodedPayload(
  */
 object PayloadDecoder {
     fun decode(bytes: ByteArray, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
-        val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF").trim()
+        val raw = strictUtf8(bytes) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "некорректный UTF-8 подписки")
+        val text = raw.removePrefix("\uFEFF").trim()
         if (text.isEmpty()) return Outcome.failure(DiagCode.SUBSCRIPTION_EMPTY, "подписка пуста")
-        if (text.startsWith("{")) return native(text)
+        if (WireGuardImport.looksLike(text)) return WireGuardImport.conf(text, idPrefix, maxEntries)
+        unsupportedFile(text)?.let { return it }
+        if (text.startsWith("{") || text.startsWith("[")) return document(text, idPrefix, maxEntries)
         if (looksLikeLinkList(text)) return links(text, idPrefix, maxEntries)
+        if (ClashYaml.looksLike(text)) return ClashYaml.decode(text, idPrefix, maxEntries)
         val decoded = base64(text) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "формат подписки не распознан")
-        if (looksLikeLinkList(decoded)) return links(decoded, idPrefix, maxEntries)
-        return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "после base64 — не список ссылок")
+        val unwrapped = decoded.removePrefix("\uFEFF").trim()
+        if (looksLikeLinkList(unwrapped)) return links(unwrapped, idPrefix, maxEntries)
+        if (WireGuardImport.looksLike(unwrapped)) return WireGuardImport.conf(unwrapped, idPrefix, maxEntries)
+        unsupportedFile(unwrapped)?.let { return it }
+        if (unwrapped.startsWith("{") || unwrapped.startsWith("[")) return document(unwrapped, idPrefix, maxEntries)
+        if (ClashYaml.looksLike(unwrapped)) return ClashYaml.decode(unwrapped, idPrefix, maxEntries)
+        return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "после base64 — неизвестный формат")
+    }
+
+    /** Узнаём отдельный формат, но не запускаем команды из него и не обещаем поддержку. */
+    private fun unsupportedFile(text: String): Outcome.Failure? {
+        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith(";") }
+        val first = lines.firstOrNull() ?: return null
+        val kind = when {
+            first == "client" && text.lineSequence().any { it.trim().startsWith("remote ") } -> "OpenVPN OVPN"
+            else -> return null
+        }
+        return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "$kind распознан, но сетевой бэкенд пока не реализован")
+    }
+
+    private fun document(text: String, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
+        if (text.toByteArray(Charsets.UTF_8).size > ConfigLimits().maxBytes) {
+            return Outcome.failure(DiagCode.SUBSCRIPTION_TOO_LARGE, "документ подписки превышает предел размера")
+        }
+        val root = try {
+            Json.parse(text, ConfigLimits().maxDepth)
+        } catch (_: JsonParseException) {
+            null
+        } ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "некорректный JSON подписки")
+        if (root is JsonArray) return ExternalOutbounds.decodeArray(root, idPrefix, maxEntries)
+        if (root !is JsonObject) return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался JSON-объект или массив")
+        if (root["format"] == JsonString(ConfigFormat.MARKER)) return native(text)
+        if (root["format"] == null && root["proxies"] == null && (root["outbounds"] != null || root["endpoints"] != null)) {
+            return ExternalOutbounds.decode(root, idPrefix, maxEntries)
+        }
+        if (root["format"] == null && root["proxies"] != null && root["outbounds"] == null && root["endpoints"] == null) {
+            return ExternalOutbounds.decodeClash(root, idPrefix, maxEntries)
+        }
+        if (root["format"] == null && root["proxies"] == null && root["outbounds"] == null && root["endpoints"] == null) {
+            if (root["type"] != null && root["name"] != null && (root["port"] != null || root["type"] == JsonString("wireguard"))) {
+                return ExternalOutbounds.decodeClash(Json.obj("proxies" to Json.arr(listOf(root))), idPrefix, maxEntries)
+            }
+            if (root["protocol"] != null || root["type"] != null) {
+                return ExternalOutbounds.decodeArray(Json.arr(listOf(root)), idPrefix, maxEntries)
+            }
+        }
+        return native(text)
     }
 
     private fun native(text: String): Outcome<DecodedPayload> = when (val r = ConfigLoader().load(text)) {
@@ -125,7 +180,7 @@ object PayloadDecoder {
         for (d in decoders) {
             val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
             val bytes = runCatching { d.decode(padded) }.getOrNull() ?: continue
-            return String(bytes, Charsets.UTF_8)
+            return strictUtf8(bytes)
         }
         return null
     }

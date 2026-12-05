@@ -69,8 +69,8 @@ class ImportFlow(
             is ImportKind.SubscriptionUrl -> subscriptions.addByUrl(kind.url)
             is ImportKind.Links -> {
                 val skipped = kind.problems.take(PROBLEMS_SHOWN).joinToString("\n") { "• " + it.message }
-                val question = "Ссылки на серверы: разобралось ${kind.usable} из ${kind.total}." +
-                    (if (skipped.isEmpty()) "" else "\n\nНе разобрались:\n$skipped") +
+                val question = "Профили серверов: разобралось ${kind.usable} из ${kind.total}." +
+                    (if (skipped.isEmpty()) "" else "\n\nЗамечания импорта:\n$skipped") +
                     "\n\nДобавить их как «Свои серверы» и применить?"
                 when {
                     kind.usable == 0 -> info(question.substringBefore("\n\nДобавить"))
@@ -87,7 +87,7 @@ class ImportFlow(
             }
             is ImportKind.Unrecognized -> {
                 val why = kind.reason?.let { "\n\n" + it.message }.orEmpty()
-                info("Не распознано: ни документ DPpass, ни адрес подписки, ни ссылки.$why")
+                info("Не распознано: документ DPpass, адрес подписки или поддерживаемый формат серверов.$why")
             }
         }
     }

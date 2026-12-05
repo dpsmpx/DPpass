@@ -11,16 +11,22 @@ n=0
 if [[ -f count ]]; then read -r n < count; fi
 n=$((n+1))
 echo "$n" > count
-if (( n > 1 )) && [[ "$MODE" != *429* ]]; then
+if (( n == 3 )) && [[ "$MODE" != *429* ]]; then
   [[ " $* " == *" --refresh-dependencies "* ]] || exit 99
 else
   [[ " $* " != *" --refresh-dependencies "* ]] || exit 99
 fi
 [[ " $* " == *" :test "* ]] || exit 99
 case "$MODE" in
-  transient)
+  transient|missingAndroid)
     if (( n == 1 )); then
-      echo 'could not resolve plugin artifact'
+      if [[ "$MODE" == missingAndroid ]]; then
+        echo "Configuration cache state could not be cached"
+        echo "> Could not resolve all files for configuration ':app:debugRuntimeClasspath'."
+        echo '   > Could not find com.google.zxing:core:3.5.4.'
+      else
+        echo 'could not resolve plugin artifact'
+      fi
       exit 7
     fi
     ;;
@@ -114,9 +120,13 @@ check() {
   if [[ "$mode" == mixed429 ]]; then
     [[ "$(cat delays)" == $'60\n120\n240' ]]
   fi
+  if [[ "$mode" == late || "$mode" == persistent ]]; then
+    [[ "$(cat delays)" == $'15\n30\n60' ]]
+  fi
   echo "PASS $mode"
 }
 check transient 0 2
+check missingAndroid 0 2
 check late 0 4
 check persistent 7 4
 check task 9 1

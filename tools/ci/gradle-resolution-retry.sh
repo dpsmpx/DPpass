@@ -6,7 +6,10 @@ trap 'rm -f "$log"' EXIT
 rate_limited=false
 for attempt in 1 2 3 4; do
   refresh=()
-  if (( attempt > 1 )) && [[ "$rate_limited" == false ]]; then refresh=(--refresh-dependencies); fi
+  # Preserve previously resolved artifacts/metadata on the first retry.
+  # One refresh may invalidate a cached missing result, but repeated refreshes
+  # can amplify repository outages and turn cached artifacts into new failures.
+  if (( attempt == 3 )) && [[ "$rate_limited" == false ]]; then refresh=(--refresh-dependencies); fi
   set +e
   ./gradlew --no-daemon --console=plain "${refresh[@]}" "$@" 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
@@ -46,7 +49,11 @@ for attempt in 1 2 3 4; do
     echo "::warning::Gradle repository rate limited; retry $((attempt+1))/4 without refreshing cached dependencies"
     sleep "$((60 * (1 << (attempt-1))))"
   else
-    echo "::warning::Gradle dependency resolution failed; retry $((attempt+1))/4 refreshing metadata using the same pinned versions"
+    if (( attempt == 2 )); then
+      echo "::warning::Gradle dependency resolution failed; retry 3/4 with one metadata refresh using the same pinned versions"
+    else
+      echo "::warning::Gradle dependency resolution failed; retry $((attempt+1))/4 without refreshing cached dependencies"
+    fi
     sleep "$((15 * (1 << (attempt-1))))"
   fi
 done

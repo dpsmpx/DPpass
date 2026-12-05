@@ -12,6 +12,7 @@ import com.dpsmpx.dppass.core.HostAddress
 import com.dpsmpx.dppass.core.IpAddress
 import com.dpsmpx.dppass.core.Json
 import com.dpsmpx.dppass.core.JsonArray
+import com.dpsmpx.dppass.core.JsonBool
 import com.dpsmpx.dppass.core.JsonNumber
 import com.dpsmpx.dppass.core.JsonObject
 import com.dpsmpx.dppass.core.JsonString
@@ -92,7 +93,7 @@ private fun ruleTags(p: JsonObject): List<String> = rules(p).map { it["ruleTag"]
 private fun outbound(p: JsonObject, tag: String): JsonValue = p["outbounds"].items.single { it["tag"].text == tag }
 
 /**
- * Компилятор IR → Xray 26.9.30 (D-24): смысл IR сохраняется или
+ * Компилятор IR → Xray 26.11.9 (D-24): смысл IR сохраняется или
  * компиляция отказывает с путём (D-05). Что ядро делает с результатом —
  * эталоны корпуса и шаг hostcheck «Xray» (`docs/TESTING.md`, «Эталоны Xray»);
  * здесь — решения самого компилятора.
@@ -400,6 +401,32 @@ class XrayCompilerTest {
         assertEquals("salamander", stream["finalmask"]["udp"].items.single()["type"].text)
     }
 
+    @Test
+    fun upstreamHysteria2UsesTheNativeBridgeOutbound() {
+        val profile = """{"id":"hy2","name":"H","server":"192.0.2.30","port":8443,
+            "protocol":{"type":"hysteria2","password":"test-password-2","backend":"upstream"},
+            "transport":{"type":"native"},"security":{"type":"tls","server_name":"hy2.example.test"}}"""
+        val proxy = outbound(payload(ir(profile = profile)), "proxy")
+        assertEquals("dppass:upstream-hysteria2", proxy["protocol"].text)
+        assertEquals("192.0.2.30", proxy["settings"]["address"].text)
+        assertEquals(8443, proxy["settings"]["port"].int)
+        assertEquals("hy2.example.test", proxy["settings"]["server_name"].text)
+        assertEquals("test-password-2", proxy["settings"]["auth"].text)
+    }
+
+    @Test
+    fun externalProxiesUseTheMatchingOutboundAndCredentials() {
+        for ((type, protocol) in listOf("socks5" to "socks", "http-proxy" to "http")) {
+            val profile = """{"id":"test","name":"Test","server":"192.0.2.30","port":1080,
+                "protocol":{"type":"$type","user":"test-user","password":"test-password"},
+                "transport":{"type":"tcp"},"security":{"type":"none"}}"""
+            val proxy = outbound(payload(ir(profile = profile)), "proxy")
+            assertEquals(protocol, proxy["protocol"].text)
+            assertEquals("test-user", proxy["settings"]["user"].text)
+            assertEquals("test-password", proxy["settings"]["pass"].text)
+        }
+    }
+
     // D-55: устройство раздачи — исходящий socks с паролем ко входу раздачи другого DPpass,
     // без надстроек транспорта (вход раздачи их не принимает, D-51).
     @Test
@@ -434,6 +461,31 @@ class XrayCompilerTest {
             ),
         )
         assertEquals("AAECAwQFBgcICQoLDA0ODw==", outbound(p, "proxy")["settings"]["password"].text)
+    }
+
+    @Test
+    fun classicShadowsocksPasswordIsPassedUnchanged() {
+        val p = payload(
+            ir(
+                profile = """{"id": "ss", "name": "S", "server": "192.0.2.40", "port": 8388,
+                  "protocol": {"type": "shadowsocks", "method": "aes-256-gcm", "password": "literal:password"},
+                  "transport": {"type": "tcp"}, "security": {"type": "none"}}""",
+            ),
+        )
+        val settings = outbound(p, "proxy")["settings"]
+        assertEquals("aes-256-gcm", settings["method"].text)
+        assertEquals("literal:password", settings["password"].text)
+    }
+
+    @Test
+    fun visionUdp443OnlyWhenProfileRequiresIt() {
+        for ((flow, expected) in listOf("vision" to "xtls-rprx-vision", "vision_udp443" to "xtls-rprx-vision-udp443")) {
+            val profile = """{"id":"v","name":"Vision","server":"192.0.2.20","port":443,
+                "protocol":{"type":"vless","id":"$UUID","flow":"$flow"},
+                "transport":{"type":"tcp"},"security":{"type":"tls","server_name":"example.com"}}"""
+            val settings = outbound(payload(ir(profile = profile)), "proxy")["settings"]
+            assertEquals(expected, settings["flow"].text)
+        }
     }
 
     @Test
@@ -1329,5 +1381,33 @@ class XrayCompilerTest {
         )
         assertTrue(rules(doc(false)).none { it["ruleTag"].text == "dppass:zapret2-https-unmatched" })
         assertTrue(rules(doc(true, withTun = false)).none { it["ruleTag"].text == "dppass:zapret2-https-unmatched" })
+    }
+
+    @Test
+    fun httpsConnectCompilesWithVerifiedTlsAndCredentials() {
+        val profile = """
+            {"id":"https-test","name":"HTTPS","server":"example.com","port":443,
+             "protocol":{"type":"https-proxy","user":"synthetic-user","password":"synthetic-password"},
+             "transport":{"type":"tcp"},"security":{"type":"tls","server_name":"example.com"}}
+        """.trimIndent()
+        val proxy = outbound(payload(ir(profile)), "proxy")
+        assertEquals("http", proxy["protocol"].text)
+        assertEquals("synthetic-user", proxy["settings"]["user"].text)
+        assertEquals("tls", proxy["streamSettings"]["security"].text)
+    }
+
+    @Test
+    fun wireGuardUsesUserspaceAndNativeEncryption() {
+        val key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+        val profile = """
+            {"id":"wg-test","name":"WG","server":"example.com","port":51820,
+             "protocol":{"type":"wireguard","private_key":"$key","public_key":"$key",
+                         "addresses":["10.8.0.2/32"],"allowed_ips":["0.0.0.0/0"],"keepalive":25},
+             "transport":{"type":"native"},"security":{"type":"none"}}
+        """.trimIndent()
+        val proxy = outbound(payload(ir(profile)), "proxy")
+        assertEquals("wireguard", proxy["protocol"].text)
+        assertEquals("example.com:51820", proxy["settings"]["peers"].items.single()["endpoint"].text)
+        assertEquals(JsonBool(true), proxy["settings"]["noKernelTun"])
     }
 }

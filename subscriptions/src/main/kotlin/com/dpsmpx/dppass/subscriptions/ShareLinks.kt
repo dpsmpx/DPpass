@@ -2,11 +2,14 @@ package com.dpsmpx.dppass.subscriptions
 
 import com.dpsmpx.dppass.config.BbrProfile
 import com.dpsmpx.dppass.config.CandidateHints
+import com.dpsmpx.dppass.config.ConfigValidator
 import com.dpsmpx.dppass.config.CountRange
 import com.dpsmpx.dppass.config.HopMode
+import com.dpsmpx.dppass.config.Hysteria2Backend
 import com.dpsmpx.dppass.config.Hysteria2Congestion
 import com.dpsmpx.dppass.config.Hysteria2Hop
 import com.dpsmpx.dppass.config.Hysteria2Quic
+import com.dpsmpx.dppass.config.PlainProxyKind
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.SecuritySpec
 import com.dpsmpx.dppass.config.ServerProfile
@@ -14,6 +17,7 @@ import com.dpsmpx.dppass.config.ShadowsocksMethod
 import com.dpsmpx.dppass.config.TlsFingerprint
 import com.dpsmpx.dppass.config.TransportSpec
 import com.dpsmpx.dppass.config.VlessFlow
+import com.dpsmpx.dppass.config.VmessCipher
 import com.dpsmpx.dppass.config.XHttpExtra
 import com.dpsmpx.dppass.config.XHttpMode
 import com.dpsmpx.dppass.config.Xmux
@@ -37,7 +41,7 @@ import java.util.Base64
 
 /**
  * Ссылки вида `vless://…`, `trojan://…`, `hysteria2://…` (`hy2://…`) и
- * `ss://…` (только Shadowsocks-2022, D-16) → профиль IR.
+ * `ss://…` (Shadowsocks-2022 и классический AEAD, D-131) → профиль IR.
  *
  * Это чужой формат без строгой спецификации, поэтому правило строже
  * обычного: известный параметр переводится в IR; известный «по
@@ -50,16 +54,14 @@ import java.util.Base64
  * UUID и ключи.
  */
 object ShareLinkParser {
-    private val SUPPORTED = setOf("vless", "trojan", "hysteria2", "hy2", "ss")
-    private val KNOWN_OTHER = setOf("vmess", "tuic", "wireguard", "wg", "socks", "http", "https", "anytls", "naive+https")
-
-    private val HYSTERIA2_PARAMS = setOf("sni", "obfs", "obfs-password", "insecure", "fm")
-
-    /** Старые AEAD Shadowsocks: без защиты от повтора, в IR v1 их нет (D-16). */
-    private val SS_LEGACY = setOf(
-        "aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "chacha20-poly1305",
-        "xchacha20-ietf-poly1305", "xchacha20-poly1305",
+    private val PLAIN_PROXIES = PlainProxyKind.entries.associateBy { it.wire }
+    private val SUPPORTED = setOf("vless", "trojan", "hysteria2", "hy2", "ss", "vmess", "https-proxy") + PLAIN_PROXIES.keys
+    private val KNOWN_OTHER = setOf(
+        "tuic", "wireguard", "wg", "amneziawg", "awg", "openvpn", "ovpn", "socks", "socks4", "socks5", "http", "https",
+        "anytls", "naive+https", "naive+quic", "shadowtls", "hysteria",
     )
+
+    private val HYSTERIA2_PARAMS = setOf("sni", "obfs", "obfs-password", "insecure", "fm", "dppass_backend")
 
     private val VLESS_PARAMS = setOf(
         "type", "security", "sni", "fp", "pbk", "sid", "spx", "flow", "path", "host", "servicename", "mode", "alpn", "encryption",
@@ -105,6 +107,9 @@ object ShareLinkParser {
                 ),
             )
         }
+        if (scheme == "https-proxy") return httpsProxy(text, idPrefix)
+        PLAIN_PROXIES[scheme]?.let { return plainProxy(text, idPrefix, it) }
+        if (scheme == "vmess" && '@' !in text) return vmessJson(text, idPrefix)
         val parts = split(text.substring(scheme.length + 3))
             ?: return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "ссылка $scheme:// без «секрет@хост:порт»")
         val host = Host.parse(parts.host) ?: return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "адрес сервера — не домен и не IP")
@@ -116,12 +121,17 @@ object ShareLinkParser {
             "ss" -> return shadowsocks(text, parts, endpoint, idPrefix)
         }
         val q = parts.query
-        val known = if (scheme == "vless") VLESS_PARAMS else TROJAN_PARAMS
+        val known = when (scheme) {
+            "vless" -> VLESS_PARAMS
+            "vmess" -> TROJAN_PARAMS + setOf("encryption", "alterid")
+            else -> TROJAN_PARAMS
+        }
         // `fm` без масок — то же, что без него; с масками — отказ с их именами (D-107).
         val fm = q["fm"]?.takeUnless { emptyFinalMask(it) }
         val unknown = q.keys.filter { it !in known && it != "fm" } + listOfNotNull(fm?.let(::finalMaskNames))
         if (unknown.isNotEmpty()) return unsupported(unknown.sorted().joinToString())
-        if (q["encryption"].let { it != null && it != "none" }) return unsupported("encryption (кроме none)")
+        if (scheme != "vmess" && q["encryption"].let { it != null && it != "none" }) return unsupported("encryption (кроме none)")
+        if (scheme == "vmess" && q["alterid"] !in setOf(null, "0")) return unsupported("alterId (только 0)")
         if (q["headertype"].let { it != null && it != "none" }) return unsupported("headerType (кроме none)")
         if (q["allowinsecure"] in setOf("1", "true") || q["insecure"] in setOf("1", "true")) {
             return Outcome.failure(DiagCode.INSECURE_TLS_REJECTED, "ссылка отключает проверку сертификата — такой профиль не принимается")
@@ -169,21 +179,103 @@ object ShareLinkParser {
             val flow = when (q["flow"]) {
                 null, "", "none" -> VlessFlow.NONE
                 "xtls-rprx-vision" -> VlessFlow.VISION
+                "xtls-rprx-vision-udp443" -> VlessFlow.VISION_UDP443
                 else -> return unsupported("flow")
             }
             ProtocolSpec.Vless(secret, flow)
+        } else if (scheme == "vmess") {
+            if (security !is SecuritySpec.Tls) return Outcome.failure(DiagCode.SECURITY_REQUIRED, "VMess AEAD требует TLS")
+            val cipher = VmessCipher.entries.firstOrNull { it.wire == (q["encryption"] ?: "auto") } ?: return unsupported("encryption (VMess AEAD)")
+            ProtocolSpec.Vmess(secret, cipher)
         } else {
             ProtocolSpec.Trojan(secret)
         }
         return Outcome.Success(profile(text, parts, endpoint, idPrefix, protocol, transport, security))
     }
 
-    /**
-     * `hysteria2://пароль@хост:порт/?sni=…&obfs=salamander&obfs-password=…#имя`.
-     * Пароль — вся часть до «@» (в нём бывает «:»). Защита — всегда TLS;
-     * ALPN и отпечаток у Hysteria2 не задаются (`docs/CONFIG_FORMAT.md`, §3).
-     * Порт — один: диапазоны портов IR не выражает.
-     */
+    private fun plainProxy(text: String, prefix: String, kind: PlainProxyKind): Outcome<ServerProfile> {
+        val rest = text.substringAfter("://")
+        val parts = split(rest, userOptional = true) ?: return unsupported("${kind.wire}: адрес и явный порт")
+        if (parts.query.isNotEmpty()) return unsupported("${kind.wire}: параметры")
+        val host = Host.parse(parts.host) ?: return unsupported("${kind.wire}: адрес")
+        val port = parts.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return unsupported("${kind.wire}: порт")
+        val rawUserInfo = rest.substringBefore('#').substringBefore('?').substringBeforeLast('@', "")
+        val authentication = if (rawUserInfo.isEmpty()) {
+            ProtocolSpec.PlainProxy(kind)
+        } else {
+            val delimiter = rawUserInfo.indexOf(':')
+            if (delimiter <= 0) return unsupported("${kind.wire}: user:password")
+            val user = percentDecode(rawUserInfo.substring(0, delimiter)) ?: return unsupported("${kind.wire}: user")
+            val password = percentDecode(rawUserInfo.substring(delimiter + 1)) ?: return unsupported("${kind.wire}: password")
+            ProtocolSpec.PlainProxy(kind, Secret(user), Secret(password))
+        }
+        val profile = profile(text, parts, Endpoint(host, port), prefix, authentication, TransportSpec.Tcp, SecuritySpec.None)
+        val diagnostics = ConfigValidator.validateProfile(profile, "profile")
+        return if (diagnostics.any { it.isError }) Outcome.Failure(diagnostics) else Outcome.Success(profile, diagnostics)
+    }
+
+    private fun httpsProxy(text: String, prefix: String): Outcome<ServerProfile> {
+        val rest = text.substringAfter("://")
+        val rawUserInfo = rest.substringBefore('#').substringBefore('?').substringBeforeLast('@')
+        val delimiter = rawUserInfo.indexOf(':')
+        if (delimiter <= 0) return unsupported("HTTPS CONNECT: user:password")
+        val user = percentDecode(rawUserInfo.substring(0, delimiter)) ?: return unsupported("HTTPS CONNECT: user")
+        val password = percentDecode(rawUserInfo.substring(delimiter + 1)) ?: return unsupported("HTTPS CONNECT: password")
+        val parts = split(rest) ?: return unsupported("HTTPS CONNECT URI")
+        val q = parts.query
+        if (q.keys.any { it !in setOf("sni", "security", "type", "insecure", "allowinsecure") }) return unsupported("HTTPS CONNECT: параметры")
+        if (q["security"] !in setOf(null, "tls") || q["type"] !in setOf(null, "tcp", "raw")) return unsupported("HTTPS CONNECT: только TCP/TLS")
+        if (listOf(q["insecure"], q["allowinsecure"]).any { it !in setOf(null, "0", "false") }) {
+            return Outcome.failure(DiagCode.INSECURE_TLS_REJECTED, "HTTPS CONNECT требует проверки TLS")
+        }
+        if (user.isEmpty() || password.isEmpty() || user.any {
+                it == ':' || it.isISOControl()
+            } || password.any { it.isISOControl() }
+        ) {
+            return unsupported("HTTPS CONNECT: данные HTTP Basic")
+        }
+        val host = Host.parse(parts.host) ?: return unsupported("HTTPS CONNECT: адрес")
+        val port = parts.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return unsupported("HTTPS CONNECT: порт")
+        val protocol = ProtocolSpec.HttpsProxy(Secret(user), Secret(password))
+        val security = SecuritySpec.Tls(domainParam(q["sni"]), emptyList(), null)
+        return Outcome.Success(profile(text, parts, Endpoint(host, port), prefix, protocol, TransportSpec.Tcp, security))
+    }
+
+    private fun vmessJson(text: String, prefix: String): Outcome<ServerProfile> {
+        val raw = decodeBase64(text.substringAfter("://")) ?: return unsupported("VMess JSON")
+        val item = json(raw) ?: return unsupported("VMess JSON")
+        fun str(key: String): String? = when (val value = item[key]) {
+            null -> null
+            is JsonString -> value.value
+            is JsonNumber -> value.text
+            else -> throw IllegalArgumentException()
+        }
+        return try {
+            val vmessKeys = setOf("v", "ps", "add", "port", "id", "aid", "scy", "net", "type", "host", "path", "tls", "sni", "alpn", "fp")
+            require(item.fields.keys.all { it in vmessKeys })
+            require(str("v") in setOf(null, "2") && str("aid") in setOf(null, "0"))
+            require(str("tls") == "tls" && str("type") in setOf(null, "", "none"))
+            val host = requireNotNull(str("add"))
+            require(Host.parse(host) != null && host.none { it in "@/?#%" || it.isWhitespace() })
+            val port = requireNotNull(str("port")?.toIntOrNull()).also { require(it in 1..65535) }
+            val id = requireNotNull(str("id"))
+            require(id.matches(Regex("[0-9a-fA-F-]{36}")))
+            val network = str("net") ?: "tcp"
+            require(network in setOf("tcp", "ws", "grpc", "httpupgrade"))
+            val q = linkedMapOf("security" to "tls", "encryption" to (str("scy") ?: "auto"), "type" to network)
+            for (key in listOf("host", "sni", "alpn", "fp")) str(key)?.takeIf { it.isNotEmpty() }?.let { q[key] = it }
+            str("path")?.takeIf { it.isNotEmpty() }?.let { q[if (network == "grpc") "servicename" else "path"] = it }
+            fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+            val address = if (':' in host && !host.startsWith("[")) "[$host]" else host
+            val link = "vmess://$id@$address:$port?" + q.toSortedMap().entries.joinToString("&") { (k, value) -> "$k=${enc(value)}" } +
+                (str("ps")?.let { "#${enc(it)}" } ?: "")
+            parse(link, prefix)
+        } catch (_: IllegalArgumentException) {
+            unsupported("VMess JSON (только AEAD с TLS)")
+        }
+    }
+
+    /** Hysteria 2 использует всю часть до `@` как пароль и требует один исходящий порт. */
     private fun hysteria2(text: String, parts: Parts, endpoint: Endpoint, idPrefix: String): Outcome<ServerProfile> {
         val q = parts.query
         val unknown = q.keys.filter { it !in HYSTERIA2_PARAMS }
@@ -208,7 +300,12 @@ object ShareLinkParser {
             return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "у obfs-password и маски salamander в fm разные пароли")
         }
         val salamander = obfsPassword ?: fm?.salamander
-        val protocol = ProtocolSpec.Hysteria2(Secret(parts.user), salamander?.let(::Secret), fm?.congestion, fm?.quic, fm?.hop)
+        val backend = when (q["dppass_backend"]) {
+            null -> Hysteria2Backend.XRAY
+            "upstream" -> Hysteria2Backend.UPSTREAM
+            else -> return unsupported("dppass_backend (допустимо upstream)")
+        }
+        val protocol = ProtocolSpec.Hysteria2(Secret(parts.user), salamander?.let(::Secret), fm?.congestion, fm?.quic, fm?.hop, backend)
         val security = SecuritySpec.Tls(domainParam(q["sni"]), emptyList(), null)
         return Outcome.Success(profile(text, parts, endpoint, idPrefix, protocol, TransportSpec.Native, security), mask?.diagnostics.orEmpty())
     }
@@ -216,8 +313,8 @@ object ShareLinkParser {
     /**
      * `ss://ДАННЫЕ@хост:порт#имя`, где ДАННЫЕ — `метод:пароль` в base64
      * (стандартный или для URL, с дополнением или без) либо открыто с
-     * %-кодированием (SIP002). Только методы Shadowsocks-2022; старый AEAD
-     * и параметры (`plugin` и др.) — отказ с названием (D-16, D-05).
+     * %-кодированием (SIP002). Поддержаны методы SS-2022 и классические
+     * AEAD (D-131). За пределами IR параметры вроде `plugin` отклоняются.
      */
     private fun shadowsocks(text: String, parts: Parts, endpoint: Endpoint, idPrefix: String): Outcome<ServerProfile> {
         if (parts.query.isNotEmpty()) return unsupported(parts.query.keys.sorted().joinToString())
@@ -232,12 +329,9 @@ object ShareLinkParser {
         if (method == credentials || password.isEmpty()) {
             return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "ss:// без «метод:пароль»")
         }
-        // Имя метода повторяется в сообщении, только если оно известно: в испорченной
-        // ссылке до «:» может стоять секрет, а сообщения значений из ссылки не содержат.
-        val ss = ShadowsocksMethod.entries.firstOrNull { it.wire == method.lowercase() }
-            ?: return unsupported(
-                if (method.lowercase() in SS_LEGACY) "method=${method.lowercase()} (старый AEAD без защиты от повтора, D-16)" else "method (неизвестный метод)",
-            )
+        val canonicalMethod = method.lowercase().let { if (it == "chacha20-poly1305") "chacha20-ietf-poly1305" else it }
+        val ss = ShadowsocksMethod.entries.firstOrNull { it.wire == canonicalMethod }
+            ?: return unsupported("method (неподдерживаемый метод)")
         val protocol = ProtocolSpec.Shadowsocks(ss, Secret(password))
         return Outcome.Success(profile(text, parts, endpoint, idPrefix, protocol, TransportSpec.Tcp, SecuritySpec.None))
     }
@@ -538,7 +632,7 @@ object ShareLinkParser {
         val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
         for (d in listOf(Base64.getDecoder(), Base64.getUrlDecoder())) {
             val bytes = runCatching { d.decode(padded) }.getOrNull() ?: continue
-            val text = runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString() }.getOrNull() ?: continue
+            val text = strictUtf8(bytes) ?: continue
             if (text.none { it.code < 0x20 }) return text
         }
         return null
@@ -566,16 +660,16 @@ object ShareLinkParser {
 
     private class Parts(val user: String, val host: String, val port: String, val query: Map<String, String>, val fragment: String?)
 
-    private fun split(rest: String): Parts? {
+    private fun split(rest: String, userOptional: Boolean = false): Parts? {
         val fragmentAt = rest.indexOf('#')
         val beforeFragment = if (fragmentAt >= 0) rest.substring(0, fragmentAt) else rest
-        val fragment = if (fragmentAt >= 0) percentDecode(rest.substring(fragmentAt + 1)) else null
+        val fragment = if (fragmentAt >= 0) (percentDecode(rest.substring(fragmentAt + 1)) ?: return null) else null
         val queryAt = beforeFragment.indexOf('?')
         val authority = (if (queryAt >= 0) beforeFragment.substring(0, queryAt) else beforeFragment).removeSuffix("/")
         val queryText = if (queryAt >= 0) beforeFragment.substring(queryAt + 1) else ""
         val at = authority.lastIndexOf('@')
-        if (at <= 0) return null
-        val user = percentDecode(authority.substring(0, at)) ?: return null
+        if (at == 0 || (at < 0 && !userOptional)) return null
+        val user = if (at < 0) "" else percentDecode(authority.substring(0, at)) ?: return null
         val hostPort = authority.substring(at + 1)
         val (host, port) = if (hostPort.startsWith("[")) {
             val end = hostPort.indexOf(']')
@@ -596,7 +690,7 @@ object ShareLinkParser {
                 query[k] = v
             }
         }
-        if (user.isEmpty() || host.isEmpty()) return null
+        if ((at >= 0 && user.isEmpty()) || host.isEmpty()) return null
         return Parts(user, host, port, query, fragment)
     }
 
@@ -610,7 +704,7 @@ object ShareLinkParser {
             if (c == '%') {
                 if (i + 2 >= s.length) return null
                 val hex = s.substring(i + 1, i + 3)
-                if (!hex.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) return null
+                if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
                 out.write(hex.toInt(16))
                 i += 3
             } else {
@@ -619,8 +713,7 @@ object ShareLinkParser {
                 i += count
             }
         }
-        // String(bytes, charset), а не ByteArrayOutputStream.toString(Charset): второго нет на Android ниже API 33.
-        return String(out.toByteArray(), Charsets.UTF_8)
+        return strictUtf8(out.toByteArray())
     }
 
     private val SCHEME = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]{1,15})://""")

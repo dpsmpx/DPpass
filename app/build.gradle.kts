@@ -1,5 +1,6 @@
 // Android-приложение DPpass: оболочка над DPpassCore (D-02, D-17).
 // Подключается, только если найден Android SDK (settings.gradle.kts).
+import com.android.build.api.variant.FilterConfiguration
 import com.dpsmpx.dppass.build.AppIdentity
 import com.dpsmpx.dppass.build.LegalNoticesTask
 import com.dpsmpx.dppass.build.RootHelperAssetsTask
@@ -202,6 +203,16 @@ androidComponents {
         // на buildType его ставить нельзя. Отладочная сборка — стабильный id.
         if (variant.buildType == "release") variant.applicationId.set(releaseIdentity.applicationId)
 
+        // D-136: явный ABI ограничивает выходы сборки. Объявление ABI выше
+        // описывает платформы приложения для Android Lint и ChromeOS.
+        val selectedAbis = requestedNativeAbis.get()
+        if (selectedAbis.isNotEmpty()) {
+            for (output in variant.outputs) {
+                val abi = output.filters.firstOrNull { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
+                if (abi != null && abi !in selectedAbis) output.enabled.set(false)
+            }
+        }
+
         val nativeLocalDpi = !alpineEnabled || (localDpiNativeDebug && variant.buildType == "debug") ||
             (localDpiNativeCandidate && variant.buildType == "release")
         val name = "xrayNative" + variant.name.replaceFirstChar { it.uppercase() }
@@ -209,11 +220,11 @@ androidComponents {
             description = "libdppassxray.so для ${variant.name}: tools/xray/native.py android"
             val xray = rootProject.layout.projectDirectory.dir("tools/xray")
             sources.from(
-                // Только то, из чего собирается библиотека: jni, bridge, zapret2, localdpi
+                // Только то, из чего собирается библиотека: jni, bridge, zapret2, localdpi, workerproc
                 // (другие локальные native.py не пускает), модули и сборщик. Тесты
                 // Go в неё не входят — их правка не пересобирает ядро трёх ABI.
                 xray.asFileTree.matching {
-                    include("jni/**/*.go", "bridge/**/*.go", "zapret2/**/*.go", "localdpi/*.go", "go.mod", "go.sum", "native.py", "goenv.py")
+                    include("jni/**/*.go", "bridge/**/*.go", "zapret2/**/*.go", "localdpi/*.go", "workerproc/*.go", "go.mod", "go.sum", "native.py", "goenv.py")
                     exclude("**/*_test.go")
                 },
                 rootProject.layout.projectDirectory.file("gradle/libs.versions.toml"),

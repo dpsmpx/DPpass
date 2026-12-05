@@ -105,8 +105,8 @@
 
     <string name="add_title">Add</string>
     <string name="add_subscription_note">Your provider’s https:// link</string>
-    <string name="add_clipboard_note">Server links, a subscription link or a DPpass document</string>
-    <string name="add_file_note">A text file with links or a DPpass document</string>
+    <string name="add_clipboard_note">Server links, subscription URL, JSON/YAML or a DPpass document</string>
+    <string name="add_file_note">Server links, JSON/YAML or a DPpass document</string>
     <string name="import_clipboard">Paste from clipboard</string>
     <string name="import_file">Open file</string>
     <string name="import_file_failed">The file couldn’t be read or is larger than 1 MB</string>
@@ -114,7 +114,7 @@
     <string name="import_done">Configuration applied</string>
     <string name="import_failed">Not applied: %1$s</string>
     <string name="import_unrecognized">Not recognized</string>
-    <string name="import_unrecognized_text">This is not a DPpass document, an https:// subscription link or server links.</string>
+    <string name="import_unrecognized_text">No supported server format, DPpass document or HTTPS subscription URL recognized.</string>
     <string name="import_document_title">DPpass document</string>
     <string name="import_document_text">Servers, routing and DNS from the document will replace the current ones. Apply?</string>
     <string name="import_links_title">Your servers</string>
@@ -379,8 +379,8 @@
         <item quantity="other">Only %d apps</item>
     </plurals>
     <plurals name="import_links_summary">
-        <item quantity="one">%1$d of %2$d link is usable.</item>
-        <item quantity="other">%1$d of %2$d links are usable.</item>
+        <item quantity="one">%1$d of %2$d server entry parsed.</item>
+        <item quantity="other">%1$d of %2$d server entries parsed.</item>
     </plurals>
     <plurals name="log_copied">
         <item quantity="one">Log copied to clipboard: %d character</item>
@@ -1159,4 +1159,14 @@
     <string name="dpts_field_subscription">Subscription VPN</string>
     <string name="dpts_field_vpn_quic">VPN AUTO QUIC → TCP setting</string>
     <string name="dpts_field_legacy_note">Legacy journal (read-only). Export it before starting a new journal for the current modes.</string>
+    <string name="protocol_support_title">Protocol compatibility</string>
+    <string name="protocol_support_note">Implementation and import subsets only. Server, transport, TLS, DNS and IPv4/IPv6 combinations may have additional limits. UDP support is not proof of a working connection. Base64 may wrap supported textual formats.</string>
+    <string name="protocol_support_partial">Partial support</string>
+    <string name="protocol_support_unavailable">Not supported</string>
+    <string name="protocol_support_udp_capable">Implemented; server-dependent</string>
+    <string name="protocol_support_udp_conditional">Conditional (profile/server dependent)</string>
+    <string name="protocol_support_udp_tcp_only">No (TCP only)</string>
+    <string name="protocol_support_engine_value">Engine: %1$s</string>
+    <string name="protocol_support_import_value">Import: %1$s</string>
+    <string name="protocol_support_udp_value">Application UDP: %1$s</string>
 </resources>

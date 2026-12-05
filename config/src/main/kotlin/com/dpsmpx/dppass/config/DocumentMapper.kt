@@ -82,6 +82,36 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
                 val flow = r.enum("flow", FLOWS, required = false, default = VlessFlow.NONE)
                 if (id == null || flow == null) null else ProtocolSpec.Vless(id, flow)
             }
+            ProtocolKind.VMESS -> {
+                val id = r.secret("id")
+                val cipher = r.enum("cipher", VmessCipher.entries.associateBy { it.wire }, required = false, default = VmessCipher.AUTO)
+                if (id == null || cipher == null) null else ProtocolSpec.Vmess(id, cipher)
+            }
+            ProtocolKind.HTTPS_PROXY -> {
+                val user = r.secret("user")
+                val password = r.secret("password")
+                if (user == null || password == null) null else ProtocolSpec.HttpsProxy(user, password)
+            }
+            ProtocolKind.SOCKS5, ProtocolKind.HTTP_PROXY -> ProtocolSpec.PlainProxy(
+                if (type == ProtocolKind.SOCKS5) PlainProxyKind.SOCKS5 else PlainProxyKind.HTTP_CONNECT,
+                r.secret("user", required = false),
+                r.secret("password", required = false),
+            )
+            ProtocolKind.WIREGUARD -> {
+                val privateKey = r.secret("private_key")
+                val publicKey = r.secret("public_key")
+                val presharedKey = r.secret("preshared_key", required = false)
+                val addresses = r.strings("addresses", required = true).map { it.first }
+                val allowed = r.strings("allowed_ips", required = true).map { it.first }
+                val mtu = r.int("mtu", required = false, range = 1280..9000) ?: 1420
+                val keepalive = r.int("keepalive", required = false, range = 0..65535) ?: 0
+                val dns = r.strings("remote_dns").map { it.first }
+                if (privateKey == null || publicKey == null) {
+                    null
+                } else {
+                    ProtocolSpec.WireGuard(privateKey, publicKey, presharedKey, addresses, allowed, mtu, keepalive, dns)
+                }
+            }
             ProtocolKind.TROJAN -> r.secret("password")?.let(ProtocolSpec::Trojan)
             ProtocolKind.SHADOWSOCKS -> {
                 val method = r.enum("method", SS_METHODS)
@@ -94,7 +124,8 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
                 val congestion = r.enum("congestion", CONGESTIONS, required = false)
                 val quic = r.obj("quic", required = false)?.let(::quic)
                 val hop = r.obj("hop", required = false)?.let(::hop)
-                password?.let { ProtocolSpec.Hysteria2(it, obfs, congestion, quic?.takeUnless { q -> q.isEmpty }, hop) }
+                val backend = r.enum("backend", HYSTERIA2_BACKENDS, required = false) ?: Hysteria2Backend.XRAY
+                password?.let { ProtocolSpec.Hysteria2(it, obfs, congestion, quic?.takeUnless { q -> q.isEmpty }, hop, backend) }
             }
             // В PROTOCOLS его нет: устройство раздачи в документе не бывает (D-55).
             ProtocolKind.SOCKS -> null
@@ -429,6 +460,11 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
     companion object {
         val PROTOCOLS = mapOf(
             "vless" to ProtocolKind.VLESS,
+            "vmess" to ProtocolKind.VMESS,
+            "https-proxy" to ProtocolKind.HTTPS_PROXY,
+            "socks5" to ProtocolKind.SOCKS5,
+            "http-proxy" to ProtocolKind.HTTP_PROXY,
+            "wireguard" to ProtocolKind.WIREGUARD,
             "trojan" to ProtocolKind.TROJAN,
             "shadowsocks" to ProtocolKind.SHADOWSOCKS,
             "hysteria2" to ProtocolKind.HYSTERIA2,
@@ -445,6 +481,7 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
         )
         val XHTTP_MODES = XHttpMode.entries.associateBy { it.wire }
         val CONGESTIONS = Hysteria2Congestion.entries.associateBy { it.wire }
+        val HYSTERIA2_BACKENDS = Hysteria2Backend.entries.associateBy { it.wire }
         val BBR_PROFILES = BbrProfile.entries.associateBy { it.wire }
         val HOP_MODES = HopMode.entries.associateBy { it.wire }
         val SECURITIES = mapOf("none" to SecurityKind.NONE, "tls" to SecurityKind.TLS, "reality" to SecurityKind.REALITY)
