@@ -27,5 +27,5 @@ if grep -q '^github.com/xtls/xray-core' <<< "$deps"; then
 fi
 # Record the actual linked dependency versions for the separate license audit.
 go list -deps -f '{{with .Module}}{{.Path}} {{.Version}}{{end}}' ./dppass-worker | sort -u
-DPPASS_V2FLY_WORKER="$tmp/dppass-v2fly" go test -count=1 -timeout=90s ./dppass-worker
+DPPASS_V2FLY_WORKER="$tmp/dppass-v2fly" go test -v -count=1 -timeout=90s ./dppass-worker
 echo 'V2Fly isolated candidate tests passed; not an APK acceptance'

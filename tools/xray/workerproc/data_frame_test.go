@@ -104,3 +104,28 @@ func FuzzDataFrame(f *testing.F) {
 		}
 	})
 }
+
+func TestOpenFrameEndpoint(t *testing.T) {
+	for _, raw := range []string{"192.0.2.1:53", "[2001:db8::1]:443"} {
+		endpoint := netip.MustParseAddrPort(raw)
+		for _, kind := range []FrameKind{OpenTCP, OpenUDP} {
+			frame, err := OpenFrame(kind, 17, endpoint)
+			if err != nil { t.Fatal(err) }
+			got, err := frame.Endpoint()
+			if err != nil || got != endpoint || frame.Flow != 17 || frame.Kind != kind {
+				t.Fatal("endpoint did not round-trip", err)
+			}
+		}
+	}
+	for _, raw := range []string{"0.0.0.0:53", "224.0.0.1:53", "[::ffff:192.0.2.1]:53", "[fe80::1%eth0]:53", "192.0.2.1:0"} {
+		if _, err := OpenFrame(OpenTCP, 1, netip.MustParseAddrPort(raw)); !errors.Is(err, ErrProtocol) {
+			t.Fatal("invalid endpoint accepted")
+		}
+	}
+	if _, err := OpenFrame(OpenTCP, 0, netip.MustParseAddrPort("192.0.2.1:53")); !errors.Is(err, ErrProtocol) {
+		t.Fatal("zero ID accepted")
+	}
+	if _, err := OpenFrame(TCPData, 1, netip.MustParseAddrPort("192.0.2.1:53")); !errors.Is(err, ErrProtocol) {
+		t.Fatal("invalid kind accepted")
+	}
+}

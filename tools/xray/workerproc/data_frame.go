@@ -113,3 +113,19 @@ func ReadFrame(r io.Reader) (Frame, error) {
 	}
 	return f, nil
 }
+
+// OpenFrame creates a canonical parent request for a numeric destination.
+// Flow IDs are allocated by the owner of the channel generation.
+func OpenFrame(kind FrameKind, id uint32, endpoint netip.AddrPort) (Frame, error) {
+	if (kind != OpenTCP && kind != OpenUDP) || id == 0 || !endpoint.IsValid() ||
+		endpoint.Addr().Zone() != "" || endpoint.Addr().Is4In6() {
+		return Frame{}, ErrProtocol
+	}
+	data := endpoint.Addr().AsSlice()
+	data = binary.BigEndian.AppendUint16(data, endpoint.Port())
+	f := Frame{Kind: kind, Flow: id, Data: data}
+	if !validFrame(f) {
+		return Frame{}, ErrProtocol
+	}
+	return f, nil
+}
