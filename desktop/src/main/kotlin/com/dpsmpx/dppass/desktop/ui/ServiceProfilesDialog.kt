@@ -1,5 +1,8 @@
 package com.dpsmpx.dppass.desktop.ui
 
+import com.dpsmpx.dppass.connection.ServiceFirewallController
+import com.dpsmpx.dppass.connection.ServiceFirewallStatus
+import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.connection.ServiceProfileEditor
 import com.dpsmpx.dppass.connection.ServiceProfileState
 import com.dpsmpx.dppass.connection.ServiceProfiles
@@ -26,8 +29,13 @@ import javax.swing.SpinnerNumberModel
 import javax.swing.JTextArea
 import javax.swing.JTextField
 
-/** Same revision-checked editor as Android; no claim of enforcement. */
-class ServiceProfilesDialog(private val parent: Component, private val service: ServiceProfiles, private val scope: CoroutineScope) {
+/** Saved intent and explicit apply to a confirmed ordinary session. */
+class ServiceProfilesDialog(
+    private val parent: Component,
+    private val service: ServiceProfiles,
+    private val scope: CoroutineScope,
+    private val firewall: ServiceFirewallController,
+) {
     private val editor = ServiceProfileEditor(service)
     private var busy = false
 
@@ -35,11 +43,13 @@ class ServiceProfilesDialog(private val parent: Component, private val service: 
         if (busy) return
         busy = true
         scope.launch(Edt) {
-            val result = withContext(Dispatchers.IO) { service.state() }
+            val (result, live) = withContext(Dispatchers.IO) {
+                service.state() to firewall.current()?.status()?.valueOrNull()
+            }
             busy = false
             when (result) {
                 is Outcome.Failure -> error(result.errors.first().message)
-                is Outcome.Success -> menu(result.value)
+                is Outcome.Success -> menu(result.value, live)
             }
         }
     }
@@ -55,9 +65,37 @@ class ServiceProfilesDialog(private val parent: Component, private val service: 
         }
     }
 
-    private fun menu(s: ServiceProfileState) {
+    private fun applyFirewall(s: ServiceProfileState) {
+        if (busy) return
+        busy = true
+        scope.launch(Edt) {
+            val result = withContext(Dispatchers.IO) { firewall.applyCurrent(s.revision) }
+            busy = false
+            if (result is Outcome.Failure) error(result.errors.first().message)
+            show()
+        }
+    }
+
+    private fun firewallStatus(s: ServiceProfileState, live: ServiceFirewallStatus?): String {
+        val applied = live?.acknowledged ?: return if (s.firewallEnabled) "Нет подтверждённой сессии. Правила вступят в силу при следующем обычном подключении." else "Нет подтверждённой сессии фаервола."
+        val area = if (applied.scope == ServiceFirewallScope.TUN_IP) "IP в TUN" else "назначение локального прокси"
+        val status = if (live.synchronizedWithSaved && live.savedRevision == s.revision) "Сохранённая ревизия применена." else "Есть неприменённые изменения."
+        return "Область: $area; правил: ${applied.ruleCount}; применённая ревизия: ${live.appliedSavedRevision}. $status"
+    }
+
+    private fun menu(s: ServiceProfileState, live: ServiceFirewallStatus?) {
         val active = editor.active(s) ?: return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+        actions += (if (s.firewallEnabled) "Выключить фаервол" else "Включить фаервол") to {
+            if (confirm(if (s.firewallEnabled) "Сохранить отключение? Действующие правила сохранятся до явного применения или остановки." else "Включить для обычных подключений? Несовместимые правила остановят подключение. Для уже работающего сеанса без фаервола нужно переподключение.")) {
+                save { editor.firewall(s, !s.firewallEnabled) }
+            }
+        }
+        if (live?.acknowledged != null && (!live.synchronizedWithSaved || live.savedRevision != s.revision)) {
+            actions += "Применить сохранённые правила сейчас" to {
+                if (confirm("Применить сохранённую ревизию? Совпавшие активные потоки могут быть прерваны.")) applyFirewall(s)
+            }
+        }
         actions += "Выбрать профиль" to {
             val labels = s.profiles.map { "• " + it.name }
             val selected = choose("Профиль", labels)
@@ -74,14 +112,14 @@ class ServiceProfilesDialog(private val parent: Component, private val service: 
         actions += "Сбросить наблюдения" to { if (confirm("Удалить локальные агрегаты обучения?")) { service.clearLearning(); show() } }
         actions += "Добавить группу" to { name("Добавить группу", "")?.let { save { editor.addGroup(s, it) } } }
         active.groups.filter { it.kind != ServiceKind.UNKNOWN }.forEach { g ->
-            actions += ("Группа: ${g.name} · ${g.priority} · " + if (g.access == ServiceAccess.BLOCK) "запрет (не действует)" else "базовый доступ") to { group(s, g) }
+            actions += ("Группа: ${g.name} · ${g.priority} · " + if (g.access == ServiceAccess.BLOCK) "сохранённый запрет" else "базовый доступ") to { group(s, g) }
         }
-        val selected = choose("Адаптивные профили · " + active.name, actions.map { it.first })
+        val selected = choose("Адаптивные профили · " + active.name, actions.map { it.first }, firewallStatus(s, live) + "\n" + WARNING)
         if (selected >= 0) actions[selected].second()
     }
 
-    private fun choose(title: String, choices: List<String>): Int {
-        val selected = JOptionPane.showInputDialog(parent, WARNING, title, JOptionPane.PLAIN_MESSAGE, null, choices.toTypedArray(), choices.firstOrNull())
+    private fun choose(title: String, choices: List<String>, note: String = WARNING): Int {
+        val selected = JOptionPane.showInputDialog(parent, note, title, JOptionPane.PLAIN_MESSAGE, null, choices.toTypedArray(), choices.firstOrNull())
         return choices.indexOf(selected)
     }
 
@@ -91,7 +129,7 @@ class ServiceProfilesDialog(private val parent: Component, private val service: 
         val strategy = JComboBox(arrayOf("Выключена", "Баланс", "Низкая задержка", "Стабильная передача", "Доступность")).apply {
             selectedIndex = ServiceStrategy.entries.indexOf(g.strategy)
         }
-        val block = JCheckBox("Сохранить намерение запрета (не действует)", g.access == ServiceAccess.BLOCK)
+        val block = JCheckBox("Сохранить правило запрета", g.access == ServiceAccess.BLOCK)
         val rules = JTextArea(ServiceSelectorText.format(g.selectors), 8, 40)
         val form = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
@@ -125,7 +163,7 @@ class ServiceProfilesDialog(private val parent: Component, private val service: 
     private fun error(text: String) = JOptionPane.showMessageDialog(parent, text, "Не сохранено", JOptionPane.WARNING_MESSAGE)
 
     companion object {
-        private const val WARNING = "Эксперимент: сохраняет настройки, но не блокирует соединения и не переключает сервер. Обучение требует включённого анализатора."
+        private const val WARNING = "Эксперимент: обычный Xray, в TUN только IP, в локальном прокси IP и явное имя назначения. ROOT, relay, раздача, V2Fly и трафик вне области не охвачены. Автопереключение пока не реализовано. Обучение требует анализатора."
         private const val LEARNING = "Разрешить локальные агрегаты метаданных? Адреса и содержимое не сохраняются этой моделью. Журнал анализатора управляется отдельно."
         private const val RULES = "Правило на строку. AND: ; OR: запятая. Например suffix=example.org; protocol=tcp; port=443. Поля: domain, suffix, ip, app, protocol, port."
     }

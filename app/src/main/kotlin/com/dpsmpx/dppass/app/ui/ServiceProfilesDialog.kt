@@ -9,6 +9,8 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.ArrayAdapter
 import com.dpsmpx.dppass.R
+import com.dpsmpx.dppass.connection.ServiceFirewallStatus
+import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.connection.ServiceProfileEditor
 import com.dpsmpx.dppass.connection.ServiceProfileState
 import com.dpsmpx.dppass.connection.ServiceSelectorText
@@ -21,7 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Saved intent editor. Never starts or reconnects the tunnel. */
+/** Saved intent and explicit live apply. Never starts or reconnects the tunnel. */
 class ServiceProfilesDialog(private val host: Host) {
     private val context get() = host.activity
     private fun label(id: Int) = context.getString(id)
@@ -29,10 +31,12 @@ class ServiceProfilesDialog(private val host: Host) {
     fun show() {
         val core = host.graph?.core ?: return
         host.scope.launch {
-            val state = withContext(Dispatchers.IO) { core.serviceProfiles.state() }
+            val (state, live) = withContext(Dispatchers.IO) {
+                core.serviceProfiles.state() to core.serviceFirewall.current()?.status()?.valueOrNull()
+            }
             when (state) {
                 is Outcome.Failure -> host.problem(label(R.string.service_title), state.errors.first())
-                is Outcome.Success -> menu(ServiceProfileEditor(core.serviceProfiles), state.value)
+                is Outcome.Success -> menu(ServiceProfileEditor(core.serviceProfiles), state.value, live)
             }
         }
     }
@@ -45,9 +49,36 @@ class ServiceProfilesDialog(private val host: Host) {
         }
     }
 
-    private fun menu(editor: ServiceProfileEditor, state: ServiceProfileState) {
+    private fun firewallStatus(state: ServiceProfileState, live: ServiceFirewallStatus?): String {
+        val applied = live?.acknowledged
+        if (applied == null) return label(if (state.firewallEnabled) R.string.service_firewall_wait else R.string.service_firewall_inactive)
+        val area = label(if (applied.scope == ServiceFirewallScope.TUN_IP) R.string.service_firewall_tun else R.string.service_firewall_local)
+        val summary = context.getString(R.string.service_firewall_live, area, applied.ruleCount, live.appliedSavedRevision ?: -1L)
+        return summary + "\n" + label(if (live.synchronizedWithSaved && live.savedRevision == state.revision) R.string.service_firewall_synced else R.string.service_firewall_pending)
+    }
+
+    private fun applyFirewall(state: ServiceProfileState) {
+        val core = host.graph?.core ?: return
+        host.scope.launch {
+            val result = withContext(Dispatchers.IO) { core.serviceFirewall.applyCurrent(state.revision) }
+            if (result is Outcome.Failure) host.problem(label(R.string.settings_not_applied), result.errors.first())
+            show()
+        }
+    }
+
+    private fun menu(editor: ServiceProfileEditor, state: ServiceProfileState, live: ServiceFirewallStatus?) {
         val active = editor.active(state) ?: return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+        actions += label(if (state.firewallEnabled) R.string.service_firewall_off else R.string.service_firewall_on) to {
+            confirm(if (state.firewallEnabled) R.string.service_firewall_disable_note else R.string.service_firewall_enable_note) {
+                save { editor.firewall(state, !state.firewallEnabled) }
+            }
+        }
+        if (live?.acknowledged != null && (!live.synchronizedWithSaved || live.savedRevision != state.revision)) {
+            actions += label(R.string.service_firewall_apply) to {
+                confirm(R.string.service_firewall_apply_note) { applyFirewall(state) }
+            }
+        }
         actions += label(R.string.service_switch) to {
             val labels = state.profiles.map { "• " + it.name }.toTypedArray()
             dialog(AlertDialog.Builder(context).setTitle(R.string.service_switch)
@@ -75,7 +106,7 @@ class ServiceProfilesDialog(private val host: Host) {
         }
         dialog(AlertDialog.Builder(context)
             .setTitle(label(R.string.service_title) + " · " + active.name)
-            .setItems((listOf(label(R.string.service_warning)) + actions.map { it.first }).toTypedArray()) { _, i ->
+            .setItems((listOf(firewallStatus(state, live) + "\n" + label(R.string.service_warning)) + actions.map { it.first }).toTypedArray()) { _, i ->
                 if (i == 0) show() else actions[i - 1].second()
             }.setNegativeButton(android.R.string.cancel, null))
     }
