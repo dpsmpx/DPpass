@@ -122,10 +122,20 @@ func freshIPSocket(fd int) bool {
 // A false return from the callback is terminal for this request. The
 // trusted worker must close its original socket on any request failure.
 func ProtectOne(conn *net.UnixConn, pid int, uid uint32, protect func(int) bool) error {
+	return protectOne(conn, pid, uid, protect, true)
+}
+
+// A session broker may be idle indefinitely. Closing the channel unblocks
+// its read; replies remain bounded. The callback is a trusted platform call.
+func protectOne(conn *net.UnixConn, pid int, uid uint32, protect func(int) bool, boundedRead bool) error {
 	if conn == nil || pid <= 0 || protect == nil {
 		return ErrProtection
 	}
-	if err := conn.SetDeadline(time.Now().Add(protectionTimeout)); err != nil {
+	var readDeadline time.Time
+	if boundedRead {
+		readDeadline = time.Now().Add(protectionTimeout)
+	}
+	if err := conn.SetReadDeadline(readDeadline); err != nil {
 		return ErrProtection
 	}
 	defer conn.SetDeadline(time.Time{})
@@ -142,6 +152,9 @@ func ProtectOne(conn *net.UnixConn, pid int, uid uint32, protect func(int) bool)
 	body[0] = 0
 	if ok {
 		body[0] = 1
+	}
+	if err := conn.SetWriteDeadline(time.Now().Add(protectionTimeout)); err != nil {
+		return ErrProtection
 	}
 	n, err = conn.Write(body[:])
 	if err != nil || n != 1 || !ok {

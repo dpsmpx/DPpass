@@ -38,6 +38,16 @@ type Supervisor struct {
 	current *child
 }
 
+// Attachment belongs to exactly one child; it is prepared before exec,
+// started with the actual process handle, and retired before the slot is freed.
+type attachment interface {
+	attach(*exec.Cmd)
+	started(*os.Process)
+	healthy() bool
+	close()
+	wait()
+}
+
 type child struct {
 	cmd *exec.Cmd
 	input *os.File
@@ -45,13 +55,21 @@ type child struct {
 	done chan struct{}
 	closeOnce sync.Once
 	ready bool // guarded by Supervisor.mu
+	attachment attachment
 }
 
 func (c *child) closeInput() {
 	c.closeOnce.Do(func() {
 		_ = c.input.Close()
 		_ = c.output.Close()
+		if c.attachment != nil {
+			c.attachment.close()
+		}
 	})
+}
+
+func (c *child) healthy() bool {
+	return !c.exited() && (c.attachment == nil || c.attachment.healthy())
 }
 
 func (c *child) exited() bool {
@@ -75,7 +93,7 @@ func New(executable string, args []string) (*Supervisor, error) {
 // The hello is a startup acknowledgement, not evidence of socket protection.
 // Start is a lifecycle-only operation; no network configuration is accepted.
 func (s *Supervisor) Start(ctx context.Context) error {
-	return s.start(ctx, nil)
+	return s.start(ctx, nil, nil)
 }
 
 // StartConfigured sends a bounded configuration after the hello. No config
@@ -85,10 +103,10 @@ func (s *Supervisor) StartConfigured(ctx context.Context, config []byte) error {
 	if len(config) == 0 || len(config) > maxConfigBytes {
 		return ErrConfig
 	}
-	return s.start(ctx, config)
+	return s.start(ctx, config, nil)
 }
 
-func (s *Supervisor) start(ctx context.Context, config []byte) error {
+func (s *Supervisor) start(ctx context.Context, config []byte, prepare func() (attachment, error)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.current != nil && !s.current.exited() {
@@ -117,7 +135,21 @@ func (s *Supervisor) start(ctx context.Context, config []byte) error {
 	cmd.Stdin = inRead
 	cmd.Stdout = outWrite
 	// A nil Stderr discards output, including potentially sensitive errors.
+	var extra attachment
+	if prepare != nil {
+		var err error
+		extra, err = prepare()
+		if err != nil {
+			_ = inWrite.Close()
+			_ = outRead.Close()
+			return ErrStart
+		}
+		extra.attach(cmd)
+	}
 	if err := cmd.Start(); err != nil {
+		if extra != nil {
+			extra.close()
+		}
 		_ = inWrite.Close()
 		_ = outRead.Close()
 		return ErrStart
@@ -125,11 +157,17 @@ func (s *Supervisor) start(ctx context.Context, config []byte) error {
 	_ = inRead.Close()
 	_ = outWrite.Close()
 
-	c := &child{cmd: cmd, input: inWrite, output: outRead, done: make(chan struct{})}
+	c := &child{cmd: cmd, input: inWrite, output: outRead, done: make(chan struct{}), attachment: extra}
 	s.current = c
+	if extra != nil {
+		extra.started(cmd.Process)
+	}
 	go func() {
 		_ = cmd.Wait()
 		c.closeInput()
+		if extra != nil {
+			extra.wait()
+		}
 		close(c.done)
 	}()
 	ready := make(chan bool, 1)
@@ -140,7 +178,7 @@ func (s *Supervisor) start(ctx context.Context, config []byte) error {
 	}()
 	select {
 	case ok := <-ready:
-		if ok && ctx.Err() == nil && !c.exited() {
+		if ok && ctx.Err() == nil && c.healthy() {
 			if config == nil {
 				c.ready = true
 				return nil
@@ -161,7 +199,7 @@ func (s *Supervisor) start(ctx context.Context, config []byte) error {
 			}()
 			select {
 			case ok := <-reply:
-				if ok && ctx.Err() == nil && !c.exited() {
+				if ok && ctx.Err() == nil && c.healthy() {
 					c.ready = true
 					return nil
 				}
@@ -184,7 +222,7 @@ func (s *Supervisor) start(ctx context.Context, config []byte) error {
 func (s *Supervisor) Running() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.current != nil && s.current.ready && !s.current.exited()
+	return s.current != nil && s.current.ready && s.current.healthy()
 }
 
 // Stop asks the exact worker to exit via EOF on stdin. A deadline triggers
