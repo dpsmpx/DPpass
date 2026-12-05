@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	Hello = "DPWORKER/1\n"
+	Hello = "DPWORKER/2\n"
 	startLimit = 5 * time.Second
 	stopLimit = 2 * time.Second
 )
@@ -24,6 +24,7 @@ var (
 	ErrStart = errors.New("worker: launch failed")
 	ErrHandshake = errors.New("worker: readiness handshake failed")
 	ErrStop = errors.New("worker: shutdown not confirmed")
+	ErrConfig = errors.New("worker: configuration not accepted")
 )
 
 // Supervisor owns an exact process handle, never a PID looked up by name.
@@ -40,12 +41,17 @@ type Supervisor struct {
 type child struct {
 	cmd *exec.Cmd
 	input *os.File
+	output *os.File
 	done chan struct{}
 	closeOnce sync.Once
+	ready bool // guarded by Supervisor.mu
 }
 
 func (c *child) closeInput() {
-	c.closeOnce.Do(func() { _ = c.input.Close() })
+	c.closeOnce.Do(func() {
+		_ = c.input.Close()
+		_ = c.output.Close()
+	})
 }
 
 func (c *child) exited() bool {
@@ -67,8 +73,22 @@ func New(executable string, args []string) (*Supervisor, error) {
 // Start waits for a fixed-size versioned hello on a private inherited pipe.
 // No public listener, shell, inherited environment or worker logs.
 // The hello is a startup acknowledgement, not evidence of socket protection.
-// After the hello stdout is closed; the worker must not use stdout for logs.
+// Start is a lifecycle-only operation; no network configuration is accepted.
 func (s *Supervisor) Start(ctx context.Context) error {
+	return s.start(ctx, nil)
+}
+
+// StartConfigured sends a bounded configuration after the hello. No config
+// is put in argv, the environment or a file. An explicit ack is mandatory.
+// The caller retains ownership of config and must not mutate it during this call.
+func (s *Supervisor) StartConfigured(ctx context.Context, config []byte) error {
+	if len(config) == 0 || len(config) > maxConfigBytes {
+		return ErrConfig
+	}
+	return s.start(ctx, config)
+}
+
+func (s *Supervisor) start(ctx context.Context, config []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.current != nil && !s.current.exited() {
@@ -90,7 +110,6 @@ func (s *Supervisor) Start(ctx context.Context) error {
 		_ = inWrite.Close()
 		return ErrStart
 	}
-	defer outRead.Close()
 	defer outWrite.Close()
 
 	cmd := exec.Command(s.executable, s.args...)
@@ -100,12 +119,13 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	// A nil Stderr discards output, including potentially sensitive errors.
 	if err := cmd.Start(); err != nil {
 		_ = inWrite.Close()
+		_ = outRead.Close()
 		return ErrStart
 	}
 	_ = inRead.Close()
 	_ = outWrite.Close()
 
-	c := &child{cmd: cmd, input: inWrite, done: make(chan struct{})}
+	c := &child{cmd: cmd, input: inWrite, output: outRead, done: make(chan struct{})}
 	s.current = c
 	go func() {
 		_ = cmd.Wait()
@@ -121,7 +141,36 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	select {
 	case ok := <-ready:
 		if ok && ctx.Err() == nil && !c.exited() {
-			return nil
+			if config == nil {
+				c.ready = true
+				return nil
+			}
+			// A single request in flight. If the child does not consume
+			// the config or reply, close both pipes before killing it.
+			payload := append([]byte(nil), config...)
+			reply := make(chan bool, 1)
+			go func() {
+				defer clear(payload)
+				if err := writeMessage(c.input, configure, payload); err != nil {
+					reply <- false
+					return
+				}
+				kind, data, err := readMessage(c.output)
+				clear(data)
+				reply <- err == nil && kind == accepted
+			}()
+			select {
+			case ok := <-reply:
+				if ok && ctx.Err() == nil && !c.exited() {
+					c.ready = true
+					return nil
+				}
+			case <-c.done:
+			case <-ctx.Done():
+			}
+			c.closeInput()
+			_ = c.cmd.Process.Kill()
+			return ErrConfig
 		}
 	case <-c.done:
 	case <-ctx.Done():
@@ -135,7 +184,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 func (s *Supervisor) Running() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.current != nil && !s.current.exited()
+	return s.current != nil && s.current.ready && !s.current.exited()
 }
 
 // Stop asks the exact worker to exit via EOF on stdin. A deadline triggers
@@ -149,6 +198,7 @@ func (s *Supervisor) Stop(ctx context.Context) error {
 		s.current = nil
 		return nil
 	}
+	c.ready = false
 	c.closeInput()
 	ctx, cancel := context.WithTimeout(ctx, stopLimit)
 	defer cancel()

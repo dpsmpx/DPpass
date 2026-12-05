@@ -28,6 +28,18 @@ func TestWorkerFixture(t *testing.T) {
 		_, _ = io.WriteString(os.Stdout, "DP")
 		os.Exit(0)
 	case "silent":
+	case "config-ok", "config-reject", "config-bad", "config-silent":
+		_, _ = io.WriteString(os.Stdout, Hello)
+		kind, payload, err := readMessage(os.Stdin)
+		valid := err == nil && kind == configure && string(payload) == "synthetic config"
+		clear(payload)
+		if !valid || mode == "config-reject" {
+			_ = writeMessage(os.Stdout, rejected, nil)
+		} else if mode == "config-ok" {
+			_ = writeMessage(os.Stdout, accepted, nil)
+		} else if mode == "config-bad" {
+			_, _ = os.Stdout.Write([]byte{2, 0, 0, 0, 1})
+		}
 	case "stubborn":
 		_, _ = io.WriteString(os.Stdout, Hello)
 		for {
@@ -119,5 +131,49 @@ func TestTimeoutAndForcedStop(t *testing.T) {
 func TestRejectRelativeExecutable(t *testing.T) {
 	if _, err := New("worker", nil); !errors.Is(err, ErrStart) {
 		t.Fatalf("PATH search must be refused: %v", err)
+	}
+}
+
+func TestConfiguredStartRequiresAck(t *testing.T) {
+	s := fixture(t, "config-ok")
+	if err := s.StartConfigured(context.Background(), []byte("synthetic config")); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Running() {
+		t.Fatal("configured worker not running")
+	}
+	if err := s.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConfiguredStartRejectsAndRetires(t *testing.T) {
+	for _, mode := range []string{"config-reject", "config-bad", "config-silent"} {
+		t.Run(mode, func(t *testing.T) {
+			s := fixture(t, mode)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := s.StartConfigured(ctx, []byte("synthetic config")); !errors.Is(err, ErrConfig) {
+				t.Fatalf("unexpected result: %v", err)
+			}
+			if s.Running() {
+				t.Fatal("failed worker reported ready")
+			}
+			if err := s.Stop(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestInvalidConfigSizeDoesNotStartChild(t *testing.T) {
+	s := fixture(t, "config-ok")
+	for _, data := range [][]byte{nil, make([]byte, maxConfigBytes+1)} {
+		if err := s.StartConfigured(context.Background(), data); !errors.Is(err, ErrConfig) {
+			t.Fatalf("invalid size: %v", err)
+		}
+		if s.Running() {
+			t.Fatal("invalid configuration launched a worker")
+		}
 	}
 }
