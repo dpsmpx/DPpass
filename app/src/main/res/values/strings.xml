@@ -1186,4 +1186,30 @@
     <string name="portable_confirm">Confirm offline import</string>
     <string name="portable_full_done">Restored %1$d subscriptions and %2$d profiles. Auto-update is off.</string>
     <string name="portable_merge_done">Added: %1$d; existing skipped: %2$d. No network request made.</string>
+    <string name="service_title">Adaptive profiles</string>
+    <string name="service_warning">Experimental: saved settings only. No firewall enforcement or automatic switching. Learning requires the connection analyzer.</string>
+    <string name="service_switch">Select profile</string>
+    <string name="service_create">Create profile</string>
+    <string name="service_rename">Rename profile</string>
+    <string name="service_remove">Delete current profile?</string>
+    <string name="service_learning_on">Enable local learning</string>
+    <string name="service_learning_off">Disable learning</string>
+    <string name="service_learning_note">Allow local metadata aggregates? This model does not save addresses or contents. The analyzer journal is controlled separately.</string>
+    <string name="service_reset">Clear learning observations?</string>
+    <string name="service_add_group">Add custom group</string>
+    <string name="service_remove_group">Delete group and its rules?</string>
+    <string name="service_pending_block">Block intent (not enforced)</string>
+    <string name="service_base">Base access</string>
+    <string name="service_name">Name</string>
+    <string name="service_priority">Priority 0–100</string>
+    <string name="service_strategy">Strategy</string>
+    <string name="service_rules">Selectors</string>
+    <string name="service_rules_note">One rule per line; semicolon = AND, comma = OR. Example: suffix=example.org; protocol=tcp; port=443. Fields: domain, suffix, ip, app, protocol, port.</string>
+    <string-array name="service_strategies">
+        <item>Off</item>
+        <item>Balanced</item>
+        <item>Low latency</item>
+        <item>Stable transfer</item>
+        <item>Availability</item>
+    </string-array>
 </resources>

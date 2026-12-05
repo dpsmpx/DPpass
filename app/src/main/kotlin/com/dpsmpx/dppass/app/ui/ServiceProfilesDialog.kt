@@ -1,0 +1,152 @@
+package com.dpsmpx.dppass.app.ui
+
+import android.app.AlertDialog
+import android.text.InputFilter
+import android.text.InputType
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.ArrayAdapter
+import com.dpsmpx.dppass.R
+import com.dpsmpx.dppass.connection.ServiceProfileEditor
+import com.dpsmpx.dppass.connection.ServiceProfileState
+import com.dpsmpx.dppass.connection.ServiceSelectorText
+import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.routing.ServiceAccess
+import com.dpsmpx.dppass.routing.ServiceGroup
+import com.dpsmpx.dppass.routing.ServiceKind
+import com.dpsmpx.dppass.routing.ServiceStrategy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Saved intent editor. Never starts or reconnects the tunnel. */
+class ServiceProfilesDialog(private val host: Host) {
+    private val context get() = host.activity
+    private fun label(id: Int) = context.getString(id)
+
+    fun show() {
+        val core = host.graph?.core ?: return
+        host.scope.launch {
+            val state = withContext(Dispatchers.IO) { core.serviceProfiles.state() }
+            when (state) {
+                is Outcome.Failure -> host.problem(label(R.string.service_title), state.errors.first())
+                is Outcome.Success -> menu(ServiceProfileEditor(core.serviceProfiles), state.value)
+            }
+        }
+    }
+
+    private fun save(action: () -> Outcome<ServiceProfileState>) {
+        host.scope.launch {
+            val result = withContext(Dispatchers.IO) { action() }
+            if (result is Outcome.Failure) host.problem(label(R.string.settings_not_applied), result.errors.first())
+            show()
+        }
+    }
+
+    private fun menu(editor: ServiceProfileEditor, state: ServiceProfileState) {
+        val active = editor.active(state) ?: return
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        actions += label(R.string.service_switch) to {
+            val labels = state.profiles.map { "• " + it.name }.toTypedArray()
+            dialog(AlertDialog.Builder(context).setTitle(R.string.service_switch)
+                .setItems(labels) { _, i -> save { editor.select(state, state.profiles[i].id) } })
+        }
+        actions += label(R.string.service_create) to { nameDialog(R.string.service_create, "") { name -> save { editor.create(state, name) } } }
+        actions += label(R.string.service_rename) to { nameDialog(R.string.service_rename, active.name) { name -> save { editor.rename(state, name) } } }
+        if (state.profiles.size > 1) actions += label(R.string.service_remove) to {
+            confirm(R.string.service_remove) { save { editor.remove(state) } }
+        }
+        actions += label(if (state.learningEnabled) R.string.service_learning_off else R.string.service_learning_on) to {
+            if (state.learningEnabled) save { editor.learning(state, false) }
+            else confirm(R.string.service_learning_note) { save { editor.learning(state, true) } }
+        }
+        actions += label(R.string.service_reset) to {
+            confirm(R.string.service_reset) {
+                host.graph?.core?.serviceProfiles?.clearLearning()
+                show()
+            }
+        }
+        actions += label(R.string.service_add_group) to { nameDialog(R.string.service_add_group, "") { name -> save { editor.addGroup(state, name) } } }
+        active.groups.filter { it.kind != ServiceKind.UNKNOWN }.forEach { group ->
+            val access = if (group.access == ServiceAccess.BLOCK) label(R.string.service_pending_block) else label(R.string.service_base)
+            actions += ("• ${group.name} · ${group.priority} · $access") to { editGroup(editor, state, group) }
+        }
+        dialog(AlertDialog.Builder(context)
+            .setTitle(label(R.string.service_title) + " · " + active.name)
+            .setItems((listOf(label(R.string.service_warning)) + actions.map { it.first }).toTypedArray()) { _, i ->
+                if (i == 0) show() else actions[i - 1].second()
+            }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun editGroup(editor: ServiceProfileEditor, state: ServiceProfileState, group: ServiceGroup) {
+        val name = field(R.string.service_name, group.name, 80)
+        val priority = field(R.string.service_priority, group.priority.toString(), 3, InputType.TYPE_CLASS_NUMBER)
+        val rules = field(R.string.service_rules, ServiceSelectorText.format(group.selectors), ServiceSelectorText.MAX_CHARS,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
+            isSingleLine = false
+            minLines = 4
+            maxLines = 8
+        }
+        val block = CheckBox(context).apply { text = label(R.string.service_pending_block); isChecked = group.access == ServiceAccess.BLOCK }
+        val strategies = ServiceStrategy.entries
+        val strategy = Spinner(context).apply {
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, context.resources.getStringArray(R.array.service_strategies))
+            setSelection(strategies.indexOf(group.strategy))
+            contentDescription = label(R.string.service_strategy)
+        }
+        val body = Ui.column(context, 8).apply {
+            val p = Ui.dp(context, 20)
+            setPadding(p, p, p, p)
+            addView(Ui.text(context, R.style.Text_DPpass_Caption, label(R.string.service_warning)))
+            addView(name, Ui.matchWidth())
+            addView(priority, Ui.matchWidth())
+            addView(Ui.text(context, R.style.Text_DPpass_Secondary, label(R.string.service_strategy)))
+            addView(strategy, Ui.matchWidth())
+            addView(block, Ui.matchWidth())
+            addView(Ui.text(context, R.style.Text_DPpass_Caption, label(R.string.service_rules_note)))
+            addView(rules, Ui.matchWidth())
+        }
+        val builder = AlertDialog.Builder(context).setTitle(group.name)
+            .setView(ScrollView(context).apply { addView(body) })
+            .setPositiveButton(R.string.action_save, null).setNegativeButton(android.R.string.cancel, null)
+        if (group.kind == ServiceKind.CUSTOM) builder.setNeutralButton(R.string.service_remove_group) { _, _ ->
+            confirm(R.string.service_remove_group) { save { editor.removeGroup(state, group.id) } }
+        }
+        val d = dialog(builder)
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val n = priority.text.toString().toIntOrNull()
+            if (n == null || n !in 0..100) { priority.error = label(R.string.service_priority); return@setOnClickListener }
+            val text = rules.text.toString()
+            if (ServiceSelectorText.parse(text, group.selectors) == null) { rules.error = label(R.string.service_rules_note); return@setOnClickListener }
+            val title = name.text.toString()
+            val access = if (block.isChecked) ServiceAccess.BLOCK else ServiceAccess.KEEP_BASE_POLICY
+            val selected = strategies[strategy.selectedItemPosition]
+            d.dismiss()
+            save { editor.editGroup(state, group.id, title, access, selected, n, text) }
+        }
+    }
+
+    private fun field(hint: Int, value: String, limit: Int, type: Int = InputType.TYPE_CLASS_TEXT): EditText =
+        Ui.field(context, hint, type).apply {
+            filters = arrayOf(InputFilter.LengthFilter(limit))
+            isSaveEnabled = false
+            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+            setText(value)
+        }
+
+    private fun nameDialog(title: Int, initial: String, action: (String) -> Unit) {
+        val field = field(R.string.service_name, initial, 80)
+        dialog(AlertDialog.Builder(context).setTitle(title).setView(field)
+            .setPositiveButton(R.string.action_save) { _, _ -> action(field.text.toString()) }
+            .setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun confirm(message: Int, action: () -> Unit) {
+        dialog(AlertDialog.Builder(context).setMessage(message).setPositiveButton(android.R.string.ok) { _, _ -> action() }
+            .setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun dialog(builder: AlertDialog.Builder): AlertDialog = builder.show().also { Ui.secure(it) }
+}

@@ -19,7 +19,7 @@ data class ServiceProbeOutcome(val result: ServiceProbeResult, val rttMillis: Lo
 
 /** A reservation, not permission to probe an arbitrary host. An eventual
  * executor must enforce the deadline and byte ceiling before doing I/O. */
-data class ServiceProbeTicket internal constructor(
+class ServiceProbeTicket internal constructor(
     val token: Long, val key: ServiceProbeKey, val scope: ServiceProbeScope,
     val revision: Long, val maxBytes: Int, val deadlineMillis: Long,
 )
@@ -101,7 +101,7 @@ class ServiceProbeScheduler(
         val now = now() ?: return false
         if (!synchronize(scope, now)) return false
         val pending = active ?: return false
-        if (pending.ticket != ticket) return false
+        if (pending.ticket !== ticket) return false
         active = null
         if (now >= ticket.deadlineMillis || result.transferredBytes !in 0..ticket.maxBytes ||
             (result.rttMillis != null && result.rttMillis !in 1..StabilityStats.MAX_RTT_MILLIS)
@@ -117,7 +117,7 @@ class ServiceProbeScheduler(
     @Synchronized
     fun cancel(scope: ServiceProbeScope, ticket: ServiceProbeTicket): Boolean {
         val now = now() ?: return false
-        if (!synchronize(scope, now) || active?.ticket != ticket) return false
+        if (!synchronize(scope, now) || active?.ticket !== ticket) return false
         active = null
         return true
     }

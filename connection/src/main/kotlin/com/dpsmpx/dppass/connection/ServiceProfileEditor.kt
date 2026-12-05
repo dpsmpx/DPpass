@@ -1,0 +1,128 @@
+package com.dpsmpx.dppass.connection
+
+import com.dpsmpx.dppass.core.Cidr
+import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.core.PortRange
+import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
+import com.dpsmpx.dppass.routing.Conditions
+import com.dpsmpx.dppass.routing.DomainMatcher
+import com.dpsmpx.dppass.routing.ServiceAccess
+import com.dpsmpx.dppass.routing.ServiceGroup
+import com.dpsmpx.dppass.routing.ServiceKind
+import com.dpsmpx.dppass.routing.ServicePolicy
+import com.dpsmpx.dppass.routing.ServiceSelector
+import com.dpsmpx.dppass.routing.ServiceStrategy
+import com.dpsmpx.dppass.routing.TransportProtocol
+import java.util.UUID
+
+/** Shared Android/Desktop editor. Every edit uses the reviewed revision;
+ * saved BLOCK is only intent until an enforcement backend is attached. */
+class ServiceProfileEditor(private val service: ServiceProfiles) {
+    fun select(s: ServiceProfileState, id: String) = service.replace(s.revision, id, s.profiles, s.learningEnabled)
+
+    fun learning(s: ServiceProfileState, on: Boolean) = service.replace(s.revision, s.activeId, s.profiles, on)
+
+    fun create(s: ServiceProfileState, name: String): Outcome<ServiceProfileState> {
+        val p = AdaptiveConnectionProfile.defaults(id("p"), name.trim())
+        return service.replace(s.revision, p.id, s.profiles + p, s.learningEnabled)
+    }
+
+    fun rename(s: ServiceProfileState, name: String) = update(s) { it.copy(name = name.trim()) }
+
+    fun remove(s: ServiceProfileState): Outcome<ServiceProfileState> {
+        val remaining = s.profiles.filterNot { it.id == s.activeId }
+        val next = remaining.firstOrNull() ?: return bad()
+        return service.replace(s.revision, next.id, remaining, s.learningEnabled)
+    }
+
+    fun addGroup(s: ServiceProfileState, name: String) = update(s) {
+        it.copy(groups = it.groups + ServiceGroup(id("g"), name.trim(), ServiceKind.CUSTOM))
+    }
+
+    fun removeGroup(s: ServiceProfileState, groupId: String): Outcome<ServiceProfileState> {
+        val group = active(s)?.groups?.singleOrNull { it.id == groupId } ?: return bad()
+        if (group.kind != ServiceKind.CUSTOM) return bad()
+        return update(s) { p -> p.copy(groups = p.groups.filterNot { it.id == groupId }) }
+    }
+
+    fun editGroup(s: ServiceProfileState, groupId: String, name: String, access: ServiceAccess,
+                  strategy: ServiceStrategy, priority: Int, rules: String): Outcome<ServiceProfileState> {
+        val group = active(s)?.groups?.singleOrNull { it.id == groupId } ?: return bad()
+        if (group.kind == ServiceKind.UNKNOWN) return bad()
+        val selectors = ServiceSelectorText.parse(rules, group.selectors) ?: return bad()
+        val changed = group.copy(name = name.trim(), access = access, strategy = strategy, priority = priority, selectors = selectors)
+        return update(s) { p -> p.copy(groups = p.groups.map { if (it.id == groupId) changed else it }) }
+    }
+
+    fun active(s: ServiceProfileState): AdaptiveConnectionProfile? = s.profiles.singleOrNull { it.id == s.activeId }
+
+    private fun update(s: ServiceProfileState, change: (AdaptiveConnectionProfile) -> AdaptiveConnectionProfile): Outcome<ServiceProfileState> {
+        val p = active(s) ?: return bad()
+        return service.replace(s.revision, s.activeId, s.profiles.map { if (it.id == p.id) change(p) else it }, s.learningEnabled)
+    }
+
+    private fun bad(): Outcome.Failure = Outcome.failure(DiagCode.STORAGE_CORRUPTED, "недопустимая правка профиля или селекторов")
+    private fun id(prefix: String) = "$prefix-${UUID.randomUUID()}"
+}
+
+/** One rule per line; semicolon is AND, comma is OR within a field.
+ * Full/suffix share the domain field. No inferred domain-to-IP rules.
+ * Unchanged selectors retain IDs; invalid input is rejected as a whole. */
+object ServiceSelectorText {
+    const val MAX_CHARS = 256 * 1024
+
+    fun format(selectors: List<ServiceSelector>): String = selectors.joinToString("\n") { s ->
+        val c = s.conditions
+        val domains = c.domains.filterIsInstance<DomainMatcher.Full>().map { it.name }
+        val suffix = c.domains.filterIsInstance<DomainMatcher.Suffix>().map { it.suffix }
+        listOf(
+            "domain" to domains, "suffix" to suffix, "ip" to c.ipCidrs.map { it.toString() },
+            "app" to c.apps, "protocol" to c.protocols.map { it.name.lowercase() }.sorted(),
+            "port" to c.ports.map { it.toString() },
+        ).filter { it.second.isNotEmpty() }.joinToString("; ") { (key, values) -> "$key=${values.joinToString(",")}" }
+    }
+
+    fun parse(text: String, previous: List<ServiceSelector>): List<ServiceSelector>? = try {
+        require(text.length <= MAX_CHARS)
+        // Preserve unchanged mixed-domain ordering and exact selector identity.
+        val existing = previous.groupBy { format(listOf(it)) }.mapValues { it.value.toMutableList() }
+        val conditions = HashSet<Conditions>()
+        val out = ArrayList<ServiceSelector>()
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            require(out.size < ServicePolicy.MAX_SELECTORS)
+            val fields = LinkedHashMap<String, List<String>>()
+            for (part in line.split(';')) {
+                val pair = part.split('=', limit = 2)
+                require(pair.size == 2)
+                val key = pair[0].trim()
+                require(key in setOf("domain", "suffix", "ip", "app", "protocol", "port") && key !in fields)
+                val values = pair[1].split(',').map(String::trim)
+                require(values.size in 1..ServicePolicy.MAX_VALUES && values.none { it.isEmpty() } && values.toSet().size == values.size)
+                fields[key] = values
+            }
+            fun values(key: String) = fields[key].orEmpty()
+            fun domain(value: String) = checkNotNull(Host.normalizeDomain(value)).also { require(it == value) }
+            val c = Conditions(
+                domains = values("domain").map { DomainMatcher.Full(domain(it)) } + values("suffix").map { DomainMatcher.Suffix(domain(it)) },
+                ipCidrs = values("ip").map { value -> checkNotNull(Cidr.parse(value)).let { require(!it.hadHostBits); it.cidr } },
+                apps = values("app"),
+                protocols = values("protocol").map {
+                    when (it) { "tcp" -> TransportProtocol.TCP; "udp" -> TransportProtocol.UDP; else -> error("protocol") }
+                }.toSet(),
+                ports = values("port").map { checkNotNull(PortRange.parse(it)) },
+            )
+            val canonical = format(listOf(ServiceSelector("temporary", c)))
+            val old = existing[canonical]?.removeFirstOrNull()
+            val selector = old ?: ServiceSelector("s-${UUID.randomUUID()}", c)
+            require(conditions.add(selector.conditions))
+            out += selector
+        }
+        // Validate domain/port/selector limits using the same evaluator.
+        ServicePolicy.compile(AdaptiveConnectionProfile("validate", "Validate", listOf(ServiceGroup("group", "Group", ServiceKind.CUSTOM, selectors = out))))
+        out
+    } catch (_: Exception) { null }
+}
