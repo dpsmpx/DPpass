@@ -59,6 +59,12 @@ class SubscriptionsScreen(host: Host) : Screen(host) {
             addView(error)
             addView(empty, Ui.matchWidth())
             addView(list, Ui.matchWidth())
+            addView(
+                Ui.button(context, R.string.portable_title, Ui.Style.OUTLINE, R.drawable.ic_key).apply {
+                    setOnClickListener { host.portableSubscriptions() }
+                },
+                Ui.matchWidth(),
+            )
             addView(history, Ui.matchWidth())
         },
         topDp = 4,

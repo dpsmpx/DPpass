@@ -1,0 +1,301 @@
+package com.dpsmpx.dppass.app
+
+import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
+import android.text.InputFilter
+import android.text.InputType
+import android.widget.CheckBox
+import android.widget.EditText
+import com.dpsmpx.dppass.R
+import com.dpsmpx.dppass.app.ui.Ui
+import com.dpsmpx.dppass.connection.PortableRegistrationMode
+import com.dpsmpx.dppass.connection.PortableSubscriptionArchive
+import com.dpsmpx.dppass.connection.PortableSubscriptionPreview
+import com.dpsmpx.dppass.diagnostics.Outcome
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Activity-owned one-shot SAF flow. Passwords and validated previews never
+ * enter intents, saved state or preferences. Rotation discards pending
+ * consent; once explicitly confirmed, the atomic import finishes even
+ * when the Activity disappears.
+ */
+internal class PortableArchiveFlow(private val host: MainActivity) {
+    private var busy = false
+    private var pickingImport = false
+    private var pendingExport: ByteArray? = null
+    private var dialog: AlertDialog? = null
+    private var closed = false
+
+    fun menu() {
+        if (closed || busy || host.graph == null || AppGraph.storageRecovery.blocked()) {
+            host.toast(host.getString(R.string.portable_busy))
+            return
+        }
+        val choices = arrayOf(host.getString(R.string.portable_export), host.getString(R.string.portable_import))
+        show(AlertDialog.Builder(host).setTitle(R.string.portable_title).setItems(choices) { _, i ->
+            if (i == 0) exportPassword() else pickImport()
+        }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun show(builder: AlertDialog.Builder) {
+        dialog?.dismiss()
+        val next = builder.create()
+        dialog = next
+        next.show()
+        Ui.secure(next)
+    }
+
+    private fun passwordField(hint: Int): EditText =
+        Ui.field(host, hint, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
+            filters = arrayOf(InputFilter.LengthFilter(256))
+            isSaveEnabled = false
+            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+
+    private fun password(field: EditText): CharArray =
+        CharArray(field.text.length) { field.text[it] }
+
+    private fun check(label: Int): CheckBox = CheckBox(host).apply {
+        setText(label)
+        isChecked = false
+        isSaveEnabled = false
+    }
+
+    private fun exportPassword() {
+        val first = passwordField(R.string.portable_password)
+        val second = passwordField(R.string.portable_repeat)
+        val include = check(R.string.portable_include_id)
+        val body = Ui.column(host, 8).apply {
+            setPadding(Ui.dp(host, 24), Ui.dp(host, 8), Ui.dp(host, 24), 0)
+            addView(Ui.text(host, R.style.Text_DPpass_Body, host.getString(R.string.portable_export_note)))
+            addView(first)
+            addView(second)
+            addView(include)
+        }
+        show(AlertDialog.Builder(host).setTitle(R.string.portable_export).setView(body)
+            .setPositiveButton(R.string.action_save) { _, _ ->
+                val p = password(first)
+                val repeat = password(second)
+                first.text.clear()
+                second.text.clear()
+                val matches = p.contentEquals(repeat) && p.size >= 12
+                repeat.fill('\u0000')
+                if (!matches) {
+                    p.fill('\u0000')
+                    host.toast(host.getString(R.string.portable_password_mismatch))
+                } else createExport(p, include.isChecked)
+            }.setNegativeButton(android.R.string.cancel, null))
+        dialog?.setOnDismissListener { first.text.clear(); second.text.clear() }
+    }
+
+    private fun createExport(password: CharArray, include: Boolean) {
+        val graph = host.graph
+        if (graph == null || busy || closed || AppGraph.storageRecovery.blocked()) {
+            password.fill('\u0000')
+            return
+        }
+        busy = true
+        val selected = host.prefs.selectedServer
+        host.scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    graph.core.subscriptions.exportPortable(password, include, selected)
+                }
+                if (closed || AppGraph.storageRecovery.blocked() || host.graph !== graph) return@launch
+                when (result) {
+                    is Outcome.Failure -> failure()
+                    is Outcome.Success -> {
+                        pendingExport = result.value
+                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("application/octet-stream")
+                            .putExtra(Intent.EXTRA_TITLE, "dppass-subscriptions.dppsub")
+                        if (!launchPicker(intent, EXPORT)) clearExport()
+                    }
+                }
+            } finally {
+                password.fill('\u0000')
+                if (pendingExport == null) busy = false
+            }
+        }
+    }
+
+    private fun launchPicker(intent: Intent, request: Int): Boolean = try {
+        @Suppress("DEPRECATION")
+        host.startActivityForResult(intent, request)
+        true
+    } catch (_: Exception) {
+        failure()
+        false
+    }
+
+    private fun pickImport() {
+        if (busy || closed || AppGraph.storageRecovery.blocked()) return
+        busy = true
+        pickingImport = true
+        if (!launchPicker(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT)) {
+            pickingImport = false
+            busy = false
+        }
+    }
+
+    fun result(request: Int, ok: Boolean, uri: Uri?) {
+        if (request == EXPORT) {
+            val bytes = pendingExport
+            pendingExport = null
+            if (!ok || uri == null || bytes == null || closed || AppGraph.storageRecovery.blocked()) {
+                bytes?.fill(0)
+                busy = false
+                return
+            }
+            host.scope.launch {
+                try {
+                    val written = withContext(Dispatchers.IO) {
+                        runCatching { host.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } != null }.getOrDefault(false)
+                    }
+                    if (!closed) host.toast(host.getString(if (written) R.string.export_done else R.string.export_failed))
+                } finally {
+                    bytes.fill(0)
+                    busy = false
+                }
+            }
+        } else if (request == IMPORT) {
+            val expected = pickingImport
+            pickingImport = false
+            if (!expected || !ok || uri == null || closed || AppGraph.storageRecovery.blocked()) {
+                busy = false
+                return
+            }
+            host.scope.launch {
+                val bytes = withContext(Dispatchers.IO) {
+                    runCatching { host.contentResolver.openInputStream(uri)?.use { PortableArchiveDocument.read(it) } }.getOrNull()
+                }
+                busy = false
+                if (closed || AppGraph.storageRecovery.blocked()) {
+                    bytes?.fill(0)
+                } else if (bytes == null) {
+                    failure()
+                } else importPassword(bytes)
+            }
+        }
+    }
+
+    private fun importPassword(bytes: ByteArray) {
+        val field = passwordField(R.string.portable_password)
+        var submitted = false
+        show(AlertDialog.Builder(host).setTitle(R.string.portable_import).setView(field)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                submitted = true
+                val p = password(field)
+                field.text.clear()
+                inspect(bytes, p)
+            }.setNegativeButton(android.R.string.cancel, null))
+        dialog?.setOnDismissListener {
+            field.text.clear()
+            if (!submitted) bytes.fill(0)
+        }
+    }
+
+    private fun inspect(bytes: ByteArray, password: CharArray) {
+        if (busy || closed || AppGraph.storageRecovery.blocked()) {
+            bytes.fill(0)
+            password.fill('\u0000')
+            return
+        }
+        busy = true
+        host.scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { PortableSubscriptionArchive.inspect(bytes, password) }
+                if (closed || AppGraph.storageRecovery.blocked()) return@launch
+                when (result) {
+                    is Outcome.Success -> preview(result.value)
+                    is Outcome.Failure -> failure()
+                }
+            } finally {
+                bytes.fill(0)
+                password.fill('\u0000')
+                busy = false
+            }
+        }
+    }
+
+    private fun preview(preview: PortableSubscriptionPreview) {
+        val registration = check(R.string.portable_restore_id).apply { isEnabled = preview.registrationCount > 0 }
+        val full = check(R.string.portable_restore_config).apply { isEnabled = preview.acceptedProfileCount > 0 }
+        val body = Ui.column(host, 8).apply {
+            setPadding(Ui.dp(host, 24), Ui.dp(host, 8), Ui.dp(host, 24), 0)
+            addView(Ui.text(host, R.style.Text_DPpass_Body,
+                host.getString(R.string.portable_preview, preview.subscriptionCount, preview.registrationCount, preview.acceptedProfileCount)))
+            addView(Ui.text(host, R.style.Text_DPpass_Secondary, host.getString(R.string.portable_import_note)))
+            addView(registration)
+            addView(full)
+        }
+        show(AlertDialog.Builder(host).setTitle(R.string.portable_confirm).setView(body)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                commit(preview, registration.isChecked, full.isChecked)
+            }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun commit(preview: PortableSubscriptionPreview, registration: Boolean, full: Boolean) {
+        val graph = host.graph ?: return failure()
+        if (closed || busy || !AppGraph.storageRecovery.acquireArchiveImport(TunnelState.status.value)) {
+            host.toast(host.getString(R.string.portable_busy))
+            return
+        }
+        busy = true
+        val mode = if (registration) PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS else PortableRegistrationMode.NEW_REGISTRATION
+        host.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val summary = withContext(NonCancellable + Dispatchers.IO) {
+                    try {
+                        if (full) {
+                            graph.core.subscriptions.restorePortableWithConfig(preview, mode).valueOrNull()?.let {
+                                host.prefs.selectedServer = it.selectedProfile
+                                host.getString(R.string.portable_full_done, it.subscriptions, it.profiles)
+                            }
+                        } else {
+                            graph.core.subscriptions.mergePortableSources(preview, mode).valueOrNull()?.let {
+                                host.getString(R.string.portable_merge_done, it.added, it.skippedExisting)
+                            }
+                        }
+                    } finally {
+                        AppGraph.storageRecovery.releaseArchiveImport()
+                    }
+                }
+                if (!closed) {
+                    if (summary == null) failure() else host.toast(summary)
+                    host.changed()
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun clearExport() {
+        pendingExport?.fill(0)
+        pendingExport = null
+        busy = false
+    }
+
+    private fun failure() = host.toast(host.getString(R.string.portable_failed))
+
+    fun close() {
+        closed = true
+        dialog?.dismiss()
+        dialog = null
+        pickingImport = false
+        clearExport()
+    }
+
+    companion object {
+        const val EXPORT = 8
+        const val IMPORT = 9
+    }
+}

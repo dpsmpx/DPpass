@@ -1169,4 +1169,21 @@
     <string name="protocol_support_engine_value">Engine: %1$s</string>
     <string name="protocol_support_import_value">Import: %1$s</string>
     <string name="protocol_support_udp_value">Application UDP: %1$s</string>
+    <string name="portable_title">Subscription backup</string>
+    <string name="portable_export">Export encrypted backup</string>
+    <string name="portable_import">Import encrypted backup</string>
+    <string name="portable_password">Archive password (12–256 characters)</string>
+    <string name="portable_repeat">Repeat password</string>
+    <string name="portable_include_id">Include existing registration IDs</string>
+    <string name="portable_export_note">The archive contains credentials. Use a unique long password; it cannot be recovered. Keep the file private.</string>
+    <string name="portable_password_mismatch">Passwords differ or are shorter than 12 characters.</string>
+    <string name="portable_busy">Stop VPN or finish the current operation first.</string>
+    <string name="portable_failed">Backup operation failed. Check the password, file and storage; full restore requires empty storage.</string>
+    <string name="portable_preview">Subscriptions: %1$d\nRegistration IDs: %2$d\nAccepted profiles: %3$d</string>
+    <string name="portable_import_note">Existing subscriptions are not replaced. No provider request or VPN start occurs. Full restore requires an empty subscription book and activation history.</string>
+    <string name="portable_restore_id">Same device; provider permits restoring the previous registration</string>
+    <string name="portable_restore_config">Restore accepted profiles and their routing/DNS policy</string>
+    <string name="portable_confirm">Confirm offline import</string>
+    <string name="portable_full_done">Restored %1$d subscriptions and %2$d profiles. Auto-update is off.</string>
+    <string name="portable_merge_done">Added: %1$d; existing skipped: %2$d. No network request made.</string>
 </resources>

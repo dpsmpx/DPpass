@@ -88,6 +88,9 @@ class MainActivity : Activity(), Host {
 
     /** Документ экспорта до выбора файла (D-11): только в памяти, после записи — забыт. */
     private val pendingExport = PendingDocumentExport()
+    private val portableArchive by lazy { PortableArchiveFlow(this) }
+
+    override fun portableSubscriptions() = portableArchive.menu()
     private var pendingDptsImport: DptsWorkspace.ImportRequest<Zapret2AutoTestScreen>? = null
     private var backCallback: OnBackInvokedCallback? = null
     private var firstFrameObserver: StartupFrameObserver? = null
@@ -710,6 +713,10 @@ class MainActivity : Activity(), Host {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PortableArchiveFlow.IMPORT || requestCode == PortableArchiveFlow.EXPORT) {
+            portableArchive.result(requestCode, resultCode == RESULT_OK, data?.data)
+            return
+        }
         if (AppGraph.storageRecovery.blocked()) {
             if (requestCode == REQUEST_EXPORT) pendingExport.clear()
             if (requestCode == REQUEST_DPTS_FILE) pendingDptsImport = null
@@ -800,6 +807,7 @@ class MainActivity : Activity(), Host {
         recoveryDialog = null
         pendingExport.clear()
         pendingDptsImport = null
+        portableArchive.close()
         scope.cancel()
         super.onDestroy()
     }

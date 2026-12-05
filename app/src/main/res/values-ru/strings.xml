@@ -1198,4 +1198,21 @@
     <string name="protocol_support_engine_value">Ядро: %1$s</string>
     <string name="protocol_support_import_value">Импорт: %1$s</string>
     <string name="protocol_support_udp_value">UDP приложений: %1$s</string>
+    <string name="portable_title">Резервная копия подписок</string>
+    <string name="portable_export">Экспорт зашифрованного архива</string>
+    <string name="portable_import">Импорт зашифрованного архива</string>
+    <string name="portable_password">Пароль архива (12–256 символов)</string>
+    <string name="portable_repeat">Повторите пароль</string>
+    <string name="portable_include_id">Включить прежние идентификаторы регистрации</string>
+    <string name="portable_export_note">Архив содержит секреты. Используйте длинный уникальный пароль: восстановить его нельзя. Храните файл в безопасном месте.</string>
+    <string name="portable_password_mismatch">Пароли не совпадают или короче 12 символов.</string>
+    <string name="portable_busy">Остановите VPN или завершите текущую операцию.</string>
+    <string name="portable_failed">Операция с архивом не выполнена. Проверьте пароль, файл и хранилище; полное восстановление требует пустого хранилища.</string>
+    <string name="portable_preview">Подписки: %1$d\nИдентификаторы регистрации: %2$d\nПринятые профили: %3$d</string>
+    <string name="portable_import_note">Существующие подписки не заменяются. Запросы поставщику и запуск VPN не выполняются. Полное восстановление требует пустой книги и истории активаций.</string>
+    <string name="portable_restore_id">То же устройство; поставщик разрешает восстановить прежнюю регистрацию</string>
+    <string name="portable_restore_config">Восстановить принятые профили и их маршрутизацию/DNS</string>
+    <string name="portable_confirm">Подтвердите офлайн-импорт</string>
+    <string name="portable_full_done">Восстановлено подписок: %1$d, профилей: %2$d. Автообновление выключено.</string>
+    <string name="portable_merge_done">Добавлено: %1$d, пропущено существующих: %2$d. Запросов в сеть не было.</string>
 </resources>

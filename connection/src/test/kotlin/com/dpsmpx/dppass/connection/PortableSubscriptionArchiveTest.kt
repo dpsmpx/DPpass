@@ -76,7 +76,7 @@ class PortableSubscriptionArchiveTest {
     }
 
     @Test
-    fun fullRestoreUsesOfflineActivationAndSurvivesProcessRestart() = runBlocking {
+    fun fullRestoreUsesOfflineActivationAndSurvivesProcessRestart() = runBlocking<Unit> {
         val password = "synthetic archive password".toCharArray()
         try {
             val original = core(1)
@@ -114,7 +114,7 @@ class PortableSubscriptionArchiveTest {
     }
 
     @Test
-    fun rejectedActivationDoesNotWriteBookOrHistory() = runBlocking {
+    fun rejectedActivationDoesNotWriteBookOrHistory() = runBlocking<Unit> {
         val password = "synthetic archive password".toCharArray()
         try {
             val source = core(1)

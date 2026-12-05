@@ -25,6 +25,23 @@ class StorageRecoveryGateTest {
         assertFalse(gate.acquireTunnel())
     }
 
+    @Test fun archiveImportExcludesVpnAndReset() {
+        val gate = StorageRecoveryGate()
+        assertTrue(gate.acquireTunnel())
+        assertFalse(gate.acquireArchiveImport(TunnelStatus.Idle))
+        gate.releaseTunnel()
+        assertFalse(gate.acquireArchiveImport(TunnelStatus.Connecting(null)))
+        assertTrue(gate.acquireArchiveImport(TunnelStatus.Idle))
+        assertFalse(gate.acquireTunnel())
+        assertFalse(gate.acquireArchiveImport(TunnelStatus.Idle))
+        assertFalse(gate.begin(TunnelStatus.Idle))
+        gate.releaseArchiveImport()
+        assertTrue(gate.acquireTunnel())
+        gate.releaseTunnel()
+        assertTrue(gate.begin(TunnelStatus.Idle))
+        assertFalse(gate.acquireArchiveImport(TunnelStatus.Idle))
+    }
+
     @Test fun stoppingAndBlockedFailureCannotReset() {
         val gate = StorageRecoveryGate()
         val diagnostic = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test")

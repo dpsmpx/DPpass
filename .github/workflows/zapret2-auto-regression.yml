@@ -48,6 +48,8 @@ on:
       - 'tools/xray/check_native_inputs.py'
       - 'tools/xray/check_cgo_exports.py'
       - 'app/build.gradle.kts'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PortableArchive*.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/PortableArchiveDocumentTest.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/RootDpiExecutor.kt'
       - 'desktop/build.gradle.kts'
       - '.github/workflows/zapret2-auto-regression.yml'
@@ -216,7 +218,7 @@ jobs:
           python3 tools/v2fly/android_candidate.py select --source "$RUNNER_TEMP/v2fly-android" --out "$RUNNER_TEMP/v2fly-arm64" --abi arm64-v8a
       - name: Compile Android service and run candidate owner tests
         run: |
-          bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests '*V2FlyTunOwnerTest' \
+          bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests '*V2FlyTunOwnerTest' --tests '*PortableArchiveDocumentTest' --tests '*StorageRecoveryGateTest' \
             -Pdppass.nativeAbis=arm64-v8a -Pdppass.v2flyCandidateDir="$RUNNER_TEMP/v2fly-arm64"
       - name: Assemble isolated developer APK
         run: |

@@ -14,11 +14,12 @@ internal class StorageRecoveryGate {
     private val flow = MutableStateFlow<State>(State.Open)
     val state = flow.asStateFlow()
     private var owners = 0
+    private var archiveImport = false
 
     fun blocked(): Boolean = flow.value != State.Open
 
     @Synchronized fun acquireTunnel(): Boolean {
-        if (blocked()) return false
+        if (blocked() || archiveImport) return false
         owners++
         return true
     }
@@ -28,8 +29,19 @@ internal class StorageRecoveryGate {
         owners--
     }
 
+    @Synchronized fun acquireArchiveImport(status: TunnelStatus): Boolean {
+        if (blocked() || archiveImport || owners != 0 || status.busy || status == TunnelStatus.Stopping) return false
+        archiveImport = true
+        return true
+    }
+
+    @Synchronized fun releaseArchiveImport() {
+        check(archiveImport)
+        archiveImport = false
+    }
+
     @Synchronized fun begin(status: TunnelStatus): Boolean {
-        if (blocked() || owners != 0 || status.busy || status == TunnelStatus.Stopping) return false
+        if (blocked() || archiveImport || owners != 0 || status.busy || status == TunnelStatus.Stopping) return false
         flow.value = State.Resetting
         return true
     }
