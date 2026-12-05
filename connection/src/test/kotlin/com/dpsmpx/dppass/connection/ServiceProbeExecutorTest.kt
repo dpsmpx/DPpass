@@ -52,14 +52,14 @@ class ServiceProbeExecutorTest {
         RouteQuery(domain = "game.example", port = 443, protocol = TransportProtocol.TCP), DomainEvidence.FLOW_NAME,
     )
 
-    private inner class Session : EngineSession, ServiceProbeEngineSession {
-        override val compiled = CompiledConfig("test", "1", candidate, "{}", "synthetic")
+    private inner class Session(id: ProfileId = candidate, private val latency: Long = 50) : EngineSession, ServiceProbeEngineSession {
+        override val compiled = CompiledConfig("test", "1", id, "{}", "synthetic-${id.value}")
         private var state = EngineState.RUNNING
         override fun state() = state
         override fun stats() = TrafficStats(0, 0)
         override fun serviceProbeAvailable() = state == EngineState.RUNNING
         override suspend fun measureServiceEndpoint(host: String, maxBytes: Int, timeoutMillis: Long) =
-            ServiceEndpointMeasurement(50, 128)
+            ServiceEndpointMeasurement(latency, 128)
         override suspend fun stop() { state = EngineState.STOPPED }
     }
 
@@ -75,6 +75,35 @@ class ServiceProbeExecutorTest {
     }
 
     private fun success() = ServiceProbeOutcome(ServiceProbeResult.VERIFIED_SUCCESS, 50, 128)
+
+    @Test
+    fun comparisonSurvivesOnlyComparableManualServerSwitches() = runBlocking {
+        enable()
+        var revision = 3L
+        val owner = ServiceProbeController(profiles, scheduler, executor, configurationRevision = { revision }, clock = clock)
+        val fast = Session(ProfileId("fast"), 50)
+        val slow = Session(ProfileId("slow"), 250)
+        fun reviewed() = owner.choices(1).single()
+        owner.bind(fast) { scope }
+        repeat(5) {
+            assertEquals(ServiceProbeRequestStatus.RECORDED, owner.run(reviewed()).status)
+            clock.advance(61_000)
+        }
+        owner.unbind(fast)
+        owner.bind(slow) { scope }
+        repeat(5) {
+            assertEquals(ServiceProbeRequestStatus.RECORDED, owner.run(reviewed()).status)
+            clock.advance(61_000)
+        }
+        val result = owner.compare(reviewed())
+        assertEquals(listOf(ProfileId("fast"), ProfileId("slow")), result.candidates.map { it.profileId })
+        assertEquals(ProfileId("fast"), result.suggested)
+        revision++
+        assertTrue(owner.compare(reviewed()).candidates.isEmpty())
+        owner.unbind(slow)
+        owner.bind(slow) { scope }
+        assertTrue(owner.compare(reviewed()).candidates.isEmpty())
+    }
 
     @Test
     fun manualChoiceUsesProductionTransportOnceAndRespectsBudget() = runBlocking {

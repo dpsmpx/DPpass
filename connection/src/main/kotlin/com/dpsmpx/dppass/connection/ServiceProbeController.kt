@@ -47,10 +47,10 @@ class ServiceProbeController(
     private val request = Mutex()
 
     @Synchronized
-    fun bind(session: EngineSession, scope: () -> ServiceProbeScope?) {
+    fun bind(session: EngineSession, acceptedConfigurationRevision: Long? = configurationRevision(), scope: () -> ServiceProbeScope?) {
         scheduler.invalidateEpoch()
         owner = if ((session as? ServiceProbeEngineSession)?.serviceProbeAvailable() == true) {
-            Binding(session, configurationRevision(), scope)
+            Binding(session, acceptedConfigurationRevision, scope)
         } else {
             comparison.clear()
             null

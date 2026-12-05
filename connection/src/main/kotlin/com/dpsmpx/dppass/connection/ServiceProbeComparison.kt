@@ -70,7 +70,7 @@ internal class ServiceProbeComparison(private val clock: Clock = Clock.MONOTONIC
         val key = Key(target, candidate)
         val previous = book[key]
         if (previous == null && book.size >= MAX_SERIES) return false
-        val series = if (previous?.checksum == checksum) previous else Series(checksum, mutableListOf())
+        val series = if (previous != null && previous.checksum == checksum) previous else Series(checksum, mutableListOf())
         if (series.samples.lastOrNull()?.let { now - it.at < ServiceProbeScheduler.PER_KEY_INTERVAL } == true) return false
         if (series.samples.size >= MAX_SAMPLES) series.samples.removeAt(0)
         series.samples += Sample(elapsedMillis, now)
