@@ -8,6 +8,7 @@ on:
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Subscriptions.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PortableSubscriptionArchiveTest.kt'
       - 'config/**'
+      - 'routing/**'
       - 'engine/**'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Import.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ImportTest.kt'
@@ -27,7 +28,7 @@ jobs:
           java-version: '21'
           cache: gradle
       - name: Verify IR and Xray compiler
-        run: bash tools/ci/gradle-resolution-retry.sh :config:test :engine:test
+        run: bash tools/ci/gradle-resolution-retry.sh :routing:test :config:test :engine:test
       - name: Verify subscription fetch and decoding
         run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test
       - name: Verify encrypted portable subscription archives
