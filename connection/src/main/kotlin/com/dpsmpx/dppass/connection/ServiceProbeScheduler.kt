@@ -91,6 +91,15 @@ class ServiceProbeScheduler(
         return reserve(scope, job, now)
     }
 
+    /** Read-only budget check for the automatic pair planner. Actual
+     * reservation remains atomic and shared with manual requests. */
+    @Synchronized
+    internal fun remainingProbes(scope: ServiceProbeScope): Int {
+        val now = now() ?: return 0
+        if (!synchronize(scope, now) || active != null) return 0
+        return (MAX_PROBES_HOUR - reservations.size).coerceAtLeast(0)
+    }
+
     /** Explicit single reviewed endpoint, never consume a different queued job. */
     @Synchronized
     internal fun reserveApproved(approval: ServiceProbeApproval): ServiceProbeTicket? {

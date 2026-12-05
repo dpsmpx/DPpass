@@ -7,6 +7,7 @@ import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
 import com.dpsmpx.dppass.engine.ServiceRouteEngineSession
 import com.dpsmpx.dppass.routing.DomainMatcher
+import com.dpsmpx.dppass.routing.ServiceStrategy
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -68,7 +69,9 @@ class ServiceRouteChoice internal constructor(
 
 enum class ServiceRouteApplyStatus { APPLIED, STALE, BUSY, UNAVAILABLE }
 data class ServiceRouteApplyResult(val status: ServiceRouteApplyStatus, val ttlMillis: Long = 0)
-data class ServiceRouteStatus(val host: String, val candidate: ProfileId, val remainingMillis: Long, val removalPending: Boolean)
+data class ServiceRouteStatus(val host: String, val candidate: ProfileId, val remainingMillis: Long, val removalPending: Boolean, val automatic: Boolean = false)
+
+enum class ServiceAutomaticState { OFF, PAUSED, WAITING_FOR_LOCAL_SESSION, ENABLED }
 
 /** Platform owner supplies current network snapshot; UI never starts a
  * core or manufactures a scope. A replacement cannot be retired by an
@@ -82,7 +85,21 @@ class ServiceProbeController(
     private val clock: Clock = Clock.MONOTONIC,
 ) {
     private val comparison = ServiceProbeComparison(clock)
-    private data class AppliedRoute(val choice: ServiceRouteChoice, val expiresAt: Long, var removalPending: Boolean = false)
+    private data class AppliedRoute(val choice: ServiceRouteChoice, val expiresAt: Long,
+                                    val automatic: Boolean, var removalPending: Boolean = false)
+    // An automatic cycle samples a single reviewed pair, five times each.
+    // No persistent jobs or discovered hosts, and no restarts/renewals.
+    private class AutoCycle(val main: ServiceProbeChoice, val alternative: ServiceProbeChoice,
+                            val startedAt: Long) {
+        var attempts = 0
+        var routeAttempted = false
+    }
+    private var autoCycle: AutoCycle? = null
+    private var autoCursor = 0
+    private var lastAutoCycle: Long? = null
+    private var lastAutoAttempt: Long? = null
+    @Volatile private var autoSuppressedRevision: Long? = null
+    @Volatile private var autoClockInvalid = false
     private val routes = LinkedHashMap<String, AppliedRoute>()
     private var routeClock: Long? = null
     private class Binding(val session: EngineSession, val configurationRevision: Long?, val scope: () -> ServiceProbeScope?) {
@@ -94,6 +111,7 @@ class ServiceProbeController(
     @Synchronized
     fun bind(session: EngineSession, acceptedConfigurationRevision: Long? = configurationRevision(), scope: () -> ServiceProbeScope?) {
         owner?.session?.let { clearOwnedRoutes(it) }
+        autoCycle = null
         routes.clear()
         scheduler.invalidateEpoch()
         owner = if ((session as? ServiceProbeEngineSession)?.serviceProbeAvailable() == true) {
@@ -111,6 +129,7 @@ class ServiceProbeController(
     fun unbind(session: EngineSession) {
         if (owner?.session !== session) return
         clearOwnedRoutes(session)
+        autoCycle = null
         owner = null
         routes.clear()
         scheduler.invalidateEpoch()
@@ -121,6 +140,7 @@ class ServiceProbeController(
         val b = owner ?: return
         if (b.session !== session) return
         clearOwnedRoutes(session)
+        autoCycle = null
         if (b.networkVersion == Long.MAX_VALUE) owner = null else b.networkVersion++
         scheduler.invalidateEpoch()
         comparison.clear()
@@ -128,6 +148,7 @@ class ServiceProbeController(
 
     @Synchronized
     fun clearObservations() {
+        suppressAutomatic()
         profiles.clearLearning()
         val b = owner
         if (b != null) {
@@ -218,8 +239,11 @@ class ServiceProbeController(
     }
 
     @Synchronized
-    fun applyRoute(choice: ServiceRouteChoice): ServiceRouteApplyResult {
-        if (!choice.consume()) return ServiceRouteApplyResult(ServiceRouteApplyStatus.STALE)
+    fun applyRoute(choice: ServiceRouteChoice): ServiceRouteApplyResult = applyRouteLocked(choice, false)
+
+    private fun applyRouteLocked(choice: ServiceRouteChoice, automatic: Boolean): ServiceRouteApplyResult {
+        if (!choice.consume() || (automatic && !automaticAllowed(choice.approval.revision)))
+            return ServiceRouteApplyResult(ServiceRouteApplyStatus.STALE)
         reconcileRoutes()
         val ttl = routeLifetime(choice.approval, choice.candidate)?.coerceAtMost(choice.maxMillis)
             ?: return ServiceRouteApplyResult(ServiceRouteApplyStatus.STALE)
@@ -233,8 +257,9 @@ class ServiceProbeController(
             ?: return ServiceRouteApplyResult(ServiceRouteApplyStatus.UNAVAILABLE)
         if (!engine.setServiceRoute(choice.host, choice.candidate, ttl))
             return ServiceRouteApplyResult(ServiceRouteApplyStatus.UNAVAILABLE)
-        routes[choice.host] = AppliedRoute(choice, now + ttl)
-        if (routeLifetime(choice.approval, choice.candidate) == null) {
+        routes[choice.host] = AppliedRoute(choice, now + ttl, automatic)
+        if (routeLifetime(choice.approval, choice.candidate) == null ||
+            (automatic && !automaticAllowed(choice.approval.revision))) {
             clearOwnedRoutes(choice.approval.session)
             return ServiceRouteApplyResult(ServiceRouteApplyStatus.STALE)
         }
@@ -259,7 +284,9 @@ class ServiceProbeController(
             }
             val approval = applied.choice.approval
             val engine = approval.session as? ServiceRouteEngineSession
-            if (invalidClock || applied.removalPending || routeLifetime(approval, applied.choice.candidate) == null) {
+            if (invalidClock || applied.removalPending ||
+                (applied.automatic && !automaticAllowed(approval.revision)) ||
+                routeLifetime(approval, applied.choice.candidate) == null) {
                 if (engine?.removeServiceRoute(host) == true || approval.session.state() != EngineState.RUNNING) it.remove()
                 else applied.removalPending = true
             }
@@ -274,7 +301,100 @@ class ServiceProbeController(
     }
 
     @Synchronized
-    fun clearRoutes(): Boolean = owner?.session?.let(::clearOwnedRoutes) ?: routes.isEmpty()
+    fun clearRoutes(): Boolean {
+        suppressAutomatic()
+        return owner?.session?.let(::clearOwnedRoutes) ?: routes.isEmpty()
+    }
+
+    private fun suppressAutomatic() {
+        autoSuppressedRevision = profiles.automaticRevision()
+        autoCycle = null
+    }
+
+    private fun automaticAllowed(revision: Long): Boolean =
+        profiles.automaticRevision() == revision && autoSuppressedRevision != revision && !autoClockInvalid
+
+    @Synchronized
+    fun automaticState(): ServiceAutomaticState {
+        val revision = profiles.automaticRevision() ?: return ServiceAutomaticState.OFF
+        if (!automaticAllowed(revision)) return ServiceAutomaticState.PAUSED
+        val live = current() ?: return ServiceAutomaticState.WAITING_FOR_LOCAL_SESSION
+        val engine = live.session as? ServiceProbeEngineSession ?: return ServiceAutomaticState.WAITING_FOR_LOCAL_SESSION
+        return if (comparisonScope(live) != null && engine is ServiceRouteEngineSession && engine.serviceCandidates().isNotEmpty())
+            ServiceAutomaticState.ENABLED else ServiceAutomaticState.WAITING_FOR_LOCAL_SESSION
+    }
+
+    /** Cheap ticker gate. No endpoint discovery or networking here. */
+    @Synchronized
+    fun automaticDue(session: EngineSession): Boolean {
+        if (owner?.session !== session || automaticState() != ServiceAutomaticState.ENABLED) return false
+        val now = clock.nowMillis()
+        if (now < 0 || lastAutoAttempt?.let { now < it } == true || lastAutoCycle?.let { now < it } == true) {
+            autoClockInvalid = true
+            autoCycle = null
+            return false
+        }
+        return lastAutoAttempt?.let { now - it >= AUTO_INTERVAL_MILLIS } ?: true
+    }
+
+    /** One actual reservation per tick, never two cores or an unreviewed host.
+     * The pair is held for five alternating rounds, then a different pair
+     * can be selected after an hour. At least two hourly slots remain for
+     * explicit user probes (unless already spent by them). */
+    suspend fun automaticStep(session: EngineSession): ServiceProbeRequestResult? {
+        if (!request.tryLock()) return null
+        try {
+            val (cycle, choice) = synchronized(this) {
+                if (!automaticDue(session)) return null
+                val live = current() ?: return null
+                val revision = profiles.automaticRevision() ?: return null
+                val now = clock.nowMillis()
+                lastAutoAttempt = now
+                var selected = autoCycle
+                if (selected != null && (selected.main.approval.session !== live.session ||
+                        selected.main.approval.scope != live.scope || selected.main.approval.revision != revision ||
+                        now - selected.startedAt >= AUTO_CYCLE_TIMEOUT)) {
+                    autoCycle = null
+                    selected = null
+                }
+                if (selected == null) {
+                    if (lastAutoCycle?.let { now - it < ServiceProbeScheduler.HOUR } == true ||
+                        scheduler.remainingProbes(live.scope) < AUTO_PAIR_PROBES) return null
+                    val pairs = choices(revision).filter { choice ->
+                        profiles.approvedProbeIntent(revision, choice.host, choice.approval.key.selector)?.strategy == ServiceStrategy.LOW_LATENCY
+                    }.flatMap { main -> alternatives(main).map { main to it } }
+                    if (pairs.isEmpty()) return null
+                    val (main, alternative) = pairs[autoCursor % pairs.size]
+                    autoCursor = (autoCursor % pairs.size + 1) % pairs.size
+                    selected = AutoCycle(main, alternative, now)
+                    autoCycle = selected
+                    lastAutoCycle = now
+                }
+                val next = if (selected.attempts % 2 == 0) selected.main else selected.alternative
+                selected to ServiceProbeChoice(next.groupName, next.host, next.approval)
+            }
+            val measured = runLocked(choice, requireComparison = true, automatic = true)
+            synchronized(this) {
+                if (autoCycle !== cycle) return measured
+                if (measured.status == ServiceProbeRequestStatus.RECORDED ||
+                    measured.status == ServiceProbeRequestStatus.UNVERIFIED) cycle.attempts++
+                if (measured.status == ServiceProbeRequestStatus.RECORDED &&
+                    !cycle.routeAttempted && cycle.main.host !in routes &&
+                    automaticAllowed(cycle.main.approval.revision)) {
+                    val recommendation = prepareRoute(cycle.main)
+                    if (recommendation != null && recommendation.candidate == cycle.alternative.candidate) {
+                        cycle.routeAttempted = true
+                        applyRouteLocked(recommendation, true)
+                    }
+                }
+                if (cycle.attempts >= AUTO_PAIR_PROBES || measured.status == ServiceProbeRequestStatus.STALE ||
+                    measured.status == ServiceProbeRequestStatus.UNAVAILABLE) autoCycle = null
+            }
+            return measured
+        } finally {
+            request.unlock()
+        }
+    }
 
     @Synchronized
     fun routeStatuses(): List<ServiceRouteStatus> {
@@ -283,7 +403,7 @@ class ServiceProbeController(
         return routes.values.map {
             ServiceRouteStatus(it.choice.host, it.choice.candidate,
                 if (now >= 0) (it.expiresAt - now).coerceIn(0, ServiceRouteEngineSession.MAX_LEASE_MILLIS) else 0,
-                it.removalPending)
+                it.removalPending, it.automatic)
         }
     }
 
@@ -383,12 +503,14 @@ class ServiceProbeController(
         }
     }
 
-    private suspend fun runLocked(choice: ServiceProbeChoice, requireComparison: Boolean = false): ServiceProbeRequestResult {
+    private suspend fun runLocked(choice: ServiceProbeChoice, requireComparison: Boolean = false,
+                                  automatic: Boolean = false): ServiceProbeRequestResult {
         if (!choice.consume()) return result(ServiceProbeRequestStatus.STALE)
         val approval = choice.approval
         val live = current() ?: return result(ServiceProbeRequestStatus.UNAVAILABLE)
         if (live.session !== approval.session || live.scope != approval.scope ||
             profiles.learningRevision() != approval.revision ||
+            (automatic && !automaticAllowed(approval.revision)) ||
             ((requireComparison || approval.key.candidate != live.session.compiled.profileId) &&
                 (!profiles.alternativesAllowed(approval.revision) || comparisonScope(live) == null))
         ) return result(ServiceProbeRequestStatus.STALE)
@@ -400,8 +522,9 @@ class ServiceProbeController(
         var measurement: ServiceProbeOutcome? = null
         val exactCurrent = {
             current()?.takeIf {
-                (!requireComparison && approval.key.candidate == it.session.compiled.profileId) ||
-                    (profiles.alternativesAllowed(approval.revision) && comparisonScope(it) != null)
+                (!automatic || automaticAllowed(approval.revision)) &&
+                    ((!requireComparison && approval.key.candidate == it.session.compiled.profileId) ||
+                    (profiles.alternativesAllowed(approval.revision) && comparisonScope(it) != null))
             }
         }
         val status = executor.execute(ticket, approval, exactCurrent, ServiceProbeTransport { session, host, bytes, remaining ->
@@ -430,5 +553,10 @@ class ServiceProbeController(
 
     private fun result(status: ServiceProbeRequestStatus) = ServiceProbeRequestResult(status)
 
-    companion object { const val MAX_CHOICES = 128 }
+    companion object {
+        const val MAX_CHOICES = 128
+        const val AUTO_INTERVAL_MILLIS = 30_000L
+        const val AUTO_PAIR_PROBES = 10
+        const val AUTO_CYCLE_TIMEOUT = 15 * 60_000L
+    }
 }
