@@ -33,7 +33,9 @@ class ServiceProbeController(
     private val executor: ServiceProbeExecutor,
     private val transport: ServiceProbeTransport = EngineServiceProbeTransport,
 ) {
-    private class Binding(val session: EngineSession, val scope: () -> ServiceProbeScope?)
+    private class Binding(val session: EngineSession, val scope: () -> ServiceProbeScope?) {
+        @Volatile var networkVersion = 0L
+    }
     @Volatile private var owner: Binding? = null
     private val request = Mutex()
 
@@ -52,7 +54,10 @@ class ServiceProbeController(
 
     @Synchronized
     fun networkChanged(session: EngineSession) {
-        if (owner?.session === session) scheduler.invalidateEpoch()
+        val b = owner ?: return
+        if (b.session !== session) return
+        if (b.networkVersion == Long.MAX_VALUE) owner = null else b.networkVersion++
+        scheduler.invalidateEpoch()
     }
 
     private fun current(): ServiceProbeSession? {
@@ -61,7 +66,7 @@ class ServiceProbeController(
             (b.session as? ServiceProbeEngineSession)?.serviceProbeAvailable() != true
         ) return null
         val scope = b.scope() ?: return null
-        return ServiceProbeSession(b.session, scope).takeIf { owner === b }
+        return ServiceProbeSession(b.session, scope.copy(ownerNetworkVersion = b.networkVersion)).takeIf { owner === b }
     }
 
     fun choices(reviewedRevision: Long): List<ServiceProbeChoice> {

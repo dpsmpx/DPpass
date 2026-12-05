@@ -12,7 +12,10 @@ internal data class ServiceProbeIntent(
     val priority: Int, val strategy: ServiceStrategy, val windowMillis: Long,
 )
 
-data class ServiceProbeScope(val network: NetworkContext, val generation: Long, val executor: ServiceExecutor)
+data class ServiceProbeScope(
+    val network: NetworkContext, val generation: Long, val executor: ServiceExecutor,
+    val ownerNetworkVersion: Long = 0,
+)
 data class ServiceProbeKey(val profile: String, val group: String, val selector: String, val candidate: ProfileId)
 enum class ServiceProbeResult { VERIFIED_SUCCESS, VERIFIED_FAILURE, VERIFIED_STALL }
 data class ServiceProbeOutcome(val result: ServiceProbeResult, val rttMillis: Long?, val transferredBytes: Int)

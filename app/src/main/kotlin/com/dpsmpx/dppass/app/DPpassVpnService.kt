@@ -29,6 +29,7 @@ import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.connection.SessionSupervisor
 import com.dpsmpx.dppass.connection.ServiceFlowSampler
 import com.dpsmpx.dppass.connection.ServiceExecutor
+import com.dpsmpx.dppass.connection.ServiceProbeScope
 import com.dpsmpx.dppass.connection.NetworkContext
 import com.dpsmpx.dppass.connection.StabilityObservation
 import com.dpsmpx.dppass.connection.UsageMeter
@@ -851,6 +852,16 @@ class DPpassVpnService : VpnService() {
                         relay != null -> ConnectionPerformance.Mode.RELAY
                         else -> ConnectionPerformance.Mode.SUBSCRIPTION
                     }
+                    if (relay == null && local != null) {
+                        val owned = report.session
+                        core.serviceProbeController.bind(owned) {
+                            val net = NetworkCheck.underlying(this@DPpassVpnService)
+                            val handle = net.network?.networkHandle ?: return@bind null
+                            if (TunnelState.status.value !is TunnelStatus.Connected) return@bind null
+                            val regimeNow = sessionRegime?.takeIf { it.handle == handle }?.assessment
+                            ServiceProbeScope(NetworkContext(net.type, regimeNow?.restriction ?: RestrictionClass.UNKNOWN), handle, ServiceExecutor.XRAY)
+                        }
+                    }
                     startTicker(report.session, timing = performance.ready(mode))
                     // IPv6 через сервер (D-66): только когда TUN его берёт и путь — свой сервер, а не устройство раздачи.
                     val checkIpv6 = relay == null && tunSpec?.ipv6Mode == Ipv6Mode.TUNNELED
@@ -1639,6 +1650,7 @@ class DPpassVpnService : VpnService() {
                 if (networkChanged) {
                     sessionRegime = null
                     probeEpoch.changed()
+                    session?.let { AppGraph.core(this@DPpassVpnService).serviceProbeController.networkChanged(it) }
                     TunnelState.ipv6(null)
                     ServerAutoModel.resetTransient()
                 }
@@ -2036,7 +2048,10 @@ class DPpassVpnService : VpnService() {
             val pending = connecting
             connecting = null
             pending?.cancel()
-            session?.stop()
+            session?.let { owned ->
+                AppGraph.core(this@DPpassVpnService).serviceProbeController.unbind(owned)
+                owned.stop()
+            }
             session = null
             pending
         }?.join()

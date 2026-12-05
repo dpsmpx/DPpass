@@ -11,6 +11,7 @@ import com.dpsmpx.dppass.connection.UsageAlert
 import com.dpsmpx.dppass.connection.UsageMeter
 import com.dpsmpx.dppass.connection.ServiceFlowSampler
 import com.dpsmpx.dppass.connection.ServiceExecutor
+import com.dpsmpx.dppass.connection.ServiceProbeScope
 import com.dpsmpx.dppass.connection.NetworkContext
 import com.dpsmpx.dppass.network.RestrictionClass
 import com.dpsmpx.dppass.core.Clock
@@ -433,7 +434,10 @@ class DesktopSession(
         watch?.cancel()
         networkWatch?.cancel()
         shareWatch?.cancel()
-        if (session != null) graph.runtime?.stop()
+        session?.let {
+            graph.core.serviceProbeController.unbind(it)
+            graph.runtime?.stop()
+        }
         tunnel?.close()
         session = null
         tunnel = null
@@ -597,6 +601,13 @@ class DesktopSession(
                             report.profileId, name, BlockReason.RECONNECTING,
                             (state.value as? SessionStatus.Blocked)?.attempts ?: 0,
                         )
+                    }
+                    if (relay == null && local != null) {
+                        core.serviceProbeController.bind(report.session) {
+                            val net = graph.networkCheck.observeNetwork()
+                            if (net.key == null || state.value !is SessionStatus.Connected) return@bind null
+                            ServiceProbeScope(NetworkContext(net.type, RestrictionClass.UNKNOWN), net.generation, ServiceExecutor.XRAY)
+                        }
                     }
                     startUsage(report.session)
                     if (!recovering) startWatch(ctx)
@@ -1009,6 +1020,7 @@ class DesktopSession(
             }
         }
         val s = session ?: return@withContext
+        graph.core.serviceProbeController.unbind(s)
         s.stop()
         session = null
         withContext(Dispatchers.IO) {
