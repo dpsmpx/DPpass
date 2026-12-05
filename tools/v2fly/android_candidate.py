@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from zipfile import ZipFile, BadZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/xray"))
@@ -182,16 +183,81 @@ def build(out, abis):
     return verify(out, abis)
 
 
+def stage(directory, jni, assets, abis):
+    # This is intentionally a local debug-only build input. Trust is
+    # established by the developer selecting the artifact, not its hash alone.
+    manifest = verify(directory, abis)
+    for output in (jni, assets):
+        if output.exists():
+            raise ValueError("staging output must not already exist")
+    jni.mkdir(parents=True)
+    assets.mkdir(parents=True)
+    for abi, entry in manifest["artifacts"].items():
+        target = jni / abi / BINARY
+        target.parent.mkdir()
+        data = read_binary(directory / entry["path"], abi)
+        if len(data) != entry["size"] or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+            raise ValueError("candidate changed during staging")
+        target.write_bytes(data)
+    asset = assets / "v2fly"
+    asset.mkdir()
+    (asset / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return manifest
+
+
+def check_apk(apk_path, directory, abis):
+    manifest = verify(directory, abis)
+    with ZipFile(apk_path) as apk:
+        names = apk.namelist()
+        if len(names) != len(set(names)):
+            raise ValueError("duplicate APK entry")
+        manifest_path = "assets/v2fly/" + MANIFEST
+        if manifest_path not in names or apk.getinfo(manifest_path).file_size > 8192:
+            raise ValueError("APK worker manifest missing or oversized")
+        embedded = json.loads(apk.read(manifest_path), object_pairs_hook=unique_keys)
+        if json.dumps(embedded, sort_keys=True) != json.dumps(manifest, sort_keys=True):
+            raise ValueError("APK worker manifest mismatch")
+        native_abis = {abi for abi in native.ABIS if f"lib/{abi}/libdppassxray.so" in names}
+        if not native_abis or not native_abis <= set(abis):
+            raise ValueError("APK Xray ABI mismatch")
+        worker_paths = {name for name in names if name.startswith("lib/") and name.endswith("/" + BINARY)}
+        expected_paths = {manifest["artifacts"][abi]["path"] for abi in native_abis}
+        if worker_paths != expected_paths:
+            raise ValueError("APK worker ABI mismatch")
+        for abi in native_abis:
+            entry = manifest["artifacts"][abi]
+            info = apk.getinfo(entry["path"])
+            if info.file_size != entry["size"]:
+                raise ValueError("APK worker size mismatch")
+            data = apk.read(info)
+            check_elf(data, abi)
+            if hashlib.sha256(data).hexdigest() != entry["sha256"]:
+                raise ValueError("APK worker digest mismatch")
+    return {"verified_abis": sorted(native_abis), "candidate": VERSION}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["build", "verify"])
+    parser.add_argument("command", choices=["build", "verify", "stage", "check-apk"])
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--abi", action="append", choices=sorted(native.ABIS))
+    parser.add_argument("--jni", type=Path)
+    parser.add_argument("--assets", type=Path)
+    parser.add_argument("--apk", type=Path)
     args = parser.parse_args()
     abis = list(dict.fromkeys(args.abi or native.ABIS))
     try:
-        result = (build if args.command == "build" else verify)(args.out.absolute(), abis)
-    except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError, native.Missing) as exc:
+        if args.command == "stage":
+            if args.jni is None or args.assets is None:
+                raise ValueError("stage requires --jni and --assets")
+            result = stage(args.out.absolute(), args.jni.absolute(), args.assets.absolute(), abis)
+        elif args.command == "check-apk":
+            if args.apk is None:
+                raise ValueError("check-apk requires --apk")
+            result = check_apk(args.apk, args.out.absolute(), abis)
+        else:
+            result = (build if args.command == "build" else verify)(args.out.absolute(), abis)
+    except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError, native.Missing, BadZipFile) as exc:
         parser.exit(1, f"V2Fly Android candidate: {exc}\n")
     print(json.dumps(result, indent=2, sort_keys=True))
 

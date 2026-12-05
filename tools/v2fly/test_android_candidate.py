@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 import android_candidate as candidate
 from test_root_socket_assets import fixture
@@ -65,6 +66,32 @@ class AndroidCandidateTest(unittest.TestCase):
             path.symlink_to(moved)
             with self.assertRaises(ValueError):
                 candidate.verify(directory, abis)
+
+    def test_stage_and_verify_split_apk(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            abis = list(candidate.native.ABIS)
+            self.stage(source, abis)
+            jni, assets = root / "jni", root / "assets"
+            candidate.stage(source, jni, assets, abis)
+            manifest = assets / "v2fly" / candidate.MANIFEST
+            abi = "arm64-v8a"
+            binary = jni / abi / candidate.BINARY
+            apk = root / "debug.apk"
+            for mode in ("good", "missing", "corrupt", "extra"):
+                with ZipFile(apk, "w") as archive:
+                    archive.write(manifest, "assets/v2fly/manifest.json")
+                    archive.writestr(f"lib/{abi}/libdppassxray.so", b"xray")
+                    if mode != "missing":
+                        archive.writestr(f"lib/{abi}/{candidate.BINARY}", binary.read_bytes() + (b"x" if mode == "corrupt" else b""))
+                    if mode == "extra":
+                        archive.write(jni / "x86_64" / candidate.BINARY, f"lib/x86_64/{candidate.BINARY}")
+                if mode == "good":
+                    self.assertEqual(["arm64-v8a"], candidate.check_apk(apk, source, abis)["verified_abis"])
+                else:
+                    with self.assertRaises(ValueError):
+                        candidate.check_apk(apk, source, abis)
 
 
 if __name__ == "__main__":

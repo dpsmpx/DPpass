@@ -228,11 +228,27 @@ Android-кандидаты: tools/v2fly/android_candidate.py собирает
 версию, revision, ABI, путь и размеры. Повторная проверка не
 доверяет полям манифеста, отвергает лишние файлы и symlink.
 CI собирает кандидатов отдельно от APK и сохраняет артефакт
-на 7 дней. Это не подписанный release manifest и не разрешение
+на 7 дней. CI 47523597702 — PASS (три ABI и JNI smoke). Это не подписанный release manifest и не разрешение
 на запуск из writable-каталога. Следующие этапы — принятие
 платформой доверенного манифеста, запуск из nativeLibraryDir,
-проверка SELinux и реальный TUN на устройстве. Новый контур
-ожидает CI.
+проверка SELinux и реальный TUN на устройстве. 
+
+Локальная debug-сборка для разработчика:
+`./gradlew :app:assembleDebug -Pdppass.v2flyCandidateDir=/absolute/candidate`.
+ABI должны совпадать с входным манифестом (при необходимости
+`-Pdppass.nativeAbis=arm64-v8a` для кандидата только ARM64).
+V2FlyCandidateTask повторно проверяет вход, передаёт PIE как
+libdppassv2fly.so и манифест как assets/v2fly/manifest.json.
+Включается извлечение native libraries, AGP не strip-ит worker,
+applicationId получает .v2fly, release-вариант отключён.
+После сборки проверить `python3 tools/v2fly/android_candidate.py
+check-apk --out /absolute/candidate --apk /absolute/debug.apk`
+с тем же набором ABI. Проверка охватывает точные хеши и ABI
+включая split APK. Никакого скачивания или запуска из подписки.
+Пока это локальная тестовая сборка без активации worker и без
+разрешения на распространение: полный аудит лицензий зависимостей
+V2Fly и device acceptance ещё не закрыты. Следующий шаг —
+платформенный выбор проверенного файла и интеграция TUN.
 
 ## Проверки на Linux
 
