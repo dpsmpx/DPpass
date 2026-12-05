@@ -19,6 +19,8 @@ public final class XrayJni {
     static native long nativeServiceProbeToken();
     static native byte[] nativeServiceProbe(long token, byte[] host, int maxBytes, int timeoutMillis);
     static native byte[] nativeServiceCandidateProbe(long token, int slot, byte[] host, int maxBytes, int timeoutMillis);
+    static native byte[] nativeSetServiceRoute(long token, byte[] host, int slot, int ttlMillis);
+    static native byte[] nativeClearServiceRoutes(long token);
 
     static byte[] utf8(String s) { return s.getBytes(StandardCharsets.UTF_8); }
     static void status(byte[] result, int expected) {
@@ -87,6 +89,10 @@ public final class XrayJni {
             status(nativeServiceCandidateProbe(token,0,utf8("example.invalid"),1024,1000),1);
             status(nativeServiceCandidateProbe(token,4,utf8("example.invalid"),1024,1000),1);
             status(nativeServiceCandidateProbe(token+1,0,utf8("example.invalid"),1024,1000),1);
+            check(nativeSetServiceRoute(token,utf8("example.invalid"),0,1000)[0] != 0);
+            check(nativeSetServiceRoute(token+1,utf8("example.invalid"),-1,0)[0] != 0);
+            status(nativeSetServiceRoute(token,utf8("example.invalid"),-1,0),0);
+            status(nativeClearServiceRoutes(token),0);
             status(nativeStop(),0);
             check(nativeTraffic() == null && nativeServiceProbeToken() == 0);
             status(nativeStartWithServiceAdmission(localConfig,-1,0,null,utf8("v1\t0\t1\tlocal")),0);

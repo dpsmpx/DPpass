@@ -8,6 +8,7 @@ import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
 import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
+import com.dpsmpx.dppass.engine.ServiceRouteEngineSession
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.network.NetworkType
 import com.dpsmpx.dppass.network.RestrictionClass
@@ -54,9 +55,28 @@ class ServiceProbeExecutorTest {
     )
 
     private inner class Session(id: ProfileId = candidate, private val latency: Long = 50,
-                                private val alternatives: List<CompiledServiceCandidate> = emptyList()) : EngineSession, ServiceProbeEngineSession {
+                                private val alternatives: List<CompiledServiceCandidate> = emptyList()) : EngineSession, ServiceProbeEngineSession, ServiceRouteEngineSession {
         override val compiled = CompiledConfig("test", "1", id, "{}", "synthetic-${id.value}", alternatives)
         val candidateCalls = mutableListOf<ProfileId>()
+        val routes = mutableMapOf<String, ProfileId>()
+        var routeWrites = 0
+        var routeRemovalFails = false
+        override fun setServiceRoute(host: String, candidate: ProfileId, ttlMillis: Long): Boolean {
+            if (serviceCandidates().none { it.profileId == candidate } || ttlMillis !in 1..300_000L) return false
+            routes[host] = candidate
+            routeWrites++
+            return true
+        }
+        override fun removeServiceRoute(host: String): Boolean {
+            if (routeRemovalFails) return false
+            routes.remove(host)
+            return true
+        }
+        override fun clearServiceRoutes(): Boolean {
+            if (routeRemovalFails) return false
+            routes.clear()
+            return true
+        }
         private var state = EngineState.RUNNING
         override fun state() = state
         override fun stats() = TrafficStats(0, 0)
@@ -84,6 +104,60 @@ class ServiceProbeExecutorTest {
     }
 
     private fun success() = ServiceProbeOutcome(ServiceProbeResult.VERIFIED_SUCCESS, 50, 128)
+
+    @Test
+    fun temporaryRouteRequiresFreshEvidenceAndRevokesOnNetworkChange() = runBlocking {
+        assertTrue(profiles.replace(0, "p1", listOf(profile), true, alternativeProbesEnabled = true).isSuccess)
+        val alt = CompiledServiceCandidate(ProfileId("alternate"), "dppass:service-probe:0", "sha")
+        val active = Session(candidate, 250, listOf(alt))
+        val owner = ServiceProbeController(profiles, scheduler, executor, configurationRevision = { 3L }, clock = clock)
+        owner.bind(active) { scope }
+        fun review() = owner.choices(1).single()
+        assertNull(owner.prepareRoute(review()))
+        repeat(5) {
+            assertTrue(owner.runBatch(assertNotNull(owner.prepareBatch(review()))).rows.all {
+                it.result.status == ServiceProbeRequestStatus.RECORDED
+            })
+            clock.advance(61_000)
+        }
+        val route = assertNotNull(owner.prepareRoute(review()))
+        assertEquals(alt.profileId, route.candidate)
+        val applied = owner.applyRoute(route)
+        assertEquals(ServiceRouteApplyStatus.APPLIED, applied.status)
+        assertTrue(applied.ttlMillis in 1..300_000L)
+        assertEquals(alt.profileId, active.routes["game.example"])
+        assertEquals(ServiceRouteApplyStatus.STALE, owner.applyRoute(route).status)
+        assertEquals(1, active.routeWrites)
+        assertEquals(alt.profileId, owner.routeStatuses().single().candidate)
+        owner.networkChanged(active)
+        assertTrue(active.routes.isEmpty())
+        assertTrue(owner.routeStatuses().isEmpty())
+        assertNull(owner.prepareRoute(review()))
+    }
+
+    @Test
+    fun routeRemovalFailureIsVisibleAndRetriedWithoutRenewal() = runBlocking {
+        assertTrue(profiles.replace(0, "p1", listOf(profile), true, alternativeProbesEnabled = true).isSuccess)
+        val alt = CompiledServiceCandidate(ProfileId("alternate"), "dppass:service-probe:0", "sha")
+        val active = Session(candidate, 250, listOf(alt))
+        val owner = ServiceProbeController(profiles, scheduler, executor, configurationRevision = { 3L }, clock = clock)
+        owner.bind(active) { scope }
+        fun review() = owner.choices(1).single()
+        repeat(5) {
+            owner.runBatch(assertNotNull(owner.prepareBatch(review())))
+            clock.advance(61_000)
+        }
+        assertEquals(ServiceRouteApplyStatus.APPLIED, owner.applyRoute(assertNotNull(owner.prepareRoute(review()))).status)
+        active.routeRemovalFails = true
+        assertFalse(owner.clearRoutes())
+        assertTrue(owner.routeStatuses().single().removalPending)
+        assertEquals(ServiceRouteApplyStatus.BUSY, owner.applyRoute(assertNotNull(owner.prepareRoute(review()))).status)
+        active.routeRemovalFails = false
+        owner.reconcileRoutes()
+        assertTrue(owner.routeStatuses().isEmpty())
+        assertTrue(active.routes.isEmpty())
+        assertEquals(1, active.routeWrites)
+    }
 
     @Test
     fun batchUsesExactlyReviewedCandidatesAndSharedHourlyBudget() = runBlocking {
