@@ -30,6 +30,7 @@ import com.dpsmpx.dppass.engine.BackendCompiler
 import com.dpsmpx.dppass.engine.CapabilityChecker
 import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.CompiledConfig
+import com.dpsmpx.dppass.engine.CompiledServiceCandidate
 import com.dpsmpx.dppass.engine.DesyncTrick
 import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.LocalProxySpec
@@ -125,6 +126,16 @@ class XrayCompiler(
             problems += Diagnostic.error(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "локальный прокси — только без VPN (D-95), а в плане есть TUN", "$.inbounds")
         }
         if (plan.systemTun != null && !plan.withTun) problems += systemTunWithoutTun()
+        if (plan.serviceProbeCandidates.isNotEmpty() &&
+            (plan.local == null || plan.withTun || plan.share != null || plan.systemTun != null ||
+                plan.desync != null || plan.splitClientHello || !plan.splitSites.isEmpty ||
+                plan.serviceProbeCandidates.size > MAX_SERVICE_CANDIDATES ||
+                plan.profileId in plan.serviceProbeCandidates ||
+                plan.serviceProbeCandidates.distinct().size != plan.serviceProbeCandidates.size)
+        ) {
+            problems += Diagnostic.error(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED,
+                "изолированные кандидаты проб — только обычный локальный прокси без раздачи/разбиения", "$.outbounds")
+        }
         if (problems.any { it.isError }) return Outcome.Failure(problems)
         val index = ir.profiles.indexOfFirst { it.id == plan.profileId }
         val profile = ir.profiles[index]
@@ -184,7 +195,26 @@ class XrayCompiler(
 
         val inbounds = listOfNotNull(tunInbound(plan.systemTun).takeIf { plan.withTun }, plan.local?.let(::localInbound)) +
             plan.share?.let(::shareInbounds).orEmpty()
-        return Outcome.Success(compiled(profile.id, document(dns, routing, inbounds, outbounds)), problems)
+        val probeOutbounds = mutableListOf<JsonObject>()
+        val probeCandidates = mutableListOf<CompiledServiceCandidate>()
+        for ((slot, id) in plan.serviceProbeCandidates.withIndex()) {
+            val candidateIndex = ir.profiles.indexOfFirst { it.id == id }
+            val candidate = ir.profiles.getOrNull(candidateIndex)
+            // Restrict initial implementation to lazy dial-only proxy protocols.
+            // No WireGuard keepalive, Hysteria worker or relay side effects.
+            if (candidate == null || !supportsServiceCandidate(candidate)) {
+                problems += Diagnostic.error(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED,
+                    "кандидат пробы отсутствует или не поддерживается", "$.serviceProbeCandidates[$slot]")
+                continue
+            }
+            problems += CapabilityChecker.check(ir, capabilities, plan.copy(profileId = id, serviceProbeCandidates = emptyList()))
+            val normal = build.proxyOutbound(candidate, "$.profiles[$candidateIndex]")
+            val tag = "dppass:service-probe:$slot"
+            probeOutbounds += JsonObject(normal.fields + ("tag" to Json.str(tag)))
+            probeCandidates += CompiledServiceCandidate(id, tag, Checksums.sha256(Json.write(normal, pretty = true)))
+        }
+        if (problems.any { it.isError }) return Outcome.Failure(problems)
+        return Outcome.Success(compiled(profile.id, document(dns, routing, inbounds, outbounds + probeOutbounds), probeCandidates), problems)
     }
 
     /**
@@ -358,10 +388,17 @@ class XrayCompiler(
         ),
     )
 
-    private fun compiled(profileId: ProfileId, doc: JsonObject): CompiledConfig {
+    private fun compiled(profileId: ProfileId, doc: JsonObject, candidates: List<CompiledServiceCandidate> = emptyList()): CompiledConfig {
         val payload = Json.write(doc, pretty = true) + "\n"
-        return CompiledConfig(capabilities.backendId, capabilities.backendVersion, profileId, payload, Checksums.sha256(payload))
+        return CompiledConfig(capabilities.backendId, capabilities.backendVersion, profileId, payload, Checksums.sha256(payload), candidates.toList())
     }
+
+    private fun supportsServiceCandidate(profile: ServerProfile): Boolean =
+        profile.transport is TransportSpec.Tcp && when (profile.protocol) {
+            is ProtocolSpec.Vless, is ProtocolSpec.Vmess, is ProtocolSpec.Trojan,
+            is ProtocolSpec.Shadowsocks, is ProtocolSpec.HttpsProxy, is ProtocolSpec.PlainProxy -> true
+            else -> false
+        }
 
     /** Одна компиляция: находки копятся в [problems] — отказ виден весь, а не первой ошибкой. */
     private class Build(
@@ -1082,6 +1119,7 @@ class XrayCompiler(
     }
 
     private companion object {
+        const val MAX_SERVICE_CANDIDATES = 4
         /**
          * Есть ли у сервера ClientHello, который идёт по TCP (D-68): TLS или
          * REALITY. У Hysteria2 и XHTTP только по h3 — QUIC (`fragment` Xray

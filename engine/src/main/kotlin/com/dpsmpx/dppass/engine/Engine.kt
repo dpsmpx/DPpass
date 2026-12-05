@@ -83,12 +83,17 @@ class CompiledConfig(
     val profileId: ProfileId,
     private val payload: String,
     val checksum: String,
+    /** Explicitly compiled probe-only alternatives; never part of ordinary routing. */
+    val serviceProbeCandidates: List<CompiledServiceCandidate> = emptyList(),
 ) {
     /** Только для передачи ядру и для тестов компилятора. */
     fun payloadForEngine(): String = payload
 
     override fun toString(): String = "CompiledConfig($backendId $backendVersion, profile=$profileId, sha256=${checksum.take(12)})"
 }
+
+/** Identifies the isolated outbound, not an endpoint or credential. */
+data class CompiledServiceCandidate(val profileId: ProfileId, val tag: String, val checksum: String)
 
 /**
  * Что именно компилировать: какой профиль активен, есть ли TUN,
@@ -111,6 +116,8 @@ data class CompilePlan(
     val local: LocalProxySpec? = null,
     val systemTun: SystemTun? = null,
     val desync: DesyncTrick? = null,
+    /** Explicit opt-in; default compilation never installs alternatives. */
+    val serviceProbeCandidates: List<ProfileId> = emptyList(),
 )
 
 /**
