@@ -12,6 +12,8 @@ import com.dpsmpx.dppass.engine.DesyncCounters
 import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.EngineSession
+import com.dpsmpx.dppass.engine.NewFlowFirewallSession
+import com.dpsmpx.dppass.engine.ServiceFirewallUpdate
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ProxyEngine
 import com.dpsmpx.dppass.engine.TrafficStats
@@ -357,7 +359,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
 
     override fun zapret2Stages(): Zapret2Stages? = (runtime as? Outcome.Success)?.value?.zapret2Stages()
 
-    private inner class Session(override val compiled: CompiledConfig, private val rt: XrayRuntime) : EngineSession {
+    private inner class Session(override val compiled: CompiledConfig, private val rt: XrayRuntime) : EngineSession, NewFlowFirewallSession {
         @Volatile
         private var state = EngineState.RUNNING
 
@@ -369,6 +371,17 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
         override fun stats(): TrafficStats {
             if (state == EngineState.RUNNING) rt.traffic()?.let { last = it }
             return last
+        }
+
+        override fun applyNewFlowFirewall(update: ServiceFirewallUpdate): Outcome<Unit> = synchronized(lock) {
+            if (current !== this || state != EngineState.RUNNING) {
+                return@synchronized Outcome.failure(DiagCode.BACKEND_NOT_AVAILABLE, "сессия фаервола не активна")
+            }
+            when (val r = rt.setServiceAdmission(update.bytes())) {
+                XrayResult.Ok -> Outcome.Success(Unit)
+                XrayResult.Partial -> Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "фаервол не применён полностью")
+                is XrayResult.Failed -> failed(r, "правила фаервола не применены")
+            }
         }
 
         override suspend fun stop() {

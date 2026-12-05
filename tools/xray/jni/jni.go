@@ -474,3 +474,11 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeConnections(env *C.JNIEnv,
 	}
 	return newBytes(env, []byte(b.String()))
 }
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSetServiceAdmission
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSetServiceAdmission(env *C.JNIEnv, _ C.jclass, policy C.jbyteArray) C.jbyteArray {
+	if n := C.dppass_length(env, policy); n <= 0 || n > 2*1024*1024 {
+		return statusOf(env, bridge.SetServiceAdmission(nil))
+	}
+	return statusOf(env, bridge.SetServiceAdmission(bytesOf(env, policy)))
+}

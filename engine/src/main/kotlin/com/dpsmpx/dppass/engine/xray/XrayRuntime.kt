@@ -74,6 +74,9 @@ interface XrayRuntime {
     /** Снимок учёта соединений моста (D-106): работает и без запущенного ядра. */
     fun connections(): EngineConnections
 
+    /** Optional narrow new-flow policy, unavailable on legacy runtimes. */
+    fun setServiceAdmission(policy: ByteArray): XrayResult = XrayResult.Failed(XrayFailureKind.CONTRACT, "service firewall unavailable")
+
     /** Счётчики эксперимента с началом соединения (D-116): с запуска процесса. */
     fun desyncStats(): DesyncCounters = DesyncCounters(0, 0)
 
@@ -219,6 +222,8 @@ internal object XrayJni {
     @JvmStatic external fun nativeConnTracking(on: Boolean)
 
     @JvmStatic external fun nativeConnections(): ByteArray
+
+    @JvmStatic external fun nativeSetServiceAdmission(policy: ByteArray): ByteArray
 
     @JvmStatic external fun nativeDesyncStats(): LongArray?
 
@@ -436,6 +441,12 @@ class JniXrayRuntime private constructor() : XrayRuntime {
     override fun setConnectionTracking(on: Boolean): Unit = XrayJni.nativeConnTracking(on)
 
     override fun connections(): EngineConnections = XrayJni.decodeConnections(XrayJni.nativeConnections())
+
+    override fun setServiceAdmission(policy: ByteArray): XrayResult = try {
+        XrayJni.decode(XrayJni.nativeSetServiceAdmission(policy))
+    } catch (_: UnsatisfiedLinkError) {
+        XrayResult.Failed(XrayFailureKind.CONTRACT, "service firewall unavailable")
+    }
 
     override fun desyncStats(): DesyncCounters = XrayJni.nativeDesyncStats()?.let { DesyncCounters(it[0], it[1]) } ?: DesyncCounters(0, 0)
 

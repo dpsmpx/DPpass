@@ -227,6 +227,7 @@ func (c *trackedConn) finish(failed bool) {
 
 // trackingDispatcher — диспетчер ядра с учётом соединений.
 type trackingDispatcher struct {
+	admission serviceAdmission
 	inner     *dispatcher.DefaultDispatcher
 	outbounds outbound.Manager
 }
@@ -277,6 +278,7 @@ func (d *trackingDispatcher) forcedRoute(ctx context.Context) string {
 // Dispatch — входы прокси (раздача, без VPN): ядро отдаёт входу свою пару
 // каналов; учёт — на стороне входа: запись — к серверу, чтение — ответ.
 func (d *trackingDispatcher) Dispatch(ctx context.Context, dest xnet.Destination) (*transport.Link, error) {
+	if d.admission.blocks(ctx, dest) { return nil, errServiceAdmission }
 	ctx, c := tracker.open(ctx, dest, d.forcedRoute(ctx))
 	link, err := d.inner.Dispatch(ctx, dest)
 	if c == nil {
@@ -295,6 +297,11 @@ func (d *trackingDispatcher) Dispatch(ctx context.Context, dest xnet.Destination
 // DispatchLink — вход TUN и тестовый вход: каналы входа ядро передаёт
 // исходящему; чтение — от программы к серверу, запись — ответ.
 func (d *trackingDispatcher) DispatchLink(ctx context.Context, dest xnet.Destination, link *transport.Link) error {
+	if d.admission.blocks(ctx, dest) {
+		common.Interrupt(link.Reader)
+		common.Interrupt(link.Writer)
+		return errServiceAdmission
+	}
 	ctx, c := tracker.open(ctx, dest, d.forcedRoute(ctx))
 	if c == nil {
 		return d.inner.DispatchLink(ctx, dest, link)

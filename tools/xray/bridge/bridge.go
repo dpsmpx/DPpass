@@ -29,6 +29,7 @@ import (
 	"github.com/xtls/xray-core/common/platform"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/stats"
+	"github.com/xtls/xray-core/features/routing"
 	"github.com/xtls/xray-core/infra/conf"
 	"github.com/xtls/xray-core/infra/conf/serial"
 
@@ -214,6 +215,16 @@ func startCore(config []byte, tun Tun, p Protector, next coreCompanion) error {
 	}
 	if up == nil || down == nil {
 		return rollbackCoreStart(inst, coreFD, tun, fail(KindConfig, "нет счётчиков исходящего proxy (stats и policy.system.statsOutbound*): конфигурация собрана не компилятором DPpass"))
+	}
+	// Scope is derived from actual validated inbounds, not from UI
+	// preferences. No firewall gate for companion/unknown configurations.
+	if next == nil {
+		if d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher); ok {
+			for _, in := range cfg.Inbound {
+				if in.Tag == "tun-in" && tunIn != nil { d.admission.scope = "tun" }
+				if in.Tag == localTag && tunIn == nil { d.admission.scope = "local" }
+			}
+		}
 	}
 	// Защитник — до Start: исходящие соединения могут начаться сразу.
 	armSockets(p)
