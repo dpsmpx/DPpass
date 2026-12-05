@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.connection
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
+import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -31,6 +32,17 @@ fun interface ServiceProbeTransport {
     suspend fun measure(session: EngineSession, host: String, maxBytes: Int, timeoutMillis: Long): ServiceProbeOutcome?
 }
 
+/** Production transport uses only the exact engine session capability. An
+ * unverified or non-proxy result is not server-failure evidence. */
+object EngineServiceProbeTransport : ServiceProbeTransport {
+    override suspend fun measure(session: EngineSession, host: String, maxBytes: Int, timeoutMillis: Long): ServiceProbeOutcome? {
+        val probe = session as? ServiceProbeEngineSession ?: return null
+        if (!probe.serviceProbeAvailable()) return null
+        val result = probe.measureServiceEndpoint(host, maxBytes, timeoutMillis) ?: return null
+        return ServiceProbeOutcome(ServiceProbeResult.VERIFIED_SUCCESS, result.elapsedMillis, result.streamBytes)
+    }
+}
+
 enum class ServiceProbeExecution { RECORDED, REJECTED, BUSY }
 
 /** One outstanding I/O per core, including across epoch changes. */
@@ -56,7 +68,7 @@ class ServiceProbeExecutor(
         ticket: ServiceProbeTicket,
         approval: ServiceProbeApproval,
         current: () -> ServiceProbeSession?,
-        transport: ServiceProbeTransport,
+        transport: ServiceProbeTransport = EngineServiceProbeTransport,
     ): ServiceProbeExecution {
         if (!running.tryLock()) return ServiceProbeExecution.BUSY
         try {

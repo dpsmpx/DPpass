@@ -13,6 +13,7 @@ import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.InboundKind
 import com.dpsmpx.dppass.engine.RouteKind
 import com.dpsmpx.dppass.engine.SocketProtector
+import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.engine.Zapret2Stages
 import com.dpsmpx.dppass.engine.v2fly.V2FlyCandidateConfig
@@ -55,6 +56,10 @@ interface XrayRuntime {
      * [timeoutMillis].
      */
     fun probeDns(target: String, timeoutMillis: Int): DnsProbeResult
+
+    /** Optional real service measurement; legacy backends return unavailable. */
+    fun serviceProbeToken(): Long = 0
+    fun measureServiceEndpoint(token: Long, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? = null
 
     /**
      * Замер через туннель (D-61): [pings] малых запросов к [target]
@@ -224,6 +229,10 @@ internal object XrayJni {
 
     @JvmStatic external fun nativeProbeDns(target: ByteArray, timeoutMillis: Int): ByteArray
 
+    @JvmStatic external fun nativeServiceProbeToken(): Long
+
+    @JvmStatic external fun nativeServiceProbe(token: Long, host: ByteArray, maxBytes: Int, timeoutMillis: Int): ByteArray
+
     @JvmStatic external fun nativeSpeedTest(target: ByteArray, pings: Int, maxBytes: Long, maxTimeMillis: Int, timeoutMillis: Int): ByteArray
 
     @JvmStatic external fun nativeGeoMatch(kind: Int, code: ByteArray, value: ByteArray): ByteArray
@@ -345,6 +354,17 @@ internal object XrayJni {
         XrayResult.Partial -> XrayResult.Failed(XrayFailureKind.CONTRACT, "ответ сопоставления со статусом неполной проверки")
     }
 
+    /** Strict fixed-width success only. No raw target or error text. */
+    fun decodeServiceProbe(answer: ByteArray, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? {
+        if (answer.size != 9 || answer[0] != 0.toByte()) return null
+        val buf = java.nio.ByteBuffer.wrap(answer)
+        buf.get()
+        val elapsed = buf.getInt()
+        val bytes = buf.getInt()
+        if (elapsed !in 1..timeoutMillis || bytes !in 1..maxBytes) return null
+        return ServiceEndpointMeasurement(elapsed.toLong(), bytes)
+    }
+
     /** Ответ пробы: исход, по 4 байта (старшим вперёд) время в мс и пришедшие байты, текст. */
     fun decodeProbe(answer: ByteArray): DnsProbeResult {
         if (answer.size < PROBE_HEADER) return DnsProbeResult(DnsProbeOutcome.CONTRACT, 0, 0, "короткий ответ пробы")
@@ -448,6 +468,18 @@ class JniXrayRuntime private constructor() : XrayRuntime {
 
     override fun probeDns(target: String, timeoutMillis: Int): DnsProbeResult =
         XrayJni.decodeProbe(XrayJni.nativeProbeDns(target.encodeToByteArray(), timeoutMillis))
+
+    override fun serviceProbeToken(): Long = try {
+        XrayJni.nativeServiceProbeToken().coerceAtLeast(0)
+    } catch (_: UnsatisfiedLinkError) {
+        0
+    }
+
+    override fun measureServiceEndpoint(token: Long, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? = try {
+        XrayJni.decodeServiceProbe(XrayJni.nativeServiceProbe(token, host.encodeToByteArray(), maxBytes, timeoutMillis), maxBytes, timeoutMillis)
+    } catch (_: UnsatisfiedLinkError) {
+        null
+    }
 
     override fun speedTest(target: String, pings: Int, maxBytes: Long, maxTimeMillis: Int, timeoutMillis: Int): SpeedProbeResult =
         XrayJni.decodeSpeed(XrayJni.nativeSpeedTest(target.encodeToByteArray(), pings, maxBytes, maxTimeMillis, timeoutMillis))

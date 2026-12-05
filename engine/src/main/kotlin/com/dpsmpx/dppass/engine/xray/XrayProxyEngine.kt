@@ -14,6 +14,11 @@ import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.NewFlowFirewallSession
 import com.dpsmpx.dppass.engine.ServiceFirewallApplied
+import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
+import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
+import com.dpsmpx.dppass.core.Host
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.dpsmpx.dppass.engine.ServiceFirewallStarter
 import com.dpsmpx.dppass.engine.ServiceFirewallUpdate
 import com.dpsmpx.dppass.engine.EngineState
@@ -107,7 +112,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
             if (initial != null && r != XrayResult.Ok) {
                 return Outcome.failure(DiagCode.BACKEND_START_FAILED, "запуск с фаерволом не подтверждён")
             }
-            val session = Session(config, rt, initial?.let { ServiceFirewallApplied(it.scope, it.revision, it.ruleCount) })
+            val session = Session(config, rt, initial?.let { ServiceFirewallApplied(it.scope, it.revision, it.ruleCount) }, rt.serviceProbeToken())
             current = session
             return Outcome.Success(session)
         }
@@ -392,7 +397,8 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         override val compiled: CompiledConfig,
         private val rt: XrayRuntime,
         private var confirmedFirewall: ServiceFirewallApplied?,
-    ) : EngineSession, NewFlowFirewallSession {
+        private val probeToken: Long,
+    ) : EngineSession, NewFlowFirewallSession, ServiceProbeEngineSession {
         @Volatile
         private var state = EngineState.RUNNING
 
@@ -404,6 +410,23 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         override fun stats(): TrafficStats {
             if (state == EngineState.RUNNING) rt.traffic()?.let { last = it }
             return last
+        }
+
+        override fun serviceProbeAvailable(): Boolean = synchronized(lock) {
+            probeToken > 0 && current === this && state == EngineState.RUNNING
+        }
+
+        override suspend fun measureServiceEndpoint(host: String, maxBytes: Int, timeoutMillis: Long): ServiceEndpointMeasurement? {
+            if (host.length !in 1..253 || '.' !in host || Host.normalizeDomain(host) != host ||
+                maxBytes !in 1..ServiceProbeEngineSession.MAX_BYTES || timeoutMillis !in 1..ServiceProbeEngineSession.MAX_TIME_MILLIS
+            ) return null
+            return withContext(Dispatchers.IO) {
+                if (!serviceProbeAvailable()) return@withContext null
+                val result = rt.measureServiceEndpoint(probeToken, host, maxBytes, timeoutMillis.toInt())
+                result?.takeIf {
+                    serviceProbeAvailable() && it.elapsedMillis in 1..timeoutMillis && it.streamBytes in 1..maxBytes
+                }
+            }
         }
 
         override fun lastConfirmedServiceFirewall(): ServiceFirewallApplied? = synchronized(lock) {

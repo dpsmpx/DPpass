@@ -447,6 +447,25 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeProbeDns(env *C.JNIEnv, _ 
 	return newBytes(env, out)
 }
 
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceProbeToken
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceProbeToken(env *C.JNIEnv, _ C.jclass) C.jlong {
+	return C.jlong(bridge.ServiceProbeToken())
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceProbe
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceProbe(env *C.JNIEnv, _ C.jclass, token C.jlong, host C.jbyteArray, maxBytes C.jint, timeoutMillis C.jint) C.jbyteArray {
+	if n := C.dppass_length(env, host); n <= 0 || n > 253 {
+		return newBytes(env, []byte{1, 0, 0, 0, 0, 0, 0, 0, 0})
+	}
+	r := bridge.ProbeServiceHTTPS(int64(token), string(bytesOf(env, host)), int(maxBytes), time.Duration(timeoutMillis)*time.Millisecond)
+	status := byte(1)
+	if r.Verified { status = 0 }
+	out := []byte{status}
+	out = binary.BigEndian.AppendUint32(out, uint32(min(max(r.Elapsed.Milliseconds(), 1), 1<<31-1)))
+	out = binary.BigEndian.AppendUint32(out, uint32(r.Bytes))
+	return newBytes(env, out)
+}
+
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSpeedTest
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSpeedTest(env *C.JNIEnv, _ C.jclass, target C.jbyteArray, pings C.jint, maxBytes C.jlong, maxTimeMillis C.jint, timeoutMillis C.jint) C.jbyteArray {
 	r := bridge.SpeedTest(string(bytesOf(env, target)), int(pings), int64(maxBytes),
