@@ -10,6 +10,10 @@ on:
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/Zapret2AutoTestScreen.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/DptsMediaFieldScreen.kt'
       - 'app/src/robolectric/kotlin/com/dpsmpx/dppass/app/paths/DptsMediaFieldPathTest.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/ProtocolSupportScreen.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/AboutScreen.kt'
+      - 'engine/src/main/kotlin/com/dpsmpx/dppass/engine/ProtocolSupportCatalog.kt'
+      - 'engine/src/test/kotlin/com/dpsmpx/dppass/engine/ProtocolSupportCatalogTest.kt'
       - 'app/src/main/res/values*/strings.xml'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/Dpts*Test.kt'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/BoundedDocumentReadTest.kt'
@@ -38,11 +42,20 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # Include this workflow to keep the Android cache distinct from
+          # JVM-only jobs; their smaller cache must not win the same key.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            gradle/libs.versions.toml
+            gradle/verification-metadata.xml
+            .github/workflows/dpts-workspace.yml
       - name: Test DPTS compiler, evidence and public target validation
         run: >-
           bash tools/ci/gradle-resolution-retry.sh :engine:test
           --tests 'com.dpsmpx.dppass.engine.xray.Dpts*Test'
           --tests 'com.dpsmpx.dppass.engine.xray.Zapret2*Test'
+          --tests com.dpsmpx.dppass.engine.ProtocolSupportCatalogTest
       - name: Test bounded Android document reads and DPTS workspace
         run: >-
           bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest
