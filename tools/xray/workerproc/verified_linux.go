@@ -40,6 +40,26 @@ func NewVerifiedWorkerSession(executable string, digest []byte) (*ProtectedWorke
 	return &ProtectedWorkerSession{supervisor: s}, nil
 }
 
+// NewVerifiedPersonalVpnSupervisor uses fd 3 for mandatory protection
+// and fd 4 for the exact verified executable. Only the dedicated personal
+// VPN worker understands this fixed argument; no data channel is inherited.
+func NewVerifiedPersonalVpnSupervisor(executable string, digest []byte) (*Supervisor,error) {
+	if len(digest)!=sha256.Size { return nil,ErrStart }
+	s,err:=New(executable,[]string{"--verified-protected-egress"})
+	if err!=nil { return nil,err }
+	var expected [sha256.Size]byte
+	copy(expected[:],digest)
+	s.prepareExecutable=func(ctx context.Context,cmd *exec.Cmd)(io.Closer,error){
+		if len(cmd.ExtraFiles)!=1 { return nil,ErrStart }
+		file,err:=openVerifiedExecutable(ctx,executable,expected)
+		if err!=nil {return nil,err}
+		cmd.ExtraFiles=append(cmd.ExtraFiles,file)
+		cmd.Path="/proc/self/fd/4"
+		return file,nil
+	}
+	return s,nil
+}
+
 func openVerifiedExecutable(ctx context.Context, path string, expected [sha256.Size]byte) (*os.File, error) {
 	if ctx.Err() != nil { return nil, ErrStart }
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)

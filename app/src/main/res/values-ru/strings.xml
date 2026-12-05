@@ -1326,4 +1326,23 @@
     <string name="personal_vpn_add_note">Введите публичный ключ своего клиентского устройства, не приватный ключ.</string>
     <string name="personal_vpn_confirm_key">Перед подтверждением сравните публичный ключ целиком с клиентским устройством:\n%1$s</string>
     <string name="personal_vpn_unavailable">Хранилище не готово или выполняется другая защищённая операция.</string>
+    <string name="personal_vpn_client_title">Подготовить клиент</string>
+    <string name="personal_vpn_client_note">Создайте локальный ключ клиента, передайте владельцу только публичный ключ и вставьте публичное назначение. Черновик хранится в памяти экрана; при закрытии экрана или процесса он теряется. Сервер не запускается.</string>
+    <string name="personal_vpn_generate_client">Создать ключ клиента</string>
+    <string name="personal_vpn_assignment">Публичное назначение клиента</string>
+    <string name="personal_vpn_assignment_note">Вставьте назначение от владельца сервера. Введите отпечаток сервера, сверенный по отдельному доверенному каналу.</string>
+    <string name="personal_vpn_make_config">Создать конфигурацию WireGuard</string>
+    <string name="personal_vpn_assignment_mismatch">Назначение или проверенный ключ не совпадает.</string>
+    <string name="personal_vpn_config_confirm">Endpoint: %1$s:%2$d\nDNS: %3$s\nКонфигурация содержит ваш приватный ключ. IPv6 блокируется экспериментальным сервером; доступность и блокировка обходного трафика на клиентской ОС не проверены.</string>
+    <string name="personal_vpn_secret_qr_note">Приватная конфигурация. Сканируйте только своим доверенным клиентом WireGuard или явно скопируйте. Не передавайте QR другим. При выходе ключ будет утрачен, если его не экспортировать.</string>
+    <string name="personal_vpn_public_qr_note">Только публичные параметры. Передайте разрешённому клиенту и отдельно сверьте отпечаток сервера. Доступность адреса не подтверждена.</string>
+    <string name="personal_vpn_qr">QR-код конфигурации</string>
+    <string name="personal_vpn_copy">Копировать</string>
+    <string name="personal_vpn_endpoint">IPv4-адрес endpoint</string>
+    <string name="personal_vpn_port">UDP-порт</string>
+    <string name="personal_vpn_dns">IPv4 DNS</string>
+    <string name="personal_vpn_draft_note">Только черновик. Укажите предполагаемый публичный IPv4 endpoint и DNS. Сервер не запущен, адреса не проверены.</string>
+    <string name="personal_vpn_discard_client">Удалить черновик ключа</string>
+    <string name="personal_vpn_discard_note">Локальный ключ будет утрачен, если конфигурация не экспортирована.</string>
+    <string name="personal_vpn_copy_failed">Не удалось скопировать</string>
 </resources>

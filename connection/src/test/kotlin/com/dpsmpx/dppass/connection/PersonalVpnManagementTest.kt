@@ -40,6 +40,16 @@ class PersonalVpnManagementTest {
         assertFalse(next.revoke(client).isSuccess)
     }
 
+    @Test fun publicAssignmentRequiresCurrentApprovedClient() {
+        assertNotNull(management.initialize().valueOrNull())
+        val client = key()
+        assertFalse(management.clientAssignment(client, "8.8.4.4", 51820, "1.1.1.1").isSuccess)
+        assertTrue(management.approveLocal(client).isSuccess)
+        assertTrue(management.clientAssignment(client, "8.8.4.4", 51820, "1.1.1.1").isSuccess)
+        assertTrue(management.revoke(client).isSuccess)
+        assertFalse(management.clientAssignment(client, "8.8.4.4", 51820, "1.1.1.1").isSuccess)
+    }
+
     @Test fun failedOrMissingIdentityPreventsRosterChanges() {
         assertNotNull(management.initialize().valueOrNull())
         val client = key()

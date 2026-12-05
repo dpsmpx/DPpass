@@ -1,0 +1,150 @@
+package com.dpsmpx.dppass.app.ui
+
+import android.app.AlertDialog
+import android.text.InputFilter
+import android.text.InputType
+import android.view.View
+import com.dpsmpx.dppass.R
+import com.dpsmpx.dppass.app.TunnelStatus
+import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
+import com.dpsmpx.dppass.engine.xray.PersonalVpnIdentity
+import com.dpsmpx.dppass.diagnostics.Outcome
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Local client draft: keys never stored by the server or transferred to it.
+ * Activity pause hides secret QR; the same screen retains its draft in RAM.
+ * Explicit reset or dropping the screen discards it; no automatic connection. */
+internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.personal_vpn_client_title) {
+    private val panel = Ui.column(context, 12)
+    private var identity: PersonalVpnIdentity? = null
+    private var visible = false
+    private var epoch = 0L
+    private var generating = false
+    private var qr: AlertDialog? = null
+    private val assignment = Ui.field(context, R.string.personal_vpn_assignment, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
+        filters = arrayOf(InputFilter.LengthFilter(2048))
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        isSingleLine = false
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        minLines = 4
+    }
+    private val fingerprint = Ui.field(context, R.string.personal_vpn_fingerprint, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
+        filters = arrayOf(InputFilter.LengthFilter(64))
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+    }
+
+    override fun content(): View = panel
+    override fun onShown() {
+        visible = true
+        drawClient()
+    }
+    override fun onHidden() {
+        visible = false
+        epoch++
+        qr?.dismiss()
+        qr = null
+        generating = false
+        panel.removeAllViews()
+    }
+
+    override fun render(status: TunnelStatus) {
+        // Input fields remain attached while network status updates.
+    }
+
+    private fun drawClient() {
+        if (!visible) return
+        panel.removeAllViews()
+        panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_note)))
+        val client = identity
+        if (client == null) {
+            panel.addView(Ui.button(context, R.string.personal_vpn_generate_client, Ui.Style.PRIMARY).apply {
+                isEnabled = !generating
+                setOnClickListener { generateClient() }
+            }, Ui.matchWidth())
+            return
+        }
+        panel.addView(Ui.card(context).apply {
+            addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_public_key)))
+            addView(Ui.text(context, R.style.Text_DPpass_Body, client.publicKey).apply { setTextIsSelectable(true) })
+            addView(Ui.button(context, R.string.personal_vpn_copy, Ui.Style.OUTLINE).apply {
+                setOnClickListener { Ui.copy(context, context.getString(R.string.personal_vpn_public_key), client.publicKey, sensitive = true) }
+            }, Ui.matchWidth())
+        }, Ui.matchWidth())
+        panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_assignment_note)))
+        panel.addView(assignment, Ui.matchWidth())
+        panel.addView(fingerprint, Ui.matchWidth())
+        panel.addView(Ui.button(context, R.string.personal_vpn_make_config, Ui.Style.PRIMARY).apply {
+            setOnClickListener { confirmConfig() }
+        }, Ui.matchWidth())
+        panel.addView(Ui.button(context, R.string.personal_vpn_discard_client, Ui.Style.OUTLINE).apply {
+            setOnClickListener {
+                if (visible) Ui.secure(AlertDialog.Builder(context)
+                    .setTitle(R.string.personal_vpn_discard_client)
+                    .setMessage(R.string.personal_vpn_discard_note)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        if (visible) {
+                            epoch++
+                            qr?.dismiss()
+                            qr = null
+                            identity = null
+                            assignment.text.clear()
+                            fingerprint.text.clear()
+                            drawClient()
+                        }
+                    }.show())
+            }
+        }, Ui.matchWidth())
+    }
+
+    private fun generateClient() {
+        if (!visible || generating || identity != null) return
+        generating = true
+        val before = epoch
+        drawClient()
+        host.scope.launch {
+            val result = withContext(Dispatchers.IO) { PersonalVpnIdentity.generate() }
+            if (!visible || epoch != before) return@launch
+            generating = false
+            when (result) {
+                is Outcome.Failure -> host.problem(context.getString(R.string.personal_vpn_client_title), result.errors.first())
+                is Outcome.Success -> identity = result.value
+            }
+            drawClient()
+        }
+    }
+
+    private fun confirmConfig() {
+        val client = identity ?: return
+        if (!visible) return
+        val a = when (val parsed = PersonalVpnClientConfig.decode(assignment.text.toString().trim())) {
+            is Outcome.Failure -> {
+                host.problem(context.getString(R.string.personal_vpn_assignment), parsed.errors.first())
+                return
+            }
+            is Outcome.Success -> parsed.value
+        }
+        val expected = fingerprint.text.toString().trim().lowercase(java.util.Locale.ROOT)
+        if (a.serverId != expected || a.clientPublicKey != client.publicKey) {
+            host.toast(context.getString(R.string.personal_vpn_assignment_mismatch))
+            return
+        }
+        val message = context.getString(R.string.personal_vpn_config_confirm, a.endpoint, a.port, a.dnsIpv4)
+        Ui.secure(AlertDialog.Builder(context)
+            .setTitle(R.string.personal_vpn_make_config)
+            .setMessage(message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                if (!visible || identity !== client) return@setPositiveButton
+                when (val result = PersonalVpnClientConfig.compile(client, a, expected)) {
+                    is Outcome.Failure -> host.problem(context.getString(R.string.personal_vpn_make_config), result.errors.first())
+                    is Outcome.Success -> {
+                        qr?.dismiss()
+                        qr = PersonalVpnQr.show(context, R.string.personal_vpn_make_config, R.string.personal_vpn_secret_qr_note, result.value.payload.reveal())
+                    }
+                }
+            }.show())
+    }
+}

@@ -23,6 +23,8 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
     private var loaded = false
     private var roster: PersonalVpnRoster? = null
     private var problemText: String? = null
+    private var publicQr: AlertDialog? = null
+    private var screenEpoch = 0L
 
     override fun content(): View = panel
 
@@ -33,6 +35,9 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
 
     override fun onHidden() {
         shown = false
+        screenEpoch++
+        publicQr?.dismiss()
+        publicQr = null
         roster = null
         loaded = false
         problemText = null
@@ -49,6 +54,9 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
         panel.addView(Ui.card(context).apply {
             addView(Ui.text(context, R.style.Text_DPpass_Body, context.getString(R.string.personal_vpn_disabled)))
             addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_note)))
+        }, Ui.matchWidth())
+        panel.addView(Ui.button(context, R.string.personal_vpn_client_title, Ui.Style.OUTLINE).apply {
+            setOnClickListener { if (!working) host.push(PersonalVpnClientScreen(host)) }
         }, Ui.matchWidth())
         if (working) {
             panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_loading)))
@@ -83,6 +91,7 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
             for (peer in current.peers.sortedBy { it.slot }) {
                 addView(Ui.ListRow(context, R.drawable.ic_key, peer.allowedIpv4)
                     .subtitle(peer.publicKey)
+                    .onClick { askAssignment(peer.publicKey) }
                     .trailing(Ui.iconButton(context, R.drawable.ic_delete, context.getString(R.string.personal_vpn_revoke)) {
                         confirmAction(R.string.personal_vpn_revoke, context.getString(R.string.personal_vpn_revoke_note, peer.publicKey)) {
                             operate { it.revoke(peer.publicKey) }
@@ -124,6 +133,62 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
                     R.string.personal_vpn_add, context.getString(R.string.personal_vpn_confirm_key, key),
                 ) { operate { it.approveLocal(key) } }
             }.show())
+    }
+
+    private fun askAssignment(clientKey: String) {
+        if (!shown || working) return
+        val endpoint = Ui.field(context, R.string.personal_vpn_endpoint)
+        val port = Ui.field(context, R.string.personal_vpn_port, InputType.TYPE_CLASS_NUMBER).apply { setText("51820") }
+        val dns = Ui.field(context, R.string.personal_vpn_dns)
+        val body = Ui.column(context, 12).apply {
+            addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_draft_note)))
+            addView(endpoint, Ui.matchWidth())
+            addView(port, Ui.matchWidth())
+            addView(dns, Ui.matchWidth())
+        }
+        Ui.secure(AlertDialog.Builder(context)
+            .setTitle(R.string.personal_vpn_assignment)
+            .setView(body)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                if (!shown || working) return@setPositiveButton
+                val number = port.text.toString().toIntOrNull()
+                if (number == null) {
+                    host.toast(context.getString(R.string.personal_vpn_assignment_mismatch))
+                    return@setPositiveButton
+                }
+                issueAssignment(clientKey, endpoint.text.toString().trim(), number, dns.text.toString().trim())
+            }.show())
+    }
+
+    private fun issueAssignment(clientKey: String, endpoint: String, port: Int, dns: String) {
+        val manager = host.graph?.personalVpn ?: return
+        if (!shown || working) return
+        working = true
+        val epoch = screenEpoch
+        drawRoster()
+        host.scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    if (!AppGraph.storageRecovery.acquirePersonalVpn()) {
+                        Outcome.failure(DiagCode.STORAGE_READ_FAILED, context.getString(R.string.personal_vpn_unavailable))
+                    } else {
+                        try { manager.clientAssignment(clientKey, endpoint, port, dns) } finally { AppGraph.storageRecovery.releasePersonalVpn() }
+                    }
+                }
+                if (!shown || epoch != screenEpoch) return@launch
+                when (result) {
+                    is Outcome.Failure -> host.problem(context.getString(R.string.personal_vpn_assignment), result.errors.first())
+                    is Outcome.Success -> {
+                        publicQr?.dismiss()
+                        publicQr = PersonalVpnQr.show(context, R.string.personal_vpn_assignment, R.string.personal_vpn_public_qr_note, result.value)
+                    }
+                }
+            } finally {
+                working = false
+                if (shown) drawRoster()
+            }
+        }
     }
 
     private fun operate(action: (PersonalVpnManagement) -> Outcome<PersonalVpnRoster?>) {

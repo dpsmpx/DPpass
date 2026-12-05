@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.connection
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.storage.EncryptingBlobStore
+import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 
 /** D-157: one graph-owned local management boundary. No listener or key export.
  * Re-read the identity and roster for each operation; never cache a revoked peer. */
@@ -31,6 +32,21 @@ class PersonalVpnManagement(blobs: EncryptingBlobStore) {
 
     @Synchronized
     fun revoke(publicKey: String): Outcome<PersonalVpnRoster> = change { it.revoke(publicKey) }
+
+    /** Issue public parameters only for a currently approved key.
+     * Endpoint and DNS are owner-provided draft values, not verified reachability. */
+    @Synchronized
+    fun clientAssignment(publicKey: String, endpoint: String, port: Int, dnsIpv4: String): Outcome<String> {
+        val roster = when (val r = inspect()) {
+            is Outcome.Failure -> return r
+            is Outcome.Success -> r.value
+        } ?: return Outcome.failure(DiagCode.PAIRING_REFUSED, "личный VPN ещё не инициализирован")
+        val peer = roster.peers.singleOrNull { it.publicKey == publicKey }
+            ?: return Outcome.failure(DiagCode.PAIRING_REFUSED, "ключ клиента не разрешён")
+        return PersonalVpnClientConfig.encode(PersonalVpnClientConfig.Assignment(
+            roster.serverPublicKey, peer.publicKey, peer.slot, endpoint, port, dnsIpv4,
+        ))
+    }
 
     private fun change(action: (PersonalVpnEnrollment) -> Outcome<*>): Outcome<PersonalVpnRoster> {
         val identity = when (val result = identities.load()) {

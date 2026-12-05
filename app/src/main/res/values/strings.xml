@@ -1297,4 +1297,23 @@
     <string name="personal_vpn_add_note">Enter the public key from your own client device, not its private key.</string>
     <string name="personal_vpn_confirm_key">Compare the entire public key with the client device before approving:\n%1$s</string>
     <string name="personal_vpn_unavailable">Storage is not ready or another protected operation is active.</string>
+    <string name="personal_vpn_client_title">Prepare a client</string>
+    <string name="personal_vpn_client_note">Generate a local client key, send only its public key to the owner, and paste the public assignment. The draft stays in screen memory; closing the screen or process discards it. No server is started.</string>
+    <string name="personal_vpn_generate_client">Generate client key</string>
+    <string name="personal_vpn_assignment">Public client assignment</string>
+    <string name="personal_vpn_assignment_note">Paste the assignment from the server owner. Enter the server fingerprint verified through a separate trusted channel.</string>
+    <string name="personal_vpn_make_config">Create WireGuard configuration</string>
+    <string name="personal_vpn_assignment_mismatch">The assignment or verified key does not match.</string>
+    <string name="personal_vpn_config_confirm">Endpoint: %1$s:%2$d\nDNS: %3$s\nThe configuration contains your private key. IPv6 is blocked by the experimental server; reachability and client OS traffic blocking have not been verified.</string>
+    <string name="personal_vpn_secret_qr_note">Private configuration. Scan only with your own trusted WireGuard client or copy explicitly. Do not share the QR. The key is lost when leaving this screen unless exported.</string>
+    <string name="personal_vpn_public_qr_note">Only public parameters. Send to the approved client and verify the server fingerprint separately. This does not confirm that the endpoint is reachable.</string>
+    <string name="personal_vpn_qr">Configuration QR code</string>
+    <string name="personal_vpn_copy">Copy</string>
+    <string name="personal_vpn_endpoint">Endpoint IPv4</string>
+    <string name="personal_vpn_port">UDP port</string>
+    <string name="personal_vpn_dns">DNS IPv4</string>
+    <string name="personal_vpn_draft_note">Draft only. Enter the intended public IPv4 endpoint and DNS address. The server is not running and these addresses are not tested.</string>
+    <string name="personal_vpn_discard_client">Discard client draft</string>
+    <string name="personal_vpn_discard_note">The local key will be lost unless the configuration was exported.</string>
+    <string name="personal_vpn_copy_failed">Could not copy</string>
 </resources>

@@ -10,7 +10,8 @@ on:
       - 'app/build.gradle.kts'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/RootHotspotDiagnosticsScreen.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/ShareScreen.kt'
-      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/PersonalVpnScreen.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/PersonalVpn*.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/ui/PersonalVpn*Test.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/AppGraph.kt'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/RootHotspotDiagnosticSlotTest.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/BoundedDocumentRead.kt'
@@ -95,4 +96,5 @@ jobs:
           --tests com.dpsmpx.dppass.app.RootHotspotReadinessTest
           --tests com.dpsmpx.dppass.app.RootHotspotWifiReadinessTest
           --tests com.dpsmpx.dppass.app.StorageRecoveryGateTest
+          --tests com.dpsmpx.dppass.app.ui.PersonalVpnQrTest
           --tests com.dpsmpx.dppass.app.ui.ScreenNamesTest

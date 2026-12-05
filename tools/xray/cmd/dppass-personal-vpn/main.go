@@ -157,6 +157,10 @@ func main() {
 		err=run(os.Stdin,os.Stdout)
 	case len(os.Args)==2 && os.Args[1]=="--protected-egress":
 		err=runProtected(os.Stdin,os.Stdout,false,nil)
+	case len(os.Args)==2 && os.Args[1]=="--verified-protected-egress":
+		image:=os.NewFile(4,"verified-image")
+		if image==nil || image.Close()!=nil {os.Exit(2)}
+		err=runProtected(os.Stdin,os.Stdout,false,nil)
 	default:
 		os.Exit(2)
 	}
