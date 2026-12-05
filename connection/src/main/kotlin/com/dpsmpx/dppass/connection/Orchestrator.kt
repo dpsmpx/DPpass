@@ -76,6 +76,7 @@ sealed interface ConnectionReport {
          */
         val shareRefused: Diagnostic? = null,
         val firewall: ServiceFirewallConnection? = null,
+        val configurationRevision: Long? = null,
     ) : ConnectionReport
 
     data class Failed(val reason: Diagnostic, override val attempts: List<AttemptRecord>, override val plan: ConnectionPlan) : ConnectionReport
@@ -133,6 +134,7 @@ class ConnectionOrchestrator(
         local: LocalProxySpec? = null,
         systemTun: SystemTun? = null,
         firewall: ServiceFirewallStartRequest? = null,
+        serviceProbeCandidates: List<ProfileId> = emptyList(),
     ): ConnectionReport {
         require(tun == null || systemTun == null) { "TUN платформы и TUN ядра вместе (D-97)" }
         if (plan.attempts.isEmpty()) {
@@ -160,7 +162,7 @@ class ConnectionOrchestrator(
                 shareRefused = it
                 offered = null
             }
-            var t = tryOne(ir, p, tun, offered, splitClientHello && !remembered, splitSites, local, systemTun, firewall).also(::refuseShare)
+            var t = tryOne(ir, p, tun, offered, splitClientHello && !remembered, splitSites, local, systemTun, firewall, serviceProbeCandidates).also(::refuseShare)
             // Сервер не принял разбитый ClientHello (D-69): та же попытка без
             // разбиения, сразу; в учёт здоровья и опыта идёт только она.
             if (t is Try.Fail && t.split && SplitFallback.rejectedBy(t.reason)) {
@@ -171,7 +173,7 @@ class ConnectionOrchestrator(
                 splitMemory.reject(p.id)
                 reasons = reasons + SPLIT_REJECTED
                 startedAt = clock.nowMillis()
-                t = tryOne(ir, p, tun, offered, false, splitSites, local, systemTun, firewall).also(::refuseShare)
+                t = tryOne(ir, p, tun, offered, false, splitSites, local, systemTun, firewall, serviceProbeCandidates).also(::refuseShare)
             }
             val failure = when (t) {
                 is Try.Ok -> {
@@ -259,9 +261,11 @@ class ConnectionOrchestrator(
         local: LocalProxySpec? = null,
         systemTun: SystemTun? = null,
         firewall: ServiceFirewallStartRequest? = null,
+        serviceProbeCandidates: List<ProfileId> = emptyList(),
     ): Try {
-        val c = compiler.compile(ir, CompilePlan(p.id, tun != null || systemTun != null, share, split, sites, local, systemTun))
-        val compiled = when (c) {
+        val basePlan = CompilePlan(p.id, tun != null || systemTun != null, share, split, sites, local, systemTun)
+        val c = compiler.compile(ir, basePlan)
+        val ordinary = when (c) {
             is Outcome.Failure -> return Try.Fail(c.errors.first())
             is Outcome.Success -> c.value
         }
@@ -269,10 +273,23 @@ class ConnectionOrchestrator(
         // «разбивать нечего» у сервера без TLS (D-68).
         c.diagnostics.forEach(log::diagnostic)
         val applied = split && c.diagnostics.none { it.code == DiagCode.CLIENT_HELLO_SPLIT_NOT_APPLIED }
-        (engine.validate(compiled) as? Outcome.Failure)?.let { return Try.Fail(it.errors.first()) }
+        val candidates = serviceProbeCandidates.filterNot { it == p.id }.distinct().take(4)
+        val prepared = if (candidates.isNotEmpty() && local != null && !split && sites.isEmpty &&
+            tun == null && systemTun == null && share == null
+        ) compiler.compile(ir, basePlan.copy(serviceProbeCandidates = candidates)).valueOrNull()
+        else null
+        // An optional measurement feature must not prevent ordinary compilation
+        // or revive an excluded candidate. Try the ordinary config if the
+        // augmented config cannot be validated, before starting any engine.
+        val compiled = prepared?.takeIf { it.serviceProbeCandidates.isNotEmpty() && engine.validate(it).isSuccess }
+            ?: ordinary.also { (engine.validate(it) as? Outcome.Failure)?.let { failed -> return Try.Fail(failed.errors.first()) } }
         val binding = if (firewall != null) {
             when (val started = firewall.controller.start(compiled, tun, firewall.scope, firewall.revision)) {
-                is Outcome.Failure -> return Try.Fail(started.errors.first(), firewallStartFailed = true)
+                is Outcome.Failure -> {
+                    if (compiled !== ordinary && started.errors.first().code == DiagCode.BACKEND_START_FAILED)
+                        return tryOne(ir, p, tun, share, split, sites, local, systemTun, firewall)
+                    return Try.Fail(started.errors.first(), firewallStartFailed = true)
+                }
                 is Outcome.Success -> started.value
             }
         } else {
@@ -281,6 +298,8 @@ class ConnectionOrchestrator(
         val session = binding?.session ?: when (val s = engine.start(compiled, tun)) {
             is Outcome.Failure -> {
                 val reason = s.errors.first()
+                if (compiled !== ordinary && reason.code == DiagCode.BACKEND_START_FAILED)
+                    return tryOne(ir, p, tun, share, split, sites, local, systemTun, firewall)
                 // Локальный прокси (D-95) без раздачи: ядро проверено (validate), запуск
                 // упал — значит, не встал вход на 127.0.0.1 (порт заняли после проверки).
                 // Без входа подключение не нужно; сервер не виноват.

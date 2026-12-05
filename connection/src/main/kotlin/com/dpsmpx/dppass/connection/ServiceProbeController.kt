@@ -167,7 +167,7 @@ class ServiceProbeController(
         val approval = choice.approval
         val live = current() ?: return emptyList()
         if (live.session !== approval.session || live.scope != approval.scope ||
-            profiles.learningRevision() != approval.revision || comparisonScope(live) == null
+            !profiles.alternativesAllowed(approval.revision) || comparisonScope(live) == null
         ) return emptyList()
         val engine = live.session as? ServiceProbeEngineSession ?: return emptyList()
         return engine.serviceCandidates().take(4).mapNotNull { candidate ->
@@ -185,7 +185,9 @@ class ServiceProbeController(
             val approval = choice.approval
             val live = current() ?: return result(ServiceProbeRequestStatus.UNAVAILABLE)
             if (live.session !== approval.session || live.scope != approval.scope ||
-                profiles.learningRevision() != approval.revision
+                profiles.learningRevision() != approval.revision ||
+                (approval.key.candidate != live.session.compiled.profileId &&
+                    (!profiles.alternativesAllowed(approval.revision) || comparisonScope(live) == null))
             ) return result(ServiceProbeRequestStatus.STALE)
             val ticket = synchronized(this) {
                 val actual = current()

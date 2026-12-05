@@ -96,11 +96,31 @@ class ServiceProfilesTest {
     }
 
     @Test
+    fun alternativeConsentMigratesOffAndRevokingLearningDisablesIt() {
+        val raw = InMemoryBlobStore()
+        val service = ServiceProfiles(raw, clock)
+        val encoded = assertNotNull(ServiceProfileCodec.encode(ServiceProfileState(learningEnabled = true)).valueOrNull()).decodeToString()
+        val v2 = encoded.replace("\"version\":3", "\"version\":2").replace(",\"alternative_probes\":false", "")
+        assertTrue(raw.write(ServiceProfiles.KEY, v2.encodeToByteArray()).isSuccess)
+        val initial = assertNotNull(service.state().valueOrNull())
+        assertFalse(initial.alternativeProbesEnabled)
+        val editor = ServiceProfileEditor(service)
+        val enabled = assertNotNull(editor.alternatives(initial, true).valueOrNull())
+        assertTrue(service.alternativesAllowed(enabled.revision))
+        assertTrue(ServiceProfiles(raw, clock).state().valueOrNull()!!.alternativeProbesEnabled)
+        val disabled = assertNotNull(editor.learning(enabled, false).valueOrNull())
+        assertFalse(disabled.alternativeProbesEnabled)
+        val resumed = assertNotNull(editor.learning(disabled, true).valueOrNull())
+        assertFalse(resumed.alternativeProbesEnabled)
+    }
+
+    @Test
     fun firewallConsentIsSeparateAndLegacyProfilesNeverEnableIt() {
         val raw = InMemoryBlobStore()
         val service = ServiceProfiles(raw, clock)
         val encoded = assertNotNull(ServiceProfileCodec.encode(ServiceProfileState()).valueOrNull()).decodeToString()
-        val legacy = encoded.replace("\"version\":2", "\"version\":1").replace(",\"firewall\":false", "")
+        val legacy = encoded.replace("\"version\":3", "\"version\":1")
+            .replace(",\"firewall\":false", "").replace(",\"alternative_probes\":false", "")
         assertTrue(raw.write(ServiceProfiles.KEY, legacy.encodeToByteArray()).isSuccess)
         val initial = assertNotNull(service.state().valueOrNull())
         assertFalse(initial.firewallEnabled)

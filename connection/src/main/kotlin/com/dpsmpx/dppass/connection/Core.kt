@@ -308,7 +308,8 @@ class DPpassCore(
         rerank: ((ConnectionPlan) -> ConnectionPlan)? = null,
         pause: suspend (Long) -> Unit,
     ): ConnectionReport? {
-        val ir = activation.state.activeConfig ?: return null
+        val configuration = activation.state
+        val ir = configuration.activeConfig ?: return null
         val full = plan(assessment, preferred, regime) ?: return null
         val plan = if (pinned && preferred != null) {
             pinTo(full, preferred)
@@ -345,8 +346,15 @@ class DPpassCore(
         } else {
             null
         }
-        val report = orchestrator.connect(ir, plan, tun, share, splitClientHello, splitSites, local, systemTun, firewall)
-        if (report is ConnectionReport.Connected) serviceFirewall.publish(report.firewall)
+        val candidates = if (serviceState.alternativeProbesEnabled && serviceState.learningEnabled &&
+            local != null && share == null && tun == null && systemTun == null && !splitClientHello && splitSites.isEmpty
+        ) compiler.eligibleServiceProbeCandidates(ir, full.attempts.map { it.profile.id })
+        else emptyList()
+        val report = orchestrator.connect(ir, plan, tun, share, splitClientHello, splitSites, local, systemTun, firewall, candidates)
+        if (report is ConnectionReport.Connected) {
+            serviceFirewall.publish(report.firewall)
+            return report.copy(configurationRevision = configuration.active?.revision)
+        }
         return report
     }
 

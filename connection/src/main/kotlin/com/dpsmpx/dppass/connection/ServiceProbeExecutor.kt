@@ -69,6 +69,7 @@ class ServiceProbeExecutor(
             current.scope.generation < 0
         ) return null
         val intent = profiles.approvedProbeIntent(revision, host, selectorId) ?: return null
+        if (candidate != current.session.compiled.profileId && !profiles.alternativesAllowed(revision)) return null
         val checksum = candidateChecksum(current.session, candidate) ?: return null
         return ServiceProbeApproval(current.session, current.scope, revision,
             ServiceProbeKey(intent.profile, intent.group, intent.selector, candidate), host, checksum)
@@ -117,6 +118,7 @@ class ServiceProbeExecutor(
         if (current.session !== approved.session || current.session.state() != EngineState.RUNNING ||
             current.scope != approved.scope || candidateChecksum(current.session, approved.key.candidate) != approved.candidateChecksum
         ) return false
+        if (approved.key.candidate != current.session.compiled.profileId && !profiles.alternativesAllowed(approved.revision)) return false
         val intent = profiles.approvedProbeIntent(approved.revision, approved.host, approved.key.selector) ?: return false
         return intent.profile == approved.key.profile && intent.group == approved.key.group
     }
