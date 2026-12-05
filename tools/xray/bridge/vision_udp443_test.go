@@ -55,7 +55,7 @@ func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
 		"log":{"loglevel":"none"},
 		"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"vless",
 			"settings":{"decryption":"none","clients":[{"id":%q,"flow":"xtls-rprx-vision"}]},
-			"streamSettings":{"network":"raw","security":"tls","tlsSettings":{"certificates":[{"certificateFile":%q,"keyFile":%q}]}}}],
+			"streamSettings":{"network":"raw","security":"tls","tlsSettings":{"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}}],
 		"outbounds":[{"protocol":"freedom","settings":{"redirect":%q,"finalRules":[{"action":"allow","ip":["127.0.0.1/32"]}]}}]
 	}`, port, id, cert, key, echo.LocalAddr().String()))
 	for _, tc := range []struct {
