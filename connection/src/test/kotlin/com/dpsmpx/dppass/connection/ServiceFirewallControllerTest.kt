@@ -1,0 +1,124 @@
+package com.dpsmpx.dppass.connection
+
+import com.dpsmpx.dppass.core.Cidr
+import com.dpsmpx.dppass.core.ManualClock
+import com.dpsmpx.dppass.core.ProfileId
+import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.engine.CompiledConfig
+import com.dpsmpx.dppass.engine.EngineSession
+import com.dpsmpx.dppass.engine.EngineState
+import com.dpsmpx.dppass.engine.NewFlowFirewallSession
+import com.dpsmpx.dppass.engine.ServiceFirewallApplied
+import com.dpsmpx.dppass.engine.ServiceFirewallScope
+import com.dpsmpx.dppass.engine.ServiceFirewallStarter
+import com.dpsmpx.dppass.engine.ServiceFirewallUpdate
+import com.dpsmpx.dppass.engine.TrafficStats
+import com.dpsmpx.dppass.engine.TunInput
+import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
+import com.dpsmpx.dppass.routing.Conditions
+import com.dpsmpx.dppass.routing.DomainMatcher
+import com.dpsmpx.dppass.routing.ServiceAccess
+import com.dpsmpx.dppass.routing.ServiceGroup
+import com.dpsmpx.dppass.routing.ServiceKind
+import com.dpsmpx.dppass.routing.ServiceSelector
+import com.dpsmpx.dppass.storage.InMemoryBlobStore
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ServiceFirewallControllerTest {
+    private val compiled = CompiledConfig("test", "1", ProfileId("p1"), "{}", "synthetic")
+    private val scope = ServiceFirewallScope.TUN_IP
+    private val profiles = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+    private val starter = Starter()
+    private val controller = ServiceFirewallController(profiles, starter)
+
+    private class Session(override val compiled: CompiledConfig, initial: ServiceFirewallUpdate) : EngineSession, NewFlowFirewallSession {
+        var confirmation: ServiceFirewallApplied? = ServiceFirewallApplied(initial.scope, initial.revision, initial.ruleCount)
+        var fail = false
+        var calls = 0
+
+        override fun state(): EngineState = if (confirmation != null) EngineState.RUNNING else EngineState.STOPPED
+        override fun stats(): TrafficStats = TrafficStats(0, 0)
+        override suspend fun stop() { confirmation = null }
+        override fun lastConfirmedServiceFirewall(): ServiceFirewallApplied? = confirmation
+        override fun applyNewFlowFirewall(update: ServiceFirewallUpdate): Outcome<Unit> {
+            calls++
+            if (fail || confirmation?.revision != update.expectedRevision) {
+                return Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "synthetic refusal")
+            }
+            confirmation = ServiceFirewallApplied(update.scope, update.revision, update.ruleCount)
+            return Outcome.Success(Unit)
+        }
+    }
+
+    private class Starter : ServiceFirewallStarter {
+        val sessions = mutableListOf<Session>()
+        var omitConfirmation = false
+        override suspend fun startWithServiceFirewall(
+            config: CompiledConfig, tun: TunInput?, initial: ServiceFirewallUpdate,
+        ): Outcome<EngineSession> {
+            val session = Session(config, initial)
+            if (omitConfirmation) session.confirmation = null
+            sessions += session
+            return Outcome.Success(session)
+        }
+    }
+
+    private fun save(revision: Long, conditions: Conditions): ServiceProfileState {
+        val p = AdaptiveConnectionProfile("p1", "Profile", listOf(
+            ServiceGroup("deny", "Deny", ServiceKind.CUSTOM, access = ServiceAccess.BLOCK,
+                selectors = listOf(ServiceSelector("r1", conditions))),
+        ))
+        return assertNotNull(profiles.replace(revision, p.id, listOf(p), false).valueOrNull())
+    }
+
+    @Test
+    fun reviewedSavedRevisionIsSeparateFromNativeRevision() = runBlocking {
+        val ip = Conditions(ipCidrs = listOf(Cidr.parse("203.0.113.0/24")!!.cidr))
+        save(0, ip)
+        save(1, ip)
+        assertFalse(controller.start(compiled, null, scope, 1).isSuccess)
+        assertTrue(starter.sessions.isEmpty())
+        val binding = assertNotNull(controller.start(compiled, null, scope, 2).valueOrNull())
+        assertEquals(ServiceFirewallStatus(2, 2, ServiceFirewallApplied(scope, 1, 1)), binding.status().valueOrNull())
+        val session = starter.sessions.single()
+        save(2, ip)
+        assertFalse(assertNotNull(binding.status().valueOrNull()).synchronizedWithSaved)
+        assertFalse(binding.applySaved(2).isSuccess)
+        assertEquals(0, session.calls)
+        session.fail = true
+        assertFalse(binding.applySaved(3).isSuccess)
+        assertEquals(ServiceFirewallStatus(3, 2, ServiceFirewallApplied(scope, 1, 1)), binding.status().valueOrNull())
+        session.fail = false
+        assertEquals(ServiceFirewallStatus(3, 3, ServiceFirewallApplied(scope, 2, 1)), binding.applySaved(3).valueOrNull())
+        assertTrue(assertNotNull(binding.applySaved(3).valueOrNull()).synchronizedWithSaved)
+        assertEquals(2, session.calls)
+        session.stop()
+        assertNull(binding.status().valueOrNull()?.acknowledged)
+        assertFalse(binding.applySaved(3).isSuccess)
+    }
+
+    @Test
+    fun unsupportedSavedRulesNeverStartOrReplaceAnExistingPolicy() = runBlocking {
+        val binding = assertNotNull(controller.start(compiled, null, scope, 0).valueOrNull())
+        save(0, Conditions(domains = listOf(DomainMatcher.Full("game.example"))))
+        assertFalse(binding.applySaved(1).isSuccess)
+        assertEquals(0, starter.sessions.single().calls)
+        assertFalse(controller.start(compiled, null, scope, 1).isSuccess)
+        assertEquals(1, starter.sessions.size)
+        assertFalse(ServiceFirewallController(profiles, null).start(compiled, null, scope, 1).isSuccess)
+    }
+
+    @Test
+    fun unconfirmedStartDoesNotProduceABinding() = runBlocking {
+        starter.omitConfirmation = true
+        assertFalse(controller.start(compiled, null, scope, 0).isSuccess)
+        assertNull(starter.sessions.single().confirmation)
+    }
+}

@@ -26,6 +26,7 @@ import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.LocalProxySpec
 import com.dpsmpx.dppass.engine.ProxyEngine
+import com.dpsmpx.dppass.engine.ServiceFirewallStarter
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.SystemTun
@@ -158,6 +159,9 @@ class DPpassCore(
 
     /** B3 saved service policy intent and opt-in ephemeral aggregates. */
     val serviceProfiles = ServiceProfiles(store, clock)
+
+    /** Explicit service-policy session binding; does not change ordinary starts by itself. */
+    val serviceFirewall = ServiceFirewallController(serviceProfiles, engine as? ServiceFirewallStarter)
 
     /** In-memory scheduler contract; no network executor is registered yet. */
     val serviceProbes = ServiceProbeScheduler(serviceProfiles)

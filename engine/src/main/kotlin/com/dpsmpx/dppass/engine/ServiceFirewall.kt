@@ -38,6 +38,13 @@ interface NewFlowFirewallSession {
     fun lastConfirmedServiceFirewall(): ServiceFirewallApplied? = null
 }
 
+/** Optional start boundary, distinct from an update of an already running session. */
+interface ServiceFirewallStarter {
+    suspend fun startWithServiceFirewall(
+        config: CompiledConfig, tun: TunInput?, initial: ServiceFirewallUpdate,
+    ): Outcome<EngineSession>
+}
+
 /** No destinations or rule payload in the session status. */
 data class ServiceFirewallApplied(
     val scope: ServiceFirewallScope,

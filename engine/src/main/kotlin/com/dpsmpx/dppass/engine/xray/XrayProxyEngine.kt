@@ -14,6 +14,7 @@ import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.NewFlowFirewallSession
 import com.dpsmpx.dppass.engine.ServiceFirewallApplied
+import com.dpsmpx.dppass.engine.ServiceFirewallStarter
 import com.dpsmpx.dppass.engine.ServiceFirewallUpdate
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ProxyEngine
@@ -37,7 +38,7 @@ import com.dpsmpx.dppass.routing.RoutingPolicy
  * Вызовы моста блокирующие и короткие (сборка конфигурации, запуск
  * ядра); поток выбирает вызывающий.
  */
-class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
+class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, ServiceFirewallStarter {
     override val capabilities: EngineCapabilities = XrayBackend.CAPABILITIES
 
     private val lock = Any()
@@ -71,7 +72,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
 
     /** Explicit ordinary Xray start with admission installed before core.Start.
      * Unsupported legacy libraries refuse; no unprotected retry. */
-    suspend fun startWithServiceFirewall(
+    override suspend fun startWithServiceFirewall(
         config: CompiledConfig, tun: TunInput?, initial: ServiceFirewallUpdate,
     ): Outcome<EngineSession> {
         if (initial.expectedRevision != 0L) {
