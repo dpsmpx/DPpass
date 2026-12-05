@@ -1316,4 +1316,14 @@
     <string name="personal_vpn_discard_client">Discard client draft</string>
     <string name="personal_vpn_discard_note">The local key will be lost unless the configuration was exported.</string>
     <string name="personal_vpn_copy_failed">Could not copy</string>
+    <string name="personal_vpn_lab_notice">Loopback experiment only. No external client access or internet sharing.</string>
+    <string name="personal_vpn_lab_idle">Server experiment stopped</string>
+    <string name="personal_vpn_lab_starting">Starting isolated worker…</string>
+    <string name="personal_vpn_lab_ready">Loopback worker ready; network access not verified</string>
+    <string name="personal_vpn_lab_stopping">Stopping worker…</string>
+    <string name="personal_vpn_lab_cleanup">Cleanup not confirmed. Retry stop.</string>
+    <string name="personal_vpn_lab_failed">Experiment refused or stopped after failure</string>
+    <string name="personal_vpn_lab_start">Start loopback experiment</string>
+    <string name="personal_vpn_lab_stop">Stop / retry cleanup</string>
+    <string name="personal_vpn_lab_confirm">Only a validated physical Wi-Fi or mobile network and the specified DNS destination are allowed. The listener remains local. Registry changes require stopping the worker.</string>
 </resources>

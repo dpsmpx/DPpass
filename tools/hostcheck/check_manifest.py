@@ -196,6 +196,21 @@ def main():
         })]:
             problems.append("D-120: экспериментальный сервис должен быть закрыт и включаться только placeholder отладочной сборки")
 
+        personal = [el for el in app.findall("service") if el.get(A + "name") == ".app.PersonalVpnAndroidService"]
+        expected_personal = {
+            A + "name": ".app.PersonalVpnAndroidService",
+            A + "enabled": "${personalVpnExperiment}",
+            A + "exported": "false",
+            A + "foregroundServiceType": "specialUse",
+        }
+        if len(personal) != 1 or personal[0].attrib != expected_personal or [
+            (el.tag, el.attrib) for el in personal[0]
+        ] != [("property", {
+            A + "name": "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE",
+            A + "value": "personal VPN loopback experiment",
+        })]:
+            problems.append("D-163: personal VPN service must be disabled outside the separate debug package")
+
         for kind in ("activity", "activity-alias", "service", "receiver", "provider"):
             for el in app.findall(kind):
                 name = el.get(A + "name")

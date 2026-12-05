@@ -1345,4 +1345,14 @@
     <string name="personal_vpn_discard_client">Удалить черновик ключа</string>
     <string name="personal_vpn_discard_note">Локальный ключ будет утрачен, если конфигурация не экспортирована.</string>
     <string name="personal_vpn_copy_failed">Не удалось скопировать</string>
+    <string name="personal_vpn_lab_notice">Только локальный эксперимент loopback. Нет доступа внешних клиентов или раздачи интернета.</string>
+    <string name="personal_vpn_lab_idle">Экспериментальный сервер остановлен</string>
+    <string name="personal_vpn_lab_starting">Запуск отдельного процесса…</string>
+    <string name="personal_vpn_lab_ready">Процесс loopback готов; сетевой доступ не проверен</string>
+    <string name="personal_vpn_lab_stopping">Остановка процесса…</string>
+    <string name="personal_vpn_lab_cleanup">Очистка не подтверждена. Повторите остановку.</string>
+    <string name="personal_vpn_lab_failed">Эксперимент отклонён или остановлен после отказа</string>
+    <string name="personal_vpn_lab_start">Запустить эксперимент loopback</string>
+    <string name="personal_vpn_lab_stop">Остановить / повторить очистку</string>
+    <string name="personal_vpn_lab_confirm">Разрешены только подтверждённая физическая сеть Wi-Fi или мобильная сеть и указанный DNS. Вход остаётся локальным. Изменение реестра требует остановки процесса.</string>
 </resources>

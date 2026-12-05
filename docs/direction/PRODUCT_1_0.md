@@ -392,6 +392,16 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.10–B5.12 (D-163/164): отдельный opt-in debug package
+.personalvpn, staging и проверка точного worker в APK, JNI
+владелец и foreground lifecycle, исключение storage reset/import
+и смены реестра до Wait, привязка исходящих сокетов к текущей
+validated физической сети, остановка при наблюдаемой смене.
+UI показывает фазы loopback experiment, только DNS allowlist.
+Нет внешнего listener, активных клиентов и одновременного VPN.
+CI B5.8–B5.9 7/7 PASS; новый CI и физическая приёмка ожидаются.
+
+
 B5.8–B5.9 (D-161/162): проверяемый отдельный worker (exact inode,
 SHA-256, fd 3 protection/fd 4 executable), host smoke с настоящим
 бинарником; Android ARM64 PIE candidate и манифест в CI, проверка установленного

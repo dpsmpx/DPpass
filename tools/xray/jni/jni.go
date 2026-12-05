@@ -121,6 +121,7 @@ static int dppass_protect(jobject p, int fd) {
 import "C"
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"strconv"
@@ -294,6 +295,9 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartWithServiceAdmission(
 func startOrdinary(env *C.JNIEnv, config C.jbyteArray, tunFd C.jint, tunMtu C.jint, protector C.jobject, initial []byte) C.jbyteArray {
 	jmu.Lock()
 	defer jmu.Unlock()
+	if personalWorker!=nil {
+		return status(env,byte(bridge.KindRunning),"personal VPN occupied")
+	}
 	var p bridge.Protector
 	var ref C.jobject
 	if protector != 0 {
@@ -329,7 +333,7 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartVerifiedWorker(
 ) C.jbyteArray {
 	jmu.Lock()
 	defer jmu.Unlock()
-	if bridge.Occupied() {
+	if personalWorker!=nil || bridge.Occupied() {
 		return status(env, byte(bridge.KindRunning), "worker: native bridge occupied")
 	}
 	cn, pn, en := C.dppass_length(env, config), C.dppass_length(env, payload), C.dppass_length(env, executable)
@@ -357,6 +361,58 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartVerifiedWorker(
 	}
 	session = ref
 	return status(env, statusOK, "")
+}
+
+// Separate worker owner. jmu protects JNI references and exact retirement.
+type personalVpnSupervisor interface {
+	StartProtected(context.Context, []byte, func(int)bool) error
+	Running() bool
+	Stop(context.Context) error
+}
+var personalWorker personalVpnSupervisor
+var personalRef C.jobject
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnStart
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnStart(env *C.JNIEnv,_ C.jclass,payload C.jbyteArray,path C.jbyteArray,digest C.jbyteArray,protector C.jobject) C.jbyteArray {
+	jmu.Lock()
+	defer jmu.Unlock()
+	if personalWorker!=nil || bridge.Occupied() {return status(env,byte(bridge.KindRunning),"personal VPN occupied")}
+	if C.dppass_length(env,payload)<=0 || C.dppass_length(env,payload)>16384 || C.dppass_length(env,path)<=0 || C.dppass_length(env,path)>4096 || C.dppass_length(env,digest)!=32 || protector==0 {
+		return status(env,byte(bridge.KindContract),"personal VPN invalid parameters")
+	}
+	worker,err:=newPersonalVpnSupervisor(string(bytesOf(env,path)),bytesOf(env,digest))
+	if err!=nil {return status(env,byte(bridge.KindStart),"personal VPN unavailable")}
+	ref:=C.dppass_hold_protector(env,protector)
+	if ref==0{return status(env,byte(bridge.KindContract),"personal VPN protector unavailable")}
+	personalWorker,personalRef=worker,ref
+	cfg:=bytesOf(env,payload)
+	defer clear(cfg)
+	if err:=worker.StartProtected(context.Background(),cfg,jvmProtector{ref:ref}.Protect);err!=nil{
+		// Retain the JNI ref and owner until explicit Stop proves Wait,
+		// including the failure path.
+		return status(env,byte(bridge.KindStart),"personal VPN start refused")
+	}
+	return status(env,statusOK,"")
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnRunning
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnRunning(env *C.JNIEnv,_ C.jclass) C.jboolean {
+	jmu.Lock()
+	defer jmu.Unlock()
+	if personalWorker!=nil && personalWorker.Running(){return C.JNI_TRUE}
+	return C.JNI_FALSE
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnStop
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnStop(env *C.JNIEnv,_ C.jclass) C.jbyteArray {
+	jmu.Lock()
+	defer jmu.Unlock()
+	if personalWorker==nil{return status(env,statusOK,"")}
+	if err:=personalWorker.Stop(context.Background());err!=nil{return status(env,byte(bridge.KindStart),"personal VPN retirement pending")}
+	C.dppass_release(env,personalRef)
+	personalRef=0
+	personalWorker=nil
+	return status(env,statusOK,"")
 }
 
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeRunning

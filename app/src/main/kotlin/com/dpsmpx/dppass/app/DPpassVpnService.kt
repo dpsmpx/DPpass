@@ -234,6 +234,10 @@ class DPpassVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (packageName == "com.dpsmpx.dppass.personalvpn") {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (!recoveryPermit) {
             stopSelf(startId)
             return START_NOT_STICKY

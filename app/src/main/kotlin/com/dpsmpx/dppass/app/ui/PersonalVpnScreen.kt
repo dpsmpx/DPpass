@@ -6,6 +6,10 @@ import android.view.View
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.AppGraph
 import com.dpsmpx.dppass.app.TunnelStatus
+import com.dpsmpx.dppass.app.PersonalVpnAndroidService
+import com.dpsmpx.dppass.app.PersonalVpnProcessHost
+import com.dpsmpx.dppass.app.PersonalVpnRunOwner
+import kotlinx.coroutines.Job
 import com.dpsmpx.dppass.connection.PersonalVpnManagement
 import com.dpsmpx.dppass.connection.PersonalVpnRoster
 import com.dpsmpx.dppass.diagnostics.DiagCode
@@ -14,8 +18,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** D-157: local public-key management only. No invitations on the wire,
- * private key export, connection status inference or start button. */
+/** Local public-key management and opt-in debug-only loopback experiment.
+ * Readiness does not report connected clients or external reachability. */
 internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal_vpn_title) {
     private val panel = Ui.column(context, 12)
     private var shown = false
@@ -25,16 +29,29 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
     private var problemText: String? = null
     private var publicQr: AlertDialog? = null
     private var screenEpoch = 0L
+    private var runtimeWatch: Job? = null
 
     override fun content(): View = panel
 
     override fun onShown() {
         shown = true
-        if (!working) operate { it.inspect() }
+        if (PersonalVpnAndroidService.enabled(context)) {
+            runtimeWatch?.cancel()
+            runtimeWatch = host.scope.launch {
+                PersonalVpnProcessHost.state.collect { snapshot ->
+                    if (shown) {
+                        if (snapshot.id == null && !working) operate { it.inspect() } else drawRoster()
+                    }
+                }
+            }
+        }
+        if (!working && PersonalVpnProcessHost.state.value.id == null) operate { it.inspect() }
     }
 
     override fun onHidden() {
         shown = false
+        runtimeWatch?.cancel()
+        runtimeWatch = null
         screenEpoch++
         publicQr?.dismiss()
         publicQr = null
@@ -51,10 +68,35 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
     private fun drawRoster() {
         if (!shown) return
         panel.removeAllViews()
+        val candidate = PersonalVpnAndroidService.enabled(context)
+        val runtime = PersonalVpnProcessHost.state.value
         panel.addView(Ui.card(context).apply {
-            addView(Ui.text(context, R.style.Text_DPpass_Body, context.getString(R.string.personal_vpn_disabled)))
+            addView(Ui.text(context, R.style.Text_DPpass_Body, context.getString(if (candidate) R.string.personal_vpn_lab_notice else R.string.personal_vpn_disabled)))
             addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_note)))
         }, Ui.matchWidth())
+        if (candidate) {
+            val label = when (runtime.phase) {
+                PersonalVpnRunOwner.Phase.IDLE -> R.string.personal_vpn_lab_idle
+                PersonalVpnRunOwner.Phase.PENDING, PersonalVpnRunOwner.Phase.STARTING -> R.string.personal_vpn_lab_starting
+                PersonalVpnRunOwner.Phase.READY -> R.string.personal_vpn_lab_ready
+                PersonalVpnRunOwner.Phase.STOPPING -> R.string.personal_vpn_lab_stopping
+                PersonalVpnRunOwner.Phase.CLEANUP_PENDING -> R.string.personal_vpn_lab_cleanup
+                PersonalVpnRunOwner.Phase.FAILED -> R.string.personal_vpn_lab_failed
+            }
+            panel.addView(Ui.text(context, R.style.Text_DPpass_Body, context.getString(label)))
+            if (runtime.id != null) {
+                panel.addView(Ui.button(context, R.string.personal_vpn_lab_stop, Ui.Style.OUTLINE).apply {
+                    isEnabled = runtime.phase != PersonalVpnRunOwner.Phase.STOPPING
+                    setOnClickListener { PersonalVpnProcessHost.stop(runtime.id) }
+                }, Ui.matchWidth())
+                return
+            }
+            if (!working && loaded && roster?.peers?.isNotEmpty() == true) {
+                panel.addView(Ui.button(context, R.string.personal_vpn_lab_start, Ui.Style.PRIMARY).apply {
+                    setOnClickListener { askLabStart() }
+                }, Ui.matchWidth())
+            }
+        }
         panel.addView(Ui.button(context, R.string.personal_vpn_client_title, Ui.Style.OUTLINE).apply {
             setOnClickListener { if (!working) host.push(PersonalVpnClientScreen(host)) }
         }, Ui.matchWidth())
@@ -105,6 +147,28 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
         panel.addView(Ui.button(context, R.string.personal_vpn_refresh, Ui.Style.OUTLINE).apply {
             setOnClickListener { operate { it.inspect() } }
         }, Ui.matchWidth())
+    }
+
+    private fun askLabStart() {
+        if (!shown || working || PersonalVpnProcessHost.state.value.id != null) return
+        val port = Ui.field(context, R.string.personal_vpn_port, InputType.TYPE_CLASS_NUMBER).apply { setText("51820") }
+        val dns = Ui.field(context, R.string.personal_vpn_dns)
+        val body = Ui.column(context, 12).apply {
+            addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_lab_confirm)))
+            addView(port, Ui.matchWidth())
+            addView(dns, Ui.matchWidth())
+        }
+        Ui.secure(AlertDialog.Builder(context)
+            .setTitle(R.string.personal_vpn_lab_start)
+            .setView(body)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                if (!shown || working) return@setPositiveButton
+                val p = port.text.toString().toIntOrNull()
+                if (p == null || !PersonalVpnAndroidService.launch(context, p, dns.text.toString().trim())) {
+                    host.toast(context.getString(R.string.personal_vpn_lab_failed))
+                }
+            }.show())
     }
 
     private fun confirmAction(title: Int, message: String, action: () -> Unit) {

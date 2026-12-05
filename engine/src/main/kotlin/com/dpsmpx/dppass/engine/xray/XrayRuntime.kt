@@ -220,6 +220,14 @@ internal object XrayJni {
         tunFd: Int, tunMtu: Int, protector: SocketProtector,
     ): ByteArray
 
+    @JvmStatic external fun nativePersonalVpnStart(
+        payload: ByteArray, executable: ByteArray, digest: ByteArray, protector: SocketProtector,
+    ): ByteArray
+
+    @JvmStatic external fun nativePersonalVpnRunning(): Boolean
+
+    @JvmStatic external fun nativePersonalVpnStop(): ByteArray
+
     @JvmStatic external fun nativeRunning(): Boolean
 
     @JvmStatic external fun nativeStop(): ByteArray

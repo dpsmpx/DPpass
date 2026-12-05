@@ -4,6 +4,7 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.storage.EncryptingBlobStore
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
+import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
 
 /** D-157: one graph-owned local management boundary. No listener or key export.
  * Re-read the identity and roster for each operation; never cache a revoked peer. */
@@ -46,6 +47,20 @@ class PersonalVpnManagement(blobs: EncryptingBlobStore) {
         return PersonalVpnClientConfig.encode(PersonalVpnClientConfig.Assignment(
             roster.serverPublicKey, peer.publicKey, peer.slot, endpoint, port, dnsIpv4,
         ))
+    }
+
+    /** Caller holds the exclusive platform storage lease for the entire worker lifetime. */
+    @Synchronized
+    fun protectedPlan(port: Int, targets: List<PersonalVpnProtectedEgressCompiler.Target>): Outcome<PersonalVpnProtectedEgressCompiler.Document> {
+        val identity = when (val result = identities.load()) {
+            is Outcome.Failure -> return result
+            is Outcome.Success -> result.value ?: return Outcome.failure(DiagCode.PAIRING_REFUSED, "личный VPN ещё не инициализирован")
+        }
+        val roster = when (val result = peers.load(identity.publicKey)) {
+            is Outcome.Failure -> return result
+            is Outcome.Success -> result.value
+        }
+        return PersonalVpnLabPlan.compileProtected(identity, roster, port, targets)
     }
 
     private fun change(action: (PersonalVpnEnrollment) -> Outcome<*>): Outcome<PersonalVpnRoster> {

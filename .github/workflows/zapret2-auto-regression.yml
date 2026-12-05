@@ -232,6 +232,38 @@ jobs:
           path: ${{ runner.temp }}/personal-vpn-android/
           if-no-files-found: error
           retention-days: 7
+      - name: Build isolated personal VPN developer APK
+        run: |
+          python3 tools/hostcheck/check_manifest.py
+          bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests '*PersonalVpnRunOwnerTest' --tests '*StorageRecoveryGateTest' \
+            -Pdppass.nativeAbis=arm64-v8a -Pdppass.personalVpnCandidateDir="$RUNNER_TEMP/personal-vpn-android"
+          bash tools/ci/gradle-resolution-retry.sh :app:assembleDebug \
+            -Pdppass.nativeAbis=arm64-v8a -Pdppass.personalVpnCandidateDir="$RUNNER_TEMP/personal-vpn-android"
+          set -euo pipefail
+          mapfile -d '' -t apks < <(find app/build/outputs/apk/debug -type f -name '*.apk' -print0)
+          [[ ${#apks[@]} -eq 1 ]]
+          apk="${apks[0]}"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" verify --verbose "$apk"
+          "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/personal-badging.txt"
+          grep -Fq "package: name='com.dpsmpx.dppass.personalvpn'" "$RUNNER_TEMP/personal-badging.txt"
+          grep -Fxq "native-code: 'arm64-v8a'" "$RUNNER_TEMP/personal-badging.txt"
+          "$bt/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/personal-manifest.txt"
+          grep -Eq 'android:extractNativeLibs.*0xffffffff' "$RUNNER_TEMP/personal-manifest.txt"
+          grep -Eq 'android:debuggable.*0xffffffff' "$RUNNER_TEMP/personal-manifest.txt"
+          python3 tools/xray/personal_vpn_android_candidate.py check-apk --out "$RUNNER_TEMP/personal-vpn-android" --abi arm64-v8a --apk "$apk"
+          mkdir "$RUNNER_TEMP/personal-vpn-debug-apk"
+          cp "$apk" "$RUNNER_TEMP/personal-vpn-debug-apk/DPpass-PersonalVPN-arm64-debug.apk"
+          (cd "$RUNNER_TEMP/personal-vpn-debug-apk" && sha256sum DPpass-PersonalVPN-arm64-debug.apk > SHA256SUMS)
+          # Separate build property and package: remove only the preceding APK
+          # outputs, not the native build caches or source files.
+          rm -rf app/build/outputs/apk/debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: personal-vpn-arm64-debug-apk
+          path: ${{ runner.temp }}/personal-vpn-debug-apk/
+          if-no-files-found: error
+          retention-days: 7
       - name: Select ARM64 from the verified full ABI set
         run: |
           python3 tools/v2fly/android_candidate.py select --source "$RUNNER_TEMP/v2fly-android" --out "$RUNNER_TEMP/v2fly-arm64" --abi arm64-v8a

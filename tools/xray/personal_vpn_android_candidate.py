@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from zipfile import ZipFile
 
 import native
 
@@ -97,16 +98,70 @@ def build(out, abis):
     return verify(out, abis)
 
 
+def stage(directory, jni, assets, abis):
+    expected = verify(directory, abis)
+    for target in (jni, assets):
+        if target.exists():
+            raise ValueError("staging output exists")
+    jni.mkdir(parents=True)
+    assets.mkdir(parents=True)
+    for abi, entry in expected["artifacts"].items():
+        data = (directory / entry["path"]).read_bytes()
+        if len(data) != entry["size"] or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+            raise ValueError("candidate changed during staging")
+        target = jni / abi / BINARY
+        target.parent.mkdir()
+        target.write_bytes(data)
+    asset = assets / BACKEND
+    asset.mkdir()
+    (asset / "manifest.json").write_text(json.dumps(expected, sort_keys=True), encoding="utf-8")
+    return expected
+
+
+def check_apk(directory, apk, abis):
+    expected = verify(directory, abis)
+    with ZipFile(apk) as z:
+        names = z.namelist()
+        if len(names) != len(set(names)):
+            raise ValueError("duplicate APK entry")
+        name = f"assets/{BACKEND}/manifest.json"
+        if z.getinfo(name).file_size > 8192:
+            raise ValueError("oversized manifest")
+        embedded = json.loads(z.read(name), object_pairs_hook=unique_keys)
+        if json.dumps(embedded, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise ValueError("APK manifest mismatch")
+        if {n for n in names if n.endswith("/" + BINARY)} != {e["path"] for e in expected["artifacts"].values()}:
+            raise ValueError("APK worker ABI mismatch")
+        for entry in expected["artifacts"].values():
+            if z.getinfo(entry["path"]).file_size != entry["size"]:
+                raise ValueError("APK worker size mismatch")
+            if hashlib.sha256(z.read(entry["path"])).hexdigest() != entry["sha256"]:
+                raise ValueError("APK worker digest mismatch")
+    return expected
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["build", "verify"])
+    parser.add_argument("action", choices=["build", "verify", "stage", "check-apk"])
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--abi", choices=sorted(native.ABIS), action="append")
+    parser.add_argument("--jni", type=Path)
+    parser.add_argument("--assets", type=Path)
+    parser.add_argument("--apk", type=Path)
     args = parser.parse_args()
     abis = args.abi or list(native.ABIS)
     if len(abis) != len(set(abis)):
         parser.error("duplicate ABI")
-    result = (build if args.action == "build" else verify)(args.out.resolve(), abis)
+    if args.action == "stage":
+        if args.jni is None or args.assets is None:
+            parser.error("stage requires --jni and --assets")
+        result = stage(args.out.resolve(), args.jni.resolve(), args.assets.resolve(), abis)
+    elif args.action == "check-apk":
+        if args.apk is None:
+            parser.error("check-apk requires --apk")
+        result = check_apk(args.out.resolve(), args.apk.resolve(), abis)
+    else:
+        result = (build if args.action == "build" else verify)(args.out.resolve(), abis)
     print(json.dumps(result, indent=2, sort_keys=True))
 
 

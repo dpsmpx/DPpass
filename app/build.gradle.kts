@@ -26,6 +26,9 @@ val requestedNativeAbis = providers.gradleProperty("dppass.nativeAbis")
 // Local developer-only candidate: no release distribution or automatic download.
 val v2flyCandidate = providers.gradleProperty("dppass.v2flyCandidateDir")
 val v2flyEnabled = v2flyCandidate.isPresent
+val personalVpnCandidate = providers.gradleProperty("dppass.personalVpnCandidateDir")
+val personalVpnEnabled = personalVpnCandidate.isPresent
+require(!personalVpnEnabled || (!v2flyEnabled && !alpineEnabled)) { "Personal VPN candidate requires a separate debug build" }
 require(!v2flyEnabled || !alpineEnabled) { "V2Fly candidate requires a separate non-Alpine debug build" }
 // Debug-only, separate install identity. Never changes the official release.
 val localDpiNativeDebug = providers.gradleProperty("dppass.localDpiNativeDebug")
@@ -111,13 +114,19 @@ android {
         manifestPlaceholders["appLabel"] = AppIdentity.STABLE.label
         manifestPlaceholders["rootAcceptanceCandidate"] = false
         manifestPlaceholders["rootHotspotExperiment"] = false
+        manifestPlaceholders["personalVpnExperiment"] = false
         // Тесты на телефоне (D-75): свой Instrumentation без AndroidX Test (D-34).
         testInstrumentationRunner = "com.dpsmpx.dppass.app.device.DeviceTestRunner"
     }
 
     buildTypes {
         debug {
-            manifestPlaceholders["rootHotspotExperiment"] = true
+            manifestPlaceholders["rootHotspotExperiment"] = !personalVpnEnabled
+            manifestPlaceholders["personalVpnExperiment"] = personalVpnEnabled
+            if (personalVpnEnabled) {
+                applicationIdSuffix = ".personalvpn"
+                manifestPlaceholders["appLabel"] = "DPpass Personal VPN (test)"
+            }
             if (v2flyEnabled) {
                 applicationIdSuffix = ".v2fly"
                 manifestPlaceholders["appLabel"] = "DPpass V2Fly (test)"
@@ -175,7 +184,8 @@ android {
             keepDebugSymbols += "**/libdppassxray.so"
             // PRoot is an ELF executable shipped as libproot.so; Android must
             // extract it to nativeLibraryDir so execve can run it (API 29+).
-            if (alpineEnabled || v2flyEnabled) useLegacyPackaging = true
+            if (alpineEnabled || v2flyEnabled || personalVpnEnabled) useLegacyPackaging = true
+            keepDebugSymbols += "**/libdppasspersonalvpn.so"
             keepDebugSymbols += "**/libdppassv2fly.so"
             keepDebugSymbols += "**/libciadpi.so"
         }
@@ -211,7 +221,7 @@ kotlin {
 // компилятор. Без Go или NDK сборка APK падает с причиной.
 androidComponents {
     beforeVariants(selector().withBuildType("release")) { builder ->
-        if (v2flyEnabled) builder.enable = false
+        if (v2flyEnabled || personalVpnEnabled) builder.enable = false
     }
     onVariants { variant ->
         // Случайный applicationId личной сборки (D-47) — через variant API:
@@ -268,6 +278,26 @@ androidComponents {
             sdkDirectory.set(androidComponents.sdkComponents.sdkDirectory)
         }
         variant.sources.jniLibs?.addGeneratedSourceDirectory(task, XrayNativeTask::outputDir)
+        if (personalVpnEnabled && variant.buildType == "debug") {
+            val worker = tasks.register<V2FlyCandidateTask>("personalVpnCandidate" + variant.name.replaceFirstChar { it.uppercase() }) {
+                val repo = rootProject.layout.projectDirectory
+                script.set(repo.file("tools/xray/personal_vpn_android_candidate.py"))
+                sources.from(
+                    repo.file("tools/xray/personal_vpn_android_candidate.py"),
+                    repo.file("tools/v2fly/android_candidate.py"),
+                    repo.file("tools/v2fly/license_inventory.py"),
+                    repo.file("tools/xray/native.py"),
+                    repo.file("tools/xray/goenv.py"),
+                    repo.file("gradle/libs.versions.toml"),
+                )
+                candidate.set(rootProject.file(personalVpnCandidate.get()))
+                abis.set(requestedNativeAbis)
+                jniDir.set(layout.buildDirectory.dir("generated/personal-vpn/${variant.name}/jni"))
+                assetsDir.set(layout.buildDirectory.dir("generated/personal-vpn/${variant.name}/assets"))
+            }
+            variant.sources.jniLibs?.addGeneratedSourceDirectory(worker, V2FlyCandidateTask::jniDir)
+            variant.sources.assets?.addGeneratedSourceDirectory(worker, V2FlyCandidateTask::assetsDir)
+        }
         if (v2flyEnabled && variant.buildType == "debug") {
             val worker = tasks.register<V2FlyCandidateTask>("v2flyCandidate" + variant.name.replaceFirstChar { it.uppercase() }) {
                 val repo = rootProject.layout.projectDirectory
