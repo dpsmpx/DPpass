@@ -477,8 +477,14 @@ class DPpassVpnService : VpnService() {
                 if (stats == null || NetworkCheck.underlying(this@DPpassVpnService).network?.networkHandle != network) {
                     candidateLifecycle.withLock {
                         if (processCandidateOwner === owner) {
-                            // Fail closed until explicit Stop; never select a new backend.
-                            candidateFailure("V2Fly: worker или физическая сеть изменились; остановите тест")
+                            // Retire the worker immediately; leave the TUN owned until
+                            // explicit Stop. Never allow a changed network to silently
+                            // keep a live session under the old status.
+                            val stopped = lease.stop()
+                            candidateFailure(
+                                if (stopped) "V2Fly: worker или физическая сеть изменились; остановите тест"
+                                else "V2Fly: остановка worker не подтверждена; повторите остановку",
+                            )
                         }
                     }
                     break

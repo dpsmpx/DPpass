@@ -93,6 +93,23 @@ class AndroidCandidateTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         candidate.check_apk(apk, source, abis)
 
+    def test_select_verified_abi_without_rebuild(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, subset = root / "source", root / "subset"
+            self.stage(source, list(candidate.native.ABIS))
+            original = candidate.verify(source, list(candidate.native.ABIS))
+            chosen = candidate.select_abis(source, subset, ["arm64-v8a"])
+            self.assertEqual(chosen["artifacts"], {"arm64-v8a": original["artifacts"]["arm64-v8a"]})
+            candidate.verify(subset, ["arm64-v8a"])
+            with self.assertRaises(ValueError):
+                candidate.select_abis(source, subset, ["arm64-v8a"])
+            path = source / "lib/x86_64" / candidate.BINARY
+            path.write_bytes(path.read_bytes() + b"x")
+            with self.assertRaises(ValueError):
+                candidate.select_abis(source, root / "bad", ["arm64-v8a"])
+            self.assertFalse((root / "bad").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

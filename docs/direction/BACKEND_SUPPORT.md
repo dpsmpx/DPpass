@@ -277,6 +277,16 @@ process slot позволяет повторить очистку при раз�
 проверить SELinux и выполнить реальные TCP/UDP/DNS пробы из
 приложения, включённого в TUN, затем решить регистрацию backend.
 
+CI candidate APK: job v2fly-android-candidates теперь не только
+собирает три ABI, но и выделяет ARM64 из проверенного набора,
+компилирует Android service, запускает V2FlyTunOwnerTest и
+собирает отдельный debug APK. Проверяет подпись, package,
+ABI, extractNativeLibs, debuggable и точное совпадение
+worker с исходным manifest. Артефакт v2fly-arm64-debug-apk
+содержит APK, SHA256SUMS и worker manifest; не публикуется
+в Releases. Ожидается CI. Порядок проверки на устройстве:
+см. V2FLY_ANDROID_ACCEPTANCE.md.
+
 ## Проверки на Linux
 
 | Путь | Наблюдение |

@@ -183,6 +183,34 @@ def build(out, abis):
     return verify(out, abis)
 
 
+def select_abis(directory, out, abis):
+    # Derive a single-ABI build input from the full verified CI set.
+    # No rebuild, no trusting an unverified subset manifest.
+    source = verify(directory, list(native.ABIS))
+    if not abis or len(set(abis)) != len(abis) or not set(abis) <= set(source["artifacts"]):
+        raise ValueError("invalid subset")
+    if out.exists():
+        raise ValueError("subset output must not already exist")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as temp:
+        target = Path(temp) / "subset"
+        target.mkdir()
+        for abi in abis:
+            entry = source["artifacts"][abi]
+            data = read_binary(directory / entry["path"], abi)
+            if len(data) != entry["size"] or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+                raise ValueError("source changed during selection")
+            path = target / entry["path"]
+            path.parent.mkdir(parents=True)
+            path.write_bytes(data)
+            path.chmod(0o555)
+        manifest = make_manifest(target, abis)
+        (target / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        verify(target, abis)
+        target.rename(out)
+    return verify(out, abis)
+
+
 def stage(directory, jni, assets, abis):
     # This is intentionally a local debug-only build input. Trust is
     # established by the developer selecting the artifact, not its hash alone.
@@ -238,16 +266,21 @@ def check_apk(apk_path, directory, abis):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["build", "verify", "stage", "check-apk"])
+    parser.add_argument("command", choices=["build", "verify", "select", "stage", "check-apk"])
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--abi", action="append", choices=sorted(native.ABIS))
+    parser.add_argument("--source", type=Path)
     parser.add_argument("--jni", type=Path)
     parser.add_argument("--assets", type=Path)
     parser.add_argument("--apk", type=Path)
     args = parser.parse_args()
     abis = list(dict.fromkeys(args.abi or native.ABIS))
     try:
-        if args.command == "stage":
+        if args.command == "select":
+            if args.source is None:
+                raise ValueError("select requires --source")
+            result = select_abis(args.source.absolute(), args.out.absolute(), abis)
+        elif args.command == "stage":
             if args.jni is None or args.assets is None:
                 raise ValueError("stage requires --jni and --assets")
             result = stage(args.out.absolute(), args.jni.absolute(), args.assets.absolute(), abis)
