@@ -1193,6 +1193,11 @@
     <string name="service_compare_suggest">Consider testing server %1$s for lower HTTPS latency. Connection unchanged.</string>
     <string name="service_compare_no_advice">No sufficient advantage established; no switch suggested.</string>
     <string name="service_compare_empty">No recent measurements.</string>
+    <string name="service_alternative_on">Allow alternative server probes</string>
+    <string name="service_alternative_off">Disable alternative server probes</string>
+    <string name="service_alternative_note">Prepare up to four eligible alternatives on the next ordinary local connection? A network request requires a separate server and destination confirmation. No second core or change to the current connection.</string>
+    <string name="service_probe_candidate">Server for measurement</string>
+    <string name="service_probe_confirm_candidate">Send one HTTPS HEAD request to %1$s:443 via %2$s? Up to 10 seconds and 16 KiB TLS stream data; DNS and tunnel overhead excluded. DIRECT and BLOCK rules are not bypassed. The active connection stays unchanged.</string>
     <string name="service_probe_title">Measure service</string>
     <string name="service_probe_unavailable">Requires an ordinary Xray local proxy session, learning enabled, and an exact allowed domain in the active profile.</string>
     <string name="service_probe_confirm">Send one HTTPS HEAD request to %1$s:443? Up to 10 seconds and 16 KiB of TLS stream data. DNS and tunnel overhead are excluded. Normal routing is used; no server switching.</string>

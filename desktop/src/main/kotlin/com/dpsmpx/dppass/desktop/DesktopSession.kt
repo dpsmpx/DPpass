@@ -603,7 +603,7 @@ class DesktopSession(
                         )
                     }
                     if (relay == null && local != null) {
-                        core.serviceProbeController.bind(report.session) {
+                        core.serviceProbeController.bind(report.session, report.configurationRevision) {
                             val net = graph.networkCheck.observeNetwork()
                             if (net.key == null || state.value !is SessionStatus.Connected) return@bind null
                             ServiceProbeScope(NetworkContext(net.type, RestrictionClass.UNKNOWN), net.generation, ServiceExecutor.XRAY)

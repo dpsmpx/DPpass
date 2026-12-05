@@ -110,7 +110,23 @@ class ServiceProfilesDialog(
                 showComparison(choice)
                 return@launch
             }
-            if (confirm("Один HTTPS HEAD-запрос к ${choice.host}:443? До 10 секунд и 16 КиБ TLS-потока. DNS и накладные расходы туннеля не включены. Запрос идёт по штатной маршрутизации; смены сервера не будет.")) runProbe(choice)
+            chooseCandidate(choice)
+        }
+    }
+
+    private fun chooseCandidate(choice: ServiceProbeChoice) {
+        if (busy) return
+        busy = true
+        scope.launch(Edt) {
+            val (options, names) = withContext(Dispatchers.IO) { (listOf(choice) + probes.alternatives(choice)) to candidateNames() }
+            busy = false
+            val selected = if (options.size == 1) 0 else choose("Сервер для пробы", options.mapIndexed { i, option ->
+                (names[option.candidate] ?: option.candidate.value) + if (i == 0) " (текущий)" else ""
+            }, "Выберите сервер только для измерения. Действующее подключение не изменится.")
+            if (selected < 0) return@launch
+            val option = options[selected]
+            val name = names[option.candidate] ?: option.candidate.value
+            if (confirm("Один HTTPS HEAD-запрос к ${option.host}:443 через «$name»? До 10 секунд и 16 КиБ TLS-потока. DNS и накладные расходы туннеля не включены. Штатные DIRECT/BLOCK не обходятся; основное подключение не изменится.")) runProbe(option)
         }
     }
 
@@ -181,6 +197,11 @@ class ServiceProfilesDialog(
             if (s.learningEnabled || confirm(LEARNING)) save { editor.learning(s, !s.learningEnabled) }
         }
         if (s.learningEnabled) {
+            actions += (if (s.alternativeProbesEnabled) "Выключить пробы альтернатив" else "Разрешить пробы альтернатив") to {
+                if (s.alternativeProbesEnabled || confirm("При следующем обычном локальном подключении подготовить до четырёх допустимых альтернатив? Сетевой запрос будет только после выбора сервера и назначения. Без второго ядра и смены текущего сервера.")) {
+                    save { editor.alternatives(s, !s.alternativeProbesEnabled) }
+                }
+            }
             actions += "Проба сервиса" to { chooseProbe(s) }
             actions += "Сравнение сервисных задержек" to { chooseProbe(s, compare = true) }
         }

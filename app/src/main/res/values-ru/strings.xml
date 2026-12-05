@@ -1222,6 +1222,11 @@
     <string name="service_compare_suggest">По HTTPS-задержке стоит проверить сервер «%1$s». Подключение не изменено.</string>
     <string name="service_compare_no_advice">Достаточного преимущества не подтверждено; переключение не предлагается.</string>
     <string name="service_compare_empty">Нет свежих замеров.</string>
+    <string name="service_alternative_on">Разрешить пробы альтернатив</string>
+    <string name="service_alternative_off">Выключить пробы альтернатив</string>
+    <string name="service_alternative_note">При следующем обычном локальном подключении подготовить до четырёх допустимых альтернатив? Запрос потребует отдельного подтверждения сервера и назначения. Без второго ядра и смены текущего подключения.</string>
+    <string name="service_probe_candidate">Сервер для пробы</string>
+    <string name="service_probe_confirm_candidate">Отправить один HTTPS HEAD-запрос к %1$s:443 через %2$s? До 10 секунд и 16 КиБ TLS-потока; DNS и накладные расходы туннеля не входят в лимит. Правила DIRECT и BLOCK не обходятся. Основное подключение не изменится.</string>
     <string name="service_probe_title">Проба сервиса</string>
     <string name="service_probe_unavailable">Нужны обычное подключение Xray в режиме локального прокси, включённое обучение и точный разрешённый домен в активном профиле.</string>
     <string name="service_probe_confirm">Отправить один HTTPS HEAD-запрос к %1$s:443? До 10 секунд и 16 КиБ TLS-потока. DNS и накладные расходы туннеля не входят в лимит. Штатная маршрутизация; без смены сервера.</string>

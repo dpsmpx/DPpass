@@ -854,7 +854,7 @@ class DPpassVpnService : VpnService() {
                     }
                     if (relay == null && local != null) {
                         val owned = report.session
-                        core.serviceProbeController.bind(owned) {
+                        core.serviceProbeController.bind(owned, report.configurationRevision) {
                             val net = NetworkCheck.underlying(this@DPpassVpnService)
                             val handle = net.network?.networkHandle ?: return@bind null
                             if (TunnelState.status.value !is TunnelStatus.Connected) return@bind null

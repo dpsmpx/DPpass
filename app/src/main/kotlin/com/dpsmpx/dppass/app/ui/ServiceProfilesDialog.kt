@@ -84,11 +84,30 @@ class ServiceProfilesDialog(private val host: Host) {
                         showComparison(choice)
                         return@setItems
                     }
-                    dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_title)
-                        .setMessage(context.getString(R.string.service_probe_confirm, choice.host))
-                        .setPositiveButton(android.R.string.ok) { _, _ -> runProbe(choice) }
-                        .setNegativeButton(android.R.string.cancel, null))
+                    chooseCandidate(choice)
                 }.setNegativeButton(android.R.string.cancel, null))
+        }
+    }
+
+    private fun chooseCandidate(choice: ServiceProbeChoice) {
+        val core = host.graph?.core ?: return
+        host.scope.launch {
+            val (options, names) = withContext(Dispatchers.IO) {
+                (listOf(choice) + core.serviceProbeController.alternatives(choice)) to
+                    core.activation.state.activeConfig?.profiles.orEmpty().associate { it.id to it.name }
+            }
+            fun review(selected: ServiceProbeChoice) {
+                val name = names[selected.candidate] ?: selected.candidate.value
+                dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_title)
+                    .setMessage(context.getString(R.string.service_probe_confirm_candidate, selected.host, name))
+                    .setPositiveButton(android.R.string.ok) { _, _ -> runProbe(selected) }
+                    .setNegativeButton(android.R.string.cancel, null))
+            }
+            if (options.size == 1) review(choice)
+            else dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_candidate)
+                .setItems(options.mapIndexed { i, option ->
+                    (names[option.candidate] ?: option.candidate.value) + if (i == 0) label(R.string.service_compare_current) else ""
+                }.toTypedArray()) { _, i -> review(options[i]) }.setNegativeButton(android.R.string.cancel, null))
         }
     }
 
@@ -159,6 +178,10 @@ class ServiceProfilesDialog(private val host: Host) {
             else confirm(R.string.service_learning_note) { save { editor.learning(state, true) } }
         }
         if (state.learningEnabled) {
+            actions += label(if (state.alternativeProbesEnabled) R.string.service_alternative_off else R.string.service_alternative_on) to {
+                if (state.alternativeProbesEnabled) save { editor.alternatives(state, false) }
+                else confirm(R.string.service_alternative_note) { save { editor.alternatives(state, true) } }
+            }
             actions += label(R.string.service_probe_title) to { chooseProbe(state) }
             actions += label(R.string.service_compare_title) to { chooseProbe(state, compare = true) }
         }
