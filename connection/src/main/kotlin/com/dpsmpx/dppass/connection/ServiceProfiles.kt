@@ -25,6 +25,9 @@ data class ServiceLearningSummary(
     val key: ServiceLearningKey,
     val observations: Int,
     val lastMillis: Long,
+    val responseSamples: Int = 0,
+    val meanFirstByteMillis: Double? = null,
+    val meanFirstByteVariationMillis: Double = 0.0,
 )
 
 data class VersionedServiceDecision(val revision: Long, val decision: ServiceDecision)
@@ -46,6 +49,10 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         is Outcome.Failure -> result
         is Outcome.Success -> Outcome.Success(copyState(result.value.state))
     }
+
+    /** Cheap consent check for polling loops; no copy or disk write. */
+    @Synchronized
+    fun learningRevision(): Long? = load().valueOrNull()?.state?.takeIf { it.learningEnabled }?.revision
 
     /** Explicit edit: callers pass the revision they actually reviewed. */
     @Synchronized
@@ -98,7 +105,7 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
      * Explicit opt-in; callers cannot supply a claimed classification.
      * Recompute against the current revision. Only verified groups,
      * no weak hints, IP-only classifications, blocks or ambiguous matches.
-     * This counts sampled observations, NOT successes, bytes or RTT.
+     * Optional first-byte latency is not network RTT or proof of service success.
      */
     @Synchronized
     fun observe(
@@ -106,6 +113,7 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         observation: ServiceObservation,
         network: NetworkContext,
         executor: ServiceExecutor,
+        firstByteMillis: Long? = null,
     ): Outcome<Boolean> {
         val loaded = load()
         if (loaded is Outcome.Failure) return loaded
@@ -124,7 +132,15 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         val previous = learning[key]
         if (previous != null && now - previous.lastMillis < MIN_SAMPLE_INTERVAL_MILLIS) return Outcome.Success(false)
         if (previous == null && learning.size >= MAX_RECORDS) return Outcome.Success(false)
-        learning[key] = ServiceLearningSummary(key, ((previous?.observations ?: 0) + 1).coerceAtMost(MAX_COUNT), now)
+        val response = firstByteMillis?.takeIf { it in 0..StabilityStats.MAX_RTT_MILLIS }?.toDouble()
+        val mean = previous?.meanFirstByteMillis
+        val variation = previous?.meanFirstByteVariationMillis ?: 0.0
+        learning[key] = ServiceLearningSummary(
+            key, ((previous?.observations ?: 0) + 1).coerceAtMost(MAX_COUNT), now,
+            ((previous?.responseSamples ?: 0) + if (response != null) 1 else 0).coerceAtMost(MAX_COUNT),
+            if (response == null) mean else if (mean == null) response else mean + (response - mean) / 8.0,
+            if (response == null || mean == null) variation else variation + (kotlin.math.abs(response - mean) - variation) / 4.0,
+        )
         return Outcome.Success(true)
     }
 

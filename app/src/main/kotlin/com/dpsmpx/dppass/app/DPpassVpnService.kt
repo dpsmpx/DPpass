@@ -27,6 +27,9 @@ import com.dpsmpx.dppass.connection.Degradation
 import com.dpsmpx.dppass.connection.HealthChecker
 import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.connection.SessionSupervisor
+import com.dpsmpx.dppass.connection.ServiceFlowSampler
+import com.dpsmpx.dppass.connection.ServiceExecutor
+import com.dpsmpx.dppass.connection.NetworkContext
 import com.dpsmpx.dppass.connection.StabilityObservation
 import com.dpsmpx.dppass.connection.UsageMeter
 import com.dpsmpx.dppass.connection.Zapret2Backend
@@ -1276,6 +1279,7 @@ class DPpassVpnService : VpnService() {
             val firstDownstream = timing?.let { ConnectionPerformance.FirstDownstream(it.started, it.at) }
             val graph = AppGraph.graph(this@DPpassVpnService)
             val owners = graph.owners
+            val serviceSampler = ServiceFlowSampler(core.serviceProfiles)
             var diagUp = 0L
             var diagDown = 0L
             var lastLocalPath = pathState?.baseline
@@ -1295,7 +1299,27 @@ class DPpassVpnService : VpnService() {
                 core.usage.record(usage.delta(stats), underlyingType)?.let { UsageAlerts.show(this@DPpassVpnService, core, it) }
                 // Журнал уникальных соединений (D-106) пополняется и с закрытым экраном: закрытые ядро держит
                 // 5 минут, опроса раз в 10 с хватает. Без журнала опрашивать незачем — таблицу опрашивает её экран.
-                if (ticks++ % ANALYZER_EVERY_TICKS == 0L && core.analyzer.settings().let { it.enabled && it.keepUnique }) core.analyzer.poll(owners)
+                if (ticks++ % ANALYZER_EVERY_TICKS == 0L) {
+                    val settings = core.analyzer.settings()
+                    val learning = settings.enabled && localBackend == null && !viaRelay && core.serviceProfiles.learningRevision() != null
+                    if (learning) {
+                        val u = NetworkCheck.underlying(this@DPpassVpnService)
+                        val handle = u.network?.networkHandle
+                        if (handle != null) {
+                            val regime = sessionRegime?.takeIf { it.handle == handle }?.assessment
+                            val context = NetworkContext(u.type, regime?.restriction ?: RestrictionClass.UNKNOWN)
+                            core.analyzer.poll(owners) { snapshot ->
+                                serviceSampler.sample(snapshot, owners, context, handle, ServiceExecutor.XRAY, Clock.MONOTONIC.nowMillis())
+                            }
+                        } else {
+                            serviceSampler.reset()
+                            if (settings.keepUnique) core.analyzer.poll(owners)
+                        }
+                    } else {
+                        serviceSampler.reset()
+                        if (settings.enabled && settings.keepUnique) core.analyzer.poll(owners)
+                    }
+                }
                 // A successful DoH probe cannot prove that YouTube feed/CDN
                 // payloads arrived. Periodic privacy-safe transport counters
                 // make "connected but feed stalls" measurable in device logs.

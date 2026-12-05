@@ -9,6 +9,10 @@ import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.connection.SubscriptionRun
 import com.dpsmpx.dppass.connection.UsageAlert
 import com.dpsmpx.dppass.connection.UsageMeter
+import com.dpsmpx.dppass.connection.ServiceFlowSampler
+import com.dpsmpx.dppass.connection.ServiceExecutor
+import com.dpsmpx.dppass.connection.NetworkContext
+import com.dpsmpx.dppass.network.RestrictionClass
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.desktop.ui.UsageText
@@ -936,13 +940,33 @@ class DesktopSession(
         usageTick?.cancel()
         val meter = UsageMeter().also { usageMeter = it }
         usageTick = scope.launch(Dispatchers.IO) {
+            val serviceSampler = ServiceFlowSampler(graph.core.serviceProfiles)
             var ticks = 0L
             while (true) {
                 delay(USAGE_TICK_MILLIS)
                 recordUsage(s, meter)
                 // Журнал уникальных соединений (D-106) — и с закрытой вкладкой: раз в 10 с, пока он включён.
-                if (++ticks % ANALYZER_EVERY_TICKS == 0L && graph.core.analyzer.settings().let { it.enabled && it.keepUnique }) {
-                    graph.core.analyzer.poll(graph.owners)
+                if (++ticks % ANALYZER_EVERY_TICKS == 0L) {
+                    val core = graph.core
+                    val settings = core.analyzer.settings()
+                    val learning = settings.enabled && current?.viaRelay == false && core.serviceProfiles.learningRevision() != null
+                    if (learning) {
+                        val net = graph.networkCheck.observeNetwork()
+                        if (net.key != null) {
+                            // A restriction assessment may belong to a prior network.
+                            // Use the actual observed generation and unknown restriction.
+                            val context = NetworkContext(net.type, RestrictionClass.UNKNOWN)
+                            core.analyzer.poll(graph.owners) { snapshot ->
+                                serviceSampler.sample(snapshot, graph.owners, context, net.generation, ServiceExecutor.XRAY, Clock.MONOTONIC.nowMillis())
+                            }
+                        } else {
+                            serviceSampler.reset()
+                            if (settings.keepUnique) core.analyzer.poll(graph.owners)
+                        }
+                    } else {
+                        serviceSampler.reset()
+                        if (settings.enabled && settings.keepUnique) core.analyzer.poll(graph.owners)
+                    }
                 }
             }
         }

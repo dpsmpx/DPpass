@@ -48,6 +48,9 @@ data class UniqueEntry(val key: UniqueKey, val count: Long, val lastMillis: Long
 fun interface ConnectionOwners {
     fun owner(c: EngineConnection): String?
 
+    /** Exact, unambiguous flow attribution only. Legacy display owners are hints. */
+    fun verifiedOwner(c: EngineConnection): String? = null
+
     companion object {
         val NONE: ConnectionOwners = ConnectionOwners { null }
     }
@@ -344,13 +347,14 @@ class ConnectionAnalyzer(
     }
 
     /** Снимок ядра → строки таблицы; при «Сохранять уникальные» — и пополнение журнала. */
-    fun poll(owners: ConnectionOwners = ConnectionOwners.NONE): AnalyzerView = synchronized(lock) {
+    fun poll(owners: ConnectionOwners = ConnectionOwners.NONE, observe: ((EngineConnections) -> Unit)? = null): AnalyzerView = synchronized(lock) {
         val st = current()
         val snap = engine.connections()
         if (!st.enabled || snap == null) {
             seen.clear()
             return AnalyzerView(st, snap != null, emptyList(), 0, snap?.malformed ?: 0, journal?.size ?: 0, full)
         }
+        if (snap.enabled) observe?.invoke(snap)
         val now = clock.nowMillis()
         val byHost = HashMap<String, IntArray>()
         val parts = snap.connections.map { c ->
