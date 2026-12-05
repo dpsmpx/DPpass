@@ -230,6 +230,7 @@ type trackingDispatcher struct {
 	admission serviceAdmission
 	inner     *dispatcher.DefaultDispatcher
 	outbounds outbound.Manager
+	router routing.Router
 }
 
 func init() {
@@ -239,6 +240,7 @@ func init() {
 		// Те же зависимости, что у фабрики Xray: и порядок готовности тот же.
 		if err := core.RequireFeatures(ctx, func(om outbound.Manager, router routing.Router, pm policy.Manager, sm stats.Manager, _ dns.Client) error {
 			d.outbounds = om
+			d.router = router
 			return d.inner.Init(&dispatcher.Config{}, om, router, pm, sm)
 		}); err != nil {
 			return nil, err

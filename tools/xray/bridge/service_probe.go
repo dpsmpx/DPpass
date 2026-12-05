@@ -17,6 +17,8 @@ import (
 
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
+	"github.com/xtls/xray-core/common"
+	routingsession "github.com/xtls/xray-core/features/routing/session"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/routing"
 )
@@ -79,6 +81,17 @@ type serviceProbeDial func(context.Context) (net.Conn, func() bool, error)
 // redirects, no retry. A non-proxy route is never recorded as server
 // evidence. Only a verified proxy response is returned as success.
 func ProbeServiceHTTPS(token int64, host string, maxBytes int, timeout time.Duration) ServiceProbeResult {
+	return probeServiceHTTPSVia(token, host, proxyTag, maxBytes, timeout)
+}
+
+// ProbeServiceCandidateHTTPS uses only a precompiled reserved slot, and only
+// when the identical local destination would ordinarily be sent to proxy.
+func ProbeServiceCandidateHTTPS(token int64, host string, slot int, maxBytes int, timeout time.Duration) ServiceProbeResult {
+	if slot < 0 || slot >= 4 { return ServiceProbeResult{} }
+	return probeServiceHTTPSVia(token, host, "dppass:service-probe:"+string(rune('0'+slot)), maxBytes, timeout)
+}
+
+func probeServiceHTTPSVia(token int64, host, tag string, maxBytes int, timeout time.Duration) ServiceProbeResult {
 	if token <= 0 || !validServiceDomain(host) || !strings.Contains(host, ".") ||
 		maxBytes < 1 || maxBytes > maxServiceProbeBytes || timeout <= 0 || timeout > maxServiceProbeTime {
 		return ServiceProbeResult{}
@@ -104,14 +117,23 @@ func ProbeServiceHTTPS(token int64, host string, maxBytes int, timeout time.Dura
 	result := serviceProbeHTTPS(ctx, host, maxBytes, probeRoots, func(ctx context.Context) (net.Conn, func() bool, error) {
 		// The same admission gate as a genuine local proxy flow, while
 		// excluding the synthetic measurement from passive learning.
-		ob := &session.Outbound{}
+		ob := &session.Outbound{Target: dest, OriginalTarget: dest}
 		ctx = context.WithValue(ctx, serviceProbeContextKey{}, true)
 		ctx = session.ContextWithInbound(ctx, &session.Inbound{Tag: localTag})
 		ctx = session.ContextWithOutbounds(ctx, []*session.Outbound{ob})
+		if tag != proxyTag {
+			d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher)
+			if !ok || !d.serviceCandidateAllowed(ctx, dest, tag) || ctx.Err() != nil {
+				return nil, nil, errServiceAdmission
+			}
+			// Only the internal probe context may force this reserved outbound.
+			// Dispatch still performs live admission, including revocation.
+			ctx = session.SetForcedOutboundTagToContext(ctx, tag)
+		}
 		conn, err := core.Dial(ctx, inst, dest)
 		// Read ob.Tag only after TLS response bytes establish the same
 		// happens-before edge used by the existing connection tracker.
-		return conn, func() bool { return ob.Tag == proxyTag }, err
+		return conn, func() bool { return ob.Tag == tag }, err
 	})
 	mu.Lock()
 	same := current == inst && serviceProbeGeneration == token && companion == nil
@@ -120,6 +142,23 @@ func ProbeServiceHTTPS(token int64, host string, maxBytes int, timeout time.Dura
 		result.Verified = false
 	}
 	return result
+}
+
+// Check the base route before forcing the alternative; rule error is
+// not permission to fall back. The normal admission check runs again in
+// Dispatch under its own lock, fencing concurrent policy changes.
+func (d *trackingDispatcher) serviceCandidateAllowed(ctx context.Context, dest xnet.Destination, tag string) bool {
+	if ctx.Value(serviceProbeContextKey{}) == nil || !d.admission.covered(ctx) ||
+		d.admission.blocks(ctx, dest) || d.outbounds.GetHandler(tag) == nil || d.router == nil {
+		return false
+	}
+	route, err := d.router.PickRoute(routingsession.AsRoutingContext(ctx))
+	if err == nil {
+		return route.GetOutboundTag() == proxyTag && d.outbounds.GetHandler(proxyTag) != nil
+	}
+	if err != common.ErrNoClue { return false }
+	handler := d.outbounds.GetDefaultHandler()
+	return handler != nil && handler.Tag() == proxyTag
 }
 
 // Bound both directions at the actual virtual connection, before I/O.

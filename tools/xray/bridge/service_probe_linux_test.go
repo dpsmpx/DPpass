@@ -9,6 +9,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+
+	xnet "github.com/xtls/xray-core/common/net"
+	"github.com/xtls/xray-core/common/session"
+	"github.com/xtls/xray-core/features/routing"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -70,4 +75,41 @@ func TestServiceProbeRejectsStaleTokenAndLiveFirewall(t *testing.T) {
 	if x := ProbeServiceHTTPS(token, "example.invalid", 1024, time.Second); x.Verified || x.Bytes != 0 {
 		t.Fatalf("stale generation: %+v", x)
 	}
+}
+
+
+func TestServiceCandidateRequiresBaseProxyAndCurrentAdmission(t *testing.T) {
+	setup(t)
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil { t.Fatal(err) }
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	config := cfg(fmt.Sprintf(`{"tag":"dppass:local","listen":"127.0.0.1","port":%d,"protocol":"socks","settings":{"auth":"password","accounts":[{"user":"test","pass":"test"}],"udp":true}}`, port),
+		`"routing":{"domainStrategy":"AsIs","rules":[{"type":"field","domain":["full:direct.example"],"outboundTag":"direct"},{"type":"field","domain":["full:block.example"],"outboundTag":"block"}]}`)
+	config = []byte(strings.Replace(string(config), `{"tag": "block", "protocol": "blackhole"}`,
+		`{"tag": "block", "protocol": "blackhole"}, {"tag":"direct","protocol":"freedom"}, {"tag":"dppass:service-probe:0","protocol":"blackhole"}`, 1))
+	if err := StartWithServiceAdmission(config, NoTun, nil, []byte("v1\t0\t1\tlocal\nf:denied.example\t-\ttcp\t443")); err != nil { t.Fatal(err) }
+	d, ok := current.GetFeature(routing.DispatcherType()).(*trackingDispatcher)
+	if !ok { t.Fatal("missing tracking dispatcher") }
+	allowed := func(host, tag string, internal bool) bool {
+		dest := xnet.TCPDestination(xnet.DomainAddress(host), 443)
+		ctx := session.ContextWithInbound(context.Background(), &session.Inbound{Tag: localTag})
+		ctx = session.ContextWithOutbounds(ctx, []*session.Outbound{{Target: dest, OriginalTarget: dest}})
+		if internal { ctx = context.WithValue(ctx, serviceProbeContextKey{}, true) }
+		return d.serviceCandidateAllowed(ctx, dest, tag)
+	}
+	if !allowed("allowed.example", "dppass:service-probe:0", true) { t.Fatal("default proxy route rejected") }
+	for _, host := range []string{"direct.example", "block.example", "denied.example"} {
+		if allowed(host, "dppass:service-probe:0", true) { t.Fatal("non-proxy or denied route allowed") }
+		if result := ProbeServiceCandidateHTTPS(ServiceProbeToken(), host, 0, 1024, time.Second); result.Verified || result.Bytes != 0 {
+			t.Fatalf("unexpected I/O: %+v", result)
+		}
+	}
+	if allowed("allowed.example", "dppass:service-probe:1", true) || allowed("allowed.example", "dppass:service-probe:0", false) {
+		t.Fatal("absent or public slot allowed")
+	}
+	if result := ProbeServiceCandidateHTTPS(ServiceProbeToken(), "allowed.example", 4, 1024, time.Second); result.Verified || result.Bytes != 0 {
+		t.Fatalf("invalid slot: %+v", result)
+	}
+	if !Running() { t.Fatal("probe stopped current core") }
 }
