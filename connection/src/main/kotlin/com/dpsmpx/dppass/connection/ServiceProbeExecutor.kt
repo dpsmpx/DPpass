@@ -1,7 +1,6 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.core.Clock
-import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
 import kotlinx.coroutines.sync.Mutex
