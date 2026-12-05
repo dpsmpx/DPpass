@@ -127,6 +127,9 @@ jobs:
       - name: Run protected TCP/QUIC AUTO, planner and Alpine tests
         working-directory: tools/xray
         run: go test -count=1 ./localdpi ./localdpi/native ./bridge ./zapret2 ./cmd/zapret2-alpine ./workerproc
+      - name: Race-check worker socket protection and private IPC
+        working-directory: tools/xray
+        run: go test -race -count=2 ./workerproc
       - name: Race-check connection analyzer privacy and lifecycle
         working-directory: tools/xray
         run: go test -race -count=3 -run '^(TestConnTracker|TestDispatchLinksEndTheConnection|TestDispatchFailureKeepsTheRoute)' ./bridge
