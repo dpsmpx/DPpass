@@ -167,7 +167,10 @@ class DPpassCore(
     /** In-memory scheduler and explicit session-bound executor; no automatic transport registered. */
     val serviceProbes = ServiceProbeScheduler(serviceProfiles)
     val serviceProbeExecutor = ServiceProbeExecutor(serviceProfiles, serviceProbes)
-    val serviceProbeController = ServiceProbeController(serviceProfiles, serviceProbes, serviceProbeExecutor)
+    val serviceProbeController = ServiceProbeController(
+        serviceProfiles, serviceProbes, serviceProbeExecutor,
+        configurationRevision = { activation.state.active?.revision },
+    )
 
     fun restore(): List<Diagnostic> = activation.restore().also { it.forEach(log::diagnostic) }
 

@@ -45,7 +45,9 @@ internal class ServiceProbeComparison(private val clock: Clock = Clock.MONOTONIC
     private val book = LinkedHashMap<Key, Series>()
 
     @Synchronized
-    fun enter(scope: ServiceComparisonScope): Boolean = synchronize(scope, now() ?: return false)
+    fun enter(scope: ServiceComparisonScope): Boolean {
+        return synchronize(scope, now() ?: return false)
+    }
 
     @Synchronized
     fun clear() {

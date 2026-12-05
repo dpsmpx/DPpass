@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.connection
 
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
@@ -35,8 +36,11 @@ class ServiceProbeController(
     private val scheduler: ServiceProbeScheduler,
     private val executor: ServiceProbeExecutor,
     private val transport: ServiceProbeTransport = EngineServiceProbeTransport,
+    private val configurationRevision: () -> Long? = { null },
+    clock: Clock = Clock.MONOTONIC,
 ) {
-    private class Binding(val session: EngineSession, val scope: () -> ServiceProbeScope?) {
+    private val comparison = ServiceProbeComparison(clock)
+    private class Binding(val session: EngineSession, val configurationRevision: Long?, val scope: () -> ServiceProbeScope?) {
         @Volatile var networkVersion = 0L
     }
     @Volatile private var owner: Binding? = null
@@ -45,7 +49,15 @@ class ServiceProbeController(
     @Synchronized
     fun bind(session: EngineSession, scope: () -> ServiceProbeScope?) {
         scheduler.invalidateEpoch()
-        owner = if ((session as? ServiceProbeEngineSession)?.serviceProbeAvailable() == true) Binding(session, scope) else null
+        owner = if ((session as? ServiceProbeEngineSession)?.serviceProbeAvailable() == true) {
+            Binding(session, configurationRevision(), scope)
+        } else {
+            comparison.clear()
+            null
+        }
+        val live = current()
+        val comparisonScope = live?.let(::comparisonScope)
+        if (comparisonScope != null) comparison.enter(comparisonScope) else comparison.clear()
     }
 
     @Synchronized
@@ -61,6 +73,7 @@ class ServiceProbeController(
         if (b.session !== session) return
         if (b.networkVersion == Long.MAX_VALUE) owner = null else b.networkVersion++
         scheduler.invalidateEpoch()
+        comparison.clear()
     }
 
     @Synchronized
@@ -71,6 +84,7 @@ class ServiceProbeController(
             if (b.networkVersion == Long.MAX_VALUE) owner = null else b.networkVersion++
         }
         scheduler.invalidateEpoch()
+        comparison.clear()
     }
 
     private fun current(): ServiceProbeSession? {
@@ -80,6 +94,51 @@ class ServiceProbeController(
         ) return null
         val scope = b.scope() ?: return null
         return ServiceProbeSession(b.session, scope.copy(ownerNetworkVersion = b.networkVersion)).takeIf { owner === b }
+    }
+
+    private fun comparisonScope(live: ServiceProbeSession): ServiceComparisonScope? {
+        val binding = owner ?: return null
+        val rev = profiles.learningRevision() ?: return null
+        val config = configurationRevision() ?: return null
+        if (binding.session !== live.session || binding.configurationRevision != config) return null
+        val compiled = live.session.compiled
+        return ServiceComparisonScope(rev, config, live.scope.network, live.scope.generation,
+            compiled.backendId, compiled.backendVersion)
+    }
+
+    private fun target(approval: ServiceProbeApproval) = ServiceComparisonTarget(
+        approval.key.profile, approval.key.group, approval.key.selector, approval.host,
+    )
+
+    /** No new probe and no switch: display recent successful HTTPS times
+     * only for the exact reviewed endpoint and current configuration. */
+    @Synchronized
+    fun compare(choice: ServiceProbeChoice): ServiceLatencyComparison {
+        val empty = ServiceLatencyComparison(emptyList(), null)
+        val approval = choice.approval
+        val live = current() ?: return empty
+        if (live.session !== approval.session || live.scope != approval.scope ||
+            profiles.learningRevision() != approval.revision
+        ) return empty
+        val scope = comparisonScope(live) ?: return empty
+        val intent = profiles.approvedProbeIntent(approval.revision, approval.host, approval.key.selector) ?: return empty
+        if (intent.profile != approval.key.profile || intent.group != approval.key.group) return empty
+        return comparison.compare(scope, target(approval), approval.key.candidate, live.session.compiled.checksum,
+            intent.strategy, intent.windowMillis)
+    }
+
+    @Synchronized
+    private fun recordComparison(approval: ServiceProbeApproval, sample: ServiceProbeOutcome) {
+        if (sample.result != ServiceProbeResult.VERIFIED_SUCCESS) return
+        val elapsed = sample.rttMillis ?: return
+        val live = current() ?: return
+        if (live.session !== approval.session || live.scope != approval.scope ||
+            profiles.learningRevision() != approval.revision
+        ) return
+        val scope = comparisonScope(live) ?: return
+        val intent = profiles.approvedProbeIntent(approval.revision, approval.host, approval.key.selector) ?: return
+        if (intent.profile != approval.key.profile || intent.group != approval.key.group) return
+        comparison.record(scope, target(approval), approval.key.candidate, live.session.compiled.checksum, elapsed, intent.windowMillis)
     }
 
     fun choices(reviewedRevision: Long): List<ServiceProbeChoice> {
@@ -121,6 +180,7 @@ class ServiceProbeController(
             return when (status) {
                 ServiceProbeExecution.RECORDED -> {
                     val sample = checkNotNull(measurement)
+                    recordComparison(approval, sample)
                     ServiceProbeRequestResult(ServiceProbeRequestStatus.RECORDED, sample.rttMillis, sample.transferredBytes)
                 }
                 ServiceProbeExecution.BUSY -> {
