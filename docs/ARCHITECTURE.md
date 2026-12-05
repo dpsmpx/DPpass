@@ -110,6 +110,10 @@ D-174: `PersonalVpnRendezvousHttps` — явный HTTPS client transport
 в connection/; `PersonalVpnRendezvousOwner` — локальная граница
 авторизации polling/reply. Нет сетевого брокера и автозапуска.
 
+D-175: `PersonalVpnRendezvousAdmission` ограничивает exchange
+одной парой и capability до server MAC/registry check. Реальный
+HTTPS listener только в JVM fixture, не в production.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

@@ -172,3 +172,50 @@ class PersonalVpnRendezvousOwner private constructor(
         }
     }
 }
+
+/**
+ * D-175: вход обмена для одной явно разрешённой пары. HTTP-оболочка
+ * передаёт credential из заголовка; ключи из wire — только область
+ * допуска, не доказательство личности. Серверный answer повторно
+ * проверяет MAC и живой реестр. Не открывает listener.
+ */
+class PersonalVpnRendezvousAdmission private constructor(
+    private val serverPublicKey: String,
+    private val clientPublicKey: String,
+    private val digest: ByteArray,
+) {
+    fun exchange(
+        credential: Secret,
+        request: ByteArray,
+        answer: (ByteArray) -> Outcome<ByteArray>,
+    ): Outcome<ByteArray> {
+        val presented = tokenDigest(credential) ?: return refused()
+        if (!MessageDigest.isEqual(digest, presented) || request.size != PersonalVpnRendezvous.REQUEST_BYTES) return refused()
+        val snapshot = request.copyOf()
+        if (PersonalVpnRendezvous.requestedClient(snapshot) != clientPublicKey ||
+            Base64.getEncoder().encodeToString(snapshot.copyOfRange(1, 33)) != serverPublicKey
+        ) return refused()
+        return when (val result = answer(snapshot)) {
+            is Outcome.Failure -> refused()
+            is Outcome.Success -> if (result.value.size in 30..PersonalVpnRendezvous.MAX_RESPONSE) {
+                Outcome.Success(result.value.copyOf())
+            } else refused()
+        }
+    }
+
+    companion object {
+        fun create(
+            serverPublicKey: String,
+            clientPublicKey: String,
+            credential: Secret,
+        ): Outcome<PersonalVpnRendezvousAdmission> {
+            val digest = tokenDigest(credential) ?: return refused()
+            if (WireGuardKeys.canonical(serverPublicKey) != serverPublicKey ||
+                WireGuardKeys.canonical(clientPublicKey) != clientPublicKey || serverPublicKey == clientPublicKey
+            ) return refused()
+            return Outcome.Success(PersonalVpnRendezvousAdmission(serverPublicKey, clientPublicKey, digest))
+        }
+
+        private fun refused() = Outcome.failure(DiagCode.PAIRING_REFUSED, "допуск rendezvous не подтверждён")
+    }
+}
