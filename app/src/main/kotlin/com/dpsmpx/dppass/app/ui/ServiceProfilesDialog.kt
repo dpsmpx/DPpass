@@ -13,6 +13,11 @@ import com.dpsmpx.dppass.connection.ServiceFirewallStatus
 import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.connection.ServiceProfileEditor
 import com.dpsmpx.dppass.connection.ServiceProbeChoice
+import com.dpsmpx.dppass.connection.ServiceProbeBatch
+import com.dpsmpx.dppass.connection.ServiceProbeBatchStatus
+import com.dpsmpx.dppass.connection.ServiceProbeRequestResult
+import com.dpsmpx.dppass.core.ProfileId
+import java.util.concurrent.atomic.AtomicBoolean
 import com.dpsmpx.dppass.connection.ServiceProbeRequestStatus
 import com.dpsmpx.dppass.connection.ServiceProfileState
 import com.dpsmpx.dppass.connection.ServiceSelectorText
@@ -92,9 +97,10 @@ class ServiceProfilesDialog(private val host: Host) {
     private fun chooseCandidate(choice: ServiceProbeChoice) {
         val core = host.graph?.core ?: return
         host.scope.launch {
-            val (options, names) = withContext(Dispatchers.IO) {
-                (listOf(choice) + core.serviceProbeController.alternatives(choice)) to
-                    core.activation.state.activeConfig?.profiles.orEmpty().associate { it.id to it.name }
+            val (options, names, batch) = withContext(Dispatchers.IO) {
+                Triple(listOf(choice) + core.serviceProbeController.alternatives(choice),
+                    core.activation.state.activeConfig?.profiles.orEmpty().associate { it.id to it.name },
+                    core.serviceProbeController.prepareBatch(choice))
             }
             fun review(selected: ServiceProbeChoice) {
                 val name = names[selected.candidate] ?: selected.candidate.value
@@ -103,11 +109,64 @@ class ServiceProfilesDialog(private val host: Host) {
                     .setPositiveButton(android.R.string.ok) { _, _ -> runProbe(selected) }
                     .setNegativeButton(android.R.string.cancel, null))
             }
-            if (options.size == 1) review(choice)
+            val labels = options.mapIndexed { i, option ->
+                (names[option.candidate] ?: option.candidate.value) + if (i == 0) label(R.string.service_compare_current) else ""
+            } + if (batch != null) listOf(label(R.string.service_batch_title)) else emptyList()
+            if (labels.size == 1) review(choice)
             else dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_candidate)
-                .setItems(options.mapIndexed { i, option ->
-                    (names[option.candidate] ?: option.candidate.value) + if (i == 0) label(R.string.service_compare_current) else ""
-                }.toTypedArray()) { _, i -> review(options[i]) }.setNegativeButton(android.R.string.cancel, null))
+                .setItems(labels.toTypedArray()) { _, i ->
+                    if (i < options.size) review(options[i])
+                    else if (batch != null) reviewBatch(batch, names)
+                }.setNegativeButton(android.R.string.cancel, null))
+        }
+    }
+
+    private fun reviewBatch(batch: ServiceProbeBatch, names: Map<ProfileId, String>) {
+        val listed = batch.candidates.joinToString("\n") { "• " + (names[it] ?: it.value) }
+        val message = context.getString(R.string.service_batch_confirm, batch.host, batch.maxStreamBytes / 1024,
+            batch.maxIoMillis / 1000) + "\n\n" + listed
+        dialog(AlertDialog.Builder(context).setTitle(R.string.service_batch_title).setMessage(message)
+            .setPositiveButton(android.R.string.ok) { _, _ -> runBatch(batch, names) }
+            .setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun runBatch(batch: ServiceProbeBatch, names: Map<ProfileId, String>) {
+        val core = host.graph?.core ?: return
+        val stop = AtomicBoolean(false)
+        val total = batch.candidates.size
+        val progress = dialog(AlertDialog.Builder(context).setTitle(R.string.service_batch_title)
+            .setMessage(context.getString(R.string.service_batch_progress, 0, total))
+            .setCancelable(false).setNegativeButton(R.string.service_batch_stop, null))
+        progress.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+            stop.set(true)
+            progress.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = false
+            progress.setMessage(label(R.string.service_batch_stopping))
+        }
+        host.scope.launch {
+            var completed = 0
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    core.serviceProbeController.runBatch(batch, stop::get) { row ->
+                        withContext(Dispatchers.Main) {
+                            completed++
+                            if (!stop.get()) progress.setMessage(context.getString(R.string.service_batch_progress, completed, total) +
+                                "\n" + (names[row.candidate] ?: row.candidate.value) + ": " + probeMessage(row.result))
+                        }
+                    }
+                }
+            } finally {
+                progress.dismiss()
+            }
+            val status = when (result.status) {
+                ServiceProbeBatchStatus.COMPLETED -> label(R.string.service_batch_complete)
+                ServiceProbeBatchStatus.CANCELLED -> label(R.string.service_batch_cancelled)
+                ServiceProbeBatchStatus.STALE -> label(R.string.service_probe_stale)
+                ServiceProbeBatchStatus.BUSY -> label(R.string.service_probe_busy)
+            }
+            val rows = result.rows.map { (names[it.candidate] ?: it.candidate.value) + ": " + probeMessage(it.result) }
+            dialog(AlertDialog.Builder(context).setTitle(R.string.service_batch_title)
+                .setMessage((listOf(status) + rows).joinToString("\n\n"))
+                .setPositiveButton(android.R.string.ok) { _, _ -> show() })
         }
     }
 
@@ -137,17 +196,19 @@ class ServiceProfilesDialog(private val host: Host) {
         val core = host.graph?.core ?: return
         host.scope.launch {
             val result = withContext(Dispatchers.IO) { core.serviceProbeController.run(choice) }
-            val message = when (result.status) {
-                ServiceProbeRequestStatus.RECORDED -> context.getString(R.string.service_probe_success, result.elapsedMillis ?: 0L, result.streamBytes ?: 0)
-                ServiceProbeRequestStatus.LIMIT -> label(R.string.service_probe_limit)
-                ServiceProbeRequestStatus.BUSY -> label(R.string.service_probe_busy)
-                ServiceProbeRequestStatus.STALE -> label(R.string.service_probe_stale)
-                ServiceProbeRequestStatus.UNAVAILABLE -> label(R.string.service_probe_unavailable)
-                ServiceProbeRequestStatus.UNVERIFIED -> label(R.string.service_probe_unverified)
-            }
+            val message = probeMessage(result)
             dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_title).setMessage(message)
                 .setPositiveButton(android.R.string.ok) { _, _ -> show() })
         }
+    }
+
+    private fun probeMessage(result: ServiceProbeRequestResult): String = when (result.status) {
+        ServiceProbeRequestStatus.RECORDED -> context.getString(R.string.service_probe_success, result.elapsedMillis ?: 0L, result.streamBytes ?: 0)
+        ServiceProbeRequestStatus.LIMIT -> label(R.string.service_probe_limit)
+        ServiceProbeRequestStatus.BUSY -> label(R.string.service_probe_busy)
+        ServiceProbeRequestStatus.STALE -> label(R.string.service_probe_stale)
+        ServiceProbeRequestStatus.UNAVAILABLE -> label(R.string.service_probe_unavailable)
+        ServiceProbeRequestStatus.UNVERIFIED -> label(R.string.service_probe_unverified)
     }
 
     private fun menu(editor: ServiceProfileEditor, state: ServiceProfileState, live: ServiceFirewallStatus?) {

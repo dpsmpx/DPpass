@@ -7,6 +7,12 @@ import com.dpsmpx.dppass.connection.ServiceProfileEditor
 import com.dpsmpx.dppass.connection.ServiceProbeController
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.connection.ServiceProbeChoice
+import com.dpsmpx.dppass.connection.ServiceProbeBatch
+import com.dpsmpx.dppass.connection.ServiceProbeBatchStatus
+import com.dpsmpx.dppass.connection.ServiceProbeRequestResult
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.JButton
+import javax.swing.WindowConstants
 import com.dpsmpx.dppass.connection.ServiceProbeRequestStatus
 import com.dpsmpx.dppass.connection.ServiceProfileState
 import com.dpsmpx.dppass.connection.ServiceProfiles
@@ -118,15 +124,78 @@ class ServiceProfilesDialog(
         if (busy) return
         busy = true
         scope.launch(Edt) {
-            val (options, names) = withContext(Dispatchers.IO) { (listOf(choice) + probes.alternatives(choice)) to candidateNames() }
+            val (options, names, batch) = withContext(Dispatchers.IO) {
+                Triple(listOf(choice) + probes.alternatives(choice), candidateNames(), probes.prepareBatch(choice))
+            }
             busy = false
-            val selected = if (options.size == 1) 0 else choose("Сервер для пробы", options.mapIndexed { i, option ->
+            val labels = options.mapIndexed { i, option ->
                 (names[option.candidate] ?: option.candidate.value) + if (i == 0) " (текущий)" else ""
-            }, "Выберите сервер только для измерения. Действующее подключение не изменится.")
+            } + if (batch != null) listOf("Измерить все подготовленные серверы") else emptyList()
+            val selected = if (labels.size == 1) 0 else choose("Сервер для пробы", labels,
+                "Выберите сервер или серию измерений. Действующее подключение не изменится.")
             if (selected < 0) return@launch
+            if (selected == options.size && batch != null) {
+                reviewBatch(batch, names)
+                return@launch
+            }
             val option = options[selected]
             val name = names[option.candidate] ?: option.candidate.value
             if (confirm("Один HTTPS HEAD-запрос к ${option.host}:443 через «$name»? До 10 секунд и 16 КиБ TLS-потока. DNS и накладные расходы туннеля не включены. Штатные DIRECT/BLOCK не обходятся; основное подключение не изменится.")) runProbe(option)
+        }
+    }
+
+    private fun reviewBatch(batch: ServiceProbeBatch, names: Map<ProfileId, String>) {
+        val listed = batch.candidates.joinToString("\n") { "• " + (names[it] ?: it.value) }
+        val message = "По одному HTTPS HEAD-запросу к ${batch.host}:443 через перечисленные серверы. " +
+            "Не более ${batch.maxStreamBytes / 1024} КиБ TLS-потока и ${batch.maxIoMillis / 1000} секунд I/O; DNS и накладные расходы не включены. " +
+            "Общий часовой лимит действует. Без изменения основного подключения.\n\n$listed"
+        if (confirm(message)) runBatch(batch, names)
+    }
+
+    private fun runBatch(batch: ServiceProbeBatch, names: Map<ProfileId, String>) {
+        if (busy) return
+        busy = true
+        scope.launch(Edt) {
+            val stop = AtomicBoolean(false)
+            val total = batch.candidates.size
+            val progressText = JLabel("Обработано 0 из $total")
+            val cancel = JButton("Остановить после текущей пробы")
+            val pane = JOptionPane(progressText, JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION,
+                null, arrayOf(cancel), cancel)
+            val progress = pane.createDialog(parent, "Серия сервисных проб").apply {
+                isModal = false
+                defaultCloseOperation = WindowConstants.DO_NOTHING_ON_CLOSE
+            }
+            cancel.addActionListener {
+                stop.set(true)
+                cancel.isEnabled = false
+                progressText.text = "Остановка после текущей пробы…"
+            }
+            progress.isVisible = true
+            var completed = 0
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    probes.runBatch(batch, stop::get) {
+                        withContext(Edt) {
+                            completed++
+                            if (!stop.get()) progressText.text = "Обработано $completed из $total"
+                        }
+                    }
+                }
+            } finally {
+                progress.dispose()
+                busy = false
+            }
+            val status = when (result.status) {
+                ServiceProbeBatchStatus.COMPLETED -> "Серия завершена."
+                ServiceProbeBatchStatus.CANCELLED -> "Серия остановлена."
+                ServiceProbeBatchStatus.STALE -> "Сеть, сессия или профиль изменились. Серия остановлена."
+                ServiceProbeBatchStatus.BUSY -> "Другая проба уже выполняется."
+            }
+            val rows = result.rows.map { (names[it.candidate] ?: it.candidate.value) + ": " + probeMessage(it.result) }
+            JOptionPane.showMessageDialog(parent, (listOf(status) + rows).joinToString("\n\n"),
+                "Серия сервисных проб", JOptionPane.INFORMATION_MESSAGE)
+            show()
         }
     }
 
@@ -157,17 +226,19 @@ class ServiceProfilesDialog(
         scope.launch(Edt) {
             val result = withContext(Dispatchers.IO) { probes.run(choice) }
             busy = false
-            val message = when (result.status) {
-                ServiceProbeRequestStatus.RECORDED -> "Подтверждённый HTTPS-ответ: ${result.elapsedMillis} мс, ${result.streamBytes} байт TLS. Наблюдение записано локально."
-                ServiceProbeRequestStatus.LIMIT -> "Лимит проб, интервал или активная резервация. Повторите позднее."
-                ServiceProbeRequestStatus.BUSY -> "Другая проба уже выполняется."
-                ServiceProbeRequestStatus.STALE -> "Сеть, сессия или профиль изменились. Выберите назначение заново."
-                ServiceProbeRequestStatus.UNAVAILABLE -> PROBE_UNAVAILABLE
-                ServiceProbeRequestStatus.UNVERIFIED -> "Подтверждённого результата нет. Рейтинг сервера не изменён."
-            }
+            val message = probeMessage(result)
             JOptionPane.showMessageDialog(parent, message, "Проба сервиса", JOptionPane.INFORMATION_MESSAGE)
             show()
         }
+    }
+
+    private fun probeMessage(result: ServiceProbeRequestResult): String = when (result.status) {
+        ServiceProbeRequestStatus.RECORDED -> "Подтверждённый HTTPS-ответ: ${result.elapsedMillis} мс, ${result.streamBytes} байт TLS. Наблюдение записано локально."
+        ServiceProbeRequestStatus.LIMIT -> "Лимит проб, интервал или активная резервация. Повторите позднее."
+        ServiceProbeRequestStatus.BUSY -> "Другая проба уже выполняется."
+        ServiceProbeRequestStatus.STALE -> "Сеть, сессия или профиль изменились. Выберите назначение заново."
+        ServiceProbeRequestStatus.UNAVAILABLE -> PROBE_UNAVAILABLE
+        ServiceProbeRequestStatus.UNVERIFIED -> "Подтверждённого результата нет. Рейтинг сервера не изменён."
     }
 
     private fun menu(s: ServiceProfileState, live: ServiceFirewallStatus?) {

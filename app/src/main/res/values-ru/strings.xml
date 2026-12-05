@@ -1227,6 +1227,13 @@
     <string name="service_alternative_note">При следующем обычном локальном подключении подготовить до четырёх допустимых альтернатив? Запрос потребует отдельного подтверждения сервера и назначения. Без второго ядра и смены текущего подключения.</string>
     <string name="service_probe_candidate">Сервер для пробы</string>
     <string name="service_probe_confirm_candidate">Отправить один HTTPS HEAD-запрос к %1$s:443 через %2$s? До 10 секунд и 16 КиБ TLS-потока; DNS и накладные расходы туннеля не входят в лимит. Правила DIRECT и BLOCK не обходятся. Основное подключение не изменится.</string>
+    <string name="service_batch_title">Измерить все подготовленные серверы</string>
+    <string name="service_batch_confirm">Отправить по одному HTTPS HEAD-запросу к %1$s:443 через каждый перечисленный сервер? До %2$d КиБ TLS-потока и %3$d секунд I/O. DNS и накладные расходы не включены. Действует общий часовой лимит. Основное подключение не изменится.</string>
+    <string name="service_batch_progress">Обработано %1$d из %2$d серверов</string>
+    <string name="service_batch_stop">Остановить после текущей пробы</string>
+    <string name="service_batch_stopping">Остановка после текущей пробы…</string>
+    <string name="service_batch_complete">Серия измерений завершена.</string>
+    <string name="service_batch_cancelled">Серия измерений остановлена.</string>
     <string name="service_probe_title">Проба сервиса</string>
     <string name="service_probe_unavailable">Нужны обычное подключение Xray в режиме локального прокси, включённое обучение и точный разрешённый домен в активном профиле.</string>
     <string name="service_probe_confirm">Отправить один HTTPS HEAD-запрос к %1$s:443? До 10 секунд и 16 КиБ TLS-потока. DNS и накладные расходы туннеля не входят в лимит. Штатная маршрутизация; без смены сервера.</string>
