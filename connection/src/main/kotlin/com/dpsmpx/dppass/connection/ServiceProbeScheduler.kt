@@ -85,6 +85,31 @@ class ServiceProbeScheduler(
         // stable insertion order for equal priorities.
         val job = queue.values.firstOrNull { now - it.enqueued >= AGE_MILLIS }
             ?: queue.values.maxByOrNull { it.intent.priority } ?: return null
+        return reserve(scope, job, now)
+    }
+
+    /** Explicit single reviewed endpoint, never consume a different queued job. */
+    @Synchronized
+    internal fun reserveApproved(approval: ServiceProbeApproval): ServiceProbeTicket? {
+        val now = now() ?: return null
+        val scope = approval.scope
+        if (!synchronize(scope, now) || epoch?.revision != approval.revision || active != null ||
+            reservations.size >= MAX_PROBES_HOUR || (reservations.size + 1) * MAX_PROBE_BYTES > MAX_BYTES_HOUR ||
+            sequence == Long.MAX_VALUE
+        ) return null
+        val intent = profiles.approvedProbeIntent(approval.revision, approval.host, approval.key.selector) ?: return null
+        if (intent.profile != approval.key.profile || intent.group != approval.key.group ||
+            !Ids.isValid(approval.key.candidate.value)
+        ) return null
+        if (lastAdmission[approval.key]?.let { now - it < PER_KEY_INTERVAL } == true) return null
+        return reserve(scope, Job(approval.key, intent, now), now)
+    }
+
+    /** Discard session evidence and reservations in flight, not hourly spending. */
+    @Synchronized
+    internal fun invalidateEpoch() { clearEpoch() }
+
+    private fun reserve(scope: ServiceProbeScope, job: Job, now: Long): ServiceProbeTicket {
         queue.remove(job.key)
         lastAdmission[job.key] = now
         reservations.addLast(Reservation(now))
