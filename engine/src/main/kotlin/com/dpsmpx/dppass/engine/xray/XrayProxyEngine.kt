@@ -16,6 +16,7 @@ import com.dpsmpx.dppass.engine.NewFlowFirewallSession
 import com.dpsmpx.dppass.engine.ServiceFirewallApplied
 import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
 import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
+import com.dpsmpx.dppass.engine.ServiceRouteEngineSession
 import com.dpsmpx.dppass.core.Host
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.engine.CompiledServiceCandidate
@@ -400,7 +401,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         private val rt: XrayRuntime,
         private var confirmedFirewall: ServiceFirewallApplied?,
         private val probeToken: Long,
-    ) : EngineSession, NewFlowFirewallSession, ServiceProbeEngineSession {
+    ) : EngineSession, NewFlowFirewallSession, ServiceProbeEngineSession, ServiceRouteEngineSession {
         @Volatile
         private var state = EngineState.RUNNING
 
@@ -417,6 +418,24 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         override fun serviceProbeAvailable(): Boolean = synchronized(lock) {
             probeToken > 0 && current === this && state == EngineState.RUNNING
         }
+
+        override fun setServiceRoute(host: String, candidate: ProfileId, ttlMillis: Long): Boolean = synchronized(lock) {
+            if (!serviceProbeAvailable() || !validRouteHost(host) ||
+                ttlMillis !in 1..ServiceRouteEngineSession.MAX_LEASE_MILLIS) return@synchronized false
+            val slot = compiled.serviceProbeCandidates.indexOfFirst { it.profileId == candidate }
+            if (slot !in 0..3 || compiled.serviceProbeCandidates[slot].tag != "dppass:service-probe:$slot") return@synchronized false
+            rt.setServiceRoute(probeToken, host, slot, ttlMillis.toInt())
+        }
+
+        override fun removeServiceRoute(host: String): Boolean = synchronized(lock) {
+            serviceProbeAvailable() && validRouteHost(host) && rt.setServiceRoute(probeToken, host, -1, 0)
+        }
+
+        override fun clearServiceRoutes(): Boolean = synchronized(lock) {
+            serviceProbeAvailable() && rt.clearServiceRoutes(probeToken)
+        }
+
+        private fun validRouteHost(host: String) = host.length in 1..253 && '.' in host && Host.normalizeDomain(host) == host
 
         override fun serviceCandidates(): List<CompiledServiceCandidate> =
             if (serviceProbeAvailable()) compiled.serviceProbeCandidates.toList() else emptyList()

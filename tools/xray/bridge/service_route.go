@@ -3,13 +3,11 @@
 package bridge
 
 import (
-	"errors"
-
-	"github.com/xtls/xray-core/common"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/xtls/xray-core/common"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/features/routing"
 	routingsession "github.com/xtls/xray-core/features/routing/session"
@@ -18,7 +16,7 @@ import (
 const maxServiceRouteRules = 32
 const maxServiceRouteLease = 5 * time.Minute
 
-var errServiceRoute = errors.New("service route: unavailable or invalid lease")
+var errServiceRoute = fail(KindConfig, "service route: unavailable or invalid lease")
 
 type serviceRouteLease struct {
 	slot int

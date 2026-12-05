@@ -23,3 +23,15 @@ interface ServiceProbeEngineSession {
         const val MAX_TIME_MILLIS = 10_000L
     }
 }
+
+/** Temporary exact-domain adaptation, independent of probe availability.
+ * No general routing edit and no migration of existing flows. */
+interface ServiceRouteEngineSession {
+    fun setServiceRoute(host: String, candidate: ProfileId, ttlMillis: Long): Boolean
+    fun removeServiceRoute(host: String): Boolean
+    fun clearServiceRoutes(): Boolean
+
+    companion object {
+        const val MAX_LEASE_MILLIS = 300_000L
+    }
+}

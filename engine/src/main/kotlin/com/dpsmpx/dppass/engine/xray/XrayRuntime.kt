@@ -59,6 +59,8 @@ interface XrayRuntime {
 
     /** Optional real service measurement; legacy backends return unavailable. */
     fun serviceProbeToken(): Long = 0
+    fun setServiceRoute(token: Long, host: String, slot: Int, ttlMillis: Int): Boolean = false
+    fun clearServiceRoutes(token: Long): Boolean = false
     fun measureServiceEndpoint(token: Long, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? = null
     fun measureServiceCandidate(token: Long, slot: Int, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? = null
 
@@ -233,6 +235,10 @@ internal object XrayJni {
     @JvmStatic external fun nativeServiceProbeToken(): Long
 
     @JvmStatic external fun nativeServiceProbe(token: Long, host: ByteArray, maxBytes: Int, timeoutMillis: Int): ByteArray
+
+    @JvmStatic external fun nativeSetServiceRoute(token: Long, host: ByteArray, slot: Int, ttlMillis: Int): ByteArray
+
+    @JvmStatic external fun nativeClearServiceRoutes(token: Long): ByteArray
 
     @JvmStatic external fun nativeServiceCandidateProbe(token: Long, slot: Int, host: ByteArray, maxBytes: Int, timeoutMillis: Int): ByteArray
 
@@ -482,6 +488,18 @@ class JniXrayRuntime private constructor() : XrayRuntime {
         XrayJni.decodeServiceProbe(XrayJni.nativeServiceProbe(token, host.encodeToByteArray(), maxBytes, timeoutMillis), maxBytes, timeoutMillis)
     } catch (_: UnsatisfiedLinkError) {
         null
+    }
+
+    override fun setServiceRoute(token: Long, host: String, slot: Int, ttlMillis: Int): Boolean = try {
+        XrayJni.decode(XrayJni.nativeSetServiceRoute(token, host.encodeToByteArray(), slot, ttlMillis)) == XrayResult.Ok
+    } catch (_: UnsatisfiedLinkError) {
+        false
+    }
+
+    override fun clearServiceRoutes(token: Long): Boolean = try {
+        XrayJni.decode(XrayJni.nativeClearServiceRoutes(token)) == XrayResult.Ok
+    } catch (_: UnsatisfiedLinkError) {
+        false
     }
 
     override fun measureServiceCandidate(token: Long, slot: Int, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? = try {

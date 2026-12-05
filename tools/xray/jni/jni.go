@@ -461,6 +461,19 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceProbe(env *C.JNIEnv
 	return serviceProbeWire(env, r)
 }
 
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSetServiceRoute
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSetServiceRoute(env *C.JNIEnv, _ C.jclass, token C.jlong, host C.jbyteArray, slot C.jint, ttlMillis C.jint) C.jbyteArray {
+	if n := C.dppass_length(env, host); n <= 0 || n > 253 {
+		return statusOf(env, bridge.SetServiceRoute(0, "", -1, 0))
+	}
+	return statusOf(env, bridge.SetServiceRoute(int64(token), string(bytesOf(env, host)), int(slot), time.Duration(ttlMillis)*time.Millisecond))
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeClearServiceRoutes
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeClearServiceRoutes(env *C.JNIEnv, _ C.jclass, token C.jlong) C.jbyteArray {
+	return statusOf(env, bridge.ClearServiceRoutes(int64(token)))
+}
+
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceCandidateProbe
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceCandidateProbe(env *C.JNIEnv, _ C.jclass, token C.jlong, slot C.jint, host C.jbyteArray, maxBytes C.jint, timeoutMillis C.jint) C.jbyteArray {
 	if n := C.dppass_length(env, host); n <= 0 || n > 253 {
