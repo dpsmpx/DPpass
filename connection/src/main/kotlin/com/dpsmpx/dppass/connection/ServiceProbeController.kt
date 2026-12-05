@@ -6,6 +6,8 @@ import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
 import com.dpsmpx.dppass.routing.DomainMatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -29,6 +31,27 @@ data class ServiceProbeRequestResult(
     val elapsedMillis: Long? = null,
     val streamBytes: Int? = null,
 )
+
+/** A single-use review of the exact host and compiled candidate set.
+ * A batch does not authorize retries, discovered destinations or future
+ * sessions. The UI displays all names and the maximum stream budget. */
+class ServiceProbeBatch internal constructor(
+    val host: String,
+    internal val choices: List<ServiceProbeChoice>,
+) {
+    val candidates: List<ProfileId> get() = choices.map { it.candidate }
+    val maxStreamBytes: Int get() = choices.size * ServiceProbeScheduler.MAX_PROBE_BYTES
+    val maxIoMillis: Long get() = choices.size * ServiceProbeScheduler.PROBE_DEADLINE_MILLIS
+    private val used = AtomicBoolean(false)
+    internal fun consume() = used.compareAndSet(false, true)
+    override fun toString() = "ServiceProbeBatch(count=${choices.size})"
+}
+
+enum class ServiceProbeBatchStatus { COMPLETED, CANCELLED, STALE, BUSY }
+
+data class ServiceProbeBatchRow(val candidate: ProfileId, val result: ServiceProbeRequestResult)
+
+data class ServiceProbeBatchResult(val status: ServiceProbeBatchStatus, val rows: List<ServiceProbeBatchRow>)
 
 /** Platform owner supplies current network snapshot; UI never starts a
  * core or manufactures a scope. A replacement cannot be retired by an
@@ -125,7 +148,7 @@ class ServiceProbeController(
         val scope = comparisonScope(live) ?: return empty
         val intent = profiles.approvedProbeIntent(approval.revision, approval.host, approval.key.selector) ?: return empty
         if (intent.profile != approval.key.profile || intent.group != approval.key.group) return empty
-        return comparison.compare(scope, target(approval), approval.key.candidate, live.session.compiled.checksum,
+        return comparison.compare(scope, target(approval), live.session.compiled.profileId, live.session.compiled.checksum,
             intent.strategy, intent.windowMillis)
     }
 
@@ -178,47 +201,109 @@ class ServiceProbeController(
         }
     }
 
+    /** Review an immutable, distinct set (current server + prepared
+     * alternatives). Each slot still consumes its own normal reservation. */
+    fun prepareBatch(choice: ServiceProbeChoice): ServiceProbeBatch? {
+        val approval = choice.approval
+        val live = current() ?: return null
+        if (approval.key.candidate != live.session.compiled.profileId ||
+            live.session !== approval.session || live.scope != approval.scope ||
+            !profiles.alternativesAllowed(approval.revision) || comparisonScope(live) == null
+        ) return null
+        val main = executor.approve(live, approval.revision, approval.key.selector, approval.host) ?: return null
+        if (main.key != approval.key || main.candidateChecksum != approval.candidateChecksum) return null
+        val options = alternatives(choice).distinctBy { it.candidate }.filterNot { it.candidate == choice.candidate }
+        if (options.isEmpty()) return null
+        return ServiceProbeBatch(choice.host, listOf(ServiceProbeChoice(choice.groupName, choice.host, main)) + options.take(4))
+    }
+
+    /** At most one sample per reviewed candidate. No retries, sleep,
+     * persistent job or automatic connection change. Cancellation stops
+     * subsequent requests; a native in-flight call finishes by its own
+     * deadline. The common request mutex prevents interleaved manual jobs. */
+    suspend fun runBatch(
+        batch: ServiceProbeBatch,
+        shouldStop: () -> Boolean = { false },
+        onProgress: suspend (ServiceProbeBatchRow) -> Unit = {},
+    ): ServiceProbeBatchResult {
+        if (!request.tryLock()) return ServiceProbeBatchResult(ServiceProbeBatchStatus.BUSY, emptyList())
+        val rows = mutableListOf<ServiceProbeBatchRow>()
+        try {
+            if (!batch.consume()) return ServiceProbeBatchResult(ServiceProbeBatchStatus.STALE, emptyList())
+            for (choice in batch.choices) {
+                currentCoroutineContext().ensureActive()
+                if (shouldStop()) return ServiceProbeBatchResult(ServiceProbeBatchStatus.CANCELLED, rows.toList())
+                val approval = choice.approval
+                val live = current()
+                if (live == null || live.session !== approval.session || live.scope != approval.scope ||
+                    !profiles.alternativesAllowed(approval.revision) || comparisonScope(live) == null
+                ) return ServiceProbeBatchResult(ServiceProbeBatchStatus.STALE, rows.toList())
+                val measured = runLocked(choice, requireComparison = true)
+                val row = ServiceProbeBatchRow(choice.candidate, measured)
+                rows += row
+                onProgress(row)
+                if (measured.status == ServiceProbeRequestStatus.STALE || measured.status == ServiceProbeRequestStatus.UNAVAILABLE)
+                    return ServiceProbeBatchResult(ServiceProbeBatchStatus.STALE, rows.toList())
+                if (measured.status == ServiceProbeRequestStatus.BUSY)
+                    return ServiceProbeBatchResult(ServiceProbeBatchStatus.BUSY, rows.toList())
+            }
+            return ServiceProbeBatchResult(if (shouldStop()) ServiceProbeBatchStatus.CANCELLED else ServiceProbeBatchStatus.COMPLETED, rows.toList())
+        } finally {
+            request.unlock()
+        }
+    }
+
     suspend fun run(choice: ServiceProbeChoice): ServiceProbeRequestResult {
         if (!request.tryLock()) return result(ServiceProbeRequestStatus.BUSY)
         try {
-            if (!choice.consume()) return result(ServiceProbeRequestStatus.STALE)
-            val approval = choice.approval
-            val live = current() ?: return result(ServiceProbeRequestStatus.UNAVAILABLE)
-            if (live.session !== approval.session || live.scope != approval.scope ||
-                profiles.learningRevision() != approval.revision ||
-                (approval.key.candidate != live.session.compiled.profileId &&
-                    (!profiles.alternativesAllowed(approval.revision) || comparisonScope(live) == null))
-            ) return result(ServiceProbeRequestStatus.STALE)
-            val ticket = synchronized(this) {
-                val actual = current()
-                if (actual == null || actual.session !== live.session || actual.scope != live.scope) null
-                else scheduler.reserveApproved(approval)
-            } ?: return result(ServiceProbeRequestStatus.LIMIT)
-            var measurement: ServiceProbeOutcome? = null
-            val status = executor.execute(ticket, approval, ::current, ServiceProbeTransport { session, host, bytes, remaining ->
-                val sample = if (approval.key.candidate == session.compiled.profileId) transport.measure(session, host, bytes, remaining)
-                else EngineServiceProbeTransport.measureCandidate(session, approval.key.candidate, host, bytes, remaining)
-                sample.also { measurement = it }
-            })
-            return when (status) {
-                ServiceProbeExecution.RECORDED -> {
-                    val sample = checkNotNull(measurement)
-                    recordComparison(approval, sample)
-                    ServiceProbeRequestResult(ServiceProbeRequestStatus.RECORDED, sample.rttMillis, sample.transferredBytes)
-                }
-                ServiceProbeExecution.BUSY -> {
-                    scheduler.abandon(ticket)
-                    result(ServiceProbeRequestStatus.BUSY)
-                }
-                ServiceProbeExecution.REJECTED -> {
-                    val now = current()
-                    if (now == null || now.session !== live.session || now.scope != live.scope ||
-                        profiles.learningRevision() != approval.revision
-                    ) result(ServiceProbeRequestStatus.STALE) else result(ServiceProbeRequestStatus.UNVERIFIED)
-                }
-            }
+            return runLocked(choice)
         } finally {
             request.unlock()
+        }
+    }
+
+    private suspend fun runLocked(choice: ServiceProbeChoice, requireComparison: Boolean = false): ServiceProbeRequestResult {
+        if (!choice.consume()) return result(ServiceProbeRequestStatus.STALE)
+        val approval = choice.approval
+        val live = current() ?: return result(ServiceProbeRequestStatus.UNAVAILABLE)
+        if (live.session !== approval.session || live.scope != approval.scope ||
+            profiles.learningRevision() != approval.revision ||
+            ((requireComparison || approval.key.candidate != live.session.compiled.profileId) &&
+                (!profiles.alternativesAllowed(approval.revision) || comparisonScope(live) == null))
+        ) return result(ServiceProbeRequestStatus.STALE)
+        val ticket = synchronized(this) {
+            val actual = current()
+            if (actual == null || actual.session !== live.session || actual.scope != live.scope) null
+            else scheduler.reserveApproved(approval)
+        } ?: return result(ServiceProbeRequestStatus.LIMIT)
+        var measurement: ServiceProbeOutcome? = null
+        val exactCurrent = {
+            current()?.takeIf {
+                (!requireComparison && approval.key.candidate == it.session.compiled.profileId) ||
+                    (profiles.alternativesAllowed(approval.revision) && comparisonScope(it) != null)
+            }
+        }
+        val status = executor.execute(ticket, approval, exactCurrent, ServiceProbeTransport { session, host, bytes, remaining ->
+            val sample = if (approval.key.candidate == session.compiled.profileId) transport.measure(session, host, bytes, remaining)
+            else EngineServiceProbeTransport.measureCandidate(session, approval.key.candidate, host, bytes, remaining)
+            sample.also { measurement = it }
+        })
+        return when (status) {
+            ServiceProbeExecution.RECORDED -> {
+                val sample = checkNotNull(measurement)
+                recordComparison(approval, sample)
+                ServiceProbeRequestResult(ServiceProbeRequestStatus.RECORDED, sample.rttMillis, sample.transferredBytes)
+            }
+            ServiceProbeExecution.BUSY -> {
+                scheduler.abandon(ticket)
+                result(ServiceProbeRequestStatus.BUSY)
+            }
+            ServiceProbeExecution.REJECTED -> {
+                val now = exactCurrent()
+                if (now == null || now.session !== live.session || now.scope != live.scope ||
+                    profiles.learningRevision() != approval.revision
+                ) result(ServiceProbeRequestStatus.STALE) else result(ServiceProbeRequestStatus.UNVERIFIED)
+            }
         }
     }
 
