@@ -4,6 +4,10 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.CompiledConfig
+import com.dpsmpx.dppass.config.ConfigIr
+import com.dpsmpx.dppass.engine.CompilePlan
+import com.dpsmpx.dppass.engine.v2fly.V2FlyArtifact
+import com.dpsmpx.dppass.engine.v2fly.V2FlyCandidateCompiler
 import com.dpsmpx.dppass.engine.DesyncCounters
 import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.EngineConnections
@@ -36,6 +40,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
     private val lock = Any()
     private var current: Session? = null
     private var hotspot: HotspotLease? = null
+    private var candidate: V2FlyLease? = null
 
     override suspend fun validate(config: CompiledConfig): Outcome<Unit> {
         foreign<Unit>(config)?.let { return it }
@@ -66,7 +71,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
         }
         val payload = config.payloadForEngine().encodeToByteArray()
         synchronized(lock) {
-            if (current != null || hotspot != null) {
+            if (current != null || hotspot != null || candidate != null) {
                 return Outcome.failure(DiagCode.BACKEND_ALREADY_RUNNING, "ядро уже запущено; сначала stop()")
             }
             val r = rt.start(payload, tun?.fd ?: NO_TUN, tun?.mtu ?: 0, tun?.protector)
@@ -81,10 +86,76 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
      * The same AppGraph engine instance must be used by both callers.
      * No JNI calls, config changes, or automatic takeover here. */
     fun reserveHotspot(): HotspotLease? = synchronized(lock) {
-        if (current != null || hotspot != null || runtime !is Outcome.Success) {
+        if (current != null || hotspot != null || candidate != null || runtime !is Outcome.Success) {
             null
         } else {
             HotspotLease(runtime.value).also { hotspot = it }
+        }
+    }
+
+    /** Explicit experimental reservation, exclusive with ordinary VPN and ROOT. */
+    fun reserveV2FlyCandidate(): V2FlyLease? = synchronized(lock) {
+        val rt = (runtime as? Outcome.Success)?.value as? JniXrayRuntime
+        if (current != null || hotspot != null || candidate != null || rt == null) null
+        else V2FlyLease(rt).also { candidate = it }
+    }
+
+    inner class V2FlyLease internal constructor(private val rt: JniXrayRuntime) {
+        private var phase = HotspotState.RESERVED
+        private var canStop = false
+
+        fun state(): HotspotState = synchronized(lock) { phase }
+
+        fun start(ir: ConfigIr, plan: CompilePlan, artifact: V2FlyArtifact, tun: TunInput): Outcome<Unit> = synchronized(lock) {
+            if (candidate !== this || phase != HotspotState.RESERVED || !plan.withTun || tun.fd < 0 || tun.mtu !in 576..1500) {
+                return@synchronized Outcome.failure(DiagCode.BACKEND_START_FAILED, "V2Fly: неверный владелец или TUN")
+            }
+            val compiled = V2FlyCandidateCompiler().compile(ir, plan)
+            if (compiled is Outcome.Failure) return@synchronized compiled
+            val config = checkNotNull(compiled.valueOrNull())
+            phase = HotspotState.QUARANTINED
+            val result = rt.startV2FlyCandidate(config, artifact.executable, artifact.digestForEngine(), tun.fd, tun.mtu, tun.protector)
+            if (result is XrayResult.Failed && result.kind == XrayFailureKind.RUNNING) {
+                phase = HotspotState.STOPPED
+                return@synchronized failed(result, "V2Fly: ядро занято")
+            }
+            // Native entry point checks ownership before any input validation.
+            // A returned non-RUNNING result is ours; exceptions retain quarantine.
+            canStop = true
+            when (result) {
+                XrayResult.Ok -> {
+                    phase = HotspotState.RUNNING
+                    Outcome.Success(Unit, compiled.diagnostics)
+                }
+                is XrayResult.Failed -> failed(result, "V2Fly: запуск не подтверждён")
+                XrayResult.Partial -> Outcome.failure(DiagCode.BACKEND_START_FAILED, "V2Fly: неполный запуск")
+            }
+        }
+
+        fun healthy(): Boolean = synchronized(lock) {
+            candidate === this && phase == HotspotState.RUNNING && rt.candidateRunning()
+        }
+
+        /** Retain the exact reservation and TUN after an uncertain stop. */
+        fun stop(): Boolean = synchronized(lock) {
+            if (candidate !== this) return@synchronized false
+            if (phase == HotspotState.RESERVED || phase == HotspotState.STOPPED) {
+                phase = HotspotState.STOPPED
+                return@synchronized true
+            }
+            if (!canStop) return@synchronized false
+            phase = HotspotState.QUARANTINED
+            if (rt.stop() != XrayResult.Ok || rt.candidateRunning() || rt.traffic() != null) return@synchronized false
+            phase = HotspotState.STOPPED
+            canStop = false
+            true
+        }
+
+        fun releaseAfterTunClosed(verifiedClosed: Boolean): Boolean = synchronized(lock) {
+            if (candidate !== this || phase != HotspotState.STOPPED || !verifiedClosed) return@synchronized false
+            phase = HotspotState.RELEASED
+            candidate = null
+            true
         }
     }
 

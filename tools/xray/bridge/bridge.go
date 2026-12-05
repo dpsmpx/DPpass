@@ -288,6 +288,13 @@ func Stop() error {
 	return nil
 }
 
+// Occupied includes a retained worker whose exit is not confirmed.
+func Occupied() bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return current != nil || companion != nil
+}
+
 // Running — запущено ли ядро.
 func Running() bool {
 	mu.Lock()

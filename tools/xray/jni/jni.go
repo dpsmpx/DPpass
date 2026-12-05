@@ -305,6 +305,9 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartVerifiedWorker(
 ) C.jbyteArray {
 	jmu.Lock()
 	defer jmu.Unlock()
+	if bridge.Occupied() {
+		return status(env, byte(bridge.KindRunning), "worker: native bridge occupied")
+	}
 	cn, pn, en := C.dppass_length(env, config), C.dppass_length(env, payload), C.dppass_length(env, executable)
 	if cn <= 0 || cn > 4*1024*1024 || pn <= 0 || pn > 256*1024 ||
 		en <= 0 || en > 4096 || C.dppass_length(env, digest) != 32 || protector == 0 {

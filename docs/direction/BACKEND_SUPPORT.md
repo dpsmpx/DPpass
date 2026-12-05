@@ -250,6 +250,23 @@ check-apk --out /absolute/candidate --apk /absolute/debug.apk`
 V2Fly и device acceptance ещё не закрыты. Следующий шаг —
 платформенный выбор проверенного файла и интеграция TUN.
 
+Платформенная проверка установленного worker: только отдельный
+debug package com.dpsmpx.dppass.v2fly, manifest из assets APK,
+фиксированное имя файла в nativeLibraryDir, ABI процесса по ELF,
+ограничение размера, SHA-256 и запрет записи текущим UID.
+Нативная проверка допускает owner-write только для root/system
+(инсталлятор), никогда для UID приложения, группы или остальных.
+XrayProxyEngine.reserveV2FlyCandidate резервирует тот же движок
+эксклюзивно с обычным VPN и ROOT; V2FlyLease принимает IR,
+проверенный artifact и TunInput от платформы, поддерживает
+liveness, повтор Stop при неподтверждённом выходе и не освобождает
+слот до подтверждённого закрытия TUN. JNI проверяет занятость
+включая удержанный worker перед обработкой входа. Пока lease
+не подключён к автоматическим действиям DPpassVpnService;
+следующие шаги — управляемая device acceptance с согласием VPN,
+DNS/UDP/TCP, SELinux, смена сети, затем пользовательский выбор.
+Новый блок ожидает CI.
+
 ## Проверки на Linux
 
 | Путь | Наблюдение |

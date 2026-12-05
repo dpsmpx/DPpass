@@ -48,7 +48,7 @@ func openVerifiedExecutable(ctx context.Context, path string, expected [sha256.S
 	ok := false
 	defer func(){ if !ok { _ = f.Close() } }()
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0222 != 0 ||
+	if err != nil || !st.Mode().IsRegular() || !protectedImageMode(st) ||
 		st.Mode().Perm()&0111 == 0 || st.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 ||
 		st.Size() < 4 || st.Size() > maxExecutableBytes {
 		return nil, ErrStart
@@ -68,4 +68,15 @@ func openVerifiedExecutable(ctx context.Context, path string, expected [sha256.S
 	}
 	ok = true
 	return f, nil
+}
+
+// Android extracts native libraries with owner-write permission for the
+// installer (root/system), but not for the app UID. Never allow the
+// current process, group or other users to write the executable.
+func protectedImageMode(st os.FileInfo) bool {
+	mode := st.Mode().Perm()
+	if mode&0022 != 0 { return false }
+	if mode&0200 == 0 { return true }
+	raw, ok := st.Sys().(*syscall.Stat_t)
+	return ok && raw.Uid != uint32(os.Geteuid()) && (raw.Uid == 0 || raw.Uid == 1000)
 }
