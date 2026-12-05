@@ -359,19 +359,33 @@ func Traffic() (up, down int64, ok bool) {
 	if current == nil {
 		return 0, 0, false
 	}
-	return uplink.Value(), downlink.Value(), true
+	up, down = uplink.Value(), downlink.Value()
+	if sm, _ := current.GetFeature(stats.ManagerType()).(stats.Manager); sm != nil {
+		for i := 0; i < 4; i++ {
+			u, d := serviceOutboundTraffic(sm, serviceRouteTag(i))
+			up += u
+			down += d
+		}
+	}
+	return up, down, true
+}
+
+func serviceOutboundTraffic(sm stats.Manager, tag string) (up, down int64) {
+	if c := sm.GetCounter("outbound>>>"+tag+">>>traffic>>>uplink"); c != nil { up = c.Value() }
+	if c := sm.GetCounter("outbound>>>"+tag+">>>traffic>>>downlink"); c != nil { down = c.Value() }
+	return
 }
 
 // DisplayTraffic aggregates terminal user-data outbounds for the home screen.
-// The existing proxy-only Traffic accounting and subscription usage remain
-// unchanged. Internal dialer/diagnostic/DNS outbounds are not added twice.
+// Include alternative proxy slots exactly once, like main proxy traffic.
+// Internal dialers and DNS outbounds are not added twice.
 func DisplayTraffic() (up, down int64, ok bool) {
     mu.Lock()
     defer mu.Unlock()
     if current == nil { return 0, 0, false }
     sm, _ := current.GetFeature(stats.ManagerType()).(stats.Manager)
     if sm == nil { return 0, 0, false }
-    for _, tag := range []string{"proxy", "direct", "dppass:direct-split", "dppass:direct-share"} {
+    for _, tag := range []string{"proxy", "direct", "dppass:direct-split", "dppass:direct-share", serviceRouteTag(0), serviceRouteTag(1), serviceRouteTag(2), serviceRouteTag(3)} {
         if c := sm.GetCounter("outbound>>>"+tag+">>>traffic>>>uplink"); c != nil { up += c.Value() }
         if c := sm.GetCounter("outbound>>>"+tag+">>>traffic>>>downlink"); c != nil { down += c.Value() }
     }

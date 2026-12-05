@@ -108,6 +108,25 @@ internal class ServiceProbeComparison(private val clock: Clock = Clock.MONOTONIC
         return ServiceLatencyComparison(ranked, best?.profileId)
     }
 
+    /** A route lease may use only the exact currently compiled alternative
+     * and cannot outlive even the oldest sample supporting the advice. */
+    @Synchronized
+    fun leaseMillis(
+        scope: ServiceComparisonScope, target: ServiceComparisonTarget, incumbent: ProfileId,
+        incumbentChecksum: String, candidate: ProfileId, candidateChecksum: String,
+        strategy: ServiceStrategy, windowMillis: Long,
+    ): Long? {
+        val advice = compare(scope, target, incumbent, incumbentChecksum, strategy, windowMillis)
+        if (advice.suggested != candidate) return null
+        val main = book[Key(target, incumbent)] ?: return null
+        val alternate = book[Key(target, candidate)] ?: return null
+        if (main.checksum != incumbentChecksum || alternate.checksum != candidateChecksum) return null
+        val now = now() ?: return null
+        val oldest = minOf(main.samples.first().at, alternate.samples.first().at)
+        val remaining = windowMillis.coerceAtMost(MAX_AGE_MILLIS) - (now - oldest)
+        return remaining.takeIf { it > 0 }
+    }
+
     private fun synchronize(scope: ServiceComparisonScope, now: Long): Boolean {
         if (scope.serviceRevision < 0 || scope.configurationRevision < 0 || scope.generation < 0) {
             clear()

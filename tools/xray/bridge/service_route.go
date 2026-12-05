@@ -126,7 +126,9 @@ func (r *serviceRouteRouter) PickRoute(ctx routing.Context) (routing.Route, erro
 	if !ok || raw.Inbound == nil || !raw.Inbound.Source.IsValid() || raw.Outbound == nil { return base, err }
 	dest := raw.Outbound.OriginalTarget
 	if !dest.IsValid() || dest.Network != xnet.Network_TCP || dest.Port != 443 ||
-		!dest.Address.Family().IsDomain() || dest.Address.Domain() != ctx.GetTargetDomain() { return base, err }
+		!dest.Address.Family().IsDomain() || dest.Address.Domain() != ctx.GetTargetDomain() ||
+		!raw.Outbound.RouteTarget.IsValid() || !raw.Outbound.RouteTarget.Address.Family().IsDomain() ||
+		raw.Outbound.RouteTarget.Address.Domain() != dest.Address.Domain() { return base, err }
 	slot, ok := d.serviceRoutes.get(dest.Address.Domain(), time.Now())
 	if !ok || d.outbounds.GetHandler(serviceRouteTag(slot)) == nil { return base, err }
 	if err == nil {

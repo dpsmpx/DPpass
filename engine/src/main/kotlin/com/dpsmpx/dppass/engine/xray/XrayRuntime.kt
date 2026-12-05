@@ -338,7 +338,7 @@ internal object XrayJni {
     /** Смысл тега исходящего — по тегам компилятора ([XrayBackend]). */
     fun routeKind(tag: String): RouteKind = when (tag) {
         "" -> RouteKind.NONE
-        XrayBackend.TAG_PROXY -> RouteKind.PROXY
+        XrayBackend.TAG_PROXY, "dppass:service-probe:0", "dppass:service-probe:1", "dppass:service-probe:2", "dppass:service-probe:3" -> RouteKind.PROXY
         XrayBackend.TAG_DIRECT, XrayBackend.TAG_DIRECT_SHARE, XrayBackend.TAG_DIRECT_SPLIT -> RouteKind.DIRECT
         XrayBackend.TAG_BLOCK -> RouteKind.BLOCK
         XrayBackend.TAG_DNS_OUT -> RouteKind.DNS
