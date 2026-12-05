@@ -97,6 +97,11 @@ in-memory mailbox reference, separate encrypted client pairing,
 explicit diagnostic STUN socket and bounded recovery planner.
 No remote service, actual relay or automated connection yet.
 
+D-172: `PersonalVpnRendezvousExchange` в connection/ связывает
+явно переданный транспорт, challenge/response и повторную проверку
+сохранённой пары. Транспорт не владеет ключом; сетевой fixture
+только loopback, production-адаптер ещё не выбран.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

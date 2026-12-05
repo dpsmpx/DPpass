@@ -392,6 +392,16 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.19 (D-172): явный транспортный контракт request/response,
+общий обмен через сохранённую пару, проверка одноразового ответа и
+повторная проверка назначения перед записью. Добавлены loopback TCP
+fixtures (два конца в одном JVM), отзыв, tamper, expiry, размер,
+transport failure и конкурентное изменение пары. B5.16–B5.18:
+CI ed43431 6/7 PASS; Android candidate APK остановлен на Maven Central
+HTTP 429. Новый CI ожидается. Нет production transport, listener,
+регистрации, relay или подтверждённого WG handshake. Следом —
+раздельные процессы, TLS и отдельная авторизация polling.
+
 B5.16–B5.18 (D-168/169/170/171): pair-bound authenticated
 rendezvous challenge и encrypted endpoint response, bounded local
 mailbox, encrypted client pair save/load/forget, STUN Binding
