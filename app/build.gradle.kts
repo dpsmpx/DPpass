@@ -145,7 +145,7 @@ android {
         abi {
             isEnable = providers.gradleProperty("dppass.abiSplit").map(String::toBoolean).getOrElse(false)
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            include(*requestedNativeAbis.get().ifEmpty { XrayNativeTask.ALL }.toTypedArray())
             isUniversalApk = false
         }
     }
