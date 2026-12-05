@@ -3,11 +3,16 @@ package com.dpsmpx.dppass.connection
 import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.mock.MockBackendCompiler
+import com.dpsmpx.dppass.engine.mock.MockBehavior
 import com.dpsmpx.dppass.engine.mock.MockProxyEngine
+import com.dpsmpx.dppass.storage.BlobStore
 import com.dpsmpx.dppass.storage.EncryptingBlobStore
 import com.dpsmpx.dppass.storage.InMemoryBlobStore
 import com.dpsmpx.dppass.storage.KeyProvider
 import com.dpsmpx.dppass.subscriptions.SubscriptionRequest
+import com.dpsmpx.dppass.subscriptions.SubscriptionFetcher
+import com.dpsmpx.dppass.subscriptions.FetchedPayload
+import kotlinx.coroutines.runBlocking
 import com.dpsmpx.dppass.tunnel.PlatformTraits
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -70,9 +75,93 @@ class PortableSubscriptionArchiveTest {
         }
     }
 
-    private fun core(key: Int): DPpassCore = DPpassCore(
-        MockBackendCompiler(), MockProxyEngine(),
-        EncryptingBlobStore(InMemoryBlobStore(), KeyProvider { Outcome.Success(ByteArray(32) { key.toByte() }) }),
+    @Test
+    fun fullRestoreUsesOfflineActivationAndSurvivesProcessRestart() = runBlocking {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val original = core(1)
+            val sub = assertNotNull(original.subscriptions.add("https://sub.example.test/test", "test").valueOrNull())
+            val fetcher = SubscriptionFetcher { _, _ ->
+                Outcome.Success(FetchedPayload(
+                    "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
+                    emptyMap(), 1_000,
+                ))
+            }
+            assertTrue(original.subscriptions.refresh(sub.id, fetcher, "test").isSuccess)
+            val ir = assertNotNull(original.activation.state.activeConfig)
+            val selected = ir.profiles.single().id
+            val archive = assertNotNull(original.subscriptions.exportPortable(password, false, selected).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
+            assertEquals(1, preview.acceptedProfileCount)
+            val raw = InMemoryBlobStore()
+            val engine = MockProxyEngine()
+            val destination = core(2, raw, engine)
+            val result = assertNotNull(destination.subscriptions.restorePortableWithConfig(preview, PortableRegistrationMode.NEW_REGISTRATION).valueOrNull())
+            assertEquals(selected, result.selectedProfile)
+            assertEquals(ir, destination.activation.state.activeConfig)
+            assertTrue(engine.startedProfiles.isEmpty())
+            assertNull(destination.subscriptions.nextDueMillis())
+            val restarted = core(2, raw)
+            restarted.restore()
+            assertEquals(ir, restarted.activation.state.activeConfig)
+            assertEquals(sub.id, restarted.subscriptions.state().valueOrNull()?.activeId)
+            val reexport = assertNotNull(restarted.subscriptions.exportPortable(password, false, selected).valueOrNull())
+            assertEquals(1, PortableSubscriptionArchive.inspect(reexport, password).valueOrNull()?.acceptedProfileCount)
+            assertIs<Outcome.Failure>(restarted.subscriptions.restorePortableWithConfig(preview, PortableRegistrationMode.NEW_REGISTRATION))
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun rejectedActivationDoesNotWriteBookOrHistory() = runBlocking {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val source = core(1)
+            val sub = assertNotNull(source.subscriptions.addInline(
+                "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A", "test",
+            ).valueOrNull())
+            assertTrue(source.subscriptions.refresh(sub.id, SubscriptionFetcher { _, _ -> error("no network") }, "test").isSuccess)
+            assertNotNull(source.activation.state.activeConfig)
+            val archive = assertNotNull(source.subscriptions.exportPortable(password, false, null).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
+            val raw = InMemoryBlobStore()
+            val dest = core(2, raw, MockProxyEngine(behavior = MockBehavior(rejectConfig = true)))
+            val before = raw.rawSnapshot()
+            assertIs<Outcome.Failure>(dest.subscriptions.restorePortableWithConfig(preview, PortableRegistrationMode.NEW_REGISTRATION))
+            assertEquals(ActivationState.EMPTY, dest.activation.state)
+            assertTrue(dest.subscriptions.state().valueOrNull()!!.items.isEmpty())
+            assertEquals(before.keys, raw.rawSnapshot().keys)
+            for ((key, bytes) in before) assertTrue(bytes.contentEquals(raw.rawSnapshot()[key]))
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun mergeSkipsExistingSourceAndPreservesRegistration() {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val source = core(1)
+            source.subscriptions.add("https://sub.example.test/shared", "incoming")
+            source.subscriptions.add("https://sub.example.test/new", "new")
+            val archive = assertNotNull(source.subscriptions.exportPortable(password, false, null).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
+            val dest = core(2)
+            val existing = assertNotNull(dest.subscriptions.add("https://sub.example.test/shared", "existing").valueOrNull())
+            assertTrue(dest.subscriptions.setDeviceId(existing.id, true).isSuccess)
+            val before = assertNotNull(dest.subscriptions.state().valueOrNull()?.find(existing.id))
+            assertEquals(PortableMergeResult(1, 1), dest.subscriptions.mergePortableSources(preview, PortableRegistrationMode.NEW_REGISTRATION).valueOrNull())
+            assertEquals(before, dest.subscriptions.state().valueOrNull()?.find(existing.id))
+            assertEquals(PortableMergeResult(0, 2), dest.subscriptions.mergePortableSources(preview, PortableRegistrationMode.NEW_REGISTRATION).valueOrNull())
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    private fun core(key: Int, raw: BlobStore = InMemoryBlobStore(), engine: MockProxyEngine = MockProxyEngine()): DPpassCore = DPpassCore(
+        MockBackendCompiler(), engine,
+        EncryptingBlobStore(raw, KeyProvider { Outcome.Success(ByteArray(32) { key.toByte() }) }),
         ManualClock(1_000), "com.dpsmpx.dppass", PlatformTraits(true),
     )
 }

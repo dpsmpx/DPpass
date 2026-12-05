@@ -39,6 +39,10 @@ class PortableSubscriptionPreview internal constructor(
         "PortableSubscriptionPreview(subscriptions=$subscriptionCount, registrations=$registrationCount, profiles=$acceptedProfileCount)"
 }
 
+data class PortableMergeResult(val added: Int, val skippedExisting: Int)
+
+data class PortableRestoreResult(val subscriptions: Int, val profiles: Int, val selectedProfile: ProfileId?)
+
 /** Same-device is an explicit user attestation of provider permission, not a hardware check. */
 enum class PortableRegistrationMode {
     NEW_REGISTRATION,
@@ -56,6 +60,8 @@ object PortableSubscriptionArchive {
     private const val FORMAT = "dppass.portable-subscriptions"
     private const val VERSION = 1
 
+    internal fun restoredSource(id: SubscriptionId): String = "portable-subscription:${id.value}"
+
     fun export(
         state: SubscriptionsState,
         activation: ActivationState,
@@ -69,8 +75,11 @@ object PortableSubscriptionArchive {
             val record = activation.active
             val revision = source?.lastSuccessful
             val accepted = activation.activeConfig?.takeIf {
-                source != null && revision != null && record?.source == "subscription:${source.id}#${revision.number}" &&
-                    record.sourceChecksum == revision.checksum
+                source != null && record != null && (
+                    (revision != null && record.source == "subscription:${source.id}#${revision.number}" &&
+                        record.sourceChecksum == revision.checksum) ||
+                        (record.source == restoredSource(source.id) && record.sourceChecksum == ActivationStore.checksumOf(it))
+                    )
             }
             val chosen = selected?.takeIf { id -> accepted?.profiles?.any { it.id == id } == true }
             val document = Json.obj(
@@ -170,6 +179,7 @@ object PortableSubscriptionArchive {
             checkNotNull(ConfigLoader().load(Json.write(it, pretty = false)).valueOrNull()).ir
         }
         require((acceptedId == null) == (config == null))
+        require(config == null || config.profiles.isNotEmpty())
         require(acceptedId == null || parsed.find(acceptedId) != null)
         val selected = root["selected_profile"]?.let { ProfileId((it as JsonString).value) }
         require(selected == null || config?.profiles?.any { it.id == selected } == true)
