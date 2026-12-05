@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.connection
 import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.engine.CompiledConfig
+import com.dpsmpx.dppass.engine.CompiledServiceCandidate
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
@@ -52,14 +53,22 @@ class ServiceProbeExecutorTest {
         RouteQuery(domain = "game.example", port = 443, protocol = TransportProtocol.TCP), DomainEvidence.FLOW_NAME,
     )
 
-    private inner class Session(id: ProfileId = candidate, private val latency: Long = 50) : EngineSession, ServiceProbeEngineSession {
-        override val compiled = CompiledConfig("test", "1", id, "{}", "synthetic-${id.value}")
+    private inner class Session(id: ProfileId = candidate, private val latency: Long = 50,
+                                private val alternatives: List<CompiledServiceCandidate> = emptyList()) : EngineSession, ServiceProbeEngineSession {
+        override val compiled = CompiledConfig("test", "1", id, "{}", "synthetic-${id.value}", alternatives)
+        val candidateCalls = mutableListOf<ProfileId>()
         private var state = EngineState.RUNNING
         override fun state() = state
         override fun stats() = TrafficStats(0, 0)
         override fun serviceProbeAvailable() = state == EngineState.RUNNING
         override suspend fun measureServiceEndpoint(host: String, maxBytes: Int, timeoutMillis: Long) =
             ServiceEndpointMeasurement(latency, 128)
+        override fun serviceCandidates() = alternatives.takeIf { serviceProbeAvailable() }.orEmpty()
+        override suspend fun measureServiceCandidate(candidate: ProfileId, host: String, maxBytes: Int, timeoutMillis: Long): ServiceEndpointMeasurement? {
+            if (serviceCandidates().none { it.profileId == candidate }) return null
+            candidateCalls += candidate
+            return ServiceEndpointMeasurement(50, 128)
+        }
         override suspend fun stop() { state = EngineState.STOPPED }
     }
 
@@ -75,6 +84,33 @@ class ServiceProbeExecutorTest {
     }
 
     private fun success() = ServiceProbeOutcome(ServiceProbeResult.VERIFIED_SUCCESS, 50, 128)
+
+    @Test
+    fun alternativeChoiceUsesSharedBudgetAndNeverReplacesSession() = runBlocking {
+        assertTrue(profiles.replace(0, "p1", listOf(profile), true, alternativeProbesEnabled = true).isSuccess)
+        val alt = CompiledServiceCandidate(ProfileId("alternate"), "dppass:service-probe:0", "alt-sha")
+        val owner = ServiceProbeController(profiles, scheduler, executor, configurationRevision = { 3L }, clock = clock)
+        val active = Session(candidate, 250, listOf(alt))
+        owner.bind(active) { scope }
+        fun review() = owner.choices(1).single()
+        repeat(5) {
+            assertEquals(ServiceProbeRequestStatus.RECORDED, owner.run(review()).status)
+            val reviewed = owner.alternatives(review()).single()
+            assertEquals(alt.profileId, reviewed.candidate)
+            assertEquals(ServiceProbeRequestStatus.RECORDED, owner.run(reviewed).status)
+            clock.advance(61_000)
+        }
+        assertEquals(5, active.candidateCalls.size)
+        assertEquals(candidate, active.compiled.profileId)
+        assertEquals(EngineState.RUNNING, active.state())
+        assertEquals(alt.profileId, owner.compare(review()).suggested)
+        val stale = owner.alternatives(review()).single()
+        val saved = assertNotNull(profiles.state().valueOrNull())
+        assertTrue(ServiceProfileEditor(profiles).alternatives(saved, false).isSuccess)
+        assertEquals(ServiceProbeRequestStatus.STALE, owner.run(stale).status)
+        assertTrue(owner.alternatives(owner.choices(2).single()).isEmpty())
+        assertEquals(5, active.candidateCalls.size)
+    }
 
     @Test
     fun comparisonSurvivesOnlyComparableManualServerSwitches() = runBlocking {

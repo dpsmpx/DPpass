@@ -113,3 +113,39 @@ func TestServiceCandidateRequiresBaseProxyAndCurrentAdmission(t *testing.T) {
 	}
 	if !Running() { t.Fatal("probe stopped current core") }
 }
+
+// Loopback only: a freedom redirect is the synthetic alternative fixture,
+// not a production candidate protocol. Main proxy is blackhole, so only
+// the reserved candidate can reach the TLS server; no listener is added.
+func TestServiceCandidateMeasuresRealTLSWithoutReplacingCore(t *testing.T) {
+	setup(t)
+	var heads atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead || r.Host != "example.com" { t.Error("unexpected probe") }
+		heads.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	previousRoots := probeRoots
+	probeRoots = x509.NewCertPool()
+	probeRoots.AddCert(server.Certificate())
+	defer func(){ probeRoots = previousRoots }()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil { t.Fatal(err) }
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	config := cfg(fmt.Sprintf(`{"tag":"dppass:local","listen":"127.0.0.1","port":%d,"protocol":"socks","settings":{"auth":"password","accounts":[{"user":"test","pass":"test"}],"udp":true}}`, port))
+	config = []byte(strings.Replace(string(config), `{"tag": "proxy", "protocol": "freedom"}`, `{"tag": "proxy", "protocol": "blackhole"}`, 1))
+	config = []byte(strings.Replace(string(config), `{"tag": "block", "protocol": "blackhole"}`,
+		fmt.Sprintf(`{"tag":"block","protocol":"blackhole"},{"tag":"dppass:service-probe:0","protocol":"freedom","settings":{"redirect":%q}}`, server.Listener.Addr().String()), 1))
+	if err := Start(config, NoTun, nil); err != nil { t.Fatal(err) }
+	token := ServiceProbeToken()
+	if token == 0 { t.Fatal("no session token") }
+	if got := ProbeServiceCandidateHTTPS(token,"example.com",0,maxServiceProbeBytes,3*time.Second); !got.Verified || got.Bytes <= 0 || got.Bytes > maxServiceProbeBytes {
+		t.Fatalf("reserved candidate: %+v", got)
+	}
+	if heads.Load() != 1 || ServiceProbeToken() != token || !Running() { t.Fatal("wrong request count or core replaced") }
+	if got := ProbeServiceHTTPS(token,"example.com",maxServiceProbeBytes,time.Second); got.Verified || heads.Load() != 1 {
+		t.Fatalf("primary unexpectedly used candidate: %+v", got)
+	}
+}

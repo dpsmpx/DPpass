@@ -143,7 +143,7 @@ jobs:
         run: bash tools/v2fly/check_candidate.sh
       - name: Race-check connection analyzer privacy and lifecycle
         working-directory: tools/xray
-        run: go test -race -count=3 -run '^(TestConnTracker|TestDispatchLinksEndTheConnection|TestDispatchFailureKeepsTheRoute|TestServiceAdmission)' ./bridge
+        run: go test -race -count=3 -run '^(TestConnTracker|TestDispatchLinksEndTheConnection|TestDispatchFailureKeepsTheRoute|TestServiceAdmission|TestServiceCandidate|TestServiceProbe)' ./bridge
       - name: Race-check socket evidence ownership and TCP duplex lifecycle
         working-directory: tools/xray
         run: CGO_ENABLED=1 go test -race -count=2 -run '^(TestSocketEvidenceGate|TestSocketLateReplyAfterTimeout|TestEstablishedTCPDuplex|TestInitialTCPReadiness|TestInitialTCPClose|TestTCPHalfClose|TestAdaptiveExecutor|TestDesyncDialGeneration|TestRootSocketModel|TestWorkerOutbound)' ./bridge
