@@ -458,6 +458,19 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceProbe(env *C.JNIEnv
 		return newBytes(env, []byte{1, 0, 0, 0, 0, 0, 0, 0, 0})
 	}
 	r := bridge.ProbeServiceHTTPS(int64(token), string(bytesOf(env, host)), int(maxBytes), time.Duration(timeoutMillis)*time.Millisecond)
+	return serviceProbeWire(env, r)
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceCandidateProbe
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceCandidateProbe(env *C.JNIEnv, _ C.jclass, token C.jlong, slot C.jint, host C.jbyteArray, maxBytes C.jint, timeoutMillis C.jint) C.jbyteArray {
+	if n := C.dppass_length(env, host); n <= 0 || n > 253 {
+		return newBytes(env, []byte{1, 0, 0, 0, 0, 0, 0, 0, 0})
+	}
+	r := bridge.ProbeServiceCandidateHTTPS(int64(token), string(bytesOf(env, host)), int(slot), int(maxBytes), time.Duration(timeoutMillis)*time.Millisecond)
+	return serviceProbeWire(env, r)
+}
+
+func serviceProbeWire(env *C.JNIEnv, r bridge.ServiceProbeResult) C.jbyteArray {
 	status := byte(1)
 	if r.Verified { status = 0 }
 	out := []byte{status}

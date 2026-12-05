@@ -60,6 +60,7 @@ interface XrayRuntime {
     /** Optional real service measurement; legacy backends return unavailable. */
     fun serviceProbeToken(): Long = 0
     fun measureServiceEndpoint(token: Long, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? = null
+    fun measureServiceCandidate(token: Long, slot: Int, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? = null
 
     /**
      * Замер через туннель (D-61): [pings] малых запросов к [target]
@@ -232,6 +233,8 @@ internal object XrayJni {
     @JvmStatic external fun nativeServiceProbeToken(): Long
 
     @JvmStatic external fun nativeServiceProbe(token: Long, host: ByteArray, maxBytes: Int, timeoutMillis: Int): ByteArray
+
+    @JvmStatic external fun nativeServiceCandidateProbe(token: Long, slot: Int, host: ByteArray, maxBytes: Int, timeoutMillis: Int): ByteArray
 
     @JvmStatic external fun nativeSpeedTest(target: ByteArray, pings: Int, maxBytes: Long, maxTimeMillis: Int, timeoutMillis: Int): ByteArray
 
@@ -477,6 +480,12 @@ class JniXrayRuntime private constructor() : XrayRuntime {
 
     override fun measureServiceEndpoint(token: Long, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? = try {
         XrayJni.decodeServiceProbe(XrayJni.nativeServiceProbe(token, host.encodeToByteArray(), maxBytes, timeoutMillis), maxBytes, timeoutMillis)
+    } catch (_: UnsatisfiedLinkError) {
+        null
+    }
+
+    override fun measureServiceCandidate(token: Long, slot: Int, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? = try {
+        XrayJni.decodeServiceProbe(XrayJni.nativeServiceCandidateProbe(token, slot, host.encodeToByteArray(), maxBytes, timeoutMillis), maxBytes, timeoutMillis)
     } catch (_: UnsatisfiedLinkError) {
         null
     }

@@ -17,6 +17,8 @@ import com.dpsmpx.dppass.engine.ServiceFirewallApplied
 import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
 import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
 import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.core.ProfileId
+import com.dpsmpx.dppass.engine.CompiledServiceCandidate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.dpsmpx.dppass.engine.ServiceFirewallStarter
@@ -416,13 +418,26 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
             probeToken > 0 && current === this && state == EngineState.RUNNING
         }
 
-        override suspend fun measureServiceEndpoint(host: String, maxBytes: Int, timeoutMillis: Long): ServiceEndpointMeasurement? {
+        override fun serviceCandidates(): List<CompiledServiceCandidate> =
+            if (serviceProbeAvailable()) compiled.serviceProbeCandidates.toList() else emptyList()
+
+        override suspend fun measureServiceEndpoint(host: String, maxBytes: Int, timeoutMillis: Long): ServiceEndpointMeasurement? =
+            measureService(host, maxBytes, timeoutMillis, null)
+
+        override suspend fun measureServiceCandidate(candidate: ProfileId, host: String, maxBytes: Int, timeoutMillis: Long): ServiceEndpointMeasurement? {
+            val slot = compiled.serviceProbeCandidates.indexOfFirst { it.profileId == candidate }
+            if (slot !in 0..3 || compiled.serviceProbeCandidates[slot].tag != "dppass:service-probe:$slot") return null
+            return measureService(host, maxBytes, timeoutMillis, slot)
+        }
+
+        private suspend fun measureService(host: String, maxBytes: Int, timeoutMillis: Long, slot: Int?): ServiceEndpointMeasurement? {
             if (host.length !in 1..253 || '.' !in host || Host.normalizeDomain(host) != host ||
                 maxBytes !in 1..ServiceProbeEngineSession.MAX_BYTES || timeoutMillis !in 1..ServiceProbeEngineSession.MAX_TIME_MILLIS
             ) return null
             return withContext(Dispatchers.IO) {
                 if (!serviceProbeAvailable()) return@withContext null
-                val result = rt.measureServiceEndpoint(probeToken, host, maxBytes, timeoutMillis.toInt())
+                val result = if (slot == null) rt.measureServiceEndpoint(probeToken, host, maxBytes, timeoutMillis.toInt())
+                else rt.measureServiceCandidate(probeToken, slot, host, maxBytes, timeoutMillis.toInt())
                 result?.takeIf {
                     serviceProbeAvailable() && it.elapsedMillis in 1..timeoutMillis && it.streamBytes in 1..maxBytes
                 }

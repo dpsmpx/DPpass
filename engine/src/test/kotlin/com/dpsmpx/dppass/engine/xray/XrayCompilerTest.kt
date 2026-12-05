@@ -121,6 +121,37 @@ class XrayCompilerTest {
     }
 
     @Test
+    fun serviceProbeAlternativesAreExplicitIsolatedAndDoNotChangeNormalRoutes() {
+        val document = ir(routing = """{"rules":[{"id":"direct","action":"direct","domain":["direct.example"]}]}""")
+        val first = document.profiles.single()
+        val second = first.copy(id = ProfileId("alt"), name = "Alternative")
+        val input = document.copy(profiles = listOf(first, second))
+        val local = LocalProxySpec(41235, Secret("u-local"), Secret("p-local-0123456789"))
+        val plan = CompilePlan(first.id, false, local = local)
+        val ordinary = XrayCompiler().compile(input, plan).valueOrNull()!!
+        val withCandidate = XrayCompiler().compile(input, plan.copy(serviceProbeCandidates = listOf(second.id))).valueOrNull()!!
+        assertTrue(ordinary.serviceProbeCandidates.isEmpty())
+        val alt = withCandidate.serviceProbeCandidates.single()
+        assertEquals(second.id, alt.profileId)
+        assertEquals("dppass:service-probe:0", alt.tag)
+        val a = Json.parse(ordinary.payloadForEngine()) as JsonObject
+        val b = Json.parse(withCandidate.payloadForEngine()) as JsonObject
+        assertEquals(a["inbounds"], b["inbounds"])
+        assertEquals(a["routing"], b["routing"])
+        assertEquals(a["dns"], b["dns"])
+        assertEquals(a["outbounds"].items, b["outbounds"].items.dropLast(1))
+        assertEquals(alt.tag, b["outbounds"].items.last()["tag"].text)
+        assertFalse(alt.tag in Json.write(b["routing"]!!))
+        for (invalid in listOf(
+            plan.copy(serviceProbeCandidates = listOf(first.id)),
+            plan.copy(serviceProbeCandidates = listOf(second.id, second.id)),
+            plan.copy(serviceProbeCandidates = listOf(ProfileId("absent"))),
+            plan.copy(local = null, withTun = true, serviceProbeCandidates = listOf(second.id)),
+            plan.copy(splitClientHello = true, serviceProbeCandidates = listOf(second.id)),
+        )) assertTrue(XrayCompiler().compile(input, invalid) is Outcome.Failure)
+    }
+
+    @Test
     fun xrayLogIsOff() {
         // Журнал DPpass — только Logger с редактированием (D-11); журнал доступа Xray писал бы адреса.
         val log = payload(ir())["log"]
