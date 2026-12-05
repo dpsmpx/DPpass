@@ -86,6 +86,101 @@ class ServiceProbeExecutorTest {
     private fun success() = ServiceProbeOutcome(ServiceProbeResult.VERIFIED_SUCCESS, 50, 128)
 
     @Test
+    fun batchUsesExactlyReviewedCandidatesAndSharedHourlyBudget() = runBlocking {
+        assertTrue(profiles.replace(0, "p1", listOf(profile), true, alternativeProbesEnabled = true).isSuccess)
+        val a = CompiledServiceCandidate(ProfileId("alternate-a"), "dppass:service-probe:0", "sha-a")
+        val b = CompiledServiceCandidate(ProfileId("alternate-b"), "dppass:service-probe:1", "sha-b")
+        val active = Session(candidate, 250, listOf(a, b))
+        val owner = ServiceProbeController(profiles, scheduler, executor, configurationRevision = { 3L }, clock = clock)
+        owner.bind(active) { scope }
+        fun review() = assertNotNull(owner.prepareBatch(owner.choices(1).single()))
+        val batch = review()
+        assertEquals(listOf(candidate, a.profileId, b.profileId), batch.candidates)
+        assertEquals(3 * ServiceProbeScheduler.MAX_PROBE_BYTES, batch.maxStreamBytes)
+        assertEquals(3 * ServiceProbeScheduler.PROBE_DEADLINE_MILLIS, batch.maxIoMillis)
+        val progress = mutableListOf<ServiceProbeBatchRow>()
+        val first = owner.runBatch(batch, onProgress = { progress += it })
+        assertEquals(ServiceProbeBatchStatus.COMPLETED, first.status)
+        assertEquals(first.rows, progress)
+        assertTrue(first.rows.all { it.result.status == ServiceProbeRequestStatus.RECORDED })
+        assertEquals(listOf(a.profileId, b.profileId), active.candidateCalls)
+        assertEquals(ServiceProbeBatchStatus.STALE, owner.runBatch(batch).status)
+        val rateLimited = owner.runBatch(review())
+        assertTrue(rateLimited.rows.all { it.result.status == ServiceProbeRequestStatus.LIMIT })
+        repeat(3) {
+            clock.advance(61_000)
+            assertTrue(owner.runBatch(review()).rows.all { it.result.status == ServiceProbeRequestStatus.RECORDED })
+        }
+        clock.advance(61_000)
+        assertTrue(owner.runBatch(review()).rows.all { it.result.status == ServiceProbeRequestStatus.LIMIT })
+        assertEquals(8, active.candidateCalls.size)
+        assertEquals(EngineState.RUNNING, active.state())
+    }
+
+    @Test
+    fun batchStopDoesNotSpendUnstartedCandidateBudget() = runBlocking {
+        assertTrue(profiles.replace(0, "p1", listOf(profile), true, alternativeProbesEnabled = true).isSuccess)
+        val a = CompiledServiceCandidate(ProfileId("alternate-a"), "dppass:service-probe:0", "sha-a")
+        val active = Session(candidate, 250, listOf(a))
+        val owner = ServiceProbeController(profiles, scheduler, executor, configurationRevision = { 3L }, clock = clock)
+        owner.bind(active) { scope }
+        var stop = false
+        val batch = assertNotNull(owner.prepareBatch(owner.choices(1).single()))
+        val result = owner.runBatch(batch, shouldStop = { stop }, onProgress = { stop = true })
+        assertEquals(ServiceProbeBatchStatus.CANCELLED, result.status)
+        assertEquals(listOf(candidate), result.rows.map { it.candidate })
+        assertTrue(active.candidateCalls.isEmpty())
+        val alternative = owner.alternatives(owner.choices(1).single()).single()
+        assertEquals(ServiceProbeRequestStatus.RECORDED, owner.run(alternative).status)
+        assertEquals(listOf(a.profileId), active.candidateCalls)
+    }
+
+    @Test
+    fun batchStopsOnNetworkOrConfigurationChangeAndCannotInterleaveManualProbe() = runBlocking {
+        assertTrue(profiles.replace(0, "p1", listOf(profile), true, alternativeProbesEnabled = true).isSuccess)
+        val a = CompiledServiceCandidate(ProfileId("alternate-a"), "dppass:service-probe:0", "sha-a")
+        val active = Session(candidate, 250, listOf(a))
+        var configuration = 3L
+        val owner = ServiceProbeController(profiles, scheduler, executor, configurationRevision = { configuration }, clock = clock)
+        owner.bind(active) { scope }
+        fun review() = assertNotNull(owner.prepareBatch(owner.choices(1).single()))
+        val initial = owner.runBatch(review(), onProgress = {
+            val concurrent = owner.alternatives(owner.choices(1).single()).single()
+            assertEquals(ServiceProbeRequestStatus.BUSY, owner.run(concurrent).status)
+            owner.networkChanged(active)
+        })
+        assertEquals(ServiceProbeBatchStatus.STALE, initial.status)
+        assertEquals(1, initial.rows.size)
+        assertTrue(active.candidateCalls.isEmpty())
+        clock.advance(61_000)
+        val next = owner.runBatch(review(), onProgress = { configuration++ })
+        assertEquals(ServiceProbeBatchStatus.STALE, next.status)
+        assertTrue(active.candidateCalls.isEmpty())
+        assertNull(owner.prepareBatch(owner.choices(1).single()))
+    }
+
+    @Test
+    fun batchRevocationDuringIoPreventsFurtherRequestsAndRecording() = runBlocking {
+        assertTrue(profiles.replace(0, "p1", listOf(profile), true, alternativeProbesEnabled = true).isSuccess)
+        val alt = CompiledServiceCandidate(ProfileId("alternate"), "dppass:service-probe:0", "sha")
+        val active = Session(candidate, 250, listOf(alt))
+        val owner = ServiceProbeController(profiles, scheduler, executor,
+            transport = ServiceProbeTransport { _, _, _, _ ->
+                val saved = assertNotNull(profiles.state().valueOrNull())
+                assertTrue(ServiceProfileEditor(profiles).alternatives(saved, false).isSuccess)
+                success()
+            }, configurationRevision = { 3L }, clock = clock)
+        owner.bind(active) { scope }
+        val batch = assertNotNull(owner.prepareBatch(owner.choices(1).single()))
+        val result = owner.runBatch(batch)
+        assertEquals(ServiceProbeBatchStatus.STALE, result.status)
+        assertEquals(ServiceProbeRequestStatus.STALE, result.rows.single().result.status)
+        assertTrue(active.candidateCalls.isEmpty())
+        assertTrue(owner.compare(owner.choices(2).single()).candidates.isEmpty())
+        assertNull(owner.prepareBatch(owner.choices(2).single()))
+    }
+
+    @Test
     fun alternativeChoiceUsesSharedBudgetAndNeverReplacesSession() = runBlocking {
         assertTrue(profiles.replace(0, "p1", listOf(profile), true, alternativeProbesEnabled = true).isSuccess)
         val alt = CompiledServiceCandidate(ProfileId("alternate"), "dppass:service-probe:0", "alt-sha")
