@@ -8,49 +8,18 @@ import (
 	"errors"
 	"io"
 	"net"
-	"sync"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/xtls/xray-core/common"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/stats"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-// Test-only protobuf marker: the production JSON loader cannot select
-// this adapter. The factory is registered once; ownership is never
-// stored in a global variable or recovered from subscription settings.
-type workerInstanceKey struct{}
-
-const workerInstanceMarker uint64 = 0x445050415353
-
-var (
-	workerInstanceOnce sync.Once
-	workerInstanceRegistration error
-	errWorkerInstance = errors.New("worker instance: missing explicit generation")
-)
-
-func registerWorkerInstanceFixture(t *testing.T) {
-	t.Helper()
-	workerInstanceOnce.Do(func() {
-		workerInstanceRegistration = common.RegisterConfig((*wrapperspb.UInt64Value)(nil),
-			func(ctx context.Context, config interface{}) (interface{}, error) {
-				h, ok := ctx.Value(workerInstanceKey{}).(*workerOutbound)
-				if !ok || h == nil || h.mux == nil || config.(*wrapperspb.UInt64Value).Value != workerInstanceMarker {
-					return nil, errWorkerInstance
-				}
-				return h, nil
-			})
-	})
-	if workerInstanceRegistration != nil {
-		t.Fatal(workerInstanceRegistration)
-	}
-}
-
 func TestWorkerOutboundInstanceBinding(t *testing.T) {
-	registerWorkerInstanceFixture(t)
 	if _, err := common.CreateObject(context.Background(), wrapperspb.UInt64(workerInstanceMarker)); !errors.Is(err, errWorkerInstance) {
 		t.Fatal("factory admitted an unbound generation", err)
 	}
@@ -62,24 +31,11 @@ func TestWorkerOutboundInstanceBinding(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			setup(t)
 			h, ctx := workerOutboundFixture(t, workerEcho)
-			config, _, err := build(cfg(""))
+			config, _, err := build([]byte(strings.Replace(string(cfg("")), `"protocol": "freedom"`, `"protocol": "blackhole"`, 1)))
 			if err != nil {
 				t.Fatal(err)
 			}
-			found := false
-			for _, out := range config.Outbound {
-				if out.Tag == "proxy" {
-					if found {
-						t.Fatal("duplicate proxy")
-					}
-					found = true
-					out.ProxySettings = serial.ToTypedMessage(wrapperspb.UInt64(workerInstanceMarker))
-				}
-			}
-			if !found {
-				t.Fatal("missing proxy")
-			}
-			inst, err := core.NewWithContext(context.WithValue(ctx, workerInstanceKey{}, h), withConnTracking(config))
+			inst, err := newWorkerCore(ctx, config, h.mux)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -126,8 +82,23 @@ func TestWorkerOutboundInstanceBinding(t *testing.T) {
 					t.Fatalf("network %v: worker echo failed: %v", network, err)
 				}
 			}
-			if h.uplink.Value() != int64(2*len(message)) || h.downlink.Value() != int64(2*len(message)) {
-				t.Fatal("instance traffic accounting mismatch")
+			sm := inst.GetFeature(stats.ManagerType()).(stats.Manager)
+			up, down := sm.GetCounter(uplinkCounter), sm.GetCounter(downlinkCounter)
+			want := int64(2 * len(message))
+			// Receiving the reply may precede the writer's accounting.
+			// Wait for publication, without weakening exact byte checks.
+			deadline := time.Now().Add(time.Second)
+			for up.Value() < want || down.Value() < want {
+				if time.Now().After(deadline) {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if up.Value() != want || down.Value() != want {
+				t.Fatalf("instance traffic accounting: up=%d down=%d want=%d", up.Value(), down.Value(), want)
+			}
+			if config.Outbound[0].ProxySettings.Type != "xray.proxy.blackhole.Config" {
+				t.Fatal("binding mutated the original configuration")
 			}
 
 			if err := h.mux.Close(); err != nil {
@@ -158,5 +129,33 @@ func TestWorkerOutboundInstanceBinding(t *testing.T) {
 				t.Fatal("listener check failed", err)
 			}
 		})
+	}
+}
+
+func TestWorkerOutboundInstanceRejectsImplicitSelection(t *testing.T) {
+	setup(t)
+	h, ctx := workerOutboundFixture(t, workerEcho)
+	freedom, _, err := build(cfg(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst, err := newWorkerCore(ctx, freedom, h.mux); inst != nil || !errors.Is(err, errWorkerInstance) {
+		t.Fatal("ordinary proxy was silently replaced", err)
+	}
+	placeholder, _, err := build([]byte(strings.Replace(string(cfg("")), `"protocol": "freedom"`, `"protocol": "blackhole"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst, err := newWorkerCore(ctx, placeholder, nil); inst != nil || !errors.Is(err, errWorkerInstance) {
+		t.Fatal("missing generation accepted", err)
+	}
+	placeholder.Outbound = append(placeholder.Outbound, placeholder.Outbound[0])
+	if _, err := workerInstanceConfig(placeholder); !errors.Is(err, errWorkerInstance) {
+		t.Fatal("duplicate proxy accepted", err)
+	}
+	placeholder.Outbound = placeholder.Outbound[:len(placeholder.Outbound)-1]
+	_ = h.mux.Close()
+	if inst, err := newWorkerCore(ctx, placeholder, h.mux); inst != nil || !errors.Is(err, errWorkerInstance) {
+		t.Fatal("retired generation accepted", err)
 	}
 }
