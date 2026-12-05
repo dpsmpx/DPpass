@@ -27,3 +27,9 @@ wireguard-go userspace исполнитель после проверки ABI, �
 согласования. Протокол приглашения не подменяет WireGuard handshake.
 
 Проверка закреплённого commit [676eaf66f8f0](https://github.com/XTLS/Xray-core/blob/676eaf66f8f0/proxy/wireguard/server.go) и [конфигуратора](https://github.com/XTLS/Xray-core/blob/676eaf66f8f0/infra/conf/wireguard.go): inbound действительно присутствует; есть AddUser/RemoveUser, а входящий поток определяется по разрешённому адресу. Start создаёт device локально, но при ошибке IpcSet/Up возвращается до передачи владения s.dev; это статически подтверждённый риск освобождения, а не измеренный leak. До стендового подтверждения rollback/изоляции не включать этот inbound в общий процесс DPpass. Отдельно проверить существующие потоки после RemoveUser и не использовать удаление peer как доказательство прекращения всех активных потоков.
+
+D-155: для ключей используются JCA X25519 и стандартные представления
+[RFC 7748](https://www.rfc-editor.org/rfc/rfc7748) и
+[RFC 8410](https://www.rfc-editor.org/rfc/rfc8410). Доступность
+провайдера проверяется на устройстве, отказ не переключает на
+собственную криптографию. Хостовый тест не расширяет production policy.
