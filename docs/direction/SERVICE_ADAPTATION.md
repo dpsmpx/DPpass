@@ -425,3 +425,9 @@ checksum реально проверенного кандидата. Тесты 
 Пока только ручное измерение без реконфигурации активного ядра;
 первое включение требует нового обычного локального подключения.
 Автоматический scheduler и применение стратегии не реализованы.
+
+CI 0392e30: Storage recovery PASS, native Linux and portable Windows
+jobs PASS; five Kotlin workflows blocked at XrayCompiler.kt:217 by
+Map<String, JsonValue?> from Json.str(tag). Use non-null JsonString(tag)
+when replacing the outbound tag. Full hostcheck and final Android
+native acceptance were not run after the compilation failure.

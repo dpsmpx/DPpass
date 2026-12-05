@@ -214,7 +214,7 @@ class XrayCompiler(
             problems += CapabilityChecker.check(ir, capabilities, plan.copy(profileId = id, serviceProbeCandidates = emptyList()))
             val normal = build.proxyOutbound(candidate, "$.profiles[$candidateIndex]")
             val tag = "dppass:service-probe:$slot"
-            probeOutbounds += JsonObject(normal.fields + ("tag" to Json.str(tag)))
+            probeOutbounds += JsonObject(normal.fields + ("tag" to JsonString(tag)))
             probeCandidates += CompiledServiceCandidate(id, tag, Checksums.sha256(Json.write(normal, pretty = true)))
         }
         if (problems.any { it.isError }) return Outcome.Failure(problems)
