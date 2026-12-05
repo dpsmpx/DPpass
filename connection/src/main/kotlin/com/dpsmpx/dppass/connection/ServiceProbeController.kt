@@ -327,14 +327,18 @@ class ServiceProbeController(
     /** Cheap ticker gate. No endpoint discovery or networking here. */
     @Synchronized
     fun automaticDue(session: EngineSession): Boolean {
-        if (owner?.session !== session || automaticState() != ServiceAutomaticState.ENABLED) return false
+        if (owner?.session !== session) return false
+        val revision = profiles.automaticRevision() ?: return false
+        if (!automaticAllowed(revision)) return false
         val now = clock.nowMillis()
         if (now < 0 || lastAutoAttempt?.let { now < it } == true || lastAutoCycle?.let { now < it } == true) {
             autoClockInvalid = true
             autoCycle = null
             return false
         }
-        return lastAutoAttempt?.let { now - it >= AUTO_INTERVAL_MILLIS } ?: true
+        if (lastAutoAttempt?.let { now - it < AUTO_INTERVAL_MILLIS } == true) return false
+        if (autoCycle == null && lastAutoCycle?.let { now - it < ServiceProbeScheduler.HOUR } == true) return false
+        return automaticState() == ServiceAutomaticState.ENABLED
     }
 
     /** One actual reservation per tick, never two cores or an unreviewed host.
@@ -360,7 +364,7 @@ class ServiceProbeController(
                 if (selected == null) {
                     if (lastAutoCycle?.let { now - it < ServiceProbeScheduler.HOUR } == true ||
                         scheduler.remainingProbes(live.scope) < AUTO_PAIR_PROBES) return null
-                    val pairs = choices(revision).filter { choice ->
+                    val pairs = choicesForRevision(revision, automaticOnly = true).filter { choice ->
                         profiles.approvedProbeIntent(revision, choice.host, choice.approval.key.selector)?.strategy == ServiceStrategy.LOW_LATENCY
                     }.flatMap { main -> alternatives(main).map { main to it } }
                     if (pairs.isEmpty()) return null
@@ -407,13 +411,15 @@ class ServiceProbeController(
         }
     }
 
-    fun choices(reviewedRevision: Long): List<ServiceProbeChoice> {
+    fun choices(reviewedRevision: Long): List<ServiceProbeChoice> = choicesForRevision(reviewedRevision, automaticOnly = false)
+
+    private fun choicesForRevision(reviewedRevision: Long, automaticOnly: Boolean): List<ServiceProbeChoice> {
         val live = current() ?: return emptyList()
         val state = profiles.state().valueOrNull() ?: return emptyList()
         if (!state.learningEnabled || state.revision != reviewedRevision) return emptyList()
         val active = state.profiles.single { it.id == state.activeId }
         val choices = ArrayList<ServiceProbeChoice>()
-        for (group in active.groups) for (selector in group.selectors) {
+        for (group in active.groups.filter { !automaticOnly || it.strategy == ServiceStrategy.LOW_LATENCY }) for (selector in group.selectors) {
             for (domain in selector.conditions.domains.filterIsInstance<DomainMatcher.Full>()) {
                 if ('.' !in domain.name) continue
                 val approval = executor.approve(live, state.revision, selector.id, domain.name) ?: continue
