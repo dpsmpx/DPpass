@@ -136,6 +136,20 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
             candidate === this && phase == HotspotState.RUNNING && rt.candidateRunning()
         }
 
+        fun stats(): TrafficStats? = synchronized(lock) {
+            if (candidate === this && phase == HotspotState.RUNNING && rt.candidateRunning()) rt.traffic() else null
+        }
+
+        /** Require an actual successful numeric DNS probe, not a skipped health check. */
+        fun probe(dns: DnsPolicy, timeoutMillis: Int): Outcome<Unit> = synchronized(lock) {
+            if (candidate !== this || phase != HotspotState.RUNNING || !rt.candidateRunning()) {
+                return@synchronized Outcome.failure(DiagCode.BACKEND_START_FAILED, "V2Fly: worker не работает")
+            }
+            val (server, target) = XrayHealth.target(dns)
+                ?: return@synchronized Outcome.failure(DiagCode.BACKEND_START_FAILED, "V2Fly: нет DNS для проверки туннеля")
+            XrayHealth.outcome(server, rt.probeDns(target, timeoutMillis))
+        }
+
         /** Retain the exact reservation and TUN after an uncertain stop. */
         fun stop(): Boolean = synchronized(lock) {
             if (candidate !== this) return@synchronized false
