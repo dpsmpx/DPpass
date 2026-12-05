@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **174**); шапку с журналом сверяет
+  свободный номер (сейчас — **175**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7029,6 +7029,31 @@ private key, нового production listener, сервиса или завис�
 **Проверка.** PersonalVpnRendezvousProcessTest: отдельный JVM,
 проверка exit code, сохранение прежней идентичности и назначения
 после трёх отказов.
+
+### D-174 — HTTPS-клиент rendezvous и отдельное право polling
+
+**Решение (06.12.2026).** Явный HTTPS endpoint /v1/exchange,
+без query/userinfo/fragment и redirect. POST фиксированного
+request, HTTP 200 application/octet-stream, не частичный ответ,
+не сжатие, предел MAX_RESPONSE и общий 15 s deadline.
+Системная TLS-проверка без подмены CA; отдельный 256-bit bearer
+capability в Secret, не WireGuard key и не x-hwid. Значение
+разрешено только в PersonalVpnRendezvousHttps.kt для заголовка
+и digest. Локальная граница владельца mailbox сверяет отдельный
+digest через constant-time compare до polling и reply; delivery
+привязан к конкретному экземпляру owner. Caller должен выдать
+разные криптографически случайные client и owner capabilities
+и не экспонировать сырой mailbox. Нет встроенного сервиса,
+регистрации, хранения credentials или фонового запуска.
+TLS handshake, Android network binding, transport cancellation
+при смене сети, rate limits и production broker остаются открыты.
+Deadline ограничивает I/O best effort через disconnect, не
+гарантирует прерывание системного DNS.
+
+**Проверка.** PersonalVpnRendezvousHttpsTest: endpoint, токен,
+POST, запрет redirect, статус, media type, размер, expiry,
+owner capability и чужой delivery. HTTP fixture проверяет
+политику адаптера, не реальное TLS-соединение.
 
 ## Отложено
 

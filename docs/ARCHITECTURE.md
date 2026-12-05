@@ -106,6 +106,10 @@ D-173: межпроцессный JVM fixture в connection/src/test: отдел
 серверная идентичность, TCP loopback и контроль жизненного цикла
 дочернего процесса. Никакого production listener или нового модуля.
 
+D-174: `PersonalVpnRendezvousHttps` — явный HTTPS client transport
+в connection/; `PersonalVpnRendezvousOwner` — локальная граница
+авторизации polling/reply. Нет сетевого брокера и автозапуска.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

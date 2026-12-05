@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.21 (D-174, частично): HTTPS client adapter с явным endpoint,
+отдельным bearer capability, системной TLS-проверкой, запретом
+redirect и ограниченным ответом; локальная owner authorization
+граница polling/reply. Fixtures проверяют HTTP policy, deadline,
+неправильные credentials и чужой delivery. B5.20: CI 25f72ab
+7/7 PASS. Новый CI ожидается. Реальный TLS стенд, сетевой брокер,
+выдача и отзыв transport credentials, Android network binding
+и лимиты оператора ещё открыты; production не активирован.
+
 B5.20 (D-173): межпроцессный JVM fixture с отдельным серверным
 процессом, независимыми ключами и TCP loopback; успешный обмен,
 tamper, replay и отзыв, контроль exit code и принудительное
