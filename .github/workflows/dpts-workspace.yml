@@ -82,6 +82,9 @@ jobs:
           --tests com.dpsmpx.dppass.app.ModelSnapshotFileTest
           --tests com.dpsmpx.dppass.app.PendingDocumentExportTest
           --tests com.dpsmpx.dppass.app.RootHotspotDiagnosticSlotTest
+          --tests com.dpsmpx.dppass.app.RootHotspotServiceOwnerTest
+          --tests com.dpsmpx.dppass.app.RootHotspotServiceCoordinatorTest
+          --tests com.dpsmpx.dppass.app.RootHotspotServiceHealthTest
           --tests com.dpsmpx.dppass.app.RootHotspotReadinessTest
           --tests com.dpsmpx.dppass.app.RootHotspotWifiReadinessTest
           --tests com.dpsmpx.dppass.app.ui.ScreenNamesTest

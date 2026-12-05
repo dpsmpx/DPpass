@@ -34,7 +34,10 @@ internal class RootHotspotServiceCoordinator(
         return try {
             worker.execute {
                 try {
-                    val result = owner.start(mode, factory)
+                    val result = owner.start(mode) { request ->
+                        report() // STARTING, before runtime construction or AP dispatch
+                        factory(request)
+                    }
                     if (result == RootHotspotServiceOwner.Result.READY) {
                         val request = checkNotNull(owner.snapshot().request)
                         // arm() performs fail-closed stop if scheduling fails.
@@ -66,7 +69,7 @@ internal class RootHotspotServiceCoordinator(
         return try {
             worker.execute {
                 try {
-                    scheduler.stop(request)
+                    scheduler.stop(request, ::report)
                 } finally {
                     synchronized(monitor) { queuedStops.remove(request) }
                     report()

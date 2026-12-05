@@ -45,6 +45,16 @@ class RootHotspotServiceOwnerTest {
         )
     }
 
+    @Test fun idleEpochInvalidatesEvenAfterCompleteSession() {
+        val service = RootHotspotServiceOwner()
+        assertEquals(0L, service.idleEpoch())
+        assertEquals(RootHotspotServiceOwner.Result.READY, service.start(mode, ::Runtime))
+        assertEquals(null, service.idleEpoch())
+        val request = requireNotNull(service.snapshot().request)
+        assertEquals(RootHotspotServiceOwner.Result.STOPPED, service.stop(request))
+        assertEquals(1L, service.idleEpoch())
+    }
+
     @Test fun staleCallbacksCannotStopReplacementSession() {
         val service = RootHotspotServiceOwner()
         assertEquals(RootHotspotServiceOwner.Result.READY, service.start(mode, ::Runtime))

@@ -924,6 +924,17 @@
     <string name="root_share_cancelled">Check cancelled. Wait for the running ROOT command to finish before retrying.</string>
     <string name="root_share_previous_running">A previous ROOT check is still finishing. Retry manually.</string>
     <string name="root_share_sdk">Android SDK: %1$d</string>
+    <string name="root_share_owner_idle">No session owner in this process</string>
+    <string name="root_share_owner_starting">Preparing experimental session</string>
+    <string name="root_share_owner_ready">Owner reports READY (not physical acceptance)</string>
+    <string name="root_share_owner_stopping">Stopping</string>
+    <string name="root_share_owner_cleanup">Cleanup unconfirmed; owner retained</string>
+    <string name="root_share_mode_vpn">Egress: VPN</string>
+    <string name="root_share_mode_local">Egress: local strategies</string>
+    <string name="root_share_stop_owner">Stop session</string>
+    <string name="root_share_retry_cleanup">Retry session cleanup</string>
+    <string name="root_share_stop_confirm">Stop this exact experimental session? Unrelated persisted records are not deleted.</string>
+    <string name="root_share_stop_refused">Command not accepted. Check current status.</string>
     <string name="root_share_permissions">Prepare Wi-Fi permissions for the ROOT router</string>
     <string name="root_share_permissions_ready">Permissions granted. The router has not been started.</string>
     <string name="root_share_check">Check ROOT router readiness</string>

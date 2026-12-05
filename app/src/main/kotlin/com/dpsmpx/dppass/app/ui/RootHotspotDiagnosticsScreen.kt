@@ -8,12 +8,19 @@ import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.DptsDiagnosticJob
 import com.dpsmpx.dppass.app.RootHotspotDiagnosticReport
 import com.dpsmpx.dppass.app.RootHotspotDiagnosticSlot
+import com.dpsmpx.dppass.app.RootHotspotAdmission
+import com.dpsmpx.dppass.app.RootHotspotLifecycle
+import com.dpsmpx.dppass.app.RootHotspotProcessHost
+import com.dpsmpx.dppass.app.RootHotspotServiceOwner
 import com.dpsmpx.dppass.app.RootHotspotReadiness
 import com.dpsmpx.dppass.app.RootHotspotRootAccess
 import com.dpsmpx.dppass.app.RootHotspotWifiReadiness
 import com.dpsmpx.dppass.app.TunnelState
 import com.dpsmpx.dppass.app.TunnelStatus
+import com.dpsmpx.dppass.app.hotspotStopTarget
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
@@ -26,6 +33,11 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
     private val copyReport = Ui.button(context, R.string.root_share_copy_report, Ui.Style.OUTLINE)
     private val saveReport = Ui.button(context, R.string.root_share_save_report, Ui.Style.OUTLINE)
     private val result = Ui.text(context, R.style.Text_DPpass_Body).apply { setTextIsSelectable(true) }
+    private val ownerStatus = Ui.text(context, R.style.Text_DPpass_Body)
+    private val stopOwner = Ui.button(context, R.string.root_share_stop_owner, Ui.Style.OUTLINE)
+    private var ownerWatch: Job? = null
+    private var stopRequested: RootHotspotLifecycle.Request? = null
+    private var startedEpoch: Long? = null
     private var visible = false
     private var exported: RootHotspotDiagnosticReport? = null
     private var started: TunnelState.StatusSnapshot? = null
@@ -41,6 +53,8 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
             addView(Ui.text(context, R.style.Text_DPpass_Body, context.getString(R.string.root_share_activation_blocked)))
             addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.root_share_scope)))
         }, Ui.matchWidth())
+        addView(ownerStatus, Ui.matchWidth())
+        addView(stopOwner.apply { setOnClickListener { confirmOwnerStop() } }, Ui.matchWidth())
         addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.root_share_check_note)), Ui.matchWidth())
         addView(permissions.apply { setOnClickListener { requestWifiPermissions() } }, Ui.matchWidth())
         addView(run.apply { setOnClickListener { confirmSurvey() } }, Ui.matchWidth())
@@ -65,11 +79,19 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
 
     override fun onShown() {
         visible = true
+        ownerWatch?.cancel()
+        ownerWatch = host.scope.launch {
+            RootHotspotProcessHost.status.collect { render(TunnelState.status.value) }
+        }
         refreshSurvey()
     }
 
     override fun onHidden() {
         visible = false
+        ownerWatch?.cancel()
+        ownerWatch = null
+        stopRequested = null
+        startedEpoch = null
         exported = null
         started = null
         result.text = ""
@@ -79,7 +101,7 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
     override fun render(status: TunnelStatus) {
         if (!visible) return
         val before = started
-        if (job.cancellable && before != null && TunnelState.snapshot() != before) {
+        if (job.cancellable && before != null && (TunnelState.snapshot() != before || RootHotspotProcessHost.idleEpoch() != startedEpoch)) {
             result.setText(R.string.root_share_changed)
             job.cancel()
         }
@@ -87,15 +109,41 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
     }
 
     private fun currentSurvey(): String? =
-        if (visible && !job.busy) exported?.forSnapshot(TunnelState.snapshot()) else null
+        if (visible && !job.busy) exported?.forSnapshot(TunnelState.snapshot(), RootHotspotProcessHost.idleEpoch()) else null
 
     private fun refreshSurvey() {
-        if (exported?.forSnapshot(TunnelState.snapshot()) == null && exported != null) {
+        if (exported?.forSnapshot(TunnelState.snapshot(), RootHotspotProcessHost.idleEpoch()) == null && exported != null) {
             exported = null
             result.setText(R.string.root_share_changed)
         }
-        val idle = TunnelState.status.value == TunnelStatus.Idle
-        if (!job.busy) started = null
+        val owner = RootHotspotProcessHost.snapshot()
+        val target = hotspotStopTarget(owner)
+        // The worker publishes transitions; retain a local stop request while
+        // the same generation is starting/ready and clear it on completion.
+        if (stopRequested != null && (owner.request != stopRequested ||
+                owner.state == RootHotspotServiceOwner.State.CLEANUP_PENDING)
+        ) stopRequested = null
+        val label = when (owner.state) {
+            RootHotspotServiceOwner.State.IDLE -> R.string.root_share_owner_idle
+            RootHotspotServiceOwner.State.STARTING -> R.string.root_share_owner_starting
+            RootHotspotServiceOwner.State.READY -> R.string.root_share_owner_ready
+            RootHotspotServiceOwner.State.STOPPING -> R.string.root_share_owner_stopping
+            RootHotspotServiceOwner.State.CLEANUP_PENDING -> R.string.root_share_owner_cleanup
+        }
+        ownerStatus.text = buildString {
+            append(context.getString(label))
+            owner.request?.let {
+                append("\n")
+                append(context.getString(if (it.mode == RootHotspotAdmission.Mode.VPN) R.string.root_share_mode_vpn else R.string.root_share_mode_local))
+            }
+        }
+        stopOwner.setText(if (owner.state == RootHotspotServiceOwner.State.CLEANUP_PENDING) R.string.root_share_retry_cleanup else R.string.root_share_stop_owner)
+        stopOwner.isEnabled = target != null && stopRequested == null && !job.busy
+        val idle = TunnelState.status.value == TunnelStatus.Idle && RootHotspotProcessHost.idleEpoch() != null
+        if (!job.busy) {
+            started = null
+            startedEpoch = null
+        }
         permissions.isEnabled = idle && !job.busy
         run.isEnabled = idle && !job.busy
         cancel.isEnabled = job.cancellable
@@ -104,8 +152,29 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
         saveReport.isEnabled = ready
     }
 
+    private fun confirmOwnerStop() {
+        val target = hotspotStopTarget(RootHotspotProcessHost.snapshot()) ?: return
+        if (!visible || job.busy || stopRequested != null) return
+        Ui.secure(
+            AlertDialog.Builder(context)
+                .setTitle(R.string.root_share_title)
+                .setMessage(R.string.root_share_stop_confirm)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    if (visible && !job.busy && hotspotStopTarget(RootHotspotProcessHost.snapshot()) == target) {
+                        stopRequested = target
+                        if (!RootHotspotProcessHost.coordinator.stop(target)) {
+                            stopRequested = null
+                            host.toast(context.getString(R.string.root_share_stop_refused))
+                        }
+                        refreshSurvey()
+                    }
+                }.show(),
+        )
+    }
+
     private fun requestWifiPermissions() {
-        if (!visible || job.busy || TunnelState.status.value != TunnelStatus.Idle) return
+        if (!visible || job.busy || (TunnelState.status.value != TunnelStatus.Idle || RootHotspotProcessHost.idleEpoch() == null)) return
         exported = null
         result.text = ""
         refreshSurvey()
@@ -118,7 +187,7 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
     }
 
     private fun confirmSurvey() {
-        if (!visible || job.busy || TunnelState.status.value != TunnelStatus.Idle) return
+        if (!visible || job.busy || (TunnelState.status.value != TunnelStatus.Idle || RootHotspotProcessHost.idleEpoch() == null)) return
         Ui.secure(
             AlertDialog.Builder(context)
                 .setTitle(R.string.root_share_title)
@@ -138,15 +207,17 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
 
     private fun startSurvey() {
         val before = TunnelState.snapshot()
+        val epoch = RootHotspotProcessHost.idleEpoch() ?: return
         if (!visible || job.busy || before.status != TunnelStatus.Idle) return
         exported = null
         started = before
+        startedEpoch = epoch
         result.setText(R.string.root_share_check_running)
         val app = context.applicationContext
         job.start survey@{
             val observation = withContext(Dispatchers.IO) {
                 RootHotspotDiagnosticSlot.process.runIfFree {
-                    if (TunnelState.snapshot() != before) {
+                    if ((TunnelState.snapshot() != before || RootHotspotProcessHost.idleEpoch() != epoch)) {
                         null
                     } else {
                         RootHotspotWifiReadiness.inspect(app) to RootHotspotReadiness(RootHotspotRootAccess()).inspect()
@@ -154,7 +225,7 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
                 }
             }
             ensureActive()
-            if (!visible || TunnelState.snapshot() != before) {
+            if (!visible || (TunnelState.snapshot() != before || RootHotspotProcessHost.idleEpoch() != epoch)) {
                 if (visible) result.setText(R.string.root_share_changed)
                 return@survey
             }
@@ -164,7 +235,7 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
             }
             val (wifi, root) = observation
             val report = formatSurvey(wifi, root)
-            exported = RootHotspotDiagnosticReport(before, report)
+            exported = RootHotspotDiagnosticReport(before, report, epoch)
             result.text = report
         }
     }
