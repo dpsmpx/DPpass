@@ -9,6 +9,8 @@ on:
   pull_request:
     paths:
       - 'storage/**'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/PersonalVpnPeers.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PersonalVpnPeersTest.kt'
       - '.github/workflows/storage-regression.yml'
 permissions:
   contents: read
