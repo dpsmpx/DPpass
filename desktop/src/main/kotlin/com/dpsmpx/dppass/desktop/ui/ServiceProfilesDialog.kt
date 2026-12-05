@@ -77,7 +77,10 @@ class ServiceProfilesDialog(
     }
 
     private fun firewallStatus(s: ServiceProfileState, live: ServiceFirewallStatus?): String {
-        val applied = live?.acknowledged ?: return if (s.firewallEnabled) "Нет подтверждённой сессии. Правила вступят в силу при следующем обычном подключении." else "Нет подтверждённой сессии фаервола."
+        if (live == null || live.acknowledged == null) {
+            return if (s.firewallEnabled) "Нет подтверждённой сессии. Правила будут проверены при следующем обычном подключении." else "Нет подтверждённой сессии фаервола."
+        }
+        val applied = live.acknowledged
         val area = if (applied.scope == ServiceFirewallScope.TUN_IP) "IP в TUN" else "назначение локального прокси"
         val status = if (live.synchronizedWithSaved && live.savedRevision == s.revision) "Сохранённая ревизия применена." else "Есть неприменённые изменения."
         return "Область: $area; правил: ${applied.ruleCount}; применённая ревизия: ${live.appliedSavedRevision}. $status"
