@@ -13,7 +13,9 @@ class PersonalVpnRecoveryPlan(
 ) {
     enum class Route { DIRECT, RELAY }
     enum class State { WAITING_ASSIGNMENT, DIRECT, RELAY, BACKOFF, CONNECTED, UNREACHABLE }
-    data class Attempt internal constructor(val generation: Long, val route: Route, val assignment: PersonalVpnClientConfig.Assignment)
+    // Attempt is an identity token, not a value: only the exact issued
+    // object may complete a generation. Do not generate a public copy().
+    class Attempt internal constructor(val generation: Long, val route: Route, val assignment: PersonalVpnClientConfig.Assignment)
     private var generation = 0L
     private var assignment = pinned
     private var attempts = 0

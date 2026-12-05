@@ -80,6 +80,34 @@ class PersonalVpnRendezvousFlowTest {
         assertNull(mailbox.receive(tickets.last()))
     }
 
+    @Test fun recoveryRejectsForeignTokenAndInvalidatesInFlightAttemptOnNetworkChange() {
+        assertTrue(manager.approveLocal(client.publicKey).isSuccess)
+        val r = begin()
+        val verified = assertNotNull(r.complete(assertNotNull(answer(r.wire()).valueOrNull())).valueOrNull())
+        val recovery = PersonalVpnRecoveryPlan(old, clock)
+        assertTrue(recovery.refresh(verified))
+        val attempt = assertNotNull(recovery.next(true))
+        val foreign = PersonalVpnRecoveryPlan.Attempt(attempt.generation, attempt.route, attempt.assignment)
+        assertFalse(recovery.complete(foreign, authenticated = true))
+        assertEquals(PersonalVpnRecoveryPlan.State.DIRECT, recovery.state)
+        assertNull(recovery.next(true))
+
+        recovery.networkChanged()
+        assertFalse(recovery.complete(attempt, authenticated = true))
+        assertNull(recovery.next(true))
+        assertEquals(PersonalVpnRecoveryPlan.State.WAITING_ASSIGNMENT, recovery.state)
+        assertFalse(recovery.refresh(verified))
+
+        val fresh = begin(verified.assignment)
+        val next = assertNotNull(fresh.complete(assertNotNull(answer(fresh.wire(), "9.9.9.9").valueOrNull())).valueOrNull())
+        assertTrue(recovery.refresh(next))
+        val replacement = assertNotNull(recovery.next(true))
+        assertTrue(replacement.generation > attempt.generation)
+        assertFalse(recovery.complete(attempt, authenticated = true))
+        assertTrue(recovery.complete(replacement, authenticated = true))
+        assertEquals(PersonalVpnRecoveryPlan.State.CONNECTED, recovery.state)
+    }
+
     @Test fun boundedRecoveryRequiresFreshAssignmentAndRejectsStaleAttempts() {
         assertTrue(manager.approveLocal(client.publicKey).isSuccess)
         val r = begin()
