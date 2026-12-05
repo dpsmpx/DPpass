@@ -28,4 +28,4 @@ jobs:
           java-version: '21'
           cache: gradle
       - run: bash tools/ci/gradle-resolution-retry.sh :storage:test :connection:test
-      - run: bash tools/ci/gradle-resolution-retry.sh :engine:test --tests '*PersonalVpnLabCompilerTest'
+      - run: bash tools/ci/gradle-resolution-retry.sh :engine:test --tests '*PersonalVpn*Test'

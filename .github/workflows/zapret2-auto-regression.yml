@@ -141,7 +141,7 @@ jobs:
         working-directory: tools/xray
         run: |
           CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/dppass-personal-vpn" ./cmd/dppass-personal-vpn
-          go test -count=1 -timeout=90s ./cmd/dppass-personal-vpn
+          go test -count=1 -timeout=120s ./cmd/dppass-personal-vpn
       - name: Race-check worker socket protection and private IPC
         working-directory: tools/xray
         run: go test -race -count=2 ./workerproc

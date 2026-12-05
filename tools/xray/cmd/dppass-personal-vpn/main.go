@@ -127,6 +127,10 @@ func startLab(raw []byte) (io.Closer,error) {
 	payload,err:=compileLab(raw)
 	if err!=nil { return nil,err }
 	defer clear(payload)
+	return startCore(payload)
+}
+
+func startCore(payload []byte) (io.Closer,error) {
 	jc,err:=serial.DecodeJSONConfig(bytes.NewReader(payload))
 	if err!=nil { return nil,errLab }
 	cfg,err:=jc.Build()
@@ -147,6 +151,14 @@ func run(in io.Reader,out io.Writer) error {
 }
 
 func main() {
-	if len(os.Args)!=1 { os.Exit(2) }
-	if err:=run(os.Stdin,os.Stdout);err!=nil { os.Exit(1) }
+	var err error
+	switch {
+	case len(os.Args)==1:
+		err=run(os.Stdin,os.Stdout)
+	case len(os.Args)==2 && os.Args[1]=="--protected-egress":
+		err=runProtected(os.Stdin,os.Stdout,false,nil)
+	default:
+		os.Exit(2)
+	}
+	if err!=nil { os.Exit(1) }
 }

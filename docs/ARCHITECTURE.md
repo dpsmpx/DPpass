@@ -72,6 +72,11 @@ D-158: отдельный host-only `cmd/dppass-personal-vpn` используе
 workerproc для закрытого управления лабораторным WireGuard inbound,
 без доступа к shared Xray, без поставки в APK и без egress.
 
+D-159/160: host-only worker имеет отдельный явно выбранный режим
+protected-egress с allowlist, default deny и mandatory socket protection.
+Подключение Android/общего движка отсутствует. Тестовый remap TEST-NET
+в loopback доступен только из тестового бинарника.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный
