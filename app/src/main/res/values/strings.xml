@@ -916,6 +916,14 @@
     <string name="dpts_train_success">Local strategy neural trained and saved for: %1$s (verified HTML, not guaranteed video).</string>
     <string name="dpts_training_copy_failed">Training result is shown below, but clipboard is unavailable.</string>
     <string name="dpts_train_ack_error">Model snapshot stored, but the native acknowledgement failed.</string>
+    <string name="root_share_title">Transparent ROOT sharing</string>
+    <string name="root_share_scope">Diagnostics only for now. VPN and local egress require separate physical acceptance. SOCKS/relay works separately.</string>
+    <string name="root_share_save_report">Save diagnostic report</string>
+    <string name="root_share_historical">The report describes observations during the check, not current isolation, client count or absence of offload bypass.</string>
+    <string name="root_share_changed">Tunnel state changed. Run the check again after disconnecting.</string>
+    <string name="root_share_cancelled">Check cancelled. Wait for the running ROOT command to finish before retrying.</string>
+    <string name="root_share_previous_running">A previous ROOT check is still finishing. Retry manually.</string>
+    <string name="root_share_sdk">Android SDK: %1$d</string>
     <string name="root_share_permissions">Prepare Wi-Fi permissions for the ROOT router</string>
     <string name="root_share_permissions_ready">Permissions granted. The router has not been started.</string>
     <string name="root_share_check">Check ROOT router readiness</string>

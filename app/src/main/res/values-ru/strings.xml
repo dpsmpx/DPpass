@@ -945,6 +945,14 @@
     <string name="dpts_train_success">Нейросеть стратегий обучена и сохранена: %1$s (HTML подтверждён, видео не проверено).</string>
     <string name="dpts_training_copy_failed">Результат обучения показан ниже, но буфер обмена недоступен.</string>
     <string name="dpts_train_ack_error">Снимок нейросети сохранён, но подтверждение ядра не удалось.</string>
+    <string name="root_share_title">Прозрачная ROOT-раздача</string>
+    <string name="root_share_scope">Пока доступна только диагностика. VPN-выход и локальный выход требуют отдельной физической приёмки. SOCKS/relay работает отдельно.</string>
+    <string name="root_share_save_report">Сохранить отчёт диагностики</string>
+    <string name="root_share_historical">Отчёт описывает наблюдения во время проверки, не доказывает текущую изоляцию, число клиентов или отсутствие обхода через offload.</string>
+    <string name="root_share_changed">Состояние туннеля изменилось. Выполните проверку заново после отключения.</string>
+    <string name="root_share_cancelled">Проверка отменена. Дождитесь окончания выполняемой команды ROOT перед повтором.</string>
+    <string name="root_share_previous_running">Предыдущая ROOT-проверка ещё завершается. Повторите вручную.</string>
+    <string name="root_share_sdk">Android SDK: %1$d</string>
     <string name="root_share_permissions">Подготовить разрешения Wi-Fi для ROOT-роутера</string>
     <string name="root_share_permissions_ready">Разрешения выданы. Роутер не запущен.</string>
     <string name="root_share_check">Проверить готовность ROOT-роутера</string>

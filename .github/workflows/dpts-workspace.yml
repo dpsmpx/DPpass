@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/Dpts*.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/RootHotspotDiagnosticSlot.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/RootHotspotDiagnosticsScreen.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/ShareScreen.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/RootHotspotDiagnosticSlotTest.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/BoundedDocumentRead.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ModelSnapshotFile.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PendingDocumentExport.kt'
@@ -77,3 +81,7 @@ jobs:
           --tests com.dpsmpx.dppass.app.BoundedDocumentReadTest
           --tests com.dpsmpx.dppass.app.ModelSnapshotFileTest
           --tests com.dpsmpx.dppass.app.PendingDocumentExportTest
+          --tests com.dpsmpx.dppass.app.RootHotspotDiagnosticSlotTest
+          --tests com.dpsmpx.dppass.app.RootHotspotReadinessTest
+          --tests com.dpsmpx.dppass.app.RootHotspotWifiReadinessTest
+          --tests com.dpsmpx.dppass.app.ui.ScreenNamesTest
