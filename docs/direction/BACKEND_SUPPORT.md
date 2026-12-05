@@ -284,8 +284,19 @@ CI candidate APK: job v2fly-android-candidates теперь не только
 ABI, extractNativeLibs, debuggable и точное совпадение
 worker с исходным manifest. Артефакт v2fly-arm64-debug-apk
 содержит APK, SHA256SUMS и worker manifest; не публикуется
-в Releases. Ожидается CI. Порядок проверки на устройстве:
+в Releases. CI 47526452126 — PASS; APK artifact 15934359929. Порядок проверки на устройстве:
 см. V2FLY_ANDROID_ACCEPTANCE.md.
+
+Лицензионная инвентаризация: новый CI сохраняет отдельный
+v2fly-license-review-evidence для каждого ABI, привязанный SHA-256
+к реально собранному worker. go version -m фиксирует версии и
+h1-суммы связанных модулей, go list сверяет каталоги модулей;
+копируются корневые LICENSE/NOTICE/COPYING/PATENTS/COPYRIGHT
+и лицензия Go runtime, одинаковые тексты хранятся один раз.
+Нет найденного текста — явный missing-root-notice. Это только
+материал ревизии D-18, не одобрение лицензии: необходима
+проверка условий, вложенных уведомлений и источников каждого
+модуля перед включением в release. Новый контур ожидает CI.
 
 ## Проверки на Linux
 

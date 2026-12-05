@@ -78,7 +78,9 @@ jobs:
       - name: Test native candidate APK verification and manifest
         run: python3 tools/localdpi/tests/check_debug_apk_test.py
       - name: Test V2Fly Android candidate manifest and ELF validation
-        run: python3 tools/v2fly/test_android_candidate.py
+        run: |
+          python3 tools/v2fly/test_android_candidate.py
+          python3 tools/v2fly/test_license_inventory.py
       - name: Test ROOT Socket ELF and APK asset verification
         run: python3 tools/xray/test_root_socket_assets.py
       - name: Test offline local acceptance report verification
@@ -195,12 +197,18 @@ jobs:
           sed -i 's@services.gradle.org/distributions@downloads.gradle.org/distributions@' gradle/wrapper/gradle-wrapper.properties
       - name: Cross-build and verify isolated Android worker candidates
         run: |
-          python3 tools/v2fly/android_candidate.py build --out "$RUNNER_TEMP/v2fly-android"
-          python3 tools/v2fly/android_candidate.py verify --out "$RUNNER_TEMP/v2fly-android"
+          python3 tools/v2fly/android_candidate.py build --out "$RUNNER_TEMP/v2fly-android" --audit-out "$RUNNER_TEMP/v2fly-license-audit"
+          python3 tools/v2fly/android_candidate.py verify --out "$RUNNER_TEMP/v2fly-android" --audit-out "$RUNNER_TEMP/v2fly-license-audit"
       - uses: actions/upload-artifact@v4
         with:
           name: v2fly-android-candidates
           path: ${{ runner.temp }}/v2fly-android/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2fly-license-review-evidence
+          path: ${{ runner.temp }}/v2fly-license-audit/
           if-no-files-found: error
           retention-days: 7
       - name: Select ARM64 from the verified full ABI set

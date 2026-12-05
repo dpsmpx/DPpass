@@ -20,6 +20,7 @@ from zipfile import ZipFile, BadZipFile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/xray"))
 import native
+import license_inventory
 
 REVISION = "b53bebbb859f2970e99432d53047a1bb8620e987"
 VERSION = "5.53.0"
@@ -130,9 +131,9 @@ def run(cmd, cwd, env=None):
     return subprocess.check_output(cmd, cwd=cwd, env=env, text=True, stderr=None)
 
 
-def build(out, abis):
+def build(out, abis, audit_out=None):
     # Publish only a complete verified set. Never mutate an existing output.
-    if out.exists():
+    if out.exists() or (audit_out is not None and audit_out.exists()):
         raise ValueError("output must not already exist")
     versions = native.catalog_versions()
     ndk, _ = native.ndk_dir(versions)
@@ -175,10 +176,14 @@ def build(out, abis):
                  f"-ldflags={flags}", "-o", str(path), "./dppass-worker"], src, target_env)
             read_binary(path, abi)
             path.chmod(0o555)
+            if audit_out is not None:
+                license_inventory.collect(path, abi, src, target_env, audit_out, REVISION)
         run(["go", "mod", "verify"], src, env)
         run(["git", "diff", "--exit-code", "--", "go.mod", "go.sum"], src)
         (staged / MANIFEST).write_text(json.dumps(make_manifest(staged, abis), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        verify(staged, abis)
+        manifest = verify(staged, abis)
+        if audit_out is not None:
+            license_inventory.verify_audit(audit_out, manifest)
         staged.rename(out)
     return verify(out, abis)
 
@@ -270,6 +275,7 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--abi", action="append", choices=sorted(native.ABIS))
     parser.add_argument("--source", type=Path)
+    parser.add_argument("--audit-out", type=Path)
     parser.add_argument("--jni", type=Path)
     parser.add_argument("--assets", type=Path)
     parser.add_argument("--apk", type=Path)
@@ -288,8 +294,12 @@ def main():
             if args.apk is None:
                 raise ValueError("check-apk requires --apk")
             result = check_apk(args.apk, args.out.absolute(), abis)
+        elif args.command == "build":
+            result = build(args.out.absolute(), abis, args.audit_out.absolute() if args.audit_out else None)
         else:
-            result = (build if args.command == "build" else verify)(args.out.absolute(), abis)
+            result = verify(args.out.absolute(), abis)
+            if args.audit_out:
+                license_inventory.verify_audit(args.audit_out.absolute(), result)
     except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError, native.Missing, BadZipFile) as exc:
         parser.exit(1, f"V2Fly Android candidate: {exc}\n")
     print(json.dumps(result, indent=2, sort_keys=True))
