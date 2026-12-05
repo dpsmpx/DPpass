@@ -23,6 +23,7 @@ on:
     paths:
       - 'tools/xray/bridge/**'
       - 'tools/xray/workerproc/**'
+      - 'tools/v2fly/**'
       - 'tools/xray/zapret2/**'
       - 'tools/xray/localdpi/**'
       - 'tools/localdpi/**'
@@ -130,6 +131,8 @@ jobs:
       - name: Race-check worker socket protection and private IPC
         working-directory: tools/xray
         run: go test -race -count=2 ./workerproc
+      - name: Build and test separate pinned V2Fly candidate
+        run: bash tools/v2fly/check_candidate.sh
       - name: Race-check connection analyzer privacy and lifecycle
         working-directory: tools/xray
         run: go test -race -count=3 -run '^(TestConnTracker|TestDispatchLinksEndTheConnection|TestDispatchFailureKeepsTheRoute)' ./bridge

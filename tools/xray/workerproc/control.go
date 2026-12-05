@@ -69,3 +69,39 @@ func readMessage(r io.Reader) (messageKind, []byte, error) {
 	}
 	return kind, payload, nil
 }
+
+// ServeConfigured is the worker side of D-139. The adapter receives only a
+// bounded application-owned config and acknowledges after its core starts.
+// Until a data protocol is negotiated, any bytes after CONFIG are rejected.
+func ServeConfigured(in io.Reader, out io.Writer, start func([]byte) (io.Closer, error)) error {
+	if start == nil {
+		return ErrConfig
+	}
+	if n, err := io.WriteString(out, Hello); err != nil || n != len(Hello) {
+		return ErrProtocol
+	}
+	kind, data, err := readMessage(in)
+	if err != nil || kind != configure {
+		clear(data)
+		return ErrProtocol
+	}
+	instance, err := start(data)
+	clear(data)
+	if err != nil || instance == nil {
+		if instance != nil {
+			_ = instance.Close()
+		}
+		_ = writeMessage(out, rejected, nil)
+		return ErrConfig
+	}
+	defer instance.Close()
+	if err := writeMessage(out, accepted, nil); err != nil {
+		return err
+	}
+	var extra [1]byte
+	n, err := in.Read(extra[:])
+	if n != 0 || err != io.EOF {
+		return ErrProtocol
+	}
+	return nil
+}
