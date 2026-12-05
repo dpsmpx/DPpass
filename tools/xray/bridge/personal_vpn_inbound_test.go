@@ -85,13 +85,13 @@ func TestPersonalVpnInboundLoopback(t *testing.T) {
         "settings":{"secretKey":%q,"address":["10.214.128.1"],"noKernelTun":true,"mtu":1420,
           "peers":[{"publicKey":%q,"allowedIPs":["10.214.128.2/32"],"email":"peer-2"}]}}],
       "outbounds":[{"tag":"block","protocol":"blackhole"},
-        {"tag":"echo-tcp","protocol":"freedom","settings":{"redirect":%q}},
-        {"tag":"echo-udp","protocol":"freedom","settings":{"redirect":%q}}],
+        {"tag":"echo-tcp","protocol":"freedom","settings":{"redirect":%q,"finalRules":[{"action":"allow","ip":["127.0.0.1/32"],"port":"%d","network":"tcp"},{"action":"block"}]}},
+        {"tag":"echo-udp","protocol":"freedom","settings":{"redirect":%q,"finalRules":[{"action":"allow","ip":["127.0.0.1/32"],"port":"%d","network":"udp"},{"action":"block"}]}}],
       "routing":{"domainStrategy":"AsIs","rules":[
         {"type":"field","inboundTag":["personal-vpn-lab"],"ip":["192.0.2.10/32"],"port":"%d","network":"tcp","outboundTag":"echo-tcp"},
         {"type":"field","inboundTag":["personal-vpn-lab"],"ip":["192.0.2.10/32"],"port":"%d","network":"udp","outboundTag":"echo-udp"}]}
     }`,port,base64.StdEncoding.EncodeToString(server.Bytes()),base64.StdEncoding.EncodeToString(client.PublicKey().Bytes()),
-        tcp.Addr().String(),udp.LocalAddr().String(),tcpPort,udpPort))
+        tcp.Addr().String(),tcpPort,udp.LocalAddr().String(),udpPort,tcpPort,udpPort))
     if _, _, err := build(config); err == nil || kindOf(t,err) != KindConfig {
         t.Fatal("ordinary bridge did not reject laboratory inbound")
     }
