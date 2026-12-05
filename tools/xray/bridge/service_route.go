@@ -3,15 +3,16 @@
 package bridge
 
 import (
-	"context"
 	"errors"
+
+	"github.com/xtls/xray-core/common"
 	"strings"
 	"sync"
 	"time"
 
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/features/routing"
+	routingsession "github.com/xtls/xray-core/features/routing/session"
 )
 
 const maxServiceRouteRules = 32
@@ -97,24 +98,49 @@ func ClearServiceRoutes(token int64) error {
 	return nil
 }
 
-// Exact local destination only; synthetic measurements, forced internal
-// connections, UDP, IP-only targets and other inbounds are excluded.
-func (d *trackingDispatcher) serviceRouteContext(ctx context.Context, dest xnet.Destination) context.Context {
-	if d.admission.scope != "local" || !d.admission.covered(ctx) ||
-		ctx.Value(serviceProbeContextKey{}) != nil ||
-		session.GetForcedOutboundTagFromContext(ctx) != "" ||
-		dest.Network != xnet.Network_TCP || dest.Port != 443 ||
-		dest.Address == nil || !dest.Address.Family().IsDomain() {
-		return ctx
+// Wrap only the dispatcher router, not the core routing feature. This
+// runs AFTER Xray sniffing, and only refines the actual proxy decision.
+// The original destination must itself be an exact domain, agree with
+// the sniffed domain and be TLS/TCP/443. No forced tag or synthetic probe
+// traverses this path with a real inbound source and TLS sniff result.
+type serviceRouteRouter struct {
+	routing.Router
+	dispatcher *trackingDispatcher
+}
+
+type serviceRouteDecision struct {
+	routing.Context
+	tag, rule string
+}
+
+func (r serviceRouteDecision) GetOutboundTag() string { return r.tag }
+func (r serviceRouteDecision) GetRuleTag() string { return r.rule }
+func (r serviceRouteDecision) GetOutboundGroupTags() []string { return nil }
+
+func (r *serviceRouteRouter) PickRoute(ctx routing.Context) (routing.Route, error) {
+	base, err := r.Router.PickRoute(ctx)
+	d := r.dispatcher
+	if d.admission.scope != "local" || ctx.GetInboundTag() != localTag ||
+		ctx.GetNetwork() != xnet.Network_TCP || ctx.GetTargetPort() != 443 ||
+		ctx.GetProtocol() != "tls" { return base, err }
+	// Never infer a domain from an IP or allow disagreement with SNI.
+	raw, ok := ctx.(*routingsession.Context)
+	if !ok || raw.Inbound == nil || !raw.Inbound.Source.IsValid() || raw.Outbound == nil { return base, err }
+	dest := raw.Outbound.OriginalTarget
+	if !dest.IsValid() || dest.Network != xnet.Network_TCP || dest.Port != 443 ||
+		!dest.Address.Family().IsDomain() || dest.Address.Domain() != ctx.GetTargetDomain() { return base, err }
+	slot, ok := d.serviceRoutes.get(dest.Address.Domain(), time.Now())
+	if !ok || d.outbounds.GetHandler(serviceRouteTag(slot)) == nil { return base, err }
+	if err == nil {
+		if base == nil || base.GetOutboundTag() != proxyTag { return base, err }
+	} else {
+		if err != common.ErrNoClue { return base, err }
+		handler := d.outbounds.GetDefaultHandler()
+		if handler == nil || handler.Tag() != proxyTag { return base, err }
 	}
-	host := dest.Address.Domain()
-	slot, ok := d.serviceRoutes.get(host, time.Now())
-	if !ok || d.outbounds.GetHandler(serviceRouteTag(slot)) == nil { return ctx }
-	// Preserve inbound/user/network context, provide the exact destination
-	// to the same router before forcing. The ordinary admission gate was
-	// applied before entering this method.
-	ob := &session.Outbound{Target: dest, OriginalTarget: dest}
-	rctx := session.ContextWithOutbounds(ctx, []*session.Outbound{ob})
-	if !d.serviceBaseProxy(rctx) || d.admission.blocks(ctx, dest) { return ctx }
-	return session.SetForcedOutboundTagToContext(ctx, serviceRouteTag(slot))
+	// The admission gate already checked the original destination and
+	// retains revocation ownership of the stream. Check the latest policy
+	// again before selecting the candidate; a revoked flow is interrupted.
+	if d.admission.policy.Load().blocksDestination(d.admission.scope, dest) { return base, err }
+	return serviceRouteDecision{Context: ctx, tag: serviceRouteTag(slot), rule: "dppass:service-adaptation"}, nil
 }

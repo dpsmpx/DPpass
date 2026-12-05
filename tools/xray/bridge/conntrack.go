@@ -242,7 +242,7 @@ func init() {
 		if err := core.RequireFeatures(ctx, func(om outbound.Manager, router routing.Router, pm policy.Manager, sm stats.Manager, _ dns.Client) error {
 			d.outbounds = om
 			d.router = router
-			return d.inner.Init(&dispatcher.Config{}, om, router, pm, sm)
+			return d.inner.Init(&dispatcher.Config{}, om, &serviceRouteRouter{Router: router, dispatcher: d}, pm, sm)
 		}); err != nil {
 			return nil, err
 		}
@@ -286,7 +286,6 @@ func (d *trackingDispatcher) forcedRoute(ctx context.Context) string {
 func (d *trackingDispatcher) Dispatch(ctx context.Context, dest xnet.Destination) (*transport.Link, error) {
 	ctx, flow, err := d.admission.admit(ctx, dest)
 	if err != nil { return nil, err }
-	ctx = d.serviceRouteContext(ctx, dest)
 	var c *trackedConn
 	if ctx.Value(serviceProbeContextKey{}) == nil {
 		ctx, c = tracker.open(ctx, dest, d.forcedRoute(ctx))
