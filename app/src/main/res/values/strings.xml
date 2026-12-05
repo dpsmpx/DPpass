@@ -1281,4 +1281,20 @@
         <item>Stable transfer</item>
         <item>Availability</item>
     </string-array>
+    <string name="personal_vpn_title">Personal VPN server</string>
+    <string name="personal_vpn_disabled">Network server unavailable — local setup only</string>
+    <string name="personal_vpn_note">No listener, routing or remote access is active. Only approved public keys are stored.</string>
+    <string name="personal_vpn_loading">Reading local configuration…</string>
+    <string name="personal_vpn_refresh">Refresh</string>
+    <string name="personal_vpn_initialize">Create server identity</string>
+    <string name="personal_vpn_initialize_note">Create and encrypt the server key on this device. This does not start the server.</string>
+    <string name="personal_vpn_fingerprint">Server fingerprint</string>
+    <string name="personal_vpn_public_key">WireGuard public key</string>
+    <string name="personal_vpn_clients">Approved keys: %1$d / %2$d</string>
+    <string name="personal_vpn_revoke">Remove approved key</string>
+    <string name="personal_vpn_revoke_note">Remove this key from the local registry?\n%1$s</string>
+    <string name="personal_vpn_add">Approve client public key</string>
+    <string name="personal_vpn_add_note">Enter the public key from your own client device, not its private key.</string>
+    <string name="personal_vpn_confirm_key">Compare the entire public key with the client device before approving:\n%1$s</string>
+    <string name="personal_vpn_unavailable">Storage is not ready or another protected operation is active.</string>
 </resources>

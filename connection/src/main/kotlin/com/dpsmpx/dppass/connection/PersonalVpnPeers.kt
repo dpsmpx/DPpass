@@ -151,6 +151,19 @@ class PersonalVpnEnrollment(
         val presented = digest(token)
         val matches = try { MessageDigest.isEqual(presented, entry.digest) } finally { presented.fill(0) }
         if (!matches) return refused()
+        return admit(key)
+    }
+
+    /** Explicit local owner action, not a remote enrollment endpoint.
+     * The owner checks the full public key on the client device. */
+    @Synchronized
+    fun approveLocal(clientPublicKey: String): Outcome<PersonalVpnPeer> {
+        val key = WireGuardKeys.canonical(clientPublicKey) ?: return refused()
+        if (live(clock.nowMillis()) != null) return refused()
+        return admit(key)
+    }
+
+    private fun admit(key: String): Outcome<PersonalVpnPeer> {
         val roster = when (val r = current()) {
             is Outcome.Success -> r.value
             is Outcome.Failure -> return r

@@ -1310,4 +1310,20 @@
         <item>Стабильная передача</item>
         <item>Доступность</item>
     </string-array>
+    <string name="personal_vpn_title">Личный VPN-сервер</string>
+    <string name="personal_vpn_disabled">Сетевой сервер недоступен — только локальная настройка</string>
+    <string name="personal_vpn_note">Сетевой вход, маршрутизация и удалённый доступ не активны. Настраиваются только разрешённые публичные ключи.</string>
+    <string name="personal_vpn_loading">Чтение локальной конфигурации…</string>
+    <string name="personal_vpn_refresh">Обновить</string>
+    <string name="personal_vpn_initialize">Создать идентичность сервера</string>
+    <string name="personal_vpn_initialize_note">Создать и зашифровать ключ сервера на этом устройстве. Сервер не запустится.</string>
+    <string name="personal_vpn_fingerprint">Отпечаток сервера</string>
+    <string name="personal_vpn_public_key">Публичный ключ WireGuard</string>
+    <string name="personal_vpn_clients">Разрешённые ключи: %1$d / %2$d</string>
+    <string name="personal_vpn_revoke">Удалить разрешённый ключ</string>
+    <string name="personal_vpn_revoke_note">Удалить этот ключ из локального реестра?\n%1$s</string>
+    <string name="personal_vpn_add">Разрешить публичный ключ клиента</string>
+    <string name="personal_vpn_add_note">Введите публичный ключ своего клиентского устройства, не приватный ключ.</string>
+    <string name="personal_vpn_confirm_key">Перед подтверждением сравните публичный ключ целиком с клиентским устройством:\n%1$s</string>
+    <string name="personal_vpn_unavailable">Хранилище не готово или выполняется другая защищённая операция.</string>
 </resources>

@@ -29,6 +29,11 @@ internal class StorageRecoveryGate {
         owners--
     }
 
+    // Local writes to the personal VPN registry share the same recovery exclusion.
+    @Synchronized fun acquirePersonalVpn(): Boolean = acquireTunnel()
+
+    @Synchronized fun releasePersonalVpn() = releaseTunnel()
+
     @Synchronized fun acquireArchiveImport(status: TunnelStatus): Boolean {
         if (blocked() || archiveImport || owners != 0 || status.busy || status == TunnelStatus.Stopping) return false
         archiveImport = true

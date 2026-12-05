@@ -14,7 +14,18 @@ class PersonalVpnIdentityStore(private val blobs: EncryptingBlobStore) {
     fun load(): Outcome<PersonalVpnIdentity?> {
         val bytes = when (val r = blobs.read(KEY)) {
             is Outcome.Failure -> return r
-            is Outcome.Success -> r.value ?: return Outcome.Success(null)
+            is Outcome.Success -> r.value ?: return when (val roster = blobs.read(PersonalVpnPeerStore.KEY)) {
+                is Outcome.Failure -> roster
+                is Outcome.Success -> {
+                    val remaining = roster.value
+                    if (remaining == null) {
+                        Outcome.Success(null)
+                    } else {
+                        remaining.fill(0)
+                        Outcome.failure(DiagCode.STORAGE_CORRUPTED, "реестр сохранился, идентичность личного VPN отсутствует")
+                    }
+                }
+            }
         }
         return try {
             when (val r = PersonalVpnIdentityCodec.decode(bytes)) {

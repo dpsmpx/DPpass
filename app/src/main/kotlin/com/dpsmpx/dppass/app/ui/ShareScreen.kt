@@ -77,6 +77,14 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
                         .onClick { host.push(RootHotspotDiagnosticsScreen(host)) },
                     Ui.matchWidth(),
                 )
+                addView(Ui.divider(context))
+                addView(
+                    Ui.ListRow(context, R.drawable.ic_shield, context.getString(R.string.personal_vpn_title))
+                        .subtitle(context.getString(R.string.personal_vpn_disabled))
+                        .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
+                        .onClick { host.push(PersonalVpnScreen(host)) },
+                    Ui.matchWidth(),
+                )
             },
             Ui.matchWidth(),
         )
