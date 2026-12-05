@@ -375,6 +375,10 @@ class ServiceProbeController(
                     lastAutoCycle = now
                 }
                 val next = if (selected.attempts % 2 == 0) selected.main else selected.alternative
+                // Hold the next pair for an hour AFTER the last attempt.
+                // This caps automatic attempts in any rolling hour even
+                // when the current cycle is cancelled or delayed.
+                lastAutoCycle = now
                 selected to ServiceProbeChoice(next.groupName, next.host, next.approval)
             }
             val measured = runLocked(choice, requireComparison = true, automatic = true)
