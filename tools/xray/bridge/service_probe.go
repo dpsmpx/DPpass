@@ -31,6 +31,7 @@ type serviceProbeContextKey struct{}
 var serviceProbeGeneration int64
 var serviceProbeExhausted bool
 var serviceProbeBusy bool
+var serviceProbeCancel context.CancelFunc
 
 func advanceServiceProbeGeneration() {
 	if serviceProbeGeneration == math.MaxInt64 {
@@ -89,16 +90,17 @@ func ProbeServiceHTTPS(token int64, host string, maxBytes int, timeout time.Dura
 		mu.Unlock()
 		return ServiceProbeResult{}
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	serviceProbeBusy = true
+	serviceProbeCancel = cancel
 	mu.Unlock()
 	defer func() {
+		cancel()
 		mu.Lock()
 		serviceProbeBusy = false
+		serviceProbeCancel = nil
 		mu.Unlock()
 	}()
-
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
 	dest := xnet.TCPDestination(xnet.DomainAddress(host), 443)
 	result := serviceProbeHTTPS(ctx, host, maxBytes, probeRoots, func(ctx context.Context) (net.Conn, func() bool, error) {
 		// The same admission gate as a genuine local proxy flow, while

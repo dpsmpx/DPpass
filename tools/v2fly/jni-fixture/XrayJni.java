@@ -16,6 +16,8 @@ public final class XrayJni {
     static native byte[] nativeStart(byte[] cfg, int fd, int mtu, SocketProtector protector);
     static native byte[] nativeStartWithServiceAdmission(byte[] cfg, int fd, int mtu, SocketProtector protector, byte[] policy);
     static native byte[] nativeSetServiceAdmission(byte[] policy);
+    static native long nativeServiceProbeToken();
+    static native byte[] nativeServiceProbe(long token, byte[] host, int maxBytes, int timeoutMillis);
 
     static byte[] utf8(String s) { return s.getBytes(StandardCharsets.UTF_8); }
     static void status(byte[] result, int expected) {
@@ -57,6 +59,7 @@ public final class XrayJni {
             status(nativeStartWithServiceAdmission(config,-1,0,null,new byte[0]),1);
             check(!nativeRunning() && nativeTraffic() == null);
             status(nativeStart(config,-1,0,null),0);
+            check(nativeServiceProbeToken() == 0);
             status(nativeStop(),0);
 
             int port;
@@ -71,9 +74,20 @@ public final class XrayJni {
             status(nativeStartWithServiceAdmission(localConfig,-1,0,null,utf8("v1\t0\t1\tlocal")),0);
             check(nativeTraffic() != null);
             check(nativeSetServiceAdmission(utf8("v1\t0\t2\tlocal"))[0] != 0);
-            status(nativeSetServiceAdmission(utf8("v1\t1\t2\tlocal")),0);
+            long token = nativeServiceProbeToken();
+            check(token > 0);
+            status(nativeSetServiceAdmission(utf8("v1\t1\t2\tlocal\nf:example.invalid\t-\ttcp\t443")),0);
+            byte[] denied = nativeServiceProbe(token, utf8("example.invalid"), 1024, 1000);
+            status(denied,1);
+            check(denied.length == 9 && java.nio.ByteBuffer.wrap(denied).getInt(5) == 0);
+            status(nativeServiceProbe(token+1,utf8("example.invalid"),1024,1000),1);
+            status(nativeServiceProbe(token,utf8("https://example.invalid"),1024,1000),1);
             status(nativeStop(),0);
-            check(nativeTraffic() == null);
+            check(nativeTraffic() == null && nativeServiceProbeToken() == 0);
+            status(nativeStartWithServiceAdmission(localConfig,-1,0,null,utf8("v1\t0\t1\tlocal")),0);
+            check(nativeServiceProbeToken() > token);
+            status(nativeServiceProbe(token,utf8("example.invalid"),1024,1000),1);
+            status(nativeStop(),0);
         } finally {
             nativeStop();
         }

@@ -19,6 +19,8 @@ import com.dpsmpx.dppass.engine.InboundKind
 import com.dpsmpx.dppass.engine.RouteKind
 import com.dpsmpx.dppass.engine.NewFlowFirewallSession
 import com.dpsmpx.dppass.engine.ServiceFirewallApplied
+import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
+import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
 import com.dpsmpx.dppass.engine.ServiceFirewallCompiler
 import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.engine.SocketProtector
@@ -56,6 +58,16 @@ private class FakeRuntime : XrayRuntime {
     var firewallAnswer: XrayResult = XrayResult.Ok
     val initialPolicies = mutableListOf<String>()
     val updates = mutableListOf<String>()
+    var serviceToken = 0L
+    var serviceMeasurement: ServiceEndpointMeasurement? = null
+    val serviceCalls = mutableListOf<Long>()
+
+    override fun serviceProbeToken(): Long = serviceToken
+
+    override fun measureServiceEndpoint(token: Long, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? {
+        serviceCalls += token
+        return serviceMeasurement.takeIf { running && token == serviceToken }
+    }
 
     override fun version(): String = XrayBackend.VERSION
 
@@ -189,6 +201,48 @@ class XrayProxyEngineTest {
         val note = v.diagnostics.single()
         assertEquals(DiagCode.BACKEND_VALIDATION_PARTIAL, note.code)
         assertEquals(Severity.INFO, note.severity)
+    }
+
+    @Test
+    fun serviceProbeUsesOnlyItsSessionTokenAndValidatedMeasurement() = runBlocking {
+        val rt = FakeRuntime()
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        val legacy = assertIs<ServiceProbeEngineSession>(engine.start(compiled, null).valueOrNull())
+        assertFalse(legacy.serviceProbeAvailable())
+        assertNull(legacy.measureServiceEndpoint("example.test", 4096, 1000))
+        assertTrue(rt.serviceCalls.isEmpty())
+        assertIs<EngineSession>(legacy).stop()
+
+        rt.serviceToken = 17
+        rt.serviceMeasurement = ServiceEndpointMeasurement(100, 2048)
+        val active = assertIs<ServiceProbeEngineSession>(engine.start(compiled, null).valueOrNull())
+        assertTrue(active.serviceProbeAvailable())
+        assertNull(active.measureServiceEndpoint("https://example.test/", 4096, 1000))
+        assertNull(active.measureServiceEndpoint("example.test", 16385, 1000))
+        assertEquals(ServiceEndpointMeasurement(100, 2048), active.measureServiceEndpoint("example.test", 4096, 1000))
+        rt.serviceMeasurement = ServiceEndpointMeasurement(100, 4097)
+        assertNull(active.measureServiceEndpoint("example.test", 4096, 1000))
+        assertEquals(listOf(17L, 17L), rt.serviceCalls)
+        assertIs<EngineSession>(active).stop()
+        rt.serviceToken = 18
+        val next = assertIs<ServiceProbeEngineSession>(engine.start(compiled, null).valueOrNull())
+        assertFalse(active.serviceProbeAvailable())
+        assertNull(active.measureServiceEndpoint("example.test", 4096, 1000))
+        assertTrue(next.serviceProbeAvailable())
+        assertEquals(listOf(17L, 17L), rt.serviceCalls)
+        assertIs<EngineSession>(next).stop()
+    }
+
+    @Test
+    fun serviceProbeWireRequiresExactVerifiedResultAndBounds() {
+        fun wire(status: Int, millis: Int, bytes: Int) =
+            java.nio.ByteBuffer.allocate(9).put(status.toByte()).putInt(millis).putInt(bytes).array()
+        assertEquals(ServiceEndpointMeasurement(100, 42), XrayJni.decodeServiceProbe(wire(0, 100, 42), 42, 100))
+        assertNull(XrayJni.decodeServiceProbe(wire(1, 100, 42), 42, 100))
+        assertNull(XrayJni.decodeServiceProbe(wire(0, 0, 42), 42, 100))
+        assertNull(XrayJni.decodeServiceProbe(wire(0, 100, 43), 42, 100))
+        assertNull(XrayJni.decodeServiceProbe(wire(0, 101, 42), 42, 100))
+        assertNull(XrayJni.decodeServiceProbe(wire(0, 100, 42) + byteArrayOf(1), 42, 100))
     }
 
     @Test

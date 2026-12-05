@@ -325,6 +325,7 @@ func Stop() error {
 	}
 	var err error
 	if current != nil {
+		if serviceProbeCancel != nil { serviceProbeCancel() }
 		err = current.Close()
 		current, uplink, downlink = nil, nil, nil
 	}
