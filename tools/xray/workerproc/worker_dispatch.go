@@ -46,6 +46,18 @@ func (f *WorkerFlow) Context() context.Context { return f.ctx }
 func (f *WorkerFlow) Kind() FrameKind { return f.kind }
 func (f *WorkerFlow) Endpoint() netip.AddrPort { return f.endpoint }
 
+// Abort cancels both directions of this flow. The handler still owns the
+// final frame and must join its I/O before returning.
+func (f *WorkerFlow) Abort() {
+	d := f.d
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f.cancel()
+	if d.flows[f.id] == f {
+		d.armCloseLocked(f)
+	}
+}
+
 // ServeWorkerData owns one worker-side generation. All backend I/O belongs
 // to the trusted handler; this dispatcher never opens a network socket.
 func ServeWorkerData(ctx context.Context, channel *DataChannel, handler WorkerHandler) error {

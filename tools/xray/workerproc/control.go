@@ -74,7 +74,11 @@ func readMessage(r io.Reader) (messageKind, []byte, error) {
 // bounded application-owned config and acknowledges after its core starts.
 // Until a data protocol is negotiated, any bytes after CONFIG are rejected.
 func ServeConfigured(in io.Reader, out io.Writer, start func([]byte) (io.Closer, error)) error {
-	if start == nil {
+	return serveConfigured(in, out, start, func() error { return expectControlEOF(in) })
+}
+
+func serveConfigured(in io.Reader, out io.Writer, start func([]byte) (io.Closer, error), wait func() error) error {
+	if start == nil || wait == nil {
 		return ErrConfig
 	}
 	if n, err := io.WriteString(out, Hello); err != nil || n != len(Hello) {
@@ -98,6 +102,10 @@ func ServeConfigured(in io.Reader, out io.Writer, start func([]byte) (io.Closer,
 	if err := writeMessage(out, accepted, nil); err != nil {
 		return err
 	}
+	return wait()
+}
+
+func expectControlEOF(in io.Reader) error {
 	var extra [1]byte
 	n, err := in.Read(extra[:])
 	if n != 0 || err != io.EOF {

@@ -230,6 +230,12 @@ func run() error {
 		return errDial
 	}
 	defer client.Close()
+	if len(os.Args) == 2 && os.Args[1] == "--data" {
+		return runData(client)
+	}
+	if len(os.Args) != 1 {
+		return errConfig
+	}
 	return workerproc.ServeConfigured(os.Stdin, os.Stdout, func(data []byte) (io.Closer, error) {
 		instance, err := startCore(data, client.Protect)
 		if err != nil {
