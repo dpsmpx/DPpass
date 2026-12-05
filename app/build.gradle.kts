@@ -1,5 +1,6 @@
 // Android-приложение DPpass: оболочка над DPpassCore (D-02, D-17).
 // Подключается, только если найден Android SDK (settings.gradle.kts).
+import com.android.build.api.variant.FilterConfiguration
 import com.dpsmpx.dppass.build.AppIdentity
 import com.dpsmpx.dppass.build.LegalNoticesTask
 import com.dpsmpx.dppass.build.RootHelperAssetsTask
@@ -145,7 +146,7 @@ android {
         abi {
             isEnable = providers.gradleProperty("dppass.abiSplit").map(String::toBoolean).getOrElse(false)
             reset()
-            include(*requestedNativeAbis.get().ifEmpty { XrayNativeTask.ALL }.toTypedArray())
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
             isUniversalApk = false
         }
     }
@@ -201,6 +202,16 @@ androidComponents {
         // Случайный applicationId личной сборки (D-47) — через variant API:
         // на buildType его ставить нельзя. Отладочная сборка — стабильный id.
         if (variant.buildType == "release") variant.applicationId.set(releaseIdentity.applicationId)
+
+        // D-136: явный ABI ограничивает выходы сборки. Объявление ABI выше
+        // описывает платформы приложения для Android Lint и ChromeOS.
+        val selectedAbis = requestedNativeAbis.get()
+        if (selectedAbis.isNotEmpty()) {
+            for (output in variant.outputs) {
+                val abi = output.filters.firstOrNull { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
+                if (abi != null && abi !in selectedAbis) output.enabled.set(false)
+            }
+        }
 
         val nativeLocalDpi = !alpineEnabled || (localDpiNativeDebug && variant.buildType == "debug") ||
             (localDpiNativeCandidate && variant.buildType == "release")
