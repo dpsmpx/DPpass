@@ -37,7 +37,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - id: android-java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
@@ -50,6 +51,19 @@ jobs:
             gradle/libs.versions.toml
             gradle/verification-metadata.xml
             .github/workflows/dpts-workspace.yml
+      # A successful JVM job has the wrapper and most build-logic artifacts.
+      # Seed only an empty Android cache; setup-java saves its expanded
+      # cache on success using the separate Android key.
+      - name: Seed empty Android Gradle cache from JVM cache
+        if: steps.android-java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: setup-java-Linux-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            setup-java-Linux-x64-gradle-
       - name: Test DPTS compiler, evidence and public target validation
         run: >-
           bash tools/ci/gradle-resolution-retry.sh :engine:test

@@ -17,7 +17,7 @@ import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Logger
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.BackendCompiler
-import com.dpsmpx.dppass.engine.CapabilityChecker
+import com.dpsmpx.dppass.engine.BackendBinding
 import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.ProxyEngine
@@ -97,6 +97,7 @@ class ActivationService(
     performanceLog: Logger? = null,
     monotonic: Clock = Clock.MONOTONIC,
 ) {
+    private val backend = BackendBinding(compiler, engine)
     private val timing = ActivationTiming(performanceLog, monotonic)
     private val mutations = Mutex()
 
@@ -234,13 +235,13 @@ class ActivationService(
         }
         if (loadable is Outcome.Failure) return reject(ActivationStep.VALIDATION, loadable.diagnostics)
         val plan = CompilePlan(pid, withTun)
-        val caps = timing.measure(ActivationTiming.Phase.CAPABILITY) { CapabilityChecker.check(ir, compiler.capabilities, plan) }
+        val caps = timing.measure(ActivationTiming.Phase.CAPABILITY) { backend.check(ir, plan) }
         if (caps.any { it.isError }) return reject(ActivationStep.CAPABILITY, caps)
-        val compiled = when (val c = timing.measure(ActivationTiming.Phase.COMPILE) { compiler.compile(ir, plan) }) {
+        val compiled = when (val c = timing.measure(ActivationTiming.Phase.COMPILE) { backend.compile(ir, plan) }) {
             is Outcome.Failure -> return reject(ActivationStep.COMPILE, c.diagnostics)
             is Outcome.Success -> c
         }
-        val v = timing.measure(ActivationTiming.Phase.BACKEND_VALIDATION) { engine.validate(compiled.value) }
+        val v = timing.measure(ActivationTiming.Phase.BACKEND_VALIDATION) { backend.validate(compiled.value) }
         if (v is Outcome.Failure) return reject(ActivationStep.BACKEND_VALIDATION, v.diagnostics, compiled.value.checksum)
         // Находки проверки ядром (например, неполная проверка при работающем ядре, D-25) — не теряются.
         val notes = caps + compiled.diagnostics + v.diagnostics
