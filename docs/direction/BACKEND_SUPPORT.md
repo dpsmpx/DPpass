@@ -13,7 +13,7 @@
 | VMess AEAD с TLS | Xray | URI, Xray/sing-box JSON, Clash/Mihomo |
 | Классические AEAD Shadowsocks | Xray, AES-GCM и ChaCha20-Poly1305 | SIP002 URI, Xray/sing-box JSON, Clash/Mihomo |
 | TUIC, AnyTLS, NaiveProxy | B1 | B1 |
-| WireGuard | Xray с userspace WireGuard, ограничение на один peer | WireGuard CONF и Xray JSON |
+| WireGuard | Xray с userspace WireGuard, ограничение на один peer | WireGuard CONF, Xray JSON, sing-box endpoint, Clash/Mihomo YAML/JSON (подмножества) |
 | AmneziaWG, OpenVPN | B1 | AmneziaWG CONF и OpenVPN OVPN в B1 |
 | HTTPS CONNECT с проверяемым TLS и аутентификацией | Xray, TCP | `https-proxy` URI, Xray/sing-box JSON, Clash/Mihomo |
 | Внешний SOCKS5 | Xray, TCP и UDP ASSOCIATE | `socks5` URI, Xray/sing-box JSON, Clash/Mihomo |

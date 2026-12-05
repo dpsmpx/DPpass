@@ -97,10 +97,14 @@ object PayloadDecoder {
         if (root is JsonArray) return ExternalOutbounds.decodeArray(root, idPrefix, maxEntries)
         if (root !is JsonObject) return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался JSON-объект или массив")
         if (root["format"] == JsonString(ConfigFormat.MARKER)) return native(text)
-        if (root["format"] == null && root["outbounds"] != null && root["proxies"] == null) return ExternalOutbounds.decode(root, idPrefix, maxEntries)
-        if (root["format"] == null && root["proxies"] != null && root["outbounds"] == null) return ExternalOutbounds.decodeClash(root, idPrefix, maxEntries)
-        if (root["format"] == null && root["proxies"] == null && root["outbounds"] == null) {
-            if (root["type"] != null && root["name"] != null && root["port"] != null) {
+        if (root["format"] == null && root["proxies"] == null && (root["outbounds"] != null || root["endpoints"] != null)) {
+            return ExternalOutbounds.decode(root, idPrefix, maxEntries)
+        }
+        if (root["format"] == null && root["proxies"] != null && root["outbounds"] == null && root["endpoints"] == null) {
+            return ExternalOutbounds.decodeClash(root, idPrefix, maxEntries)
+        }
+        if (root["format"] == null && root["proxies"] == null && root["outbounds"] == null && root["endpoints"] == null) {
+            if (root["type"] != null && root["name"] != null && (root["port"] != null || root["type"] == JsonString("wireguard"))) {
                 return ExternalOutbounds.decodeClash(Json.obj("proxies" to Json.arr(listOf(root))), idPrefix, maxEntries)
             }
             if (root["protocol"] != null || root["type"] != null) {

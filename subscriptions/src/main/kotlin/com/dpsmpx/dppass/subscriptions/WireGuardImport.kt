@@ -11,6 +11,8 @@ import com.dpsmpx.dppass.core.Checksums
 import com.dpsmpx.dppass.core.DisplayName
 import com.dpsmpx.dppass.core.Endpoint
 import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.core.HostAddress
+import com.dpsmpx.dppass.core.IpAddress
 import com.dpsmpx.dppass.core.Json
 import com.dpsmpx.dppass.core.JsonArray
 import com.dpsmpx.dppass.core.JsonBool
@@ -95,6 +97,88 @@ internal object WireGuardImport {
         )
     } catch (_: IllegalArgumentException) {
         refused()
+    }
+
+    /** D-129: только самостоятельный userspace endpoint sing-box, один peer. */
+    fun singBox(item: JsonObject, prefix: String): Outcome<ServerProfile> = try {
+        require(item.fields.keys.all { it in setOf("type", "tag", "system", "address", "private_key", "mtu", "peers") })
+        require(item["system"] in setOf(null, JsonBool(false)))
+        val peer = requireNotNull((item["peers"] as? JsonArray)?.items?.singleOrNull() as? JsonObject)
+        require(peer.fields.keys.all {
+            it in setOf("address", "port", "public_key", "pre_shared_key", "allowed_ips", "persistent_keepalive_interval")
+        })
+        val addresses = item.wgStrings("address")
+        require(addresses.all { HostAddress.parse(it) != null })
+        build(
+            prefix, item.wgString("tag"), remote(peer.wgString("address"), peer.wgInt("port", 0)),
+            requireNotNull(item.wgString("private_key")), requireNotNull(peer.wgString("public_key")),
+            peer.wgString("pre_shared_key"), addresses, peer.wgStrings("allowed_ips"), item.wgInt("mtu", 1408),
+            peer.wgInt("persistent_keepalive_interval", 0), emptyList(),
+        )
+    } catch (_: IllegalArgumentException) {
+        refused()
+    }
+
+    /** Clash/Mihomo: явный UDP, MTU и полные маршруты; один peer в обеих формах. */
+    fun clash(item: JsonObject, prefix: String): Outcome<ServerProfile> = try {
+        val common = setOf("type", "name", "ip", "ipv6", "private-key", "udp", "mtu", "remote-dns-resolve", "dns")
+        val peerFields = setOf("server", "port", "public-key", "pre-shared-key", "allowed-ips", "persistent-keepalive")
+        val peer = if (item["peers"] != null) {
+            require(item.fields.keys.all { it in common || it == "peers" })
+            requireNotNull((item["peers"] as? JsonArray)?.items?.singleOrNull() as? JsonObject).also { entry ->
+                require(entry.fields.keys.all { it in peerFields })
+            }
+        } else {
+            require(item.fields.keys.all { it in common || it in peerFields })
+            item
+        }
+        require(item["udp"] == JsonBool(true))
+        val addresses = listOfNotNull(
+            item.wgString("ip")?.let { clashAddress(it, true) },
+            item.wgString("ipv6")?.let { clashAddress(it, false) },
+        )
+        val dns = when (item["remote-dns-resolve"]) {
+            JsonBool(true) -> item.wgStrings("dns").also { require(it.isNotEmpty()) }
+            null, JsonBool(false) -> emptyList<String>().also { require(item["dns"] == null) }
+            else -> throw IllegalArgumentException()
+        }
+        build(
+            prefix, item.wgString("name"), remote(peer.wgString("server"), peer.wgInt("port", 0)),
+            requireNotNull(item.wgString("private-key")), requireNotNull(peer.wgString("public-key")),
+            peer.wgString("pre-shared-key"), addresses, peer.wgStrings("allowed-ips"), item.wgInt("mtu", 0),
+            peer.wgInt("persistent-keepalive", 0), dns,
+        )
+    } catch (_: IllegalArgumentException) {
+        refused()
+    }
+
+    private fun clashAddress(value: String, v4: Boolean): String {
+        val address = HostAddress.parse(value) ?: requireNotNull(IpAddress.parse(value)).let { HostAddress(it, it.bitLength) }
+        require(address.address.isV4 == v4)
+        return address.toString()
+    }
+
+    private fun remote(host: String?, port: Int): String {
+        val value = requireNotNull(host)
+        require(value.isNotEmpty() && value.none { it in "@/?#%" || it.isWhitespace() })
+        return Endpoint(requireNotNull(Host.parse(value)), port).toString()
+    }
+
+    private fun JsonObject.wgString(key: String): String? =
+        this[key]?.let { requireNotNull(it as? JsonString).value.also { value -> require(value.length <= 4096) } }
+
+    private fun JsonObject.wgStrings(key: String): List<String> = when (val value = this[key]) {
+        is JsonArray -> value.items.map { requireNotNull(it as? JsonString).value }
+        is JsonString -> listOf(value.value)
+        else -> throw IllegalArgumentException()
+    }
+
+    // YAML scalars сохраняют исходную строку; JSON допускает целое число.
+    private fun JsonObject.wgInt(key: String, default: Int): Int = when (val value = this[key]) {
+        null -> default
+        is JsonNumber -> requireNotNull(value.toIntOrNull())
+        is JsonString -> requireNotNull(value.value.takeIf { it.matches(Regex("0|[1-9][0-9]{0,4}")) }?.toIntOrNull())
+        else -> throw IllegalArgumentException()
     }
 
     private fun build(

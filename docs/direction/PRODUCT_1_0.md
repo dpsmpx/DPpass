@@ -70,7 +70,7 @@ REALITY (VLESS с Vision) в обоих JSON-диалектах, XHTTP Xray и H
 | Hysteria2 | частично | частично | частично | частично |
 | VMess AEAD с TLS | частично | частично | частично | частично |
 | HTTPS CONNECT | `https-proxy` | частично | частично | частично |
-| WireGuard (также CONF) | нет | частично | нет | нет |
+| WireGuard (также CONF) | нет | частично | endpoint, частично | частично |
 | Legacy VMess, потоковые шифры SS, OpenVPN, AmneziaWG, TUIC, AnyTLS, NaiveProxy | нет | нет | нет | нет |
 | Внешний SOCKS5 | `socks5` | частично | частично | частично |
 | HTTP CONNECT | `http-proxy` | частично | частично | частично |
@@ -119,8 +119,12 @@ V2Fly и sing-box на Linux. Android-приёмка остаётся откры
 CONF (в том числе base64), Xray JSON, формат 6, userspace Xray. Один peer
 с полными маршрутами настроенных IP-семейств. Ключи и DNS внутри
 туннеля сохраняются; команды wg-quick, многопиринговые и split-tunnel
-конфигурации отклоняются. AmneziaWG, URI и другие WG JSON/YAML-диалекты
-ещё не реализованы. Хостовые результаты WireGuard и оставшиеся проверки
+конфигурации отклоняются. Импорт sing-box endpoint и Clash/Mihomo (один peer, полные маршруты)
+также использует этот IR. Для Clash явно требуются UDP и MTU;
+AmneziaWG, URI, reserved, цепочки и многопиринговые профили не принимаются.
+Источники: https://sing-box.sagernet.org/configuration/endpoint/wireguard/ и
+https://wiki.metacubex.one/en/config/proxies/wg/.
+Регрессии: `WireGuardExternalImportTest`. Хостовые результаты WireGuard и оставшиеся проверки
 доступны в [матрице B1](BACKEND_SUPPORT.md).
 
 ### Отдельный клиент Hysteria 2 (D-134)

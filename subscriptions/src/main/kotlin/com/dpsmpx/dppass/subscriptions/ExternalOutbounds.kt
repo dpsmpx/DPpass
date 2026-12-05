@@ -18,33 +18,36 @@ import java.util.Base64
 /** Импорт только самостоятельных исходящих профилей, не исполнение конфигурации ядра. */
 internal object ExternalOutbounds {
     fun decode(root: JsonObject, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
-        val entries = (root["outbounds"] as? JsonArray)?.items
-            ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался массив outbounds")
-        return decodeEntries(
-            entries.asSequence().mapIndexed { index, value -> "outbounds[$index]" to value }, prefix, maxEntries,
-            root.fields.keys.any {
-                it != "outbounds"
-            },
-        )
+        val entries = externalEntries(root)
+            ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался массив outbounds или endpoints")
+        return decodeEntries(entries, prefix, maxEntries, root.fields.keys.any { it !in setOf("outbounds", "endpoints") })
     }
 
     /** Массив отдельных конфигураций Xray либо отдельных outbounds. */
     fun decodeArray(root: JsonArray, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         val entries = root.items.asSequence().flatMapIndexed { index, value ->
             val item = value as? JsonObject
-            val outbounds = item?.get("outbounds") as? JsonArray
-            if (item != null && item["format"] == null && outbounds != null) {
+            val records = item?.takeIf { it["format"] == null }?.let(::externalEntries)
+            if (records != null) {
                 // Пустой документ также занимает одну запись в бюджете.
-                if (outbounds.items.isEmpty()) {
-                    sequenceOf("documents[$index]" to value)
-                } else {
-                    outbounds.items.asSequence().mapIndexed { entry, outbound -> "documents[$index].outbounds[$entry]" to outbound }
-                }
+                records.map { (path, entry) -> "documents[$index].$path" to entry }
+                    .ifEmpty { sequenceOf("documents[$index]" to value) }
             } else {
                 sequenceOf("outbounds[$index]" to value)
             }
         }
-        return decodeEntries(entries, prefix, maxEntries, root.items.any { (it as? JsonObject)?.get("outbounds") != null })
+        return decodeEntries(entries, prefix, maxEntries, root.items.any {
+            val item = it as? JsonObject
+            item?.get("outbounds") != null || item?.get("endpoints") != null
+        })
+    }
+
+    private fun externalEntries(root: JsonObject): Sequence<Pair<String, JsonValue>>? {
+        if (root["proxies"] != null || (root["outbounds"] == null && root["endpoints"] == null)) return null
+        val outbounds = root["outbounds"]?.let { (it as? JsonArray)?.items ?: return null }.orEmpty()
+        val endpoints = root["endpoints"]?.let { (it as? JsonArray)?.items ?: return null }.orEmpty()
+        return outbounds.asSequence().mapIndexed { index, value -> "outbounds[$index]" to value } +
+            endpoints.asSequence().mapIndexed { index, value -> "endpoints[$index]" to value }
     }
 
     fun decodeClash(root: JsonObject, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
@@ -78,8 +81,16 @@ internal object ExternalOutbounds {
                 break
             }
             val (path, entry) = pair
-            if (converter == null && (entry as? JsonObject)?.get("protocol") == JsonString("wireguard")) {
-                when (val parsed = WireGuardImport.xray(entry, prefix)) {
+            val wireGuard = (entry as? JsonObject)?.let { item ->
+                when {
+                    converter != null && item["type"] == JsonString("wireguard") -> WireGuardImport.clash(item, prefix)
+                    converter == null && item["protocol"] == JsonString("wireguard") -> WireGuardImport.xray(item, prefix)
+                    converter == null && item["type"] == JsonString("wireguard") -> WireGuardImport.singBox(item, prefix)
+                    else -> null
+                }
+            }
+            if (wireGuard != null) {
+                when (val parsed = wireGuard) {
                     is Outcome.Success -> {
                         profiles += parsed.value
                         paths += path
