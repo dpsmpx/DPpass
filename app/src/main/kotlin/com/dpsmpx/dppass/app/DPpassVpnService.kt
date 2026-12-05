@@ -1303,6 +1303,7 @@ class DPpassVpnService : VpnService() {
             var autoBaseline = initialAuto
             var ticks = 0L
             while (isActive) {
+                core.serviceProbeController.reconcileRoutes()
                 val stats = session.stats()
                 firstDownstream?.observe(Clock.MONOTONIC.nowMillis(), stats.downlinkBytes)?.let { sample ->
                     timing.reportDownstream(sample)

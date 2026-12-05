@@ -955,6 +955,7 @@ class DesktopSession(
             var ticks = 0L
             while (true) {
                 delay(USAGE_TICK_MILLIS)
+                graph.core.serviceProbeController.reconcileRoutes()
                 recordUsage(s, meter)
                 // Журнал уникальных соединений (D-106) — и с закрытой вкладкой: раз в 10 с, пока он включён.
                 if (++ticks % ANALYZER_EVERY_TICKS == 0L) {

@@ -5,6 +5,7 @@ import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
+import com.dpsmpx.dppass.engine.ServiceRouteEngineSession
 import com.dpsmpx.dppass.routing.DomainMatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -53,6 +54,22 @@ data class ServiceProbeBatchRow(val candidate: ProfileId, val result: ServicePro
 
 data class ServiceProbeBatchResult(val status: ServiceProbeBatchStatus, val rows: List<ServiceProbeBatchRow>)
 
+/** Review of one fresh recommendation; no arbitrary candidate/tag. */
+class ServiceRouteChoice internal constructor(
+    internal val approval: ServiceProbeApproval,
+    val candidate: ProfileId,
+    val maxMillis: Long,
+) {
+    val host: String get() = approval.host
+    private val used = AtomicBoolean(false)
+    internal fun consume() = used.compareAndSet(false, true)
+    override fun toString() = "ServiceRouteChoice"
+}
+
+enum class ServiceRouteApplyStatus { APPLIED, STALE, BUSY, UNAVAILABLE }
+data class ServiceRouteApplyResult(val status: ServiceRouteApplyStatus, val ttlMillis: Long = 0)
+data class ServiceRouteStatus(val host: String, val candidate: ProfileId, val remainingMillis: Long, val removalPending: Boolean)
+
 /** Platform owner supplies current network snapshot; UI never starts a
  * core or manufactures a scope. A replacement cannot be retired by an
  * obsolete owner. Hourly budget is shared across owners and UI windows. */
@@ -62,9 +79,12 @@ class ServiceProbeController(
     private val executor: ServiceProbeExecutor,
     private val transport: ServiceProbeTransport = EngineServiceProbeTransport,
     private val configurationRevision: () -> Long? = { null },
-    clock: Clock = Clock.MONOTONIC,
+    private val clock: Clock = Clock.MONOTONIC,
 ) {
     private val comparison = ServiceProbeComparison(clock)
+    private data class AppliedRoute(val choice: ServiceRouteChoice, val expiresAt: Long, var removalPending: Boolean = false)
+    private val routes = LinkedHashMap<String, AppliedRoute>()
+    private var routeClock: Long? = null
     private class Binding(val session: EngineSession, val configurationRevision: Long?, val scope: () -> ServiceProbeScope?) {
         @Volatile var networkVersion = 0L
     }
@@ -73,6 +93,8 @@ class ServiceProbeController(
 
     @Synchronized
     fun bind(session: EngineSession, acceptedConfigurationRevision: Long? = configurationRevision(), scope: () -> ServiceProbeScope?) {
+        owner?.session?.let { clearOwnedRoutes(it) }
+        routes.clear()
         scheduler.invalidateEpoch()
         owner = if ((session as? ServiceProbeEngineSession)?.serviceProbeAvailable() == true) {
             Binding(session, acceptedConfigurationRevision, scope)
@@ -88,7 +110,9 @@ class ServiceProbeController(
     @Synchronized
     fun unbind(session: EngineSession) {
         if (owner?.session !== session) return
+        clearOwnedRoutes(session)
         owner = null
+        routes.clear()
         scheduler.invalidateEpoch()
     }
 
@@ -96,6 +120,7 @@ class ServiceProbeController(
     fun networkChanged(session: EngineSession) {
         val b = owner ?: return
         if (b.session !== session) return
+        clearOwnedRoutes(session)
         if (b.networkVersion == Long.MAX_VALUE) owner = null else b.networkVersion++
         scheduler.invalidateEpoch()
         comparison.clear()
@@ -106,6 +131,7 @@ class ServiceProbeController(
         profiles.clearLearning()
         val b = owner
         if (b != null) {
+            clearOwnedRoutes(b.session)
             if (b.networkVersion == Long.MAX_VALUE) owner = null else b.networkVersion++
         }
         scheduler.invalidateEpoch()
@@ -164,6 +190,101 @@ class ServiceProbeController(
         val intent = profiles.approvedProbeIntent(approval.revision, approval.host, approval.key.selector) ?: return
         if (intent.profile != approval.key.profile || intent.group != approval.key.group) return
         comparison.record(scope, target(approval), approval.key.candidate, approval.candidateChecksum, elapsed, intent.windowMillis)
+    }
+
+    private fun routeLifetime(approval: ServiceProbeApproval, candidate: ProfileId): Long? {
+        val live = current() ?: return null
+        if (live.session !== approval.session || live.scope != approval.scope ||
+            approval.key.candidate != live.session.compiled.profileId ||
+            !profiles.alternativesAllowed(approval.revision)
+        ) return null
+        val scope = comparisonScope(live) ?: return null
+        val engine = live.session as? ServiceProbeEngineSession ?: return null
+        if (engine !is ServiceRouteEngineSession) return null
+        val compiled = engine.serviceCandidates().singleOrNull { it.profileId == candidate } ?: return null
+        val intent = profiles.approvedProbeIntent(approval.revision, approval.host, approval.key.selector) ?: return null
+        if (intent.profile != approval.key.profile || intent.group != approval.key.group) return null
+        return comparison.leaseMillis(scope, target(approval), live.session.compiled.profileId,
+            live.session.compiled.checksum, candidate, compiled.checksum, intent.strategy, intent.windowMillis)
+            ?.coerceAtMost(ServiceRouteEngineSession.MAX_LEASE_MILLIS)
+    }
+
+    /** Advice is rechecked at apply, not stored as permission. */
+    @Synchronized
+    fun prepareRoute(choice: ServiceProbeChoice): ServiceRouteChoice? {
+        val candidate = compare(choice).suggested ?: return null
+        val ttl = routeLifetime(choice.approval, candidate) ?: return null
+        return ServiceRouteChoice(choice.approval, candidate, ttl)
+    }
+
+    @Synchronized
+    fun applyRoute(choice: ServiceRouteChoice): ServiceRouteApplyResult {
+        if (!choice.consume()) return ServiceRouteApplyResult(ServiceRouteApplyStatus.STALE)
+        reconcileRoutes()
+        val ttl = routeLifetime(choice.approval, choice.candidate)?.coerceAtMost(choice.maxMillis)
+            ?: return ServiceRouteApplyResult(ServiceRouteApplyStatus.STALE)
+        val now = clock.nowMillis()
+        if (now < 0 || now > Long.MAX_VALUE - ttl || routeClock?.let { now < it } == true)
+            return ServiceRouteApplyResult(ServiceRouteApplyStatus.STALE)
+        routeClock = now
+        if (routes[choice.host]?.removalPending == true || (choice.host !in routes && routes.size >= 32))
+            return ServiceRouteApplyResult(ServiceRouteApplyStatus.BUSY)
+        val engine = choice.approval.session as? ServiceRouteEngineSession
+            ?: return ServiceRouteApplyResult(ServiceRouteApplyStatus.UNAVAILABLE)
+        if (!engine.setServiceRoute(choice.host, choice.candidate, ttl))
+            return ServiceRouteApplyResult(ServiceRouteApplyStatus.UNAVAILABLE)
+        routes[choice.host] = AppliedRoute(choice, now + ttl)
+        if (routeLifetime(choice.approval, choice.candidate) == null) {
+            clearOwnedRoutes(choice.approval.session)
+            return ServiceRouteApplyResult(ServiceRouteApplyStatus.STALE)
+        }
+        return ServiceRouteApplyResult(ServiceRouteApplyStatus.APPLIED, ttl)
+    }
+
+    /** Called by the session ticker, and before returning status. No I/O
+     * when no lease exists; no auto-renewal. Failed removal remains visible
+     * and will be retried until the independent native deadline. */
+    @Synchronized
+    fun reconcileRoutes() {
+        if (routes.isEmpty()) return
+        val now = clock.nowMillis()
+        val invalidClock = now < 0 || routeClock?.let { now < it } == true
+        if (!invalidClock) routeClock = now
+        val it = routes.entries.iterator()
+        while (it.hasNext()) {
+            val (host, applied) = it.next()
+            if (!invalidClock && now >= applied.expiresAt) {
+                it.remove()
+                continue
+            }
+            val approval = applied.choice.approval
+            val engine = approval.session as? ServiceRouteEngineSession
+            if (invalidClock || applied.removalPending || routeLifetime(approval, applied.choice.candidate) == null) {
+                if (engine?.removeServiceRoute(host) == true || approval.session.state() != EngineState.RUNNING) it.remove()
+                else applied.removalPending = true
+            }
+        }
+    }
+
+    private fun clearOwnedRoutes(session: EngineSession): Boolean {
+        if (routes.isEmpty()) return true
+        val success = (session as? ServiceRouteEngineSession)?.clearServiceRoutes() == true || session.state() != EngineState.RUNNING
+        if (success) routes.clear() else routes.values.forEach { it.removalPending = true }
+        return success
+    }
+
+    @Synchronized
+    fun clearRoutes(): Boolean = owner?.session?.let(::clearOwnedRoutes) ?: routes.isEmpty()
+
+    @Synchronized
+    fun routeStatuses(): List<ServiceRouteStatus> {
+        reconcileRoutes()
+        val now = clock.nowMillis()
+        return routes.values.map {
+            ServiceRouteStatus(it.choice.host, it.choice.candidate,
+                if (now >= 0) (it.expiresAt - now).coerceIn(0, ServiceRouteEngineSession.MAX_LEASE_MILLIS) else 0,
+                it.removalPending)
+        }
     }
 
     fun choices(reviewedRevision: Long): List<ServiceProbeChoice> {
