@@ -77,6 +77,8 @@ jobs:
         run: python3 tools/xray/check_cgo_exports.py && python3 tools/xray/check_native_inputs.py && python3 tools/xray/native.py check-packages
       - name: Test native candidate APK verification and manifest
         run: python3 tools/localdpi/tests/check_debug_apk_test.py
+      - name: Test V2Fly Android candidate manifest and ELF validation
+        run: python3 tools/v2fly/test_android_candidate.py
       - name: Test ROOT Socket ELF and APK asset verification
         run: python3 tools/xray/test_root_socket_assets.py
       - name: Test offline local acceptance report verification
@@ -167,6 +169,34 @@ jobs:
           binary="$RUNNER_TEMP/dppass-root-packet"
           CGO_ENABLED=0 go build -trimpath -o "$binary" ./cmd/dppass-root-packet
           sudo unshare --net -- python3 ../localdpi/tests/root_packet_netns_test.py "$binary"
+  v2fly-android-candidates:
+    # B1 candidate artifacts only; never publish or package into a release.
+    if: github.event_name == 'pull_request' && github.head_ref == 'feat/b1-json-subscriptions' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/xray/go.mod
+          cache-dependency-path: tools/xray/go.sum
+      - name: Install pinned NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk="$(python3 -c 'import tomllib; print(tomllib.load(open("gradle/libs.versions.toml","rb"))["versions"]["android-ndk"])')"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk"
+      - name: Cross-build and verify isolated Android worker candidates
+        run: |
+          python3 tools/v2fly/android_candidate.py build --out "$RUNNER_TEMP/v2fly-android"
+          python3 tools/v2fly/android_candidate.py verify --out "$RUNNER_TEMP/v2fly-android"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2fly-android-candidates
+          path: ${{ runner.temp }}/v2fly-android/
+          if-no-files-found: error
+          retention-days: 7
+
   portable-windows:
     runs-on: windows-latest
     timeout-minutes: 15
