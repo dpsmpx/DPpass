@@ -154,7 +154,16 @@ class ServiceProfilesDialog(
             if (s.learningEnabled || confirm(LEARNING)) save { editor.learning(s, !s.learningEnabled) }
         }
         if (s.learningEnabled) actions += "Проба сервиса" to { chooseProbe(s) }
-        actions += "Сбросить наблюдения" to { if (confirm("Удалить локальные агрегаты обучения?")) { service.clearLearning(); show() } }
+        actions += "Сбросить наблюдения" to {
+            if (confirm("Удалить локальные агрегаты обучения и результаты проб?")) {
+                busy = true
+                scope.launch(Edt) {
+                    withContext(Dispatchers.IO) { probes.clearObservations() }
+                    busy = false
+                    show()
+                }
+            }
+        }
         actions += "Добавить группу" to { name("Добавить группу", "")?.let { save { editor.addGroup(s, it) } } }
         active.groups.filter { it.kind != ServiceKind.UNKNOWN }.forEach { g ->
             actions += ("Группа: ${g.name} · ${g.priority} · " + if (g.access == ServiceAccess.BLOCK) "сохранённый запрет" else "базовый доступ") to { group(s, g) }

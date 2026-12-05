@@ -135,8 +135,10 @@ class ServiceProfilesDialog(private val host: Host) {
         if (state.learningEnabled) actions += label(R.string.service_probe_title) to { chooseProbe(state) }
         actions += label(R.string.service_reset) to {
             confirm(R.string.service_reset) {
-                host.graph?.core?.serviceProfiles?.clearLearning()
-                show()
+                host.scope.launch {
+                    withContext(Dispatchers.IO) { host.graph?.core?.serviceProbeController?.clearObservations() }
+                    show()
+                }
             }
         }
         actions += label(R.string.service_add_group) to { nameDialog(R.string.service_add_group, "") { name -> save { editor.addGroup(state, name) } } }

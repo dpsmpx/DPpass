@@ -152,7 +152,7 @@ class DPpassVpnService : VpnService() {
     // owner stays in the process slot for an explicit Stop retry.
     private var candidateOwner: V2FlyTunOwner? = null
     private var connecting: Job? = null
-    private var session: EngineSession? = null
+    @Volatile private var session: EngineSession? = null
     private var rootRuntime: RootRuntimeHandle? = null
     private var rootWatch: Job? = null
 
