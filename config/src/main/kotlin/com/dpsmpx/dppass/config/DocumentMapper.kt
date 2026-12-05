@@ -119,7 +119,8 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
                 val congestion = r.enum("congestion", CONGESTIONS, required = false)
                 val quic = r.obj("quic", required = false)?.let(::quic)
                 val hop = r.obj("hop", required = false)?.let(::hop)
-                password?.let { ProtocolSpec.Hysteria2(it, obfs, congestion, quic?.takeUnless { q -> q.isEmpty }, hop) }
+                val backend = r.enum("backend", HYSTERIA2_BACKENDS, required = false) ?: Hysteria2Backend.XRAY
+                password?.let { ProtocolSpec.Hysteria2(it, obfs, congestion, quic?.takeUnless { q -> q.isEmpty }, hop, backend) }
             }
             // В PROTOCOLS его нет: устройство раздачи в документе не бывает (D-55).
             ProtocolKind.SOCKS -> null
@@ -473,6 +474,7 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
         )
         val XHTTP_MODES = XHttpMode.entries.associateBy { it.wire }
         val CONGESTIONS = Hysteria2Congestion.entries.associateBy { it.wire }
+        val HYSTERIA2_BACKENDS = Hysteria2Backend.entries.associateBy { it.wire }
         val BBR_PROFILES = BbrProfile.entries.associateBy { it.wire }
         val HOP_MODES = HopMode.entries.associateBy { it.wire }
         val SECURITIES = mapOf("none" to SecurityKind.NONE, "tls" to SecurityKind.TLS, "reality" to SecurityKind.REALITY)

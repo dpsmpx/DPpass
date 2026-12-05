@@ -4,6 +4,7 @@ import com.dpsmpx.dppass.config.BbrProfile
 import com.dpsmpx.dppass.config.CandidateHints
 import com.dpsmpx.dppass.config.CountRange
 import com.dpsmpx.dppass.config.HopMode
+import com.dpsmpx.dppass.config.Hysteria2Backend
 import com.dpsmpx.dppass.config.Hysteria2Congestion
 import com.dpsmpx.dppass.config.Hysteria2Hop
 import com.dpsmpx.dppass.config.Hysteria2Quic
@@ -57,7 +58,7 @@ object ShareLinkParser {
         "anytls", "naive+https", "naive+quic", "shadowtls", "hysteria",
     )
 
-    private val HYSTERIA2_PARAMS = setOf("sni", "obfs", "obfs-password", "insecure", "fm")
+    private val HYSTERIA2_PARAMS = setOf("sni", "obfs", "obfs-password", "insecure", "fm", "dppass_backend")
 
     private val VLESS_PARAMS = setOf(
         "type", "security", "sni", "fp", "pbk", "sid", "spx", "flow", "path", "host", "servicename", "mode", "alpn", "encryption",
@@ -279,7 +280,12 @@ object ShareLinkParser {
             return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "у obfs-password и маски salamander в fm разные пароли")
         }
         val salamander = obfsPassword ?: fm?.salamander
-        val protocol = ProtocolSpec.Hysteria2(Secret(parts.user), salamander?.let(::Secret), fm?.congestion, fm?.quic, fm?.hop)
+        val backend = when (q["dppass_backend"]) {
+            null -> Hysteria2Backend.XRAY
+            "upstream" -> Hysteria2Backend.UPSTREAM
+            else -> return unsupported("dppass_backend (допустимо upstream)")
+        }
+        val protocol = ProtocolSpec.Hysteria2(Secret(parts.user), salamander?.let(::Secret), fm?.congestion, fm?.quic, fm?.hop, backend)
         val security = SecuritySpec.Tls(domainParam(q["sni"]), emptyList(), null)
         return Outcome.Success(profile(text, parts, endpoint, idPrefix, protocol, TransportSpec.Native, security), mask?.diagnostics.orEmpty())
     }

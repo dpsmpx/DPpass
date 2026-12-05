@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.app.ui
 
+import com.dpsmpx.dppass.config.Hysteria2Backend
 import com.dpsmpx.dppass.config.ProtocolKind
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.SecurityKind
@@ -169,7 +170,11 @@ object ServerList {
                 ProtocolKind.WIREGUARD -> "WireGuard"
                 ProtocolKind.TROJAN -> "Trojan"
                 ProtocolKind.SHADOWSOCKS -> if ((p.protocol as ProtocolSpec.Shadowsocks).method.keyBytes == null) "Shadowsocks AEAD" else "Shadowsocks 2022"
-                ProtocolKind.HYSTERIA2 -> "Hysteria2"
+                ProtocolKind.HYSTERIA2 -> if ((p.protocol as ProtocolSpec.Hysteria2).backend == Hysteria2Backend.UPSTREAM) {
+                    "Hysteria2 (upstream)"
+                } else {
+                    "Hysteria2"
+                }
                 ProtocolKind.SOCKS -> "SOCKS5"
             },
         )

@@ -43,7 +43,7 @@ func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
 	}()
 
 	const name = "vision.example.test"
-	cert, key := visionTestCertificate(t, name)
+	cert, key := loopbackTLSCertificate(t, name)
 	const id = "00000000-0000-4000-8000-000000000011"
 	portListener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -99,7 +99,7 @@ func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
 	}
 }
 
-func visionTestCertificate(t *testing.T, name string) (string, string) {
+func loopbackTLSCertificate(t *testing.T, name string) (string, string) {
 	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

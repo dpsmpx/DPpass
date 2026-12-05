@@ -56,6 +56,7 @@ object ConfigWriter {
                     "congestion" to Json.str(pr.congestion?.wire),
                     "quic" to pr.quic?.let(::quic),
                     "hop" to pr.hop?.let(::hop),
+                    "backend" to Json.str(pr.backend.wire.takeUnless { pr.backend == Hysteria2Backend.XRAY }),
                 )
                 // Устройство раздачи (D-55) живёт только в списке устройств, в IR активации
                 // его не бывает; в формате документа такого протокола нет.

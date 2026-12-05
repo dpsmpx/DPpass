@@ -129,6 +129,7 @@ DPpass их не выбирает, но записывает и сверяет �
 | `github.com/xtls/xray-core` | `v1.260327.1-0.20261109052709-676eaf66f8f0` | MPL-2.0 | само ядро (тег `v26.11.9`, §1.6) | разрешён |
 | `google.golang.org/protobuf` | `v1.36.12` | BSD-3-Clause | `dppass-xray-probe` (синтетические геоданные), сборщик набора геоданных `dppass-geodata` (D-27), конфигурация ядра | разрешён |
 | `github.com/andybalholm/brotli` | `v1.2.3` | MIT | `app/dns` | разрешён |
+| `github.com/apernet/hysteria/core/v2` | `v2.12.2` | MIT | клиент Hysteria 2 (D-134), сервер только на стенде | разрешён |
 | `github.com/apernet/quic-go` | `v0.61.1-0.20260806010916-184d081eef3e` | MIT | `app/dns` (QUIC: DoQ, Hysteria2) | разрешён |
 | `github.com/cloudflare/circl` | `v1.6.5` | BSD-3-Clause | `main/commands/all` (криптография) | разрешён |
 | `github.com/ghodss/yaml` | `v1.0.1-0.20220118164431-d8423dcdf344` | MIT | `infra/conf/serial` (конфигурация в YAML) | разрешён |
@@ -155,10 +156,13 @@ DPpass их не выбирает, но записывает и сверяет �
 | `github.com/quic-go/qpack` | `v0.6.0` | MIT | `transport/internet/masque` | разрешён |
 | `github.com/refraction-networking/utls` | `v1.8.3-0.20261108164504-a13c59ffe98b` | BSD-3-Clause | `app/dns`, отпечаток TLS | разрешён |
 | `github.com/robfig/cron/v3` | `v3.0.1` | MIT | `infra/conf` | разрешён |
+| `github.com/stretchr/objx` | `v0.5.3` | MIT | импортируется `testify/mock` | разрешён |
+| `github.com/stretchr/testify` | `v1.12.1` | MIT | mock-типы включены в исходный пакет клиента Hysteria 2 v2.12.2 | разрешён |
 | `github.com/vishvananda/netlink` | `v1.3.1` | Apache-2.0 | `proxy/wireguard` | разрешён |
 | `github.com/vishvananda/netns` | `v0.0.5` | Apache-2.0 | `proxy/wireguard` | разрешён |
 | `github.com/wlynxg/anet` | `v0.0.5` | BSD-3-Clause | `transport/internet/finalmask/realm` | разрешён |
 | `github.com/xtls/reality` | `v0.0.0-20261108101329-4bb46b2afd8b` | MPL-2.0; части из Go — BSD-3-Clause | REALITY | разрешён |
+| `go.yaml.in/yaml/v3` | `v3.0.5` | Apache-2.0 и MIT | импортируется `testify/assert` | разрешён |
 | `go4.org/netipx` | `v0.0.0-20231129151722-fdeea329fbba` | BSD-3-Clause | `common/geodata` | разрешён |
 | `golang.org/x/crypto` | `v0.58.0` | BSD-3-Clause | `proxy/shadowsocks` и др. | разрешён |
 | `golang.org/x/exp` | `v0.0.0-20240506185415-9bf2ced13842` | BSD-3-Clause | `transport/internet/hysteria/congestion/bbr` | разрешён |
@@ -166,7 +170,7 @@ DPpass их не выбирает, но записывает и сверяет �
 | `golang.org/x/sync` | `v0.24.0` | BSD-3-Clause | `app/dns` | разрешён |
 | `golang.org/x/sys` | `v0.49.0` | BSD-3-Clause | `common/net` | разрешён |
 | `golang.org/x/text` | `v0.43.0` | BSD-3-Clause | `common/geodata/strmatcher` | разрешён |
-| `golang.org/x/time` | `v0.14.0` | BSD-3-Clause | `proxy/wireguard` | разрешён |
+| `golang.org/x/time` | `v0.15.0` | BSD-3-Clause | `proxy/wireguard`, Hysteria 2 | разрешён |
 | `golang.zx2c4.com/wintun` | `v0.0.0-20230126152724-0fa3db229ce2` | MIT | `proxy/tun` (только Windows): в DLL комплекта Windows (D-97), в APK и сборку Linux не входит | разрешён |
 | `golang.zx2c4.com/wireguard` | `v0.0.0-20250521234502-f333402bd9cb` | MIT | `proxy/wireguard` | разрешён |
 | `golang.zx2c4.com/wireguard/windows` | `v1.1.1` | MIT | `proxy/tun` (только Windows): в DLL комплекта Windows (D-97), в APK и сборку Linux не входит | разрешён |

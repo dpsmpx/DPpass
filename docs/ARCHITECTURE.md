@@ -403,7 +403,7 @@ IR не содержит полей ни одного ядра; секреты �
 `EngineCapabilities` — матрица одной версии одного ядра: протоколы,
 транспорты, защиты, flow, возможности (`APP_RULES_IN_ENGINE`,
 `DOMAIN_RESOLUTION_IF_NO_MATCH`, `DNS_DOH`, `DNS_DOT`, `DNS_RULES`,
-`GEOSITE`, `GEOIP`, `TUN_FD`, `NETWORK_CONDITION`). Смена версии ядра —
+`GEOSITE`, `GEOIP`, `TUN_FD`, `NETWORK_CONDITION`, `HYSTERIA2_UPSTREAM`). Смена версии ядра —
 смена матрицы; `capabilityDiff` — обязательная часть обзора обновления
 (D-18).
 
@@ -424,6 +424,13 @@ IR не содержит полей ни одного ядра; секреты �
 Контракт и границы описаны в [плане локального ядра](direction/LOCAL_DPI_ENGINE.md).
 
 **Xray** (`engine.xray`, D-24) — первое реальное ядро, версия 26.11.9.
+`protocol.backend=upstream` у Hysteria 2 (D-134) выбирает отдельный
+клиент Hysteria 2 внутри моста. Компилятор задаёт собственный тип
+исходящего. Мост строит маршрутизацию Xray с тем же тегом `proxy` и
+назначает ему реализацию Hysteria 2. Она открывает QUIC через системный
+dialer с платформенной защитой, а переданные пакеты учитывает в общих
+счётчиках. Публичный формат ядра Xray этот тип исходящего не определяет.
+
 `XrayBackend.CAPABILITIES` — всё из IR v1, кроме `DNS_DOT`,
 `APP_RULES_IN_ENGINE` и `NETWORK_CONDITION`. `XrayCompiler` строит JSON
 Xray так, чтобы смысл IR сохранился, а где Xray понял бы иначе или

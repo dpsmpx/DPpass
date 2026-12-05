@@ -264,9 +264,20 @@ func build(config []byte) (*core.Config, *tunInbound, error) {
 	if err := checkConfigInput(jc); err != nil {
 		return nil, nil, err
 	}
+	upstream, err := prepareUpstreamHysteria(jc)
+	if err != nil {
+		return nil, nil, &Error{Kind: KindConfig, Err: err}
+	}
 	cfg, err := jc.Build()
 	if err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
+	}
+	if upstream != nil {
+		for _, outbound := range cfg.Outbound {
+			if outbound.Tag == "proxy" {
+				outbound.ProxySettings = upstream
+			}
+		}
 	}
 	tunIn, err := checkPolicy(cfg)
 	if err != nil {

@@ -100,6 +100,7 @@ sealed interface ProtocolSpec {
         val congestion: Hysteria2Congestion? = null,
         val quic: Hysteria2Quic? = null,
         val hop: Hysteria2Hop? = null,
+        val backend: Hysteria2Backend = Hysteria2Backend.XRAY,
     ) : ProtocolSpec {
         override val kind: ProtocolKind get() = ProtocolKind.HYSTERIA2
     }
@@ -122,6 +123,8 @@ sealed interface ProtocolSpec {
  * `force-brutal` без скорости отдачи ядро не принимает — и IR тоже.
  */
 enum class Hysteria2Congestion(val wire: String) { BBR("bbr"), RENO("reno"), BRUTAL("brutal"), FORCE_BRUTAL("force-brutal") }
+
+enum class Hysteria2Backend(val wire: String) { XRAY("xray"), UPSTREAM("upstream") }
 
 /** Профиль BBR у Hysteria2 (формат 3, D-107); нет — `standard`, как у ядра. */
 enum class BbrProfile(val wire: String) { CONSERVATIVE("conservative"), STANDARD("standard"), AGGRESSIVE("aggressive") }

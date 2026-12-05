@@ -1,8 +1,10 @@
 package com.dpsmpx.dppass.engine.xray
 
 import com.dpsmpx.dppass.config.ConfigIr
+import com.dpsmpx.dppass.config.ConfigValidator
 import com.dpsmpx.dppass.config.CountRange
 import com.dpsmpx.dppass.config.HopMode
+import com.dpsmpx.dppass.config.Hysteria2Backend
 import com.dpsmpx.dppass.config.Hysteria2Hop
 import com.dpsmpx.dppass.config.Hysteria2Quic
 import com.dpsmpx.dppass.config.ProtocolSpec
@@ -546,6 +548,19 @@ class XrayCompiler(
                 if (tls.fingerprint != null) {
                     reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "у Hysteria2 нет отпечатка TLS — fingerprint не применится", "$path.security.fingerprint")
                 }
+            }
+            if (proto.backend == Hysteria2Backend.UPSTREAM) {
+                problems += ConfigValidator.validateProfile(p, path)
+                return Json.obj(
+                    "tag" to Json.str(XrayBackend.TAG_PROXY),
+                    "protocol" to Json.str("dppass:upstream-hysteria2"),
+                    "settings" to Json.obj(
+                        "address" to address,
+                        "port" to port,
+                        "auth" to Json.str(proto.password.reveal()),
+                        "server_name" to Json.str(tls?.serverName),
+                    ),
+                )
             }
             val obfs = proto.obfsPassword?.reveal()
             // Salamander требует ключ не короче 4 байт; Xray проверяет это только при соединении.

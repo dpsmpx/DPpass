@@ -401,6 +401,19 @@ class XrayCompilerTest {
         assertEquals("salamander", stream["finalmask"]["udp"].items.single()["type"].text)
     }
 
+    @Test
+    fun upstreamHysteria2UsesTheNativeBridgeOutbound() {
+        val profile = """{"id":"hy2","name":"H","server":"192.0.2.30","port":8443,
+            "protocol":{"type":"hysteria2","password":"test-password-2","backend":"upstream"},
+            "transport":{"type":"native"},"security":{"type":"tls","server_name":"hy2.example.test"}}"""
+        val proxy = outbound(payload(ir(profile = profile)), "proxy")
+        assertEquals("dppass:upstream-hysteria2", proxy["protocol"].text)
+        assertEquals("192.0.2.30", proxy["settings"]["address"].text)
+        assertEquals(8443, proxy["settings"]["port"].int)
+        assertEquals("hy2.example.test", proxy["settings"]["server_name"].text)
+        assertEquals("test-password-2", proxy["settings"]["auth"].text)
+    }
+
     // D-55: устройство раздачи — исходящий socks с паролем ко входу раздачи другого DPpass,
     // без надстроек транспорта (вход раздачи их не принимает, D-51).
     @Test

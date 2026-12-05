@@ -38,6 +38,9 @@ enum class EngineFeature {
 
     /** Ядро различает сеть устройства (условие network в правилах). */
     NETWORK_CONDITION,
+
+    /** Мост может использовать библиотеку Hysteria 2 как исходящий транспорт (D-134). */
+    HYSTERIA2_UPSTREAM,
 }
 
 /**

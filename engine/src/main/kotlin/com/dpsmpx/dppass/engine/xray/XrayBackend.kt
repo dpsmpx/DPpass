@@ -47,6 +47,7 @@ object XrayBackend {
             EngineFeature.GEOSITE,
             EngineFeature.GEOIP,
             EngineFeature.TUN_FD,
+            EngineFeature.HYSTERIA2_UPSTREAM,
         ),
     )
 

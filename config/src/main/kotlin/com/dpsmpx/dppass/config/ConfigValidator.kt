@@ -237,6 +237,21 @@ object ConfigValidator {
                 }
                 if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "Hysteria2 требует TLS", "$path.security")
                 hysteria2(proto, "$path.protocol", ::err)
+                if (proto.backend == Hysteria2Backend.UPSTREAM) {
+                    if (p.endpoint.host !is Host.Ip) {
+                        err(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "клиент Hysteria 2 upstream требует IP-адрес сервера", "$path.server")
+                    }
+                    for ((key, value) in listOf(
+                        "obfs_password" to proto.obfsPassword,
+                        "congestion" to proto.congestion,
+                        "quic" to proto.quic?.takeUnless { it.isEmpty },
+                        "hop" to proto.hop,
+                    )) {
+                        if (value != null) {
+                            err(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "параметр доступен через Xray", "$path.protocol.$key")
+                        }
+                    }
+                }
             }
             is ProtocolSpec.Socks -> {
                 secretPresent(proto.user, "$path.protocol.user")

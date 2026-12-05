@@ -100,6 +100,10 @@ sum.golang.org прошла, лицензии прочитаны в архива
 | `github.com/xtls/xray-core` | `v1.260327.1-0.20261109052709-676eaf66f8f0` | `h1:p2uoadP+ulClbJ9dn+QioF2SfBqRly6VoKJosHqwcRo=` |
 | `google.golang.org/protobuf` | `v1.36.12` | `h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=` |
 | `github.com/andybalholm/brotli` | `v1.2.3` | `h1:8H1qwOkl2LPfjf3YezB90JnCliZb6SInJ/OJkEbA5NQ=` |
+| `github.com/apernet/hysteria/core/v2` | `v2.12.2` | `h1:7dqQqVUp//J6q5fDlOW/v/IkCC/ZGXU02NrEOWYh7YU=` |
+| `github.com/stretchr/objx` | `v0.5.3` | `h1:jmXUvGomnU1o3W/V5h2VEradbpJDwGrzugQQvL0POH4=` |
+| `github.com/stretchr/testify` | `v1.12.1` | `h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=` |
+| `go.yaml.in/yaml/v3` | `v3.0.5` | `h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=` |
 | `github.com/apernet/quic-go` | `v0.61.1-0.20260806010916-184d081eef3e` | `h1:5mgtR5gwIgBKMiGI1QdXldZZ+SNor06Nbu1wCBulQBg=` |
 | `github.com/cloudflare/circl` | `v1.6.5` | `h1:O64F26HEqNhznd/hrC5KZXVKYuKM2rx4deZDTc4ihQA=` |
 | `github.com/ghodss/yaml` | `v1.0.1-0.20220118164431-d8423dcdf344` | `h1:Arcl6UOIS/kgO2nW3A65HN+7CMjSDP/gofXL4CZt1V4=` |
@@ -137,7 +141,7 @@ sum.golang.org прошла, лицензии прочитаны в архива
 | `golang.org/x/sync` | `v0.24.0` | `h1:iqiDrGoDgyuvAKrhLQthUEzU/R378N78gXbBjxed7oA=` |
 | `golang.org/x/sys` | `v0.49.0` | `h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=` |
 | `golang.org/x/text` | `v0.43.0` | `h1:1QivrlhwAsnMOcqgOdl9my7s9OyZl8O5/UGUTJVXoWc=` |
-| `golang.org/x/time` | `v0.14.0` | `h1:MRx4UaLrDotUKUdCIqzPC48t1Y9hANFKIRpNx+Te8PI=` |
+| `golang.org/x/time` | `v0.15.0` | `h1:bbrp8t3bGUeFOx08pvsMYRTCVSMk89u4tKbNOZbp88U=` |
 | `golang.zx2c4.com/wintun` | `v0.0.0-20230126152724-0fa3db229ce2` | `h1:B82qJJgjvYKsXS9jeunTOisW56dUokqW/FOteYJJ/yg=` |
 | `golang.zx2c4.com/wireguard` | `v0.0.0-20250521234502-f333402bd9cb` | `h1:whnFRlWMcXI9d+ZbWg+4sHnLp52d5yiIPUxMBSt4X9A=` |
 | `golang.zx2c4.com/wireguard/windows` | `v1.1.1` | `h1:8/H97U1v1PNDNcBsMZgU3KFuND9MQdTsU2NOwmCXArE=` |

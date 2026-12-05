@@ -38,6 +38,20 @@ private const val UUID1 = "00000000-0000-4000-8000-000000000011"
 
 class ShareLinkParserTest {
     @Test
+    fun upstreamHysteria2BackendIsExplicit() {
+        val link = "hy2://test-password@[2001:db8::5]:443?sni=hysteria.example.test"
+        val default = ShareLinkParser.parse(link, "s").valueOrNull()!!
+        assertEquals("xray", assertIs<ProtocolSpec.Hysteria2>(default.protocol).backend.wire)
+        val upstream = ShareLinkParser.parse("$link&dppass_backend=upstream", "s").valueOrNull()!!
+        assertEquals("upstream", assertIs<ProtocolSpec.Hysteria2>(upstream.protocol).backend.wire)
+        assertTrue(ConfigValidator.validateProfile(upstream, "p").none { it.isError })
+        assertIs<Outcome.Failure>(ShareLinkParser.parse("$link&dppass_backend=other", "s"))
+        val masked = ShareLinkParser.parse("$link&dppass_backend=upstream&obfs=salamander&obfs-password=test-mask", "s")
+        val diagnostics = ConfigValidator.validateProfile(masked.valueOrNull()!!, "p")
+        assertTrue(diagnostics.any { it.isError && it.path == "p.protocol.obfs_password" })
+    }
+
+    @Test
     fun percentDecodingKeepsSupplementaryUnicodeAndDiagnosticsOmitValues() {
         assertEquals("🇩🇪 Germany 👩\u200d💻", ShareLinkParser.percentDecode("🇩🇪%20Germany%20👩\u200d💻"))
         val value = "private-value" + "%0A" + "forged".repeat(1000)
