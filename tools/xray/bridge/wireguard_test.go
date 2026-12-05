@@ -10,12 +10,14 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/miekg/dns"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
 	"golang.zx2c4.com/wireguard/conn"
@@ -64,14 +66,40 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 	if port == "" || port == "0" {
 		t.Fatal("WireGuard peer has no listen port")
 	}
+	const testHost = "wireguard.example.test"
+	dnsSocket, err := serverNet.ListenUDPAddrPort(netip.AddrPortFrom(serverIPs[0], 53))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dnsServer := &dns.Server{PacketConn: dnsSocket, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+		reply := new(dns.Msg).SetReply(req)
+		for _, q := range req.Question {
+			if strings.EqualFold(q.Name, testHost+".") && q.Qtype == dns.TypeA {
+				reply.Answer = append(reply.Answer, &dns.A{
+					Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+					A:   net.IP(serverIPs[0].AsSlice()),
+				})
+			}
+		}
+		_ = w.WriteMsg(reply)
+	})}
+	dnsReady := make(chan struct{})
+	dnsServer.NotifyStartedFunc = func() { close(dnsReady) }
+	go func() { _ = dnsServer.ActivateAndServe() }()
+	t.Cleanup(func() { _ = dnsServer.Shutdown(); _ = dnsSocket.Close() })
+	select {
+	case <-dnsReady:
+	case <-time.After(2 * time.Second):
+		t.Fatal("WireGuard DNS peer did not start")
+	}
 	config := []byte(fmt.Sprintf(`{
 		"log":{"loglevel":"none"}, "stats":{},
 		"policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
 		"outbounds":[{"tag":"proxy","protocol":"wireguard","settings":{
-			"secretKey":%q, "address":[%q,%q], "noKernelTun":true, "mtu":1420,
+			"secretKey":%q, "address":[%q,%q], "noKernelTun":true, "mtu":1420, "remoteDNS":[%q],
 			"peers":[{"publicKey":%q,"endpoint":%q,"allowedIPs":["0.0.0.0/0","::/0"]}]
 		}}]
-	}`, base64.StdEncoding.EncodeToString(clientKey.Bytes()), client4, client6,
+	}`, base64.StdEncoding.EncodeToString(clientKey.Bytes()), client4, client6, serverIPs[0].String(),
 		base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes()), "127.0.0.1:"+port))
 
 	var targets []xnet.Destination
@@ -118,6 +146,8 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 		}()
 	}
 
+	// This reserved name exists only on the DNS server inside the WireGuard peer.
+	targets = append(targets, xnet.TCPDestination(xnet.DomainAddress(testHost), targets[0].Port))
 	exchange := func(target xnet.Destination, timeout time.Duration) error {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
