@@ -116,6 +116,23 @@ class ServiceFirewallControllerTest {
     }
 
     @Test
+    fun currentBindingClearsRulesOnlyAfterExplicitApplyOfDisabledRevision() = runBlocking {
+        val saved = save(0, Conditions(ipCidrs = listOf(Cidr.parse("203.0.113.0/24")!!.cidr)))
+        val enabled = assertNotNull(ServiceProfileEditor(profiles).firewall(saved, true).valueOrNull())
+        val binding = assertNotNull(controller.start(compiled, null, scope, enabled.revision).valueOrNull())
+        controller.publish(binding)
+        val disabled = assertNotNull(ServiceProfileEditor(profiles).firewall(enabled, false).valueOrNull())
+        assertEquals(1, binding.status().valueOrNull()?.acknowledged?.ruleCount)
+        assertFalse(controller.applyCurrent(enabled.revision).isSuccess)
+        val applied = assertNotNull(controller.applyCurrent(disabled.revision).valueOrNull())
+        assertEquals(0, applied.acknowledged?.ruleCount)
+        assertTrue(applied.synchronizedWithSaved)
+        binding.session.stop()
+        assertNull(controller.current())
+        assertFalse(controller.applyCurrent(disabled.revision).isSuccess)
+    }
+
+    @Test
     fun unconfirmedStartDoesNotProduceABinding() = runBlocking {
         starter.omitConfirmation = true
         assertFalse(controller.start(compiled, null, scope, 0).isSuccess)

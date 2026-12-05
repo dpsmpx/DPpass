@@ -26,6 +26,7 @@ import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.LocalProxySpec
 import com.dpsmpx.dppass.engine.ProxyEngine
+import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.engine.ServiceFirewallStarter
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.SocketProtector
@@ -324,7 +325,24 @@ class DPpassCore(
             }
         }
         val orchestrator = ConnectionOrchestrator(compiler, engine, checker, health, clock, log, policy, stability, assessment ?: regime, splitMemory, pause)
-        return orchestrator.connect(ir, plan, tun, share, splitClientHello, splitSites, local, systemTun)
+        val saved = serviceProfiles.state()
+        if (saved is Outcome.Failure) return ConnectionReport.Failed(saved.errors.first(), emptyList(), plan)
+        val serviceState = checkNotNull(saved.valueOrNull())
+        val firewall = if (serviceState.firewallEnabled) {
+            val scope = when {
+                tun != null || systemTun != null -> ServiceFirewallScope.TUN_IP
+                local != null -> ServiceFirewallScope.LOCAL_DESTINATION
+                else -> return ConnectionReport.Failed(
+                    Diagnostic.error(DiagCode.BACKEND_REJECTED_CONFIG, "нет поддерживаемого входа фаервола"), emptyList(), plan,
+                )
+            }
+            ServiceFirewallStartRequest(serviceFirewall, scope, serviceState.revision)
+        } else {
+            null
+        }
+        val report = orchestrator.connect(ir, plan, tun, share, splitClientHello, splitSites, local, systemTun, firewall)
+        if (report is ConnectionReport.Connected) serviceFirewall.publish(report.firewall)
+        return report
     }
 
     /**

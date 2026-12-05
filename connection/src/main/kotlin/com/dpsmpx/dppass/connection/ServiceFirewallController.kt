@@ -4,12 +4,14 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.EngineSession
+import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.NewFlowFirewallSession
 import com.dpsmpx.dppass.engine.ServiceFirewallApplied
 import com.dpsmpx.dppass.engine.ServiceFirewallCompiler
 import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.engine.ServiceFirewallStarter
 import com.dpsmpx.dppass.engine.TunInput
+import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
@@ -34,6 +36,26 @@ class ServiceFirewallController(
     private val profiles: ServiceProfiles,
     private val starter: ServiceFirewallStarter?,
 ) {
+    // Only the ordinary orchestrator publishes a health-checked binding.
+    @Volatile
+    private var active: ServiceFirewallConnection? = null
+
+    internal fun publish(binding: ServiceFirewallConnection?) {
+        active = binding
+    }
+
+    fun current(): ServiceFirewallConnection? =
+        active?.takeIf { it.session.state() == EngineState.RUNNING }
+
+    fun applyCurrent(reviewedRevision: Long): Outcome<ServiceFirewallStatus> {
+        val binding = current() ?: return unavailable()
+        val state = profiles.state()
+        if (state is Outcome.Failure) return state
+        val saved = checkNotNull(state.valueOrNull())
+        if (saved.revision != reviewedRevision) return staleRevision()
+        return binding.applySaved(reviewedRevision, enforce = saved.firewallEnabled)
+    }
+
     suspend fun start(
         config: CompiledConfig,
         tun: TunInput?,
@@ -87,7 +109,7 @@ class ServiceFirewallConnection internal constructor(
 
     /** Apply exactly the revision reviewed by the caller, never silently a newer edit. */
     @Synchronized
-    fun applySaved(reviewedRevision: Long): Outcome<ServiceFirewallStatus> {
+    fun applySaved(reviewedRevision: Long, enforce: Boolean = true): Outcome<ServiceFirewallStatus> {
         val saved = profiles.state()
         if (saved is Outcome.Failure) return saved
         val state = checkNotNull(saved.valueOrNull())
@@ -96,7 +118,7 @@ class ServiceFirewallConnection internal constructor(
         if (current != acknowledged) return unavailable()
         if (state.revision == appliedSavedRevision) return status()
         if (acknowledged.revision == Long.MAX_VALUE) return staleRevision()
-        val profile = state.profiles.single { it.id == state.activeId }
+        val profile = if (enforce) state.profiles.single { it.id == state.activeId } else AdaptiveConnectionProfile.defaults()
         val lowered = ServiceFirewallCompiler.compile(profile, acknowledged.scope, acknowledged.revision, acknowledged.revision + 1)
         if (lowered is Outcome.Failure) return lowered
         val update = checkNotNull(lowered.valueOrNull())

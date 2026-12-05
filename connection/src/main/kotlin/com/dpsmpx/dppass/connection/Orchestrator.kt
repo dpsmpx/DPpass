@@ -15,6 +15,7 @@ import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.LocalProxySpec
 import com.dpsmpx.dppass.engine.ProxyEngine
+import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.SystemTun
 import com.dpsmpx.dppass.engine.TunInput
@@ -74,10 +75,18 @@ sealed interface ConnectionReport {
          * без раздачи; null — раздача поднята или не просилась.
          */
         val shareRefused: Diagnostic? = null,
+        val firewall: ServiceFirewallConnection? = null,
     ) : ConnectionReport
 
     data class Failed(val reason: Diagnostic, override val attempts: List<AttemptRecord>, override val plan: ConnectionPlan) : ConnectionReport
 }
+
+/** A single saved revision for every retry of an ordinary connection. */
+data class ServiceFirewallStartRequest(
+    val controller: ServiceFirewallController,
+    val scope: ServiceFirewallScope,
+    val revision: Long,
+)
 
 /**
  * Выполнение плана (D-15): кандидаты по порядку, с паузой между
@@ -123,6 +132,7 @@ class ConnectionOrchestrator(
         splitSites: SplitSites = SplitSites.NONE,
         local: LocalProxySpec? = null,
         systemTun: SystemTun? = null,
+        firewall: ServiceFirewallStartRequest? = null,
     ): ConnectionReport {
         require(tun == null || systemTun == null) { "TUN платформы и TUN ядра вместе (D-97)" }
         if (plan.attempts.isEmpty()) {
@@ -150,7 +160,7 @@ class ConnectionOrchestrator(
                 shareRefused = it
                 offered = null
             }
-            var t = tryOne(ir, p, tun, offered, splitClientHello && !remembered, splitSites, local, systemTun).also(::refuseShare)
+            var t = tryOne(ir, p, tun, offered, splitClientHello && !remembered, splitSites, local, systemTun, firewall).also(::refuseShare)
             // Сервер не принял разбитый ClientHello (D-69): та же попытка без
             // разбиения, сразу; в учёт здоровья и опыта идёт только она.
             if (t is Try.Fail && t.split && SplitFallback.rejectedBy(t.reason)) {
@@ -161,14 +171,14 @@ class ConnectionOrchestrator(
                 splitMemory.reject(p.id)
                 reasons = reasons + SPLIT_REJECTED
                 startedAt = clock.nowMillis()
-                t = tryOne(ir, p, tun, offered, false, splitSites, local, systemTun).also(::refuseShare)
+                t = tryOne(ir, p, tun, offered, false, splitSites, local, systemTun, firewall).also(::refuseShare)
             }
             val failure = when (t) {
                 is Try.Ok -> {
                     book.recordSuccess(p.id, clock.nowMillis())
                     observe(p, startedAt, success = true, stalled = false)
                     records += AttemptRecord(p.id, reasons, true, null, t.serverLearningEvidence)
-                    return ConnectionReport.Connected(p.id, t.session, records, plan, shareRefused)
+                    return ConnectionReport.Connected(p.id, t.session, records, plan, shareRefused, t.firewall)
                 }
                 is Try.Fail -> t.reason
             }
@@ -184,7 +194,9 @@ class ConnectionOrchestrator(
             }
             // Локальный прокси не поднялся (D-95): порт занят на этом устройстве — у
             // следующих кандидатов то же, а сервер ни при чём. Так же — TUN ядра (D-97).
-            if (failure.code == DiagCode.LOCAL_PROXY_UNAVAILABLE || failure.code == DiagCode.TUN_ESTABLISH_FAILED) {
+            if ((t is Try.Fail && t.firewallStartFailed) ||
+                failure.code == DiagCode.LOCAL_PROXY_UNAVAILABLE || failure.code == DiagCode.TUN_ESTABLISH_FAILED
+            ) {
                 log.diagnostic(failure)
                 records += AttemptRecord(p.id, reasons, false, failure)
                 return ConnectionReport.Failed(failure, records, plan)
@@ -228,10 +240,12 @@ class ConnectionOrchestrator(
         data class Ok(
             val session: EngineSession, override val shareRefused: Diagnostic? = null,
             override val serverLearningEvidence: ServerLearningEvidence = ServerLearningEvidence.NONE,
+            val firewall: ServiceFirewallConnection? = null,
         ) : Try
         data class Fail(
             val reason: Diagnostic, override val shareRefused: Diagnostic? = null, val split: Boolean = false,
             override val serverLearningEvidence: ServerLearningEvidence = ServerLearningEvidence.NONE,
+            val firewallStartFailed: Boolean = false,
         ) : Try
     }
 
@@ -244,6 +258,7 @@ class ConnectionOrchestrator(
         sites: SplitSites,
         local: LocalProxySpec? = null,
         systemTun: SystemTun? = null,
+        firewall: ServiceFirewallStartRequest? = null,
     ): Try {
         val c = compiler.compile(ir, CompilePlan(p.id, tun != null || systemTun != null, share, split, sites, local, systemTun))
         val compiled = when (c) {
@@ -255,7 +270,15 @@ class ConnectionOrchestrator(
         c.diagnostics.forEach(log::diagnostic)
         val applied = split && c.diagnostics.none { it.code == DiagCode.CLIENT_HELLO_SPLIT_NOT_APPLIED }
         (engine.validate(compiled) as? Outcome.Failure)?.let { return Try.Fail(it.errors.first()) }
-        val session = when (val s = engine.start(compiled, tun)) {
+        val binding = if (firewall != null) {
+            when (val started = firewall.controller.start(compiled, tun, firewall.scope, firewall.revision)) {
+                is Outcome.Failure -> return Try.Fail(started.errors.first(), firewallStartFailed = true)
+                is Outcome.Success -> started.value
+            }
+        } else {
+            null
+        }
+        val session = binding?.session ?: when (val s = engine.start(compiled, tun)) {
             is Outcome.Failure -> {
                 val reason = s.errors.first()
                 // Локальный прокси (D-95) без раздачи: ядро проверено (validate), запуск
@@ -306,6 +329,7 @@ class ConnectionOrchestrator(
         result.diagnostics.forEach(log::diagnostic)
         return Try.Ok(
             session,
+            firewall = binding,
             serverLearningEvidence =
             if (result.diagnostics.any { it.code == DiagCode.HEALTH_CHECK_SKIPPED }) {
                 ServerLearningEvidence.NONE
