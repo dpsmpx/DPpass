@@ -164,8 +164,9 @@ class DPpassCore(
     /** Explicit service-policy session binding; does not change ordinary starts by itself. */
     val serviceFirewall = ServiceFirewallController(serviceProfiles, engine as? ServiceFirewallStarter)
 
-    /** In-memory scheduler contract; no network executor is registered yet. */
+    /** In-memory scheduler and explicit session-bound executor; no automatic transport registered. */
     val serviceProbes = ServiceProbeScheduler(serviceProfiles)
+    val serviceProbeExecutor = ServiceProbeExecutor(serviceProfiles, serviceProbes)
 
     fun restore(): List<Diagnostic> = activation.restore().also { it.forEach(log::diagnostic) }
 

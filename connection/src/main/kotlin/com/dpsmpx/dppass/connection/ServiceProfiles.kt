@@ -1,10 +1,15 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.core.Clock
+import com.dpsmpx.dppass.core.Host
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
 import com.dpsmpx.dppass.routing.ClassificationConfidence
+import com.dpsmpx.dppass.routing.DomainEvidence
+import com.dpsmpx.dppass.routing.DomainMatcher
+import com.dpsmpx.dppass.routing.RouteQuery
+import com.dpsmpx.dppass.routing.TransportProtocol
 import com.dpsmpx.dppass.routing.ServiceAccess
 import com.dpsmpx.dppass.routing.ServiceDecision
 import com.dpsmpx.dppass.routing.ServiceObservation
@@ -75,6 +80,23 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         // A port-only or IP-only selector is not a service identity.
         if (selected.conditions.domains.isEmpty() && selected.conditions.apps.isEmpty()) return null
         return ServiceProbeIntent(expectedRevision, profile.id, group, selectorId, d.priority, d.strategy, profile.observationWindowMillis)
+    }
+
+    /** A manually reviewed HTTPS endpoint must be an exact domain rule,
+     * not a discovered address, suffix expansion or inferred DNS hint. */
+    @Synchronized
+    internal fun approvedProbeIntent(expectedRevision: Long, host: String, selectorId: String): ServiceProbeIntent? {
+        if (Host.normalizeDomain(host) != host) return null
+        val observation = ServiceObservation(
+            RouteQuery(domain = host, port = 443, protocol = TransportProtocol.TCP),
+            DomainEvidence.FLOW_NAME,
+        )
+        val intent = probeIntent(expectedRevision, observation, selectorId) ?: return null
+        val snapshot = load().valueOrNull() ?: return null
+        val selected = snapshot.state.profiles.single { it.id == intent.profile }
+            .groups.single { it.id == intent.group }.selectors.single { it.id == selectorId }
+        if (selected.conditions.domains.none { it is DomainMatcher.Full && it.name == host }) return null
+        return intent
     }
 
     /** Explicit edit: callers pass the revision they actually reviewed. */
