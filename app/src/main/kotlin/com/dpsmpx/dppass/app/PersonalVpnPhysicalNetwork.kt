@@ -6,8 +6,11 @@ import android.net.NetworkCapabilities
 import android.os.ParcelFileDescriptor
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
+import com.dpsmpx.dppass.engine.xray.PersonalVpnStun
 import java.net.InetAddress
 import java.net.Inet4Address
+import java.net.DatagramSocket
+import java.net.InetSocketAddress
 
 /** A fixed validated physical default network. LAN ingress is an exact
  * observed Wi-Fi address, not a wildcard or a public listener. */
@@ -39,6 +42,31 @@ internal class PersonalVpnPhysicalNetwork private constructor(
             }
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /** Separate socket: diagnostic mapping must never be published as a
+     * WireGuard endpoint. Numeric observers and explicit platform binding. */
+    fun diagnoseStun(observers: List<PersonalVpnProtectedEgressCompiler.Target>): PersonalVpnStun.Result? {
+        if (!current() || observers.size !in 1..3 ||
+            observers.any { it.transport != PersonalVpnProtectedEgressCompiler.Transport.UDP || !PersonalVpnProtectedEgressCompiler.isPublicIpv4(it.ip) }
+        ) return null
+        return try {
+            val addresses = observers.map {
+                InetAddress.getByAddress(it.ip.split('.').map { n -> n.toInt().toByte() }.toByteArray())
+            }
+            if (addresses.distinct() != targets) return null
+            val local = manager.getLinkProperties(network)?.linkAddresses
+                ?.mapNotNull { it.address as? Inet4Address }?.distinct()?.singleOrNull() ?: return null
+            DatagramSocket(null).use { socket ->
+                socket.bind(InetSocketAddress(local, 0))
+                network.bindSocket(socket)
+                if (!current()) return null
+                val result = PersonalVpnStun.probe(socket, observers.zip(addresses).map { (target, ip) -> InetSocketAddress(ip, target.port) })
+                if (current()) result else null
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 

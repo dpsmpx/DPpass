@@ -6,6 +6,8 @@ import android.text.InputType
 import android.view.View
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.TunnelStatus
+import com.dpsmpx.dppass.app.AppGraph
+import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import com.dpsmpx.dppass.engine.xray.PersonalVpnIdentity
 import com.dpsmpx.dppass.diagnostics.Outcome
@@ -63,6 +65,10 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
                 isEnabled = !generating
                 setOnClickListener { generateClient() }
             }, Ui.matchWidth())
+            panel.addView(Ui.button(context, R.string.personal_vpn_load_pair, Ui.Style.OUTLINE).apply {
+                isEnabled = !generating
+                setOnClickListener { loadPair() }
+            }, Ui.matchWidth())
             return
         }
         panel.addView(Ui.card(context).apply {
@@ -77,6 +83,14 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
         panel.addView(fingerprint, Ui.matchWidth())
         panel.addView(Ui.button(context, R.string.personal_vpn_make_config, Ui.Style.PRIMARY).apply {
             setOnClickListener { confirmConfig() }
+        }, Ui.matchWidth())
+        panel.addView(Ui.button(context, R.string.personal_vpn_save_pair, Ui.Style.OUTLINE).apply {
+            isEnabled = !generating
+            setOnClickListener { changePair(save = true) }
+        }, Ui.matchWidth())
+        panel.addView(Ui.button(context, R.string.personal_vpn_forget_pair, Ui.Style.OUTLINE).apply {
+            isEnabled = !generating
+            setOnClickListener { changePair(save = false) }
         }, Ui.matchWidth())
         panel.addView(Ui.button(context, R.string.personal_vpn_discard_client, Ui.Style.OUTLINE).apply {
             setOnClickListener {
@@ -97,6 +111,83 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
                     }.show())
             }
         }, Ui.matchWidth())
+    }
+
+    private fun loadPair() {
+        if (!visible || generating || identity != null) return
+        val store = host.graph?.personalVpnClient ?: return
+        generating = true
+        val before = epoch
+        drawClient()
+        host.scope.launch {
+            val result = withContext(Dispatchers.IO) { withPairLease { store.load() } }
+            if (!visible || epoch != before) return@launch
+            generating = false
+            when (result) {
+                is Outcome.Failure -> host.problem(context.getString(R.string.personal_vpn_load_pair), result.errors.first())
+                is Outcome.Success -> {
+                    val pair = result.value
+                    if (pair == null) host.toast(context.getString(R.string.personal_vpn_pair_missing))
+                    else {
+                        identity = pair.identity
+                        assignment.setText(PersonalVpnClientConfig.encode(pair.assignment).valueOrNull())
+                        fingerprint.setText(pair.assignment.serverId)
+                    }
+                }
+            }
+            drawClient()
+        }
+    }
+
+    private fun changePair(save: Boolean) {
+        val client = identity ?: return
+        val store = host.graph?.personalVpnClient ?: return
+        if (!visible || generating) return
+        val a = PersonalVpnClientConfig.decode(assignment.text.toString().trim()).valueOrNull()
+        val expected = fingerprint.text.toString().trim().lowercase(java.util.Locale.ROOT)
+        if (a == null || a.clientPublicKey != client.publicKey || a.serverId != expected) {
+            host.toast(context.getString(R.string.personal_vpn_assignment_mismatch))
+            return
+        }
+        val title = if (save) R.string.personal_vpn_save_pair else R.string.personal_vpn_forget_pair
+        val before = epoch
+        Ui.secure(AlertDialog.Builder(context)
+            .setTitle(title)
+            .setMessage(if (save) R.string.personal_vpn_save_pair_note else R.string.personal_vpn_forget_pair_note)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                if (!visible || generating || before != epoch || identity !== client) return@setPositiveButton
+                generating = true
+                drawClient()
+                host.scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        withPairLease {
+                            if (save) store.pair(client, a, expected) else store.forget(client.publicKey, expected)
+                        }
+                    }
+                    if (!visible || before != epoch) return@launch
+                    generating = false
+                    when (result) {
+                        is Outcome.Failure -> host.problem(context.getString(title), result.errors.first())
+                        is Outcome.Success -> {
+                            if (!save) {
+                                identity = null
+                                assignment.text.clear()
+                                fingerprint.text.clear()
+                            }
+                            host.toast(context.getString(if (save) R.string.personal_vpn_pair_saved else R.string.personal_vpn_pair_forgotten))
+                        }
+                    }
+                    drawClient()
+                }
+            }.show())
+    }
+
+    private fun <T> withPairLease(action: () -> Outcome<T>): Outcome<T> {
+        if (!AppGraph.storageRecovery.acquirePersonalVpn()) {
+            return Outcome.failure(DiagCode.STORAGE_READ_FAILED, context.getString(R.string.personal_vpn_unavailable))
+        }
+        return try { action() } finally { AppGraph.storageRecovery.releasePersonalVpn() }
     }
 
     private fun generateClient() {

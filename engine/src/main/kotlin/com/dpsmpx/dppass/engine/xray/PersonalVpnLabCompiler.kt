@@ -18,6 +18,33 @@ import javax.crypto.KeyAgreement
 class PersonalVpnIdentity private constructor(val publicKey: String, private val privateKey: Secret) {
     internal fun keyForCompiler(): String = privateKey.reveal()
 
+    /** Separate domain-specific KDF consumes this DH result. Never expose
+     * it as a credential or reuse it directly as an encryption key. */
+    internal fun rendezvousShared(peer: String): ByteArray? {
+        if (WireGuardKeys.canonical(peer) != peer || peer == publicKey) return null
+        val scalar = Base64.getDecoder().decode(keyForCompiler())
+        val encoded = privatePrefix + scalar
+        val peerEncoded = publicPrefix + Base64.getDecoder().decode(peer)
+        return try {
+            val factory = KeyFactory.getInstance("X25519")
+            val agreement = KeyAgreement.getInstance("X25519")
+            agreement.init(factory.generatePrivate(PKCS8EncodedKeySpec(encoded)))
+            agreement.doPhase(factory.generatePublic(X509EncodedKeySpec(peerEncoded)), true)
+            agreement.generateSecret().let { shared ->
+                if (shared.size != 32 || shared.all { it == 0.toByte() }) {
+                    shared.fill(0)
+                    null
+                } else shared
+            }
+        } catch (_: GeneralSecurityException) {
+            null
+        } finally {
+            scalar.fill(0)
+            encoded.fill(0)
+            peerEncoded.fill(0)
+        }
+    }
+
     companion object {
         // RFC 8410: X25519 OID 1.3.101.110; PKCS#8 private scalar and SPKI
         // public base point (u=9, little endian). No provider-specific APIs.

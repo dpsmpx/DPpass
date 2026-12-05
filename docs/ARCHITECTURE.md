@@ -92,6 +92,11 @@ explicit IPv4 target policy and Android non-default route veto.
 Bounded per-peer traffic snapshot over private IPC; stop-and-revoke
 commits only after worker Wait, under the exclusive lease.
 
+D-168–D-171: authenticated pair-bound rendezvous envelope,
+in-memory mailbox reference, separate encrypted client pairing,
+explicit diagnostic STUN socket and bounded recovery planner.
+No remote service, actual relay or automated connection yet.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

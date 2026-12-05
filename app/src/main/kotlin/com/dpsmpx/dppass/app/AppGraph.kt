@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import com.dpsmpx.dppass.connection.DPpassCore
 import com.dpsmpx.dppass.connection.PersonalVpnManagement
+import com.dpsmpx.dppass.connection.PersonalVpnClientPairStore
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe
@@ -50,6 +51,7 @@ object AppGraph {
         val owners: AppOwners,
         internal val storageReset: StorageReset,
         val personalVpn: PersonalVpnManagement,
+        val personalVpnClient: PersonalVpnClientPairStore,
     )
 
     @Volatile
@@ -126,6 +128,7 @@ object AppGraph {
             AppOwners(context.applicationContext),
             recovery,
             PersonalVpnManagement(encrypted),
+            PersonalVpnClientPairStore(encrypted),
         ).also {
             StartupPerformance.record(StartupPerformance.Phase.GRAPH_BUILD, buildStarted)
         }

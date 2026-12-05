@@ -4,6 +4,8 @@ import android.app.AlertDialog
 import android.net.ConnectivityManager
 import android.widget.CheckBox
 import com.dpsmpx.dppass.app.PersonalVpnPhysicalNetwork
+import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
+import com.dpsmpx.dppass.engine.xray.PersonalVpnStun
 import android.text.InputType
 import android.view.View
 import com.dpsmpx.dppass.R
@@ -110,6 +112,10 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
                 }, Ui.matchWidth())
                 return
             }
+            panel.addView(Ui.button(context, R.string.personal_vpn_stun, Ui.Style.OUTLINE).apply {
+                isEnabled = !working
+                setOnClickListener { askStun() }
+            }, Ui.matchWidth())
             if (!working && loaded && roster?.peers?.isNotEmpty() == true) {
                 panel.addView(Ui.button(context, R.string.personal_vpn_lab_start, Ui.Style.PRIMARY).apply {
                     setOnClickListener { askLabStart() }
@@ -166,6 +172,67 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
         panel.addView(Ui.button(context, R.string.personal_vpn_refresh, Ui.Style.OUTLINE).apply {
             setOnClickListener { operate { it.inspect() } }
         }, Ui.matchWidth())
+    }
+
+    private fun askStun() {
+        if (!shown || working || PersonalVpnProcessHost.state.value.id != null) return
+        val input = Ui.field(context, R.string.personal_vpn_stun_observers, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
+            isSingleLine = false
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            minLines = 3
+        }
+        val before = screenEpoch
+        Ui.secure(AlertDialog.Builder(context)
+            .setTitle(R.string.personal_vpn_stun)
+            .setMessage(R.string.personal_vpn_stun_note)
+            .setView(input)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                if (!shown || working || screenEpoch != before || PersonalVpnProcessHost.state.value.id != null) return@setPositiveButton
+                val targets = PersonalVpnProtectedEgressCompiler.parseAdditionalTargets(input.text.toString()).valueOrNull()
+                if (targets == null || targets.size !in 1..3 || targets.any { it.transport != PersonalVpnProtectedEgressCompiler.Transport.UDP }) {
+                    host.toast(context.getString(R.string.personal_vpn_stun_failed))
+                    return@setPositiveButton
+                }
+                working = true
+                drawRoster()
+                host.scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            if (!AppGraph.storageRecovery.acquirePersonalVpn()) null else {
+                                try {
+                                    val manager = context.getSystemService(ConnectivityManager::class.java)
+                                    PersonalVpnPhysicalNetwork.select(manager, targets = targets)?.diagnoseStun(targets)
+                                } finally { AppGraph.storageRecovery.releasePersonalVpn() }
+                            }
+                        }
+                        if (!shown || screenEpoch != before) return@launch
+                        if (result == null) host.toast(context.getString(R.string.personal_vpn_stun_failed))
+                        else {
+                            val label = when (result.mapping) {
+                                PersonalVpnStun.Mapping.NO_RESPONSE -> R.string.personal_vpn_stun_none
+                                PersonalVpnStun.Mapping.INSUFFICIENT_EVIDENCE -> R.string.personal_vpn_stun_insufficient
+                                PersonalVpnStun.Mapping.STABLE_IN_SAMPLE -> R.string.personal_vpn_stun_stable
+                                PersonalVpnStun.Mapping.DESTINATION_DEPENDENT -> R.string.personal_vpn_stun_different
+                            }
+                            val report = buildString {
+                                appendLine(context.getString(label))
+                                if (result.carrierRangeObserved) appendLine(context.getString(R.string.personal_vpn_stun_carrier))
+                                for (item in result.observations) {
+                                    append(item.observer.address.hostAddress).append(':').append(item.observer.port).append(" → ")
+                                    appendLine(item.mapped?.let { "${it.address.hostAddress}:${it.port}" } ?: "—")
+                                }
+                                appendLine(context.getString(R.string.personal_vpn_stun_not_endpoint))
+                            }
+                            Ui.secure(AlertDialog.Builder(context).setTitle(R.string.personal_vpn_stun)
+                                .setMessage(report).setPositiveButton(android.R.string.ok, null).show())
+                        }
+                    } finally {
+                        working = false
+                        if (shown) drawRoster()
+                    }
+                }
+            }.show())
     }
 
     private fun askLabStart() {

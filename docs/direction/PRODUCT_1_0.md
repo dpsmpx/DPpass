@@ -392,6 +392,20 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.16–B5.18 (D-168/169/170/171): pair-bound authenticated
+rendezvous challenge и encrypted endpoint response, bounded local
+mailbox, encrypted client pair save/load/forget, STUN Binding
+диагностика IPv4/IPv6 на отдельном сокете (Android UI: явные IPv4
+наблюдатели и физический network binding), наблюдаемая NAT mapping,
+bounded recovery planner. Сквозные JVM fixtures проверяют смену
+endpoint с прежним ключом и отзыв, tamper/expiry, relay selection
+и retry budget. CI B5.13–B5.15 7/7 PASS, новый CI ожидается.
+Не развёрнут сетевой rendezvous; нет регистрации сервера по сети,
+same-socket WG mapping, hole punching, relay data plane, roaming
+runtime или production activation. Следом — explicit transport
+adapter и сетевой стенд, затем согласование relay deployment.
+
+
 B5.13–B5.15 (D-165/166/167): opt-in exact private Wi-Fi IPv4
 ingress (v2), дополнительных 30 точных целей + DNS, проверка
 локальных маршрутов, client CONF private endpoint, private IPC

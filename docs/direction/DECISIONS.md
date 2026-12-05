@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **168**); шапку с журналом сверяет
+  свободный номер (сейчас — **172**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -6932,6 +6932,68 @@ storage lease меняется реестр. Cleanup pending сохраняет 
 Тесты IPC, Go WG counters/revoked slot, Kotlin parser/owner/policy.
 Handshake status, public listener, rendezvous, NAT traversal и
 физическая приёмка остаются открытыми.
+
+### D-168 — аутентифицированное обновление endpoint
+
+**Решение (06.12.2026).** Стабильная идентичность — существующий
+WireGuard fingerprint, независимо сверенный при pairing. Запрос
+v1: обе публичные идентичности, 32 B случайный challenge, HMAC-SHA256.
+X25519 static DH + HKDF-SHA256 с отдельными role-separated keys,
+ответ AES-256-GCM с random 96-bit nonce и полным request в AAD.
+Не переносит session keys WireGuard. Только одобренный текущий
+ключ реестра получает ответ; caller предоставляет endpoint
+доверенного поколения. На клиенте challenge одноразовый, 30 s
+монотонно, только адрес и port могут меняться. Проверка предыдущего
+назначения и срока при записи. Static DH не даёт forward secrecy
+метаданным, компрометация пары позволяет их расшифровать; независимый
+аудит протокола нужен до production. Запрос допускает replay на
+сервере, но не меняет состояние, ответ нельзя применить к новому
+challenge. Посредник видит публичные ключи, может отказать в доставке,
+не подтверждает сетевую доступность. Тесты tamper/replay/expiry,
+policy change, registry revoke.
+
+### D-169 — локальный эталонный rendezvous mailbox и сохранение пары
+
+Ограниченный in-memory mailbox (64 глобально, 16 на сервер, 30 s),
+random receipt/reply capability, one-shot delivery/response/receive,
+без listener, базы, логов или фонового обмена. Публичный lookup hint
+не авторизует polling; брокер может читать запрос/мешать доставке.
+Не использовать как публичный сервис без отдельной авторизации,
+rate limits, TLS, operator policy. Клиент хранит одну явно сохранённую
+пару в EncryptingBlobStore, отдельный key settings/personal-vpn-client-pair,
+без авто-замены и portable export. UI save/load/forget под storage
+lease, локальное удаление не отзывает сервер. Тесты восстановления
+графа, capacity, expiry, смена адреса, отсутствие ключей в raw storage.
+Автоматического обмена по сети пока нет.
+
+### D-170 — ограниченная STUN-диагностика
+
+RFC 8489 Binding subset: random 96-bit transaction ID, magic cookie,
+XOR-MAPPED-ADDRESS IPv4/IPv6, длины и padding, matching source.
+Только caller-provided fresh bound/protected диагностический UDP
+socket, 1..3 явных numeric observers, без default external service,
+DNS или автозапуска. Android debug UI явный ввод 1..3 IPv4/UDP,
+Network.bindSocket отдельного socket, проверка current/non-default
+routes до и после пробы; вывод локально, без сохранения.
+Same socket сравнивает наблюдаемые mappings.
+Stable sample не доказывает endpoint-independent NAT, различие
+может быть изменением сети; отсутствие ответа не доказывает UDP
+blocking. Shared range 100.64/10 — признак, не доказательство CGNAT.
+RFC 5780 filtering/alternate address tests и same-WG-socket
+observation остаются открыты. Никакого hole punching из этого
+результата. Тесты codec/loopback two observers.
+
+### D-171 — план восстановления связи
+
+Только свежий verified assignment с прежними key/slot/DNS,
+direct candidate затем явно доступный relay, максимум три цикла
+с 1/4 s backoff, UNREACHABLE после исчерпания. Смена сети отменяет
+старую попытку и требует нового rendezvous; connected только после
+сигнала trusted executor об authenticated traffic. Это state
+machine, не реализация relay/hole punching/roaming runtime,
+не доказательство доступности. Тест stale result, retry budget,
+network change и новое назначение. Выбор транспорта, оператора,
+лимитов и развёртывание остаются отдельным согласованием.
 
 ## Отложено
 
