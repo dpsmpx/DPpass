@@ -50,13 +50,11 @@ class ServiceProfilesDialog(private val host: Host) {
     }
 
     private fun firewallStatus(state: ServiceProfileState, live: ServiceFirewallStatus?): String {
-        if (live == null || live.acknowledged == null) {
-            return label(if (state.firewallEnabled) R.string.service_firewall_wait else R.string.service_firewall_inactive)
-        }
-        val applied = live.acknowledged
+        val current = live ?: return label(if (state.firewallEnabled) R.string.service_firewall_wait else R.string.service_firewall_inactive)
+        val applied = current.acknowledged ?: return label(if (state.firewallEnabled) R.string.service_firewall_wait else R.string.service_firewall_inactive)
         val area = label(if (applied.scope == ServiceFirewallScope.TUN_IP) R.string.service_firewall_tun else R.string.service_firewall_local)
-        val summary = context.getString(R.string.service_firewall_live, area, applied.ruleCount, live.appliedSavedRevision ?: -1L)
-        return summary + "\n" + label(if (live.synchronizedWithSaved && live.savedRevision == state.revision) R.string.service_firewall_synced else R.string.service_firewall_pending)
+        val summary = context.getString(R.string.service_firewall_live, area, applied.ruleCount, current.appliedSavedRevision ?: -1L)
+        return summary + "\n" + label(if (current.synchronizedWithSaved && current.savedRevision == state.revision) R.string.service_firewall_synced else R.string.service_firewall_pending)
     }
 
     private fun applyFirewall(state: ServiceProfileState) {
