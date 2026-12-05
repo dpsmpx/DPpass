@@ -118,6 +118,10 @@ class XrayCompiler(
         return problems
     }
 
+    override fun eligibleServiceProbeCandidates(ir: ConfigIr, eligible: List<ProfileId>): List<ProfileId> =
+        eligible.distinct().filter { id -> ir.profiles.any { it.id == id && supportsServiceCandidate(it) } }
+            .take(MAX_SERVICE_CANDIDATES + 1)
+
     override fun compile(ir: ConfigIr, plan: CompilePlan): Outcome<CompiledConfig> {
         val problems = CapabilityChecker.check(ir, capabilities, plan).toMutableList()
         // Локальный прокси (D-95) — вместо VPN, а не рядом с ним: при TUN приложение вне

@@ -60,6 +60,10 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
     @Synchronized
     fun learningRevision(): Long? = load().valueOrNull()?.state?.takeIf { it.learningEnabled }?.revision
 
+    @Synchronized
+    internal fun alternativesAllowed(revision: Long): Boolean =
+        load().valueOrNull()?.state?.let { it.revision == revision && it.learningEnabled && it.alternativeProbesEnabled } == true
+
     /**
      * Authorize scheduling, not networking. Only a selected, explicitly
      * configured service with adaptation enabled can request a probe.
@@ -107,6 +111,7 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         profiles: List<AdaptiveConnectionProfile>,
         learningEnabled: Boolean,
         firewallEnabled: Boolean? = null,
+        alternativeProbesEnabled: Boolean? = null,
     ): Outcome<ServiceProfileState> {
         val loaded = load()
         if (loaded is Outcome.Failure) return loaded
@@ -116,6 +121,7 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         }
         val proposed = ServiceProfileState(
             expectedRevision + 1, activeId, profiles, learningEnabled, firewallEnabled ?: current.state.firewallEnabled,
+            learningEnabled && (alternativeProbesEnabled ?: current.state.alternativeProbesEnabled),
         )
         val encoded = ServiceProfileCodec.encode(proposed)
         if (encoded is Outcome.Failure) return encoded

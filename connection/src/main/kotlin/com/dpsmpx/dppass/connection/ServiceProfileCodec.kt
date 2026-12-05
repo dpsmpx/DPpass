@@ -29,14 +29,15 @@ data class ServiceProfileState(
     val profiles: List<AdaptiveConnectionProfile> = listOf(AdaptiveConnectionProfile.defaults()),
     val learningEnabled: Boolean = false,
     val firewallEnabled: Boolean = false,
+    val alternativeProbesEnabled: Boolean = false,
 ) {
     override fun toString(): String =
-        "ServiceProfileState(revision=$revision, profiles=${profiles.size}, learningEnabled=$learningEnabled, firewallEnabled=$firewallEnabled)"
+        "ServiceProfileState(revision=$revision, profiles=${profiles.size}, learningEnabled=$learningEnabled, firewallEnabled=$firewallEnabled, alternativeProbesEnabled=$alternativeProbesEnabled)"
 }
 
 object ServiceProfileCodec {
     const val FORMAT = "dppass.service-profiles"
-    const val VERSION = 2
+    const val VERSION = 3
     const val MAX_BYTES = 2 * 1024 * 1024
     const val MAX_PROFILES = 8
 
@@ -49,6 +50,7 @@ object ServiceProfileCodec {
             "active" to Json.str(state.activeId),
             "learning" to Json.bool(state.learningEnabled),
             "firewall" to Json.bool(state.firewallEnabled),
+            "alternative_probes" to Json.bool(state.alternativeProbesEnabled),
             "profiles" to Json.arr(state.profiles.map(::profile)),
         )
         val bytes = Json.write(root, pretty = false).encodeToByteArray()
@@ -65,7 +67,8 @@ object ServiceProfileCodec {
         val version = root.long("version")
         when (version) {
             1L -> root.exact("format", "version", "revision", "active", "learning", "profiles")
-            VERSION.toLong() -> root.exact("format", "version", "revision", "active", "learning", "firewall", "profiles")
+            2L -> root.exact("format", "version", "revision", "active", "learning", "firewall", "profiles")
+            VERSION.toLong() -> root.exact("format", "version", "revision", "active", "learning", "firewall", "alternative_probes", "profiles")
             else -> error("unsupported")
         }
         val state = ServiceProfileState(
@@ -73,6 +76,7 @@ object ServiceProfileCodec {
             root.array("profiles", MAX_PROFILES).map { parseProfile(it as JsonObject) },
             (root["learning"] as JsonBool).value,
             if (version == 1L) false else (root["firewall"] as JsonBool).value,
+            if (version < 3L) false else (root["alternative_probes"] as JsonBool).value,
         )
         validate(state)
         Outcome.Success(state)
@@ -85,6 +89,7 @@ object ServiceProfileCodec {
         require(s.profiles.size in 1..MAX_PROFILES)
         require(s.profiles.map { it.id }.toSet().size == s.profiles.size)
         require(s.profiles.any { it.id == s.activeId })
+        require(!s.alternativeProbesEnabled || s.learningEnabled)
         s.profiles.forEach { ServicePolicy.compile(it) }
     }
 

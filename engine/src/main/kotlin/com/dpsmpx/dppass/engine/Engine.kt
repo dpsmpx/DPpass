@@ -355,6 +355,9 @@ interface BackendCompiler {
 
     fun compile(ir: ConfigIr, plan: CompilePlan): Outcome<CompiledConfig>
 
+    /** Select only lazy, supported candidates from the existing eligible plan. */
+    fun eligibleServiceProbeCandidates(ir: ConfigIr, eligible: List<ProfileId>): List<ProfileId> = emptyList()
+
     /** Конфигурация без сервера (D-73); ядро, которое так не умеет, — отказ, а не подмена (D-05). */
     fun compileServerless(plan: ServerlessPlan): Outcome<CompiledConfig> =
         Outcome.failure(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "${capabilities.backendId}: режима без сервера нет")
