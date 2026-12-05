@@ -632,7 +632,7 @@ object ShareLinkParser {
         val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
         for (d in listOf(Base64.getDecoder(), Base64.getUrlDecoder())) {
             val bytes = runCatching { d.decode(padded) }.getOrNull() ?: continue
-            val text = runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString() }.getOrNull() ?: continue
+            val text = strictUtf8(bytes) ?: continue
             if (text.none { it.code < 0x20 }) return text
         }
         return null
@@ -663,7 +663,7 @@ object ShareLinkParser {
     private fun split(rest: String, userOptional: Boolean = false): Parts? {
         val fragmentAt = rest.indexOf('#')
         val beforeFragment = if (fragmentAt >= 0) rest.substring(0, fragmentAt) else rest
-        val fragment = if (fragmentAt >= 0) percentDecode(rest.substring(fragmentAt + 1)) else null
+        val fragment = if (fragmentAt >= 0) (percentDecode(rest.substring(fragmentAt + 1)) ?: return null) else null
         val queryAt = beforeFragment.indexOf('?')
         val authority = (if (queryAt >= 0) beforeFragment.substring(0, queryAt) else beforeFragment).removeSuffix("/")
         val queryText = if (queryAt >= 0) beforeFragment.substring(queryAt + 1) else ""
@@ -704,7 +704,7 @@ object ShareLinkParser {
             if (c == '%') {
                 if (i + 2 >= s.length) return null
                 val hex = s.substring(i + 1, i + 3)
-                if (!hex.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) return null
+                if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
                 out.write(hex.toInt(16))
                 i += 3
             } else {
@@ -713,8 +713,7 @@ object ShareLinkParser {
                 i += count
             }
         }
-        // String(bytes, charset), а не ByteArrayOutputStream.toString(Charset): второго нет на Android ниже API 33.
-        return String(out.toByteArray(), Charsets.UTF_8)
+        return strictUtf8(out.toByteArray())
     }
 
     private val SCHEME = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]{1,15})://""")

@@ -56,7 +56,8 @@ data class DecodedPayload(
  */
 object PayloadDecoder {
     fun decode(bytes: ByteArray, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
-        val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF").trim()
+        val raw = strictUtf8(bytes) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "некорректный UTF-8 подписки")
+        val text = raw.removePrefix("\uFEFF").trim()
         if (text.isEmpty()) return Outcome.failure(DiagCode.SUBSCRIPTION_EMPTY, "подписка пуста")
         if (WireGuardImport.looksLike(text)) return WireGuardImport.conf(text, idPrefix, maxEntries)
         unsupportedFile(text)?.let { return it }
@@ -64,8 +65,8 @@ object PayloadDecoder {
         if (looksLikeLinkList(text)) return links(text, idPrefix, maxEntries)
         if (ClashYaml.looksLike(text)) return ClashYaml.decode(text, idPrefix, maxEntries)
         val decoded = base64(text) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "формат подписки не распознан")
-        if (looksLikeLinkList(decoded)) return links(decoded, idPrefix, maxEntries)
         val unwrapped = decoded.removePrefix("\uFEFF").trim()
+        if (looksLikeLinkList(unwrapped)) return links(unwrapped, idPrefix, maxEntries)
         if (WireGuardImport.looksLike(unwrapped)) return WireGuardImport.conf(unwrapped, idPrefix, maxEntries)
         unsupportedFile(unwrapped)?.let { return it }
         if (unwrapped.startsWith("{") || unwrapped.startsWith("[")) return document(unwrapped, idPrefix, maxEntries)
@@ -175,7 +176,7 @@ object PayloadDecoder {
         for (d in decoders) {
             val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
             val bytes = runCatching { d.decode(padded) }.getOrNull() ?: continue
-            return String(bytes, Charsets.UTF_8)
+            return strictUtf8(bytes)
         }
         return null
     }
