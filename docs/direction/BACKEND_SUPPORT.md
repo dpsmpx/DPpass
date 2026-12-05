@@ -16,7 +16,9 @@
 | WireGuard | Xray с userspace WireGuard, ограничение на один peer | WireGuard CONF и Xray JSON |
 | AmneziaWG, OpenVPN | B1 | AmneziaWG CONF и OpenVPN OVPN в B1 |
 | HTTPS CONNECT с проверяемым TLS и аутентификацией | Xray, TCP | `https-proxy` URI, Xray/sing-box JSON, Clash/Mihomo |
-| SOCKS4, внешний SOCKS5, HTTP | B1 | B1 |
+| Внешний SOCKS5 | Xray, TCP и UDP ASSOCIATE | `socks5` URI, Xray/sing-box JSON, Clash/Mihomo |
+| HTTP CONNECT | Xray, открытый TCP | `http-proxy` URI, Xray/sing-box JSON, Clash/Mihomo |
+| SOCKS4/4a | B1 | B1 |
 
 HTTPS-подписка загружается конвейером `subscriptions`; базовый набор
 тел — документ DPpass, список ссылок и Base64 списка. Remnawave может
@@ -56,6 +58,7 @@ SOCKS4 и обычный HTTP CONNECT поддерживают TCP. Для SOCKS
 |---|---|
 | Xray 26.11.9 → wireguard-go | TCP и UDP по IPv4 и IPv6. Разрешение имени через настроенный `remoteDNS` идёт внутри туннеля. Отказ защиты внешнего сокета закрывает путь, перезапуск восстанавливает обмен. |
 | Xray 26.11.9 → Shadowsocks | UDP-ответы с классическими AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 и SS-2022 AES-256-GCM. |
+| Xray 26.11.9 → внешние SOCKS5 и HTTP CONNECT | SOCKS5 передаёт TCP и UDP, HTTP CONNECT передаёт TCP. Оба режима проверены с аутентификацией и без неё. При неверном пароле и при запросе UDP через HTTP CONNECT ответа нет. |
 | Xray 26.11.9 → Hysteria 2 v2.14.0 upstream | TCP и UDP, включая датаграммы до 1200 байт, с Salamander и без него. Самоподписанный сертификат принимался при явном доверии на стенде. Без доверия TLS отклонял соединение. |
 | Мост DPpass → клиент Hysteria 2 core/v2.12.2 → сервер core/v2.12.2 | TCP и UDP по IPv4 и IPv6, датаграммы 32–2048 байт, общий учёт трафика, отказ недоверенного TLS и защиты сокета, повторное подключение после остановки. |
 | Мост DPpass → клиент Hysteria 2 core/v2.12.2 → самостоятельный сервер v2.14.0 | TCP и UDP по IPv4, включая датаграммы до 2048 байт. Повторный запуск восстанавливает обмен. Без доверия TLS и при отказе защиты сокета ответа нет. |
@@ -67,6 +70,10 @@ SOCKS4 и обычный HTTP CONNECT поддерживают TCP. Для SOCKS
 Совместная компоновка V2Fly v5.53.0 с Xray 26.11.9 завершилась
 паникой регистрации `common/log/log.proto` при запуске. Для V2Fly
 оценивается отдельный процесс с собственной таблицей protobuf.
+Минимальный стендовый клиент VMess AEAD/TLS для Android ARM64 занял
+12,75 МиБ в ELF без символов отладки и 4,42 МиБ в ZIP.
+Проверка запуска процесса на Android и размера полного APK остаётся
+отдельной задачей.
 Интеграция V2Fly и sing-box как клиентов остаётся в B1. Стендовые
 результаты дополняет отдельная приёмка Android TUN, DNS, смены сети,
 платформенной защиты VPN и реальных подписок.

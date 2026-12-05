@@ -38,6 +38,21 @@ private const val UUID1 = "00000000-0000-4000-8000-000000000011"
 
 class ShareLinkParserTest {
     @Test
+    fun externalProxyUrisSupportOptionalAuthenticationWithoutChangingTheScheme() {
+        val socks = ShareLinkParser.parse("socks5://test%3Auser:test%40password@[2001:db8::5]:1080", "s").valueOrNull()!!
+        val account = assertIs<ProtocolSpec.PlainProxy>(socks.protocol)
+        assertEquals("socks5", account.variant.wire)
+        assertEquals(Secret("test:user"), account.user)
+        assertEquals(Secret("test@password"), account.password)
+        assertEquals(SecuritySpec.None, socks.security)
+        val http = ShareLinkParser.parse("http-proxy://192.0.2.17:8080", "s").valueOrNull()!!
+        assertNull(assertIs<ProtocolSpec.PlainProxy>(http.protocol).user)
+        assertIs<Outcome.Failure>(ShareLinkParser.parse("http-proxy://test-user@192.0.2.17:8080", "s"))
+        assertIs<Outcome.Failure>(ShareLinkParser.parse("socks5://192.0.2.17:1080?security=tls", "s"))
+        assertIs<Outcome.Failure>(ShareLinkParser.parse("socks5://${"é".repeat(128)}:test-password@192.0.2.17:1080", "s"))
+    }
+
+    @Test
     fun upstreamHysteria2BackendIsExplicit() {
         val link = "hy2://test-password@[2001:db8::5]:443?sni=hysteria.example.test"
         val default = ShareLinkParser.parse(link, "s").valueOrNull()!!

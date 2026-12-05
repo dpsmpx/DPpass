@@ -72,7 +72,9 @@ REALITY (VLESS с Vision) в обоих JSON-диалектах, XHTTP Xray и H
 | HTTPS CONNECT | `https-proxy` | частично | частично | частично |
 | WireGuard (также CONF) | нет | частично | нет | нет |
 | Legacy VMess, потоковые шифры SS, OpenVPN, AmneziaWG, TUIC, AnyTLS, NaiveProxy | нет | нет | нет | нет |
-| SOCKS | только ручное локальное подключение D-55 | нет | нет | нет |
+| Внешний SOCKS5 | `socks5` | частично | частично | частично |
+| HTTP CONNECT | `http-proxy` | частично | частично | частично |
+| SOCKS4/4a | нет | нет | нет | нет |
 
 Clash/Mihomo: блоковые и flow-записи proxies, Base64 YAML, JSON proxies,
 VLESS TCP/TLS/REALITY/Vision, Trojan TCP/WS/gRPC, SS-2022 и базовый
@@ -123,6 +125,13 @@ core/v2.12.2 с TCP и UDP. Профилю нужен числовой IP endpoi
 проверяемый TLS. Xray выполняет TUN, DNS и маршрутизацию. Хостовый тест
 проверяет IPv4, IPv6, защиту сокета, проверку сертификата, счётчики и
 повторный запуск. Android, Windows и размер APK проверяются отдельно.
+
+### Внешние SOCKS5 и HTTP CONNECT (D-137)
+
+Ссылки `socks5://` и `http-proxy://`, документ формата 10, исходящие
+профили Xray/sing-box и Clash/Mihomo. На Linux проверены TCP и UDP
+через SOCKS5, TCP через HTTP CONNECT и отказы аутентификации. При
+попытке передать UDP через HTTP CONNECT ответа нет.
 
 ## B2 — перенос подписок и восстановление после переустановки
 

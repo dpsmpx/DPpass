@@ -79,6 +79,7 @@ class MockBackendCompiler(override val capabilities: EngineCapabilities = MockBa
             is ProtocolSpec.Vless -> p.id.reveal()
             is ProtocolSpec.Vmess -> p.id.reveal()
             is ProtocolSpec.HttpsProxy -> p.password.reveal()
+            is ProtocolSpec.PlainProxy -> p.password?.reveal()
             is ProtocolSpec.WireGuard -> p.privateKey.reveal()
             is ProtocolSpec.Trojan -> p.password.reveal()
             is ProtocolSpec.Shadowsocks -> p.password.reveal()

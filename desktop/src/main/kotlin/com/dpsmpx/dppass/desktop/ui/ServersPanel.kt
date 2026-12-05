@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.desktop.ui
 
+import com.dpsmpx.dppass.config.PlainProxyKind
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.core.Clock
@@ -139,6 +140,10 @@ class ServersPanel(
             is ProtocolSpec.Vless -> "VLESS"
             is ProtocolSpec.Trojan -> "Trojan"
             is ProtocolSpec.Shadowsocks -> if (spec.method.keyBytes == null) "Shadowsocks AEAD" else "Shadowsocks 2022"
+            is ProtocolSpec.PlainProxy -> when (spec.variant) {
+                PlainProxyKind.SOCKS5 -> "SOCKS5 (без TLS)"
+                PlainProxyKind.HTTP_CONNECT -> "HTTP CONNECT (без TLS)"
+            }
             else -> p.protocol::class.simpleName ?: "?"
         }
         return "$protocol · ${p.transport::class.simpleName?.lowercase()} · ${p.security::class.simpleName?.lowercase()}"

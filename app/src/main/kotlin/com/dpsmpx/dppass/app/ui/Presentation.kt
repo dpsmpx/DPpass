@@ -176,6 +176,8 @@ object ServerList {
                     "Hysteria2"
                 }
                 ProtocolKind.SOCKS -> "SOCKS5"
+                ProtocolKind.SOCKS5 -> "SOCKS5 (без TLS)"
+                ProtocolKind.HTTP_PROXY -> "HTTP CONNECT (без TLS)"
             },
         )
         // У Hysteria2 TLS — часть протокола, а транспорт — QUIC.

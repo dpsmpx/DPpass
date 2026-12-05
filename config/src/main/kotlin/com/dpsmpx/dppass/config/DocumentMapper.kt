@@ -92,6 +92,11 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
                 val password = r.secret("password")
                 if (user == null || password == null) null else ProtocolSpec.HttpsProxy(user, password)
             }
+            ProtocolKind.SOCKS5, ProtocolKind.HTTP_PROXY -> ProtocolSpec.PlainProxy(
+                if (type == ProtocolKind.SOCKS5) PlainProxyKind.SOCKS5 else PlainProxyKind.HTTP_CONNECT,
+                r.secret("user", required = false),
+                r.secret("password", required = false),
+            )
             ProtocolKind.WIREGUARD -> {
                 val privateKey = r.secret("private_key")
                 val publicKey = r.secret("public_key")
@@ -457,6 +462,8 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
             "vless" to ProtocolKind.VLESS,
             "vmess" to ProtocolKind.VMESS,
             "https-proxy" to ProtocolKind.HTTPS_PROXY,
+            "socks5" to ProtocolKind.SOCKS5,
+            "http-proxy" to ProtocolKind.HTTP_PROXY,
             "wireguard" to ProtocolKind.WIREGUARD,
             "trojan" to ProtocolKind.TROJAN,
             "shadowsocks" to ProtocolKind.SHADOWSOCKS,

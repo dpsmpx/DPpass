@@ -46,7 +46,12 @@ data class CandidateHints(
     val reachableUnderAllowlist: Boolean = false,
 )
 
-enum class ProtocolKind { VLESS, TROJAN, SHADOWSOCKS, HYSTERIA2, SOCKS, VMESS, HTTPS_PROXY, WIREGUARD }
+enum class ProtocolKind { VLESS, TROJAN, SHADOWSOCKS, HYSTERIA2, SOCKS, VMESS, HTTPS_PROXY, WIREGUARD, SOCKS5, HTTP_PROXY }
+
+enum class PlainProxyKind(val wire: String, val protocol: ProtocolKind) {
+    SOCKS5("socks5", ProtocolKind.SOCKS5),
+    HTTP_CONNECT("http-proxy", ProtocolKind.HTTP_PROXY),
+}
 
 /** VMess AEAD only; no legacy alterId or plaintext payload modes. */
 enum class VmessCipher(val wire: String) { AUTO("auto"), AES_128_GCM("aes-128-gcm"), CHACHA20_POLY1305("chacha20-poly1305") }
@@ -65,6 +70,11 @@ sealed interface ProtocolSpec {
     /** Authenticated HTTP CONNECT over verified TLS. TCP destinations only. */
     data class HttpsProxy(val user: Secret, val password: Secret) : ProtocolSpec {
         override val kind: ProtocolKind get() = ProtocolKind.HTTPS_PROXY
+    }
+
+    /** Внешний прокси поверх открытого TCP (D-137). */
+    data class PlainProxy(val variant: PlainProxyKind, val user: Secret? = null, val password: Secret? = null) : ProtocolSpec {
+        override val kind: ProtocolKind get() = variant.protocol
     }
 
     /** Single peer, full routes for the configured IP families; encryption is native. */

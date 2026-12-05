@@ -183,6 +183,29 @@ object ConfigValidator {
                 if (p.transport !is TransportSpec.Tcp) err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "HTTPS CONNECT требует tcp", "$path.transport")
                 if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "HTTPS CONNECT требует TLS", "$path.security")
             }
+            is ProtocolSpec.PlainProxy -> {
+                if ((proto.user == null) != (proto.password == null)) {
+                    err(DiagCode.PASSWORD_FORMAT_INVALID, "имя и пароль прокси задаются вместе", "$path.protocol")
+                }
+                for ((name, value) in listOf("user" to proto.user, "password" to proto.password)) {
+                    val at = "$path.protocol.$name"
+                    if (value == null || !secretPresent(value, at)) continue
+                    val text = value.reveal()
+                    val invalid = when (proto.variant) {
+                        PlainProxyKind.SOCKS5 -> text.toByteArray(Charsets.UTF_8).size !in 1..255
+                        PlainProxyKind.HTTP_CONNECT -> text.any { it.isISOControl() || (name == "user" && it == ':') }
+                    }
+                    if (invalid) {
+                        err(DiagCode.PASSWORD_FORMAT_INVALID, "значение не поддерживается аутентификацией прокси", at)
+                    }
+                }
+                if (p.transport !is TransportSpec.Tcp) {
+                    err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "внешний прокси требует tcp", "$path.transport")
+                }
+                if (p.security !is SecuritySpec.None) {
+                    err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "профиль открытого прокси требует security none", "$path.security")
+                }
+            }
             is ProtocolSpec.WireGuard -> {
                 for ((name, key) in listOf("private_key" to proto.privateKey, "public_key" to proto.publicKey, "preshared_key" to proto.presharedKey)) {
                     if (key != null && secretPresent(key, "$path.protocol.$name") && WireGuardKeys.canonical(key.reveal()) == null) {

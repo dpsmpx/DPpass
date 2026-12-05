@@ -1,4 +1,4 @@
-# Формат конфигурации DPpass, версия 9
+# Формат конфигурации DPpass, версия 10
 
 Собственный документ DPpass (D-06): JSON с маркером
 `"format": "dppass.config"` и версией формата, не связанной с версиями
@@ -37,7 +37,7 @@ TLS, управление перегрузкой Hysteria2 и настройки
 | Поле | Тип | Обяз. | Смысл |
 |---|---|---|---|
 | `format` | строка | да | ровно `dppass.config`, иначе `FORMAT_NOT_DPPASS` |
-| `format_version` | целое | да | `9`; `1`–`8` — через миграцию (§8); новее — `FORMAT_VERSION_UNSUPPORTED` «создано более новой версией» |
+| `format_version` | целое | да | `10`; `1`–`9` — через миграцию (§8); новее — `FORMAT_VERSION_UNSUPPORTED` «создано более новой версией» |
 | `name` | строка | нет | 1…128 символов после обрезки пробелов, без управляющих (`NAME_INVALID`) |
 | `profiles` | массив объектов | да | профили серверов, хотя бы один (`PROFILES_EMPTY`) |
 | `routing` | объект | нет | маршрутизация (§4); нет — всё через прокси, локальные сети мимо туннеля |
@@ -63,6 +63,8 @@ TLS, управление перегрузкой Hysteria2 и настройки
 | `vless` | `id` — UUID (секрет); `flow` — `none` (по умолчанию), `vision` или `vision_udp443` (формат 8) | нужна защита `tls` или `reality` (`SECURITY_REQUIRED`); оба варианта Vision требуют `tcp` (`FLOW_REQUIRES_TCP_TLS`), `vision_udp443` разрешает UDP/443 (D-133) |
 | `vmess` | `id` — UUID (секрет); `cipher` — `auto`, `aes-128-gcm`, `chacha20-poly1305` | формат 4, только AEAD с TLS (D-127) |
 | `https-proxy` | `user`, `password` (секреты) | формат 5, TCP и TLS обязательны (D-128); HTTP CONNECT не поддерживает UDP |
+| `socks5` | `user` и `password` (оба или ни одного, секреты длиной до 255 байт UTF-8 каждый) | формат 10, транспорт `tcp`, защита `none`. Для UDP нужен UDP ASSOCIATE у сервера (D-137) |
+| `http-proxy` | `user` и `password` (оба или ни одного, секреты) | формат 10, транспорт `tcp`, защита `none`, только TCP до назначения (D-137) |
 | `wireguard` | `private_key`, `public_key`, необязательный `preshared_key` (32-байтные ключи); `addresses`, `allowed_ips`, `mtu` (1420), `keepalive` (0), `remote_dns` | формат 6, native/none (собственное шифрование); один peer и полные маршруты (D-129) |
 | `trojan` | `password` (секрет) | только с `tls` |
 | `shadowsocks` | `method` — `2022-blake3-aes-128-gcm`, `2022-blake3-aes-256-gcm`, `2022-blake3-chacha20-poly1305`; `password` — ключ base64 (16 байт для aes-128, иначе 32; секрет) | защита `none`, транспорт `tcp` (`TRANSPORT_PROTOCOL_MISMATCH`); неверная длина ключа — `PASSWORD_FORMAT_INVALID`. С формата 7 поддержаны `aes-128-gcm`, `aes-256-gcm`, `chacha20-ietf-poly1305` со строковым паролем (D-131) |
@@ -312,6 +314,7 @@ REALITY — только с `vless` и транспортом `tcp`, `xhttp` и�
 | 7 | классический Shadowsocks AEAD (D-131) | 6 → 7 — тождественная |
 | 8 | UDP/443 в VLESS Vision (D-133) | 7 → 8 — тождественная |
 | 9 | Выбор реализации Hysteria 2 (D-134) | 8 → 9 — тождественная, по умолчанию Xray |
+| 10 | Внешние SOCKS5 и HTTP CONNECT (D-137) | 9 → 10 — тождественная |
 
 Новое поле, новое значение в закрытом наборе, изменение смысла поля —
 это **новая версия формата**: `ConfigFormat.CURRENT_VERSION`, миграция с

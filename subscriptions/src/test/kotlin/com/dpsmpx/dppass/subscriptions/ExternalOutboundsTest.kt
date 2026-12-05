@@ -36,6 +36,22 @@ class ExternalOutboundsTest {
     private fun document(vararg entries: String) = """{"outbounds":[${entries.joinToString(",")}]}"""
 
     @Test
+    fun importsPlainProxyProfilesAndRejectsLegacySocks() {
+        val socks = """{"protocol":"socks","settings":{"servers":[{"address":"192.0.2.11","port":1080,
+            "users":[{"user":"test-user","pass":"test-password"}]}]}}"""
+        val http = """{"type":"http","server":"192.0.2.12","server_port":8080}"""
+        val legacy = """{"type":"socks","server":"192.0.2.13","server_port":1080,"version":"4a"}"""
+        val imported = PayloadDecoder.decode(document(socks, http, legacy).toByteArray(), "s", 10).valueOrNull()!!
+        assertEquals(listOf("outbounds[0]", "outbounds[1]"), imported.paths)
+        assertEquals(listOf("socks5", "http-proxy"), imported.profiles.map { assertIs<ProtocolSpec.PlainProxy>(it.protocol).variant.wire })
+        assertTrue(imported.profiles.all { it.transport == TransportSpec.Tcp && it.security == SecuritySpec.None })
+
+        val yaml = "proxies:\n  - {name: Test, type: socks5, server: 192.0.2.12, port: 1080, udp: true}"
+        val accepted = PayloadDecoder.decode(yaml.toByteArray(), "s", 10).valueOrNull()!!.profiles.single()
+        assertEquals("socks5", assertIs<ProtocolSpec.PlainProxy>(accepted.protocol).variant.wire)
+    }
+
+    @Test
     fun importsExistingProtocolsFromBothJsonDialectsAndBase64() {
         val text = document(vless, trojan, hy2, ss)
         val plain = PayloadDecoder.decode(text.toByteArray(), "s", 10).valueOrNull()!!

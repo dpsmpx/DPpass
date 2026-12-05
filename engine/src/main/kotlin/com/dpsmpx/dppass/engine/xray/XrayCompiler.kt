@@ -7,6 +7,7 @@ import com.dpsmpx.dppass.config.HopMode
 import com.dpsmpx.dppass.config.Hysteria2Backend
 import com.dpsmpx.dppass.config.Hysteria2Hop
 import com.dpsmpx.dppass.config.Hysteria2Quic
+import com.dpsmpx.dppass.config.PlainProxyKind
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.SecuritySpec
 import com.dpsmpx.dppass.config.ServerProfile
@@ -458,6 +459,20 @@ class XrayCompiler(
                     ),
                     "streamSettings" to stream(p, path),
                 )
+                is ProtocolSpec.PlainProxy -> {
+                    problems += ConfigValidator.validateProfile(p, path)
+                    Json.obj(
+                        "tag" to Json.str(XrayBackend.TAG_PROXY),
+                        "protocol" to Json.str(if (proto.variant == PlainProxyKind.SOCKS5) "socks" else "http"),
+                        "settings" to Json.obj(
+                            "address" to address,
+                            "port" to port,
+                            "user" to Json.str(proto.user?.reveal()),
+                            "pass" to Json.str(proto.password?.reveal()),
+                        ),
+                        "streamSettings" to stream(p, path),
+                    )
+                }
                 is ProtocolSpec.WireGuard -> Json.obj(
                     "tag" to Json.str(XrayBackend.TAG_PROXY),
                     "protocol" to Json.str("wireguard"),

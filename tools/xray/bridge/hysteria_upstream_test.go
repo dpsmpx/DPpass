@@ -60,7 +60,7 @@ func TestUpstreamHysteriaTCPAndUDP(t *testing.T) {
 			done := make(chan struct{})
 			go func() { defer close(done); _ = server.Serve() }()
 			t.Cleanup(func() { _ = server.Close(); <-done })
-			targets := hysteriaEchoTargets(t, loopback)
+			targets := loopbackEchoTargets(t, loopback)
 			for _, tc := range []struct{ mode, roots string }{
 				{"trusted", certFile}, {"untrusted", t.TempDir() + "/absent.pem"},
 			} {
@@ -86,7 +86,7 @@ func TestUpstreamHysteriaTCPAndUDP(t *testing.T) {
 	}
 }
 
-func hysteriaEchoTargets(t *testing.T, loopback string) [2]string {
+func loopbackEchoTargets(t *testing.T, loopback string) [2]string {
 	t.Helper()
 	tcp, err := net.Listen("tcp", loopback)
 	if err != nil {
@@ -166,7 +166,7 @@ func runHysteriaTestClient(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := exchangeUpstreamHysteria(dest); (err == nil) != tc.echo {
+				if err := exchangeBridgeEcho(dest); (err == nil) != tc.echo {
 					t.Fatalf("%s: ожидался ответ %v, ошибка %v", endpoint, tc.echo, err)
 				}
 			}
@@ -180,7 +180,7 @@ func runHysteriaTestClient(t *testing.T) {
 	}
 }
 
-func exchangeUpstreamHysteria(target xnet.Destination) error {
+func exchangeBridgeEcho(target xnet.Destination) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	conn, err := core.Dial(ctx, current, target)

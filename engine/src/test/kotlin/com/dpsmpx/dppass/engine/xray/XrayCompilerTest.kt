@@ -414,6 +414,19 @@ class XrayCompilerTest {
         assertEquals("test-password-2", proxy["settings"]["auth"].text)
     }
 
+    @Test
+    fun externalProxiesUseTheMatchingOutboundAndCredentials() {
+        for ((type, protocol) in listOf("socks5" to "socks", "http-proxy" to "http")) {
+            val profile = """{"id":"test","name":"Test","server":"192.0.2.30","port":1080,
+                "protocol":{"type":"$type","user":"test-user","password":"test-password"},
+                "transport":{"type":"tcp"},"security":{"type":"none"}}"""
+            val proxy = outbound(payload(ir(profile = profile)), "proxy")
+            assertEquals(protocol, proxy["protocol"].text)
+            assertEquals("test-user", proxy["settings"]["user"].text)
+            assertEquals("test-password", proxy["settings"]["pass"].text)
+        }
+    }
+
     // D-55: устройство раздачи — исходящий socks с паролем ко входу раздачи другого DPpass,
     // без надстроек транспорта (вход раздачи их не принимает, D-51).
     @Test

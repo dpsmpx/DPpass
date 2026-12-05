@@ -2,12 +2,14 @@ package com.dpsmpx.dppass.subscriptions
 
 import com.dpsmpx.dppass.config.BbrProfile
 import com.dpsmpx.dppass.config.CandidateHints
+import com.dpsmpx.dppass.config.ConfigValidator
 import com.dpsmpx.dppass.config.CountRange
 import com.dpsmpx.dppass.config.HopMode
 import com.dpsmpx.dppass.config.Hysteria2Backend
 import com.dpsmpx.dppass.config.Hysteria2Congestion
 import com.dpsmpx.dppass.config.Hysteria2Hop
 import com.dpsmpx.dppass.config.Hysteria2Quic
+import com.dpsmpx.dppass.config.PlainProxyKind
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.SecuritySpec
 import com.dpsmpx.dppass.config.ServerProfile
@@ -52,7 +54,8 @@ import java.util.Base64
  * UUID и ключи.
  */
 object ShareLinkParser {
-    private val SUPPORTED = setOf("vless", "trojan", "hysteria2", "hy2", "ss", "vmess", "https-proxy")
+    private val PLAIN_PROXIES = PlainProxyKind.entries.associateBy { it.wire }
+    private val SUPPORTED = setOf("vless", "trojan", "hysteria2", "hy2", "ss", "vmess", "https-proxy") + PLAIN_PROXIES.keys
     private val KNOWN_OTHER = setOf(
         "tuic", "wireguard", "wg", "amneziawg", "awg", "openvpn", "ovpn", "socks", "socks4", "socks5", "http", "https",
         "anytls", "naive+https", "naive+quic", "shadowtls", "hysteria",
@@ -105,6 +108,7 @@ object ShareLinkParser {
             )
         }
         if (scheme == "https-proxy") return httpsProxy(text, idPrefix)
+        PLAIN_PROXIES[scheme]?.let { return plainProxy(text, idPrefix, it) }
         if (scheme == "vmess" && '@' !in text) return vmessJson(text, idPrefix)
         val parts = split(text.substring(scheme.length + 3))
             ?: return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "ссылка $scheme:// без «секрет@хост:порт»")
@@ -189,12 +193,27 @@ object ShareLinkParser {
         return Outcome.Success(profile(text, parts, endpoint, idPrefix, protocol, transport, security))
     }
 
-    /**
-     * `hysteria2://пароль@хост:порт/?sni=…&obfs=salamander&obfs-password=…#имя`.
-     * Пароль — вся часть до «@» (в нём бывает «:»). Защита — всегда TLS;
-     * ALPN и отпечаток у Hysteria2 не задаются (`docs/CONFIG_FORMAT.md`, §3).
-     * Порт — один: диапазоны портов IR не выражает.
-     */
+    private fun plainProxy(text: String, prefix: String, kind: PlainProxyKind): Outcome<ServerProfile> {
+        val rest = text.substringAfter("://")
+        val parts = split(rest, userOptional = true) ?: return unsupported("${kind.wire}: адрес и явный порт")
+        if (parts.query.isNotEmpty()) return unsupported("${kind.wire}: параметры")
+        val host = Host.parse(parts.host) ?: return unsupported("${kind.wire}: адрес")
+        val port = parts.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return unsupported("${kind.wire}: порт")
+        val rawUserInfo = rest.substringBefore('#').substringBefore('?').substringBeforeLast('@', "")
+        val authentication = if (rawUserInfo.isEmpty()) {
+            ProtocolSpec.PlainProxy(kind)
+        } else {
+            val delimiter = rawUserInfo.indexOf(':')
+            if (delimiter <= 0) return unsupported("${kind.wire}: user:password")
+            val user = percentDecode(rawUserInfo.substring(0, delimiter)) ?: return unsupported("${kind.wire}: user")
+            val password = percentDecode(rawUserInfo.substring(delimiter + 1)) ?: return unsupported("${kind.wire}: password")
+            ProtocolSpec.PlainProxy(kind, Secret(user), Secret(password))
+        }
+        val profile = profile(text, parts, Endpoint(host, port), prefix, authentication, TransportSpec.Tcp, SecuritySpec.None)
+        val diagnostics = ConfigValidator.validateProfile(profile, "profile")
+        return if (diagnostics.any { it.isError }) Outcome.Failure(diagnostics) else Outcome.Success(profile, diagnostics)
+    }
+
     private fun httpsProxy(text: String, prefix: String): Outcome<ServerProfile> {
         val rest = text.substringAfter("://")
         val rawUserInfo = rest.substringBefore('#').substringBefore('?').substringBeforeLast('@')
@@ -256,6 +275,7 @@ object ShareLinkParser {
         }
     }
 
+    /** Hysteria 2 использует всю часть до `@` как пароль и требует один исходящий порт. */
     private fun hysteria2(text: String, parts: Parts, endpoint: Endpoint, idPrefix: String): Outcome<ServerProfile> {
         val q = parts.query
         val unknown = q.keys.filter { it !in HYSTERIA2_PARAMS }
@@ -640,7 +660,7 @@ object ShareLinkParser {
 
     private class Parts(val user: String, val host: String, val port: String, val query: Map<String, String>, val fragment: String?)
 
-    private fun split(rest: String): Parts? {
+    private fun split(rest: String, userOptional: Boolean = false): Parts? {
         val fragmentAt = rest.indexOf('#')
         val beforeFragment = if (fragmentAt >= 0) rest.substring(0, fragmentAt) else rest
         val fragment = if (fragmentAt >= 0) percentDecode(rest.substring(fragmentAt + 1)) else null
@@ -648,8 +668,8 @@ object ShareLinkParser {
         val authority = (if (queryAt >= 0) beforeFragment.substring(0, queryAt) else beforeFragment).removeSuffix("/")
         val queryText = if (queryAt >= 0) beforeFragment.substring(queryAt + 1) else ""
         val at = authority.lastIndexOf('@')
-        if (at <= 0) return null
-        val user = percentDecode(authority.substring(0, at)) ?: return null
+        if (at == 0 || (at < 0 && !userOptional)) return null
+        val user = if (at < 0) "" else percentDecode(authority.substring(0, at)) ?: return null
         val hostPort = authority.substring(at + 1)
         val (host, port) = if (hostPort.startsWith("[")) {
             val end = hostPort.indexOf(']')
@@ -670,7 +690,7 @@ object ShareLinkParser {
                 query[k] = v
             }
         }
-        if (user.isEmpty() || host.isEmpty()) return null
+        if ((at >= 0 && user.isEmpty()) || host.isEmpty()) return null
         return Parts(user, host, port, query, fragment)
     }
 
