@@ -3,20 +3,30 @@ package com.dpsmpx.dppass.connection
 import com.dpsmpx.dppass.config.WireGuardKeys
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.Secret
+import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.storage.EncryptingBlobStore
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import com.dpsmpx.dppass.engine.xray.PersonalVpnRendezvous
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 
 /**
- * D-176: bounded, volatile, locally administered broker core.
- * No HTTP listener, persistence, registration over the network, or default
+ * D-176/D-179: bounded, locally administered broker core.
+ * Optional encrypted registry; queues and budgets remain volatile.
+ * No HTTP listener, registration over the network, or default
  * operator. The caller must not expose register() as a remote operation.
  * All wire data are untrusted; only the paired server can authenticate them.
  */
-class PersonalVpnRendezvousBroker(
-    private val clock: Clock = Clock.MONOTONIC,
+class PersonalVpnRendezvousBroker private constructor(
+    private val clock: Clock,
+    private val store: EncryptingBlobStore?,
 ) {
+    constructor(clock: Clock = Clock.MONOTONIC) : this(clock, null)
     class Ticket internal constructor(internal val handle: String)
     class Delivery internal constructor(internal val handle: String, private val bytes: ByteArray) {
         fun wire(): ByteArray = bytes.copyOf()
@@ -57,13 +67,14 @@ class PersonalVpnRendezvousBroker(
     private val mailbox = PersonalVpnRendezvousMailbox(clock)
     private val owners = LinkedHashMap<String, Owner>()
     private val pending = LinkedHashMap<Ticket, Pending>()
+    private var storageFailed = false
 
     /** Trusted local administrator only. Returns capability once, never replaces an owner. */
     @Synchronized fun register(server: String): Secret? {
-        if (WireGuardKeys.canonical(server) != server || owners.containsKey(server) || owners.size >= MAX_OWNERS) return null
+        if (storageFailed || WireGuardKeys.canonical(server) != server || owners.containsKey(server) || owners.size >= MAX_OWNERS) return null
         val secret = generate() ?: return null
         owners[server] = Owner(tokenDigest(secret) ?: return null)
-        return secret
+        return if (commitRegistry()) secret else null
     }
 
     /** Explicit owner action; never auto-enrol from a wire lookup hint. */
@@ -74,21 +85,21 @@ class PersonalVpnRendezvousBroker(
         ) return null
         val secret = generate() ?: return null
         owner.grants[client] = Grant(tokenDigest(secret) ?: return null)
-        return secret
+        return if (commitRegistry()) secret else null
     }
 
     @Synchronized fun revoke(server: String, credential: Secret, client: String): Boolean {
         val owner = owner(server, credential) ?: return false
         if (owner.grants.remove(client) == null) return false
         discard { it.server == server && it.client == client }
-        return true
+        return commitRegistry()
     }
 
     @Synchronized fun removeOwner(server: String, credential: Secret): Boolean {
         if (owner(server, credential) == null) return false
         owners.remove(server)
         discard { it.server == server }
-        return true
+        return commitRegistry()
     }
 
     /** One outstanding exchange per grant; authenticated submissions consume its budget. */
@@ -168,6 +179,76 @@ class PersonalVpnRendezvousBroker(
         return respond(server, credential, delivery, wire)
     }
 
+    /**
+     * All mutations and storage writes happen under the same broker monitor.
+     * On write refusal the entire instance becomes unavailable: even an old
+     * credential must not remain usable after an unconfirmed revocation.
+     * The operator must resolve the storage fault before reopening.
+     */
+    private fun commitRegistry(): Boolean {
+        val target = store ?: return true
+        val out = ByteArrayOutputStream()
+        DataOutputStream(out).use { data ->
+            data.writeInt(REGISTRY_MAGIC)
+            data.writeByte(owners.size)
+            for ((server, owner) in owners) {
+                data.write(Base64.getDecoder().decode(server))
+                data.write(owner.digest)
+                data.writeByte(owner.grants.size)
+                for ((client, grant) in owner.grants) {
+                    data.write(Base64.getDecoder().decode(client))
+                    data.write(grant.digest)
+                }
+            }
+        }
+        val raw = out.toByteArray()
+        val saved = try { target.write(REGISTRY_KEY, raw) } finally { raw.fill(0) }
+        if (saved.isSuccess) return true
+        storageFailed = true
+        discard { true }
+        owners.clear()
+        return false
+    }
+
+    private fun restoreRegistry(raw: ByteArray): Boolean {
+        if (raw.size !in 5..MAX_REGISTRY_BYTES) return false
+        return try {
+            DataInputStream(ByteArrayInputStream(raw)).use { data ->
+                if (data.readInt() != REGISTRY_MAGIC) return false
+                val count = data.readUnsignedByte()
+                if (count > MAX_OWNERS) return false
+                val digests = HashSet<String>()
+                fun bytes() = ByteArray(32).also(data::readFully)
+                fun key(): String {
+                    val value = Base64.getEncoder().encodeToString(bytes())
+                    require(WireGuardKeys.canonical(value) == value)
+                    return value
+                }
+                fun digest(): ByteArray {
+                    val value = bytes()
+                    require(digests.add(Base64.getEncoder().encodeToString(value)))
+                    return value
+                }
+                repeat(count) {
+                    val server = key()
+                    require(!owners.containsKey(server))
+                    val owner = Owner(digest())
+                    val grants = data.readUnsignedByte()
+                    require(grants <= MAX_CLIENTS)
+                    repeat(grants) {
+                        val client = key()
+                        require(client != server && !owner.grants.containsKey(client))
+                        owner.grants[client] = Grant(digest())
+                    }
+                    owners[server] = owner
+                }
+                data.read() == -1
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun owner(server: String, credential: Secret): Owner? =
         owners[server]?.takeIf { matches(it.digest, credential) }
 
@@ -206,6 +287,27 @@ class PersonalVpnRendezvousBroker(
     }
 
     companion object {
+        const val REGISTRY_KEY = "broker/personal-vpn-registry"
+        private const val REGISTRY_MAGIC = 0x44505231
+        private const val MAX_REGISTRY_BYTES = 5 + 16 * (65 + 16 * 64)
+
+        /**
+         * Open under an exclusive operator-owned storage lease. Missing
+         * record is a fresh registry; malformed/unreadable never falls back
+         * to empty. No process lock or rollback protection is implied.
+         */
+        fun open(store: EncryptingBlobStore, clock: Clock = Clock.MONOTONIC): Outcome<PersonalVpnRendezvousBroker> {
+            val broker = PersonalVpnRendezvousBroker(clock, store)
+            val raw = when (val read = store.read(REGISTRY_KEY)) {
+                is Outcome.Failure -> return read
+                is Outcome.Success -> read.value ?: return Outcome.Success(broker)
+            }
+            return try {
+                if (broker.restoreRegistry(raw)) Outcome.Success(broker)
+                else Outcome.failure(DiagCode.STORAGE_CORRUPTED, "реестр rendezvous повреждён")
+            } finally { raw.fill(0) }
+        }
+
         const val MAX_OWNERS = 16
         const val MAX_CLIENTS = 16
         const val MAX_PENDING = 64

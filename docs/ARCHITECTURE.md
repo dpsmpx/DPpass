@@ -126,6 +126,10 @@ D-178: `PersonalVpnRendezvousBrokerHttps` связывает explicit
 broker session с HTTPS origin, общая ограниченная HTTP граница
 D-174. Server HTTPS только в test fixture.
 
+D-179: optional encrypted broker registry, отдельный key
+`broker/personal-vpn-registry`, atomic mutations и fail-closed.
+Очереди не сохраняются; storage lease принадлежит оператору.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

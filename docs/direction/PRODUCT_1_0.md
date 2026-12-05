@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.22 (D-179, продолжение): encrypted persistent broker registry,
+версионированный bounded binary format, atomic mutation, restart
+без повторной выдачи действующих capabilities, revoke/remove
+persisted, отказ corrupted/unknown format и fail-closed при
+ошибке записи. Очереди, handles и budgets volatile.
+D-178: CI f944919 6/7 PASS, Android APK остановлен на Maven 429.
+Новый CI ожидается. Exclusive process lease, rollback policy,
+production key management, HTTP listener и runtime ещё открыты.
+
 B5.22 (D-178, продолжение): HTTPS binding бинарного broker API,
 одна общая HTTP граница с D-174, fixed origin, per-operation
 bounds, canonical handles, loopback TLS fixture с полным обменом,

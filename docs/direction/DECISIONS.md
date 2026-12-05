@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **179**); шапку с журналом сверяет
+  свободный номер (сейчас — **180**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7139,6 +7139,29 @@ remote provisioning и Android lifecycle не добавлены.
 **Проверка.** PersonalVpnRendezvousTlsTest: реальный HTTPS
 broker exchange, недоверенный сертификат, чужой credential,
 poll/reply, cancel, revoke, прежние тесты D-174/D-177.
+
+### D-179 — зашифрованный реестр broker, без сохранения очередей
+
+**Решение (06.12.2026).** Опциональное открытие брокера поверх
+EncryptingBlobStore под отдельным ключом broker/personal-vpn-registry.
+Один владелец процесса и внешняя exclusive storage lease обязательны.
+Версионированный ограниченный бинарный формат DPR1: public keys и
+SHA-256 digests capabilities, без токенов, private keys, endpoint,
+очередей, handles и budget state. Строгие длины, числа, уникальность
+ключей в области и digest глобально; лишние байты, неизвестная
+версия, ошибка расшифровки — отказ, без auto-reset. Отсутствие
+записи — новая регистрация. Изменения реестра атомарно записываются
+под monitor до выдачи успеха. При отказе записи весь экземпляр
+блокируется и отменяет запросы; не продолжает обслуживать старые
+grants. Неуспешный revoke не считается durable: оператор обязан
+устранить ошибку и повторить его до возобновления сервиса.
+После restart очереди и budgets сброшены. Нет защиты от rollback
+валидного ciphertext, process lock, remote provisioning или
+production key management; они остаются отдельными задачами.
+
+**Проверка.** PersonalVpnRendezvousBrokerStoreTest: FileBlobStore
+restart, старые handles, revoke/reissue/remove, неверный ключ,
+tamper, malformed plaintext, отказ записи и fail-closed.
 
 ## Отложено
 
