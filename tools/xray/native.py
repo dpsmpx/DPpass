@@ -141,7 +141,7 @@ def run(cmd, env, what):
 
 # Локальные пакеты, из которых собирается библиотека: их и только их видит
 # задача Gradle xrayNative<Вариант> (app/build.gradle.kts, входы).
-LIBRARY_PACKAGES = {"jni", "bridge", "zapret2", "localdpi"}
+LIBRARY_PACKAGES = {"jni", "bridge", "zapret2", "localdpi", "workerproc"}
 
 
 def check_library_packages(env, experimental_native=False):
