@@ -17,6 +17,20 @@ class PersonalVpnProtectedEgressCompilerTest {
     private val peer = PersonalVpnLabCompiler.Peer(assertNotNull(PersonalVpnIdentity.generate().valueOrNull()).publicKey, 2)
     private fun compile(targets: List<Target>) = PersonalVpnProtectedEgressCompiler.compile(server, listOf(peer), 51820, targets)
 
+    @Test fun lanAndExplicitPolicy() {
+        val targets = assertNotNull(PersonalVpnProtectedEgressCompiler.parseAdditionalTargets("1.1.1.1:443/tcp\n8.8.8.8:443/udp").valueOrNull())
+        assertEquals(2, targets.size)
+        val doc = assertNotNull(PersonalVpnProtectedEgressCompiler.compile(server, listOf(peer), 51820, targets, "192.168.1.12").valueOrNull())
+        val root = Json.parse(doc.payload.reveal()) as JsonObject
+        assertEquals(JsonString("192.168.1.12"), root["listen_ipv4"])
+        for (ip in listOf("0.0.0.0", "127.0.0.1", "8.8.8.8", "10.214.128.2", "::1")) {
+            assertFalse(PersonalVpnProtectedEgressCompiler.compile(server, listOf(peer), 51820, targets, ip).isSuccess)
+        }
+        for (text in listOf("example.test:443/tcp", "192.168.1.1:443/tcp", "8.8.8.8:53/udp", "8.8.8.8:0443/tcp", "8.8.8.8:443/tcp\n8.8.8.8:443/tcp")) {
+            assertFalse(PersonalVpnProtectedEgressCompiler.parseAdditionalTargets(text).isSuccess)
+        }
+    }
+
     @Test fun exactPublicIpv4Only() {
         for (ip in listOf(
             "0.1.2.3", "10.214.128.3", "100.64.1.2", "127.0.0.1", "169.254.169.254",

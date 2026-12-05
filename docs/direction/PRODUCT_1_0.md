@@ -392,6 +392,16 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.13–B5.15 (D-165/166/167): opt-in exact private Wi-Fi IPv4
+ingress (v2), дополнительных 30 точных целей + DNS, проверка
+локальных маршрутов, client CONF private endpoint, private IPC
+снимок per-peer dispatched traffic, UI приращений, stop-and-revoke
+только после Wait с прежним storage lease. CI B5.10–B5.12
+7/7 PASS, в том числе debug APK; новый CI ожидается.
+Не доказаны внешний Wi-Fi handshake, реальный uplink, публичный
+listener и firewall isolation; CGNAT/rendezvous остаются в плане.
+
+
 B5.10–B5.12 (D-163/164): отдельный opt-in debug package
 .personalvpn, staging и проверка точного worker в APK, JNI
 владелец и foreground lifecycle, исключение storage reset/import

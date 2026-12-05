@@ -35,7 +35,7 @@ object PersonalVpnClientConfig {
         WireGuardKeys.canonical(a.serverPublicKey) == a.serverPublicKey &&
             WireGuardKeys.canonical(a.clientPublicKey) == a.clientPublicKey &&
             a.serverPublicKey != a.clientPublicKey && a.slot in 2..17 &&
-            PersonalVpnProtectedEgressCompiler.isPublicIpv4(a.endpoint) &&
+            (PersonalVpnProtectedEgressCompiler.isPublicIpv4(a.endpoint) || PersonalVpnProtectedEgressCompiler.isLanIpv4(a.endpoint)) &&
             PersonalVpnProtectedEgressCompiler.isPublicIpv4(a.dnsIpv4) &&
             a.port in 1024..65535
 

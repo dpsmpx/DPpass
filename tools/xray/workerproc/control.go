@@ -1,6 +1,7 @@
 package workerproc
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -16,6 +17,8 @@ const (
 	configure messageKind = 1
 	accepted  messageKind = 2
 	rejected  messageKind = 3
+	snapshotRequest messageKind = 4
+	snapshotResponse messageKind = 5
 )
 
 var ErrProtocol = errors.New("worker: invalid control message")
@@ -24,8 +27,10 @@ func validMessage(kind messageKind, size uint32) bool {
 	switch kind {
 	case configure:
 		return size > 0 && size <= maxConfigBytes
-	case accepted, rejected:
+	case accepted, rejected, snapshotRequest:
 		return size == 0
+	case snapshotResponse:
+		return size >= 2 && size <= 274
 	default:
 		return false
 	}
@@ -75,6 +80,26 @@ func readMessage(r io.Reader) (messageKind, []byte, error) {
 // Until a data protocol is negotiated, any bytes after CONFIG are rejected.
 func ServeConfigured(in io.Reader, out io.Writer, start func([]byte) (io.Closer, error)) error {
 	return serveConfigured(in, out, start, func() error { return expectControlEOF(in) })
+}
+
+// ServeConfiguredWithSnapshot is opt-in. Existing workers still accept
+// only EOF after config. The snapshot callback is read-only and bounded.
+func ServeConfiguredWithSnapshot(in io.Reader,out io.Writer,start func([]byte)(io.Closer,error),snapshot func()([]byte,error))error {
+	if snapshot==nil{return ErrConfig}
+	return serveConfigured(in,out,start,func()error{
+		for {
+			var first [1]byte
+			n,err:=in.Read(first[:])
+			if n==0 && err==io.EOF{return nil}
+			if err!=nil || n!=1{return ErrProtocol}
+			kind,data,err:=readMessage(io.MultiReader(bytes.NewReader(first[:]),in))
+			clear(data)
+			if err!=nil || kind!=snapshotRequest{return ErrProtocol}
+			payload,err:=snapshot()
+			if err!=nil{return ErrProtocol}
+			if err:=writeMessage(out,snapshotResponse,payload);err!=nil{return err}
+		}
+	})
 }
 
 func serveConfigured(in io.Reader, out io.Writer, start func([]byte) (io.Closer, error), wait func() error) error {

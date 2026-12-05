@@ -1345,14 +1345,22 @@
     <string name="personal_vpn_discard_client">Удалить черновик ключа</string>
     <string name="personal_vpn_discard_note">Локальный ключ будет утрачен, если конфигурация не экспортирована.</string>
     <string name="personal_vpn_copy_failed">Не удалось скопировать</string>
-    <string name="personal_vpn_lab_notice">Только локальный эксперимент loopback. Нет доступа внешних клиентов или раздачи интернета.</string>
+    <string name="personal_vpn_lab_notice">Экспериментальный вход loopback или явно выбранный частный Wi-Fi IPv4. Нет публичного доступа.</string>
     <string name="personal_vpn_lab_idle">Экспериментальный сервер остановлен</string>
     <string name="personal_vpn_lab_starting">Запуск отдельного процесса…</string>
-    <string name="personal_vpn_lab_ready">Процесс loopback готов; сетевой доступ не проверен</string>
+    <string name="personal_vpn_lab_ready">Процесс готов; доступность сети не проверена</string>
     <string name="personal_vpn_lab_stopping">Остановка процесса…</string>
     <string name="personal_vpn_lab_cleanup">Очистка не подтверждена. Повторите остановку.</string>
     <string name="personal_vpn_lab_failed">Эксперимент отклонён или остановлен после отказа</string>
-    <string name="personal_vpn_lab_start">Запустить эксперимент loopback</string>
+    <string name="personal_vpn_lab_start">Запустить экспериментальный сервер</string>
     <string name="personal_vpn_lab_stop">Остановить / повторить очистку</string>
-    <string name="personal_vpn_lab_confirm">Разрешены только подтверждённая физическая сеть Wi-Fi или мобильная сеть и указанный DNS. Вход остаётся локальным. Изменение реестра требует остановки процесса.</string>
+    <string name="personal_vpn_lab_confirm">Разрешены указанная физическая сеть и точные назначения. Вход Wi-Fi — только после явного выбора частного адреса. Изменение реестра требует остановки процесса.</string>
+    <string name="personal_vpn_lan_enable">Разрешить клиентов Wi-Fi по адресу %1$s</string>
+    <string name="personal_vpn_targets">Дополнительные IPv4:порт/tcp или /udp, по одному на строку</string>
+    <string name="personal_vpn_traffic_note">Трафик аутентифицированных потоков, не состояние handshake. Счётчики сбрасываются при перезапуске.</string>
+    <string name="personal_vpn_traffic_row">Клиент %1$d: отправлено %2$d Б / получено %3$d Б</string>
+    <string name="personal_vpn_traffic_active">Трафик за последний интервал</string>
+    <string name="personal_vpn_traffic_quiet">Нет нового трафика за последний интервал</string>
+    <string name="personal_vpn_stop_revoke">Остановить и отозвать клиента</string>
+    <string name="personal_vpn_stop_revoke_note">Остановить это поколение сервера и отозвать клиента %1$d только после завершения процесса. Все клиенты отключатся; автоматического перезапуска нет.</string>
 </resources>

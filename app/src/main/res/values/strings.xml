@@ -1316,14 +1316,22 @@
     <string name="personal_vpn_discard_client">Discard client draft</string>
     <string name="personal_vpn_discard_note">The local key will be lost unless the configuration was exported.</string>
     <string name="personal_vpn_copy_failed">Could not copy</string>
-    <string name="personal_vpn_lab_notice">Loopback experiment only. No external client access or internet sharing.</string>
+    <string name="personal_vpn_lab_notice">Experimental loopback or explicitly selected private Wi-Fi IPv4. No public access.</string>
     <string name="personal_vpn_lab_idle">Server experiment stopped</string>
     <string name="personal_vpn_lab_starting">Starting isolated worker…</string>
-    <string name="personal_vpn_lab_ready">Loopback worker ready; network access not verified</string>
+    <string name="personal_vpn_lab_ready">Worker ready; network reachability not verified</string>
     <string name="personal_vpn_lab_stopping">Stopping worker…</string>
     <string name="personal_vpn_lab_cleanup">Cleanup not confirmed. Retry stop.</string>
     <string name="personal_vpn_lab_failed">Experiment refused or stopped after failure</string>
-    <string name="personal_vpn_lab_start">Start loopback experiment</string>
+    <string name="personal_vpn_lab_start">Start experimental server</string>
     <string name="personal_vpn_lab_stop">Stop / retry cleanup</string>
-    <string name="personal_vpn_lab_confirm">Only a validated physical Wi-Fi or mobile network and the specified DNS destination are allowed. The listener remains local. Registry changes require stopping the worker.</string>
+    <string name="personal_vpn_lab_confirm">Only the selected physical network and exact destinations are allowed. Wi-Fi ingress requires explicit private address selection. Stop the worker before changing the roster.</string>
+    <string name="personal_vpn_lan_enable">Allow local Wi-Fi clients at %1$s</string>
+    <string name="personal_vpn_targets">Additional IPv4:port/tcp or /udp, one per line</string>
+    <string name="personal_vpn_traffic_note">Authenticated dispatched traffic, not current handshake status. Bytes reset on restart.</string>
+    <string name="personal_vpn_traffic_row">Client %1$d: sent %2$d B / received %3$d B</string>
+    <string name="personal_vpn_traffic_active">Traffic observed in latest sample</string>
+    <string name="personal_vpn_traffic_quiet">No new traffic in latest sample</string>
+    <string name="personal_vpn_stop_revoke">Stop and revoke client</string>
+    <string name="personal_vpn_stop_revoke_note">Stop this server generation and revoke client %1$d only after the process has exited. All clients disconnect; no automatic restart.</string>
 </resources>

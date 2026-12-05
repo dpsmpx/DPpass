@@ -18,6 +18,12 @@ object PersonalVpnNative {
         }
     }
 
+    fun snapshot(): List<PersonalVpnTraffic>? = try {
+        XrayJni.nativePersonalVpnSnapshot()?.let(PersonalVpnTraffic::decode)
+    } catch (_: UnsatisfiedLinkError) {
+        null
+    }
+
     fun running(): Boolean = try { XrayJni.nativePersonalVpnRunning() } catch (_: UnsatisfiedLinkError) { false }
 
     fun stop(): Boolean = try {

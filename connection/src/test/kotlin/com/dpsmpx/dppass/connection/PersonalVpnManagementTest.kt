@@ -40,6 +40,18 @@ class PersonalVpnManagementTest {
         assertFalse(next.revoke(client).isSuccess)
     }
 
+    @Test fun revokeSlotRetiresOnlyCommittedPeer() {
+        assertNotNull(management.initialize().valueOrNull())
+        val first = key()
+        val second = key()
+        assertTrue(management.approveLocal(first).isSuccess)
+        val roster = assertNotNull(management.approveLocal(second).valueOrNull())
+        val slot = roster.peers.single { it.publicKey == first }.slot
+        val after = assertNotNull(management.revokeSlotAfterStop(slot).valueOrNull())
+        assertEquals(listOf(second), after.peers.map { it.publicKey })
+        assertFalse(management.revokeSlotAfterStop(slot).isSuccess)
+    }
+
     @Test fun publicAssignmentRequiresCurrentApprovedClient() {
         assertNotNull(management.initialize().valueOrNull())
         val client = key()

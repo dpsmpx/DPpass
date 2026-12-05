@@ -130,7 +130,7 @@ func startLab(raw []byte) (io.Closer,error) {
 	return startCore(payload)
 }
 
-func startCore(payload []byte) (io.Closer,error) {
+func startCore(payload []byte) (*core.Instance,error) {
 	jc,err:=serial.DecodeJSONConfig(bytes.NewReader(payload))
 	if err!=nil { return nil,errLab }
 	cfg,err:=jc.Build()

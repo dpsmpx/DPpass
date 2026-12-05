@@ -51,7 +51,9 @@ class PersonalVpnManagement(blobs: EncryptingBlobStore) {
 
     /** Caller holds the exclusive platform storage lease for the entire worker lifetime. */
     @Synchronized
-    fun protectedPlan(port: Int, targets: List<PersonalVpnProtectedEgressCompiler.Target>): Outcome<PersonalVpnProtectedEgressCompiler.Document> {
+    fun protectedPlan(
+        port: Int, targets: List<PersonalVpnProtectedEgressCompiler.Target>, listenIpv4: String? = null,
+    ): Outcome<PersonalVpnProtectedEgressCompiler.Document> {
         val identity = when (val result = identities.load()) {
             is Outcome.Failure -> return result
             is Outcome.Success -> result.value ?: return Outcome.failure(DiagCode.PAIRING_REFUSED, "личный VPN ещё не инициализирован")
@@ -60,7 +62,20 @@ class PersonalVpnManagement(blobs: EncryptingBlobStore) {
             is Outcome.Failure -> return result
             is Outcome.Success -> result.value
         }
-        return PersonalVpnLabPlan.compileProtected(identity, roster, port, targets)
+        return PersonalVpnLabPlan.compileProtected(identity, roster, port, targets, listenIpv4)
+    }
+
+    /** Used only after a confirmed stop under the exclusive generation
+     * lease. Slot identity is read from the unchanged committed roster. */
+    @Synchronized
+    fun revokeSlotAfterStop(slot: Int): Outcome<PersonalVpnRoster> {
+        val roster = when (val r = inspect()) {
+            is Outcome.Failure -> return r
+            is Outcome.Success -> r.value
+        } ?: return Outcome.failure(DiagCode.PAIRING_REFUSED, "личный VPN ещё не инициализирован")
+        val key = roster.peers.singleOrNull { it.slot == slot }?.publicKey
+            ?: return Outcome.failure(DiagCode.PAIRING_REFUSED, "слот клиента не найден")
+        return revoke(key)
     }
 
     private fun change(action: (PersonalVpnEnrollment) -> Outcome<*>): Outcome<PersonalVpnRoster> {

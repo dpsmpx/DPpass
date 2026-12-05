@@ -224,6 +224,8 @@ internal object XrayJni {
         payload: ByteArray, executable: ByteArray, digest: ByteArray, protector: SocketProtector,
     ): ByteArray
 
+    @JvmStatic external fun nativePersonalVpnSnapshot(): ByteArray?
+
     @JvmStatic external fun nativePersonalVpnRunning(): Boolean
 
     @JvmStatic external fun nativePersonalVpnStop(): ByteArray

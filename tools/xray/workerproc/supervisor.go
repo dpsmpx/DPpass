@@ -236,6 +236,36 @@ func (s *Supervisor) Running() bool {
 	return s.current != nil && s.current.ready && s.current.healthy()
 }
 
+// Snapshot requests one bounded read-only reply from an explicitly
+// snapshot-capable worker. Failure retires the exact generation; no retry
+// on a potentially desynchronized control pipe.
+func (s *Supervisor) Snapshot(ctx context.Context)([]byte,error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c:=s.current
+	if c==nil || !c.ready || !c.healthy() || ctx.Err()!=nil{return nil,ErrProtocol}
+	ctx,cancel:=context.WithTimeout(ctx,time.Second)
+	defer cancel()
+	type reply struct{data []byte;err error}
+	result:=make(chan reply,1)
+	go func(){
+		if err:=writeMessage(c.input,snapshotRequest,nil);err!=nil{result<-reply{err:err};return}
+		kind,data,err:=readMessage(c.output)
+		if err!=nil || kind!=snapshotResponse{result<-reply{err:ErrProtocol};return}
+		result<-reply{data:data}
+	}()
+	select {
+	case r:=<-result:
+		if r.err==nil && ctx.Err()==nil && c.healthy(){return r.data,nil}
+	case <-c.done:
+	case <-ctx.Done():
+	}
+	c.ready=false
+	c.closeInput()
+	_ = c.cmd.Process.Kill()
+	return nil,ErrProtocol
+}
+
 // Stop asks the exact worker to exit via EOF on stdin. A deadline triggers
 // forced termination, but does not release the slot before Wait returns.
 // The caller must not retire platform protection on ErrStop.

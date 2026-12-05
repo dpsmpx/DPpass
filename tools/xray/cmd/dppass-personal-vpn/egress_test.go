@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -85,6 +86,10 @@ func egressPayload(t *testing.T,d labDocument,targets []target)[]byte {
 
 func fixtureClient(t *testing.T,private,server string,port,slot int)*netstack.Net {
 	t.Helper()
+	return fixtureClientAt(t,private,server,port,slot,"127.0.0.1")
+}
+func fixtureClientAt(t *testing.T,private,server string,port,slot int,host string)*netstack.Net {
+	t.Helper()
 	priv,err:=base64.StdEncoding.DecodeString(private)
 	if err!=nil {t.Fatal(err)}
 	pub,err:=base64.StdEncoding.DecodeString(server)
@@ -93,7 +98,7 @@ func fixtureClient(t *testing.T,private,server string,port,slot int)*netstack.Ne
 	if err!=nil {t.Fatal(err)}
 	dev:=device.NewDevice(tun,conn.NewDefaultBind(),device.NewLogger(device.LogLevelSilent,""))
 	t.Cleanup(dev.Close)
-	if err:=dev.IpcSet(fmt.Sprintf("private_key=%x\npublic_key=%x\nendpoint=127.0.0.1:%d\nallowed_ip=0.0.0.0/0\n",priv,pub,port));err!=nil {t.Fatal("client config")}
+	if err:=dev.IpcSet(fmt.Sprintf("private_key=%x\npublic_key=%x\nendpoint=%s:%d\nallowed_ip=0.0.0.0/0\n",priv,pub,host,port));err!=nil {t.Fatal("client config")}
 	clear(priv)
 	if err:=dev.Up();err!=nil {t.Fatal("client start")}
 	return n
@@ -191,6 +196,9 @@ func TestProtectedWorkerTrafficAndRevocation(t *testing.T) {
 	var response dnsmessage.Message
 	if err:=response.Unpack(exchangeUDP(t,client,netip.MustParseAddrPort("192.0.2.53:53"),q));err!=nil || !response.Header.Response || response.Header.ID!=42 || len(response.Answers)!=1 {t.Fatal("DNS response invalid")}
 	if protected.Load()<4 {t.Fatal("missing socket protection")}
+	snapshot,err:=s.Snapshot(context.Background())
+	if err!=nil || len(snapshot)!=36 || snapshot[0]!=1 || snapshot[1]!=2 {t.Fatal("invalid peer snapshot",err)}
+	if snapshot[2]!=2 || binary.BigEndian.Uint64(snapshot[3:11])==0 || binary.BigEndian.Uint64(snapshot[11:19])==0 || snapshot[19]!=3 || binary.BigEndian.Uint64(snapshot[20:28])==0 || binary.BigEndian.Uint64(snapshot[28:36])==0 {t.Fatal("missing authenticated traffic counters")}
 	before:=udpCount.Load()
 	noUDPReply(t,client,netip.AddrPortFrom(netip.MustParseAddr("10.214.128.3"),udpPort))
 	noUDPReply(t,client,netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"),udpPort))
@@ -202,6 +210,8 @@ func TestProtectedWorkerTrafficAndRevocation(t *testing.T) {
 	revoked:=fixtureClient(t,clientPriv,serverPub,port,2)
 	noUDPReply(t,revoked,udpAddr)
 	if udpCount.Load()!=before {t.Fatal("denied traffic reached fixture")}
+	snapshot,err=s.Snapshot(context.Background())
+	if err!=nil || len(snapshot)!=19 || snapshot[1]!=1 || snapshot[2]!=3 || binary.BigEndian.Uint64(snapshot[3:11])!=0 || binary.BigEndian.Uint64(snapshot[11:19])!=0 {t.Fatal("revoked slot or stale counters",err)}
 	remaining:=fixtureClient(t,otherPriv,serverPub,port,3)
 	if !bytes.Equal(exchangeUDP(t,remaining,udpAddr,want),want){t.Fatal("remaining client rejected")}
 	if err:=s.Stop(context.Background());err!=nil {t.Fatal(err)}

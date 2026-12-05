@@ -1,26 +1,37 @@
 package com.dpsmpx.dppass.app
 
+import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.Target
+import com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** D-164: process-owned session, no secrets or executable in Intent. */
 internal class PersonalVpnRunOwner(private val now: () -> Long) {
     enum class Phase { IDLE, PENDING, STARTING, READY, STOPPING, CLEANUP_PENDING, FAILED }
-    data class Snapshot(val phase: Phase, val id: String? = null)
-    class Request internal constructor(val id: String, val port: Int, val dns: String, internal val issued: Long) {
+    data class Snapshot(
+        val phase: Phase, val id: String? = null, val listener: String? = null,
+        val traffic: List<PersonalVpnTraffic> = emptyList(),
+        val activeSlots: Set<Int> = emptySet(),
+    )
+    class Request internal constructor(
+        val id: String, val port: Int, val dns: String, internal val issued: Long,
+        val listenIpv4: String?, val additionalTargets: List<Target>,
+    ) {
         internal val cancelled = AtomicBoolean(false)
+        internal val revokeSlot = AtomicInteger(0)
     }
 
     private val flow = MutableStateFlow(Snapshot(Phase.IDLE))
     val state = flow.asStateFlow()
     private var current: Request? = null
 
-    @Synchronized fun offer(port: Int, dns: String): Request? {
+    @Synchronized fun offer(port: Int, dns: String, listenIpv4: String? = null, additionalTargets: List<Target> = emptyList()): Request? {
         expirePending()
         if (current != null) return null
-        return Request(UUID.randomUUID().toString(), port, dns, now()).also {
+        return Request(UUID.randomUUID().toString(), port, dns, now(), listenIpv4, additionalTargets.toList()).also {
             current = it
             flow.value = Snapshot(Phase.PENDING, it.id)
         }
@@ -48,7 +59,30 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
 
     @Synchronized fun ready(r: Request): Boolean {
         if (current !== r || r.cancelled.get() || flow.value.phase != Phase.STARTING) return false
-        flow.value = Snapshot(Phase.READY, r.id)
+        flow.value = Snapshot(Phase.READY, r.id, "${r.listenIpv4 ?: "127.0.0.1"}:${r.port}")
+        return true
+    }
+
+    @Synchronized fun traffic(r: Request, peers: List<PersonalVpnTraffic>): Boolean {
+        if (current !== r || flow.value.phase != Phase.READY || r.cancelled.get()) return false
+        val before = flow.value.traffic
+        if (before.isNotEmpty() && (before.map { it.slot } != peers.map { it.slot } ||
+                before.zip(peers).any { (old, next) -> next.uplink < old.uplink || next.downlink < old.downlink })
+        ) return false
+        val active = peers.filter { next ->
+            val old = before.firstOrNull { it.slot == next.slot }
+            next.uplink > (old?.uplink ?: 0L) || next.downlink > (old?.downlink ?: 0L)
+        }.map { it.slot }.toSet()
+        flow.value = flow.value.copy(traffic = peers.toList(), activeSlots = active)
+        return true
+    }
+
+    @Synchronized fun requestRevocation(id: String?, slot: Int): Boolean {
+        val r = current ?: return false
+        if (r.id != id || flow.value.phase != Phase.READY ||
+            flow.value.traffic.none { it.slot == slot } || !r.revokeSlot.compareAndSet(0, slot)
+        ) return false
+        stop(id)
         return true
     }
 

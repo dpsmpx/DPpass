@@ -5,25 +5,34 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.ParcelFileDescriptor
 import com.dpsmpx.dppass.engine.SocketProtector
+import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
+import java.net.InetAddress
+import java.net.Inet4Address
 
-/** Bind a borrowed, fresh socket to the exact validated physical default
- * network. No fallback to a VPN or to another network on a failed bind.
- * This is not a VpnService.protect implementation; simultaneous VPN roles
- * are deliberately not admitted by this candidate. */
+/** A fixed validated physical default network. LAN ingress is an exact
+ * observed Wi-Fi address, not a wildcard or a public listener. */
 internal class PersonalVpnPhysicalNetwork private constructor(
     private val manager: ConnectivityManager,
     private val network: Network,
+    private val listener: String?,
+    private val targets: List<InetAddress>,
 ) {
     fun current(): Boolean = try {
-        manager.activeNetwork == network && allowed(manager.getNetworkCapabilities(network))
+        val caps = manager.getNetworkCapabilities(network)
+        val links = manager.getLinkProperties(network)
+        manager.activeNetwork == network && allowed(caps) && links != null &&
+            (listener == null || (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+                links.linkAddresses.any { it.address is Inet4Address && it.address.hostAddress == listener })) &&
+            targets.none { target ->
+                links.linkAddresses.any { it.address == target } ||
+                    links.routes.any { !it.isDefaultRoute && it.destination.contains(target) }
+            }
     } catch (_: Exception) {
         false
     }
 
     fun protector(): SocketProtector = SocketProtector { fd ->
         if (fd < 0 || !current()) false else try {
-            // fromFd duplicates; closing the duplicate never closes the
-            // descriptor borrowed from the native protection broker.
             ParcelFileDescriptor.fromFd(fd).use { copy ->
                 network.bindSocket(copy.fileDescriptor)
                 current()
@@ -34,10 +43,31 @@ internal class PersonalVpnPhysicalNetwork private constructor(
     }
 
     companion object {
-        fun select(manager: ConnectivityManager): PersonalVpnPhysicalNetwork? = try {
+        fun wifiAddress(manager: ConnectivityManager): String? = try {
             val network = manager.activeNetwork
-            if (network == null || !allowed(manager.getNetworkCapabilities(network))) null
-            else PersonalVpnPhysicalNetwork(manager, network).takeIf { it.current() }
+            val caps = network?.let { manager.getNetworkCapabilities(it) }
+            if (network == null || !allowed(caps) || caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) null
+            else manager.getLinkProperties(network)?.linkAddresses
+                ?.mapNotNull { (it.address as? Inet4Address)?.hostAddress }
+                ?.filter(PersonalVpnProtectedEgressCompiler::isLanIpv4)?.distinct()?.singleOrNull()
+        } catch (_: Exception) {
+            null
+        }
+
+        fun select(
+            manager: ConnectivityManager, listener: String? = null,
+            targets: List<PersonalVpnProtectedEgressCompiler.Target> = emptyList(),
+        ): PersonalVpnPhysicalNetwork? = try {
+            val network = manager.activeNetwork
+            if (network == null || !allowed(manager.getNetworkCapabilities(network)) ||
+                (listener != null && !PersonalVpnProtectedEgressCompiler.isLanIpv4(listener)) ||
+                targets.any { !PersonalVpnProtectedEgressCompiler.isPublicIpv4(it.ip) }
+            ) null else {
+                val addresses = targets.map { t ->
+                    InetAddress.getByAddress(t.ip.split('.').map { it.toInt().toByte() }.toByteArray())
+                }.distinct()
+                PersonalVpnPhysicalNetwork(manager, network, listener, addresses).takeIf { it.current() }
+            }
         } catch (_: Exception) {
             null
         }

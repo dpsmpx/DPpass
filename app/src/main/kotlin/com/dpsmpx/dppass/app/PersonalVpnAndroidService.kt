@@ -97,12 +97,16 @@ internal class PersonalVpnAndroidService : Service() {
             context.packageName == "com.dpsmpx.dppass.personalvpn" &&
                 context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
-        fun launch(context: Context, port: Int, dns: String): Boolean {
+        fun launch(
+            context: Context, port: Int, dns: String, listenIpv4: String? = null, additional: String = "",
+        ): Boolean {
             if (!enabled(context) || port !in 1024..65535 ||
                 !PersonalVpnProtectedEgressCompiler.isPublicIpv4(dns) ||
+                (listenIpv4 != null && !PersonalVpnProtectedEgressCompiler.isLanIpv4(listenIpv4)) ||
                 TunnelState.status.value != TunnelStatus.Idle
             ) return false
-            val request = PersonalVpnProcessHost.owner.offer(port, dns) ?: return false
+            val targets = PersonalVpnProtectedEgressCompiler.parseAdditionalTargets(additional).valueOrNull() ?: return false
+            val request = PersonalVpnProcessHost.owner.offer(port, dns, listenIpv4, targets) ?: return false
             return try {
                 context.startForegroundService(Intent(context, PersonalVpnAndroidService::class.java).putExtra(EXTRA, request.id))
                 true

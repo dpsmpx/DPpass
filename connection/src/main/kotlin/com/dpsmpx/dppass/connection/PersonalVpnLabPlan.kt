@@ -22,12 +22,13 @@ object PersonalVpnLabPlan {
         roster: PersonalVpnRoster,
         port: Int,
         targets: List<PersonalVpnProtectedEgressCompiler.Target>,
+        listenIpv4: String? = null,
     ): Outcome<PersonalVpnProtectedEgressCompiler.Document> {
         if (identity.publicKey != roster.serverPublicKey) {
             return Outcome.failure(DiagCode.PAIRING_REFUSED, "реестр принадлежит другой идентичности WireGuard")
         }
         return PersonalVpnProtectedEgressCompiler.compile(
-            identity, roster.peers.map { PersonalVpnLabCompiler.Peer(it.publicKey, it.slot) }, port, targets,
+            identity, roster.peers.map { PersonalVpnLabCompiler.Peer(it.publicKey, it.slot) }, port, targets, listenIpv4,
         )
     }
 }

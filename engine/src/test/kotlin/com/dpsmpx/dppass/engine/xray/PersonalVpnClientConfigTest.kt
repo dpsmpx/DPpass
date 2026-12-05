@@ -26,6 +26,13 @@ class PersonalVpnClientConfigTest {
         assertFalse(document.toString().contains(client.keyForCompiler()))
     }
 
+    @Test fun explicitPrivateWifiEndpointAllowedButInnerNetworkIsNot() {
+        val lan = a.copy(endpoint = "192.168.1.12")
+        assertTrue(PersonalVpnClientConfig.encode(lan).isSuccess)
+        assertTrue(PersonalVpnClientConfig.compile(client, lan, a.serverId).isSuccess)
+        assertFalse(PersonalVpnClientConfig.encode(a.copy(endpoint = "10.214.128.1")).isSuccess)
+    }
+
     @Test fun rejectMismatchedFingerprintAndClient() {
         assertFalse(PersonalVpnClientConfig.compile(server, a, a.serverId).isSuccess)
         assertFalse(PersonalVpnClientConfig.compile(client, a, "0".repeat(64)).isSuccess)

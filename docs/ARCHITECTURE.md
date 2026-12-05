@@ -87,6 +87,11 @@ D-163/164: отдельная debug APK с verified personal VPN worker,
 storage gate до подтверждённого Stop, физический network binding,
 никакого публичного listener или автоматического восстановления.
 
+D-165/166/167: experimental Wi-Fi ingress is exact private IPv4;
+explicit IPv4 target policy and Android non-default route veto.
+Bounded per-peer traffic snapshot over private IPC; stop-and-revoke
+commits only after worker Wait, under the exclusive lease.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

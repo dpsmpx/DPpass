@@ -1,6 +1,9 @@
 package com.dpsmpx.dppass.app.ui
 
 import android.app.AlertDialog
+import android.net.ConnectivityManager
+import android.widget.CheckBox
+import com.dpsmpx.dppass.app.PersonalVpnPhysicalNetwork
 import android.text.InputType
 import android.view.View
 import com.dpsmpx.dppass.R
@@ -18,8 +21,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Local public-key management and opt-in debug-only loopback experiment.
- * Readiness does not report connected clients or external reachability. */
+/** Local public-key management and opt-in debug-only loopback or Wi-Fi experiment.
+ * Traffic activity is not a current handshake or external reachability claim. */
 internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal_vpn_title) {
     private val panel = Ui.column(context, 12)
     private var shown = false
@@ -85,6 +88,22 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
             }
             panel.addView(Ui.text(context, R.style.Text_DPpass_Body, context.getString(label)))
             if (runtime.id != null) {
+                runtime.listener?.let { listener ->
+                    panel.addView(Ui.text(context, R.style.Text_DPpass_Body, listener).apply { setTextIsSelectable(true) })
+                }
+                if (runtime.phase == PersonalVpnRunOwner.Phase.READY) {
+                    panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_traffic_note)))
+                    for (peer in runtime.traffic) {
+                        val activity = context.getString(if (peer.slot in runtime.activeSlots) R.string.personal_vpn_traffic_active else R.string.personal_vpn_traffic_quiet)
+                        panel.addView(Ui.ListRow(context, R.drawable.ic_key, context.getString(
+                            R.string.personal_vpn_traffic_row, peer.slot, peer.uplink, peer.downlink,
+                        )).subtitle(activity).trailing(Ui.iconButton(context, R.drawable.ic_delete, context.getString(R.string.personal_vpn_stop_revoke)) {
+                            confirmAction(R.string.personal_vpn_stop_revoke, context.getString(R.string.personal_vpn_stop_revoke_note, peer.slot)) {
+                                PersonalVpnProcessHost.stopAndRevoke(runtime.id, peer.slot)
+                            }
+                        }), Ui.matchWidth())
+                    }
+                }
                 panel.addView(Ui.button(context, R.string.personal_vpn_lab_stop, Ui.Style.OUTLINE).apply {
                     isEnabled = runtime.phase != PersonalVpnRunOwner.Phase.STOPPING
                     setOnClickListener { PersonalVpnProcessHost.stop(runtime.id) }
@@ -153,8 +172,20 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
         if (!shown || working || PersonalVpnProcessHost.state.value.id != null) return
         val port = Ui.field(context, R.string.personal_vpn_port, InputType.TYPE_CLASS_NUMBER).apply { setText("51820") }
         val dns = Ui.field(context, R.string.personal_vpn_dns)
+        val wifi = PersonalVpnPhysicalNetwork.wifiAddress(context.getSystemService(ConnectivityManager::class.java))
+        val lan = CheckBox(context).apply {
+            text = context.getString(R.string.personal_vpn_lan_enable, wifi ?: "—")
+            isEnabled = wifi != null
+        }
+        val targets = Ui.field(context, R.string.personal_vpn_targets, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
+            isSingleLine = false
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            minLines = 3
+        }
         val body = Ui.column(context, 12).apply {
             addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_lab_confirm)))
+            addView(lan, Ui.matchWidth())
+            addView(targets, Ui.matchWidth())
             addView(port, Ui.matchWidth())
             addView(dns, Ui.matchWidth())
         }
@@ -165,7 +196,7 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 if (!shown || working) return@setPositiveButton
                 val p = port.text.toString().toIntOrNull()
-                if (p == null || !PersonalVpnAndroidService.launch(context, p, dns.text.toString().trim())) {
+                if (p == null || !PersonalVpnAndroidService.launch(context, p, dns.text.toString().trim(), if (lan.isChecked) wifi else null, targets.text.toString())) {
                     host.toast(context.getString(R.string.personal_vpn_lab_failed))
                 }
             }.show())

@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/binary"
+	"fmt"
 	"errors"
 	"io"
 	"net"
@@ -17,6 +19,8 @@ import (
 	"time"
 
 	"github.com/dpsmpx/dppass/tools/xray/workerproc"
+	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/stats"
 	xnet "github.com/xtls/xray-core/common/net"
 	_ "github.com/xtls/xray-core/proxy/freedom"
 	"github.com/xtls/xray-core/transport/internet"
@@ -39,6 +43,7 @@ type egressDocument struct {
 	Version int `json:"version"`
 	Lab json.RawMessage `json:"lab"`
 	Targets []target `json:"targets"`
+	ListenIPv4 string `json:"listen_ipv4,omitempty"`
 }
 type routeKey struct {
 	Addr netip.AddrPort
@@ -82,6 +87,12 @@ func makePolicy(targets []target,fixture bool) (map[routeKey]bool,error) {
 	return out,nil
 }
 
+// Only exact RFC1918 addresses may be exposed by the experimental worker.
+// Exclude the inner client subnet. The platform must prove address ownership.
+func lanIPv4(ip netip.Addr)bool {
+	return ip.Is4() && ip.IsPrivate() && !netip.MustParsePrefix("10.214.128.0/24").Contains(ip)
+}
+
 // Compile validated lab document into exact destination rules; default
 // blackhole stays first. A second independent check happens at socket open.
 func compileEgress(raw []byte,fixture bool) ([]byte,map[routeKey]bool,error) {
@@ -89,7 +100,12 @@ func compileEgress(raw []byte,fixture bool) ([]byte,map[routeKey]bool,error) {
 	dec:=json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var d egressDocument
-	if dec.Decode(&d)!=nil || dec.Decode(new(any))!=io.EOF || d.Version!=1 { return nil,nil,errEgress }
+	if dec.Decode(&d)!=nil || dec.Decode(new(any))!=io.EOF || (d.Version!=1 && d.Version!=2) { return nil,nil,errEgress }
+	if d.Version==1 && d.ListenIPv4!="" {return nil,nil,errEgress}
+	if d.Version==2 {
+		ip,err:=netip.ParseAddr(d.ListenIPv4)
+		if err!=nil || ip.String()!=d.ListenIPv4 || (!lanIPv4(ip) && !(fixture && ip==netip.MustParseAddr("127.0.0.2"))) {return nil,nil,errEgress}
+	}
 	lab,err:=compileLab(d.Lab)
 	if err!=nil { return nil,nil,err }
 	defer clear(lab)
@@ -97,6 +113,9 @@ func compileEgress(raw []byte,fixture bool) ([]byte,map[routeKey]bool,error) {
 	if err!=nil { return nil,nil,err }
 	var root map[string]any
 	if json.Unmarshal(lab,&root)!=nil { return nil,nil,errEgress }
+	if d.Version==2 {root["inbounds"].([]any)[0].(map[string]any)["listen"]=d.ListenIPv4}
+	root["stats"]=map[string]any{}
+	root["policy"]=map[string]any{"levels":map[string]any{"0":map[string]any{"statsUserUplink":true,"statsUserDownlink":true}}}
 	routes:=make([]any,0,len(d.Targets))
 	rules:=make([]any,0,len(d.Targets)+1)
 	for _,t:=range d.Targets {
@@ -186,14 +205,45 @@ func runProtected(in io.Reader,out io.Writer,fixture bool,remap func(routeKey)ne
 	_ = fd.Close()
 	if err!=nil { return errEgress }
 	defer protector.Close()
-	return workerproc.ServeConfigured(in,out,func(raw []byte)(io.Closer,error){
+	var instance *core.Instance
+	var slots []byte
+	return workerproc.ServeConfiguredWithSnapshot(in,out,func(raw []byte)(io.Closer,error){
 		payload,policy,err:=compileEgress(raw,fixture)
 		if err!=nil { return nil,err }
 		defer clear(payload)
-		d:=&egressDialer{policy:policy,protect:protector.Protect,slots:make(chan struct{},maxActiveSockets),fixtureMap:remap}
-		internet.UseAlternativeSystemDialer(d)
-		instance,err:=startCore(payload)
+		dialer:=&egressDialer{policy:policy,protect:protector.Protect,slots:make(chan struct{},maxActiveSockets),fixtureMap:remap}
+		internet.UseAlternativeSystemDialer(dialer)
+		var d egressDocument
+		if json.Unmarshal(raw,&d)!=nil{return nil,errEgress}
+		var lab labDocument
+		if json.Unmarshal(d.Lab,&lab)!=nil{return nil,errEgress}
+		for _,p:=range lab.Inbounds[0].Settings.Peers {
+			slot,err:=strconv.Atoi(p.Email[5:])
+			if err!=nil || slot<2 || slot>17{return nil,errEgress}
+			slots=append(slots,byte(slot))
+		}
+		instance,err=startCore(payload)
 		if err!=nil { return nil,err }
 		return &protectedCore{Closer:instance,protector:protector},nil
-	})
+	},func()([]byte,error){return peerSnapshot(instance,slots)})
+}
+
+// Snapshot contains only version, slot and counters from Xray's authenticated
+// WireGuard user dispatch. No IP, key, destination, timestamps or handshake
+// inference. Counters may include attempts ultimately blocked by routing.
+func peerSnapshot(instance *core.Instance,slots []byte)([]byte,error){
+	if instance==nil || len(slots)<1 || len(slots)>16{return nil,errEgress}
+	manager,ok:=instance.GetFeature(stats.ManagerType()).(stats.Manager)
+	if !ok{return nil,errEgress}
+	out:=[]byte{1,byte(len(slots))}
+	for _,slot:=range slots{
+		out=append(out,slot)
+		for _,direction:=range []string{"uplink","downlink"}{
+			var value int64
+			if c:=manager.GetCounter(fmt.Sprintf("user>>>peer-%d>>>traffic>>>%s",slot,direction));c!=nil{value=c.Value()}
+			if value<0{return nil,errEgress}
+			out=binary.BigEndian.AppendUint64(out,uint64(value))
+		}
+	}
+	return out,nil
 }

@@ -367,6 +367,7 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartVerifiedWorker(
 type personalVpnSupervisor interface {
 	StartProtected(context.Context, []byte, func(int)bool) error
 	Running() bool
+	Snapshot(context.Context)([]byte,error)
 	Stop(context.Context) error
 }
 var personalWorker personalVpnSupervisor
@@ -401,6 +402,16 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnRunning(env *C.
 	defer jmu.Unlock()
 	if personalWorker!=nil && personalWorker.Running(){return C.JNI_TRUE}
 	return C.JNI_FALSE
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnSnapshot
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnSnapshot(env *C.JNIEnv,_ C.jclass) C.jbyteArray {
+	jmu.Lock()
+	defer jmu.Unlock()
+	if personalWorker==nil{return 0}
+	data,err:=personalWorker.Snapshot(context.Background())
+	if err!=nil || len(data)<2 || len(data)>274{return 0}
+	return newBytes(env,data)
 }
 
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnStop

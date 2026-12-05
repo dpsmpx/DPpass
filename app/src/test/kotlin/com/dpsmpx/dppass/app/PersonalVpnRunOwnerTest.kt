@@ -8,6 +8,28 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PersonalVpnRunOwnerTest {
+    @Test fun exactGenerationActivityAndRevocation() {
+        val o = PersonalVpnRunOwner { 0 }
+        val r = assertNotNull(o.offer(51820, "1.1.1.1", "192.168.1.12"))
+        o.take(r.id)
+        assertTrue(o.ready(r))
+        val peer = com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic(2, 10, 20)
+        assertTrue(o.traffic(r, listOf(peer)))
+        assertEquals(setOf(2), o.state.value.activeSlots)
+        assertTrue(o.traffic(r, listOf(peer)))
+        assertEquals(emptySet(), o.state.value.activeSlots)
+        assertFalse(o.traffic(r, listOf(peer.copy(uplink = 1))))
+        assertFalse(o.requestRevocation("wrong", 2))
+        assertFalse(o.requestRevocation(r.id, 3))
+        assertTrue(o.requestRevocation(r.id, 2))
+        assertEquals(2, r.revokeSlot.get())
+        assertFalse(o.traffic(r, listOf(peer)))
+        assertFalse(o.requestRevocation(r.id, 2))
+        o.finish(r, cleaned = false, failed = false)
+        assertEquals(r, o.retry(r.id))
+        assertEquals(2, r.revokeSlot.get())
+    }
+
     @Test fun ticketIsSingleUseAndExpires() {
         var now = 0L
         val o = PersonalVpnRunOwner { now }

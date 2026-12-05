@@ -17,9 +17,11 @@ internal object PersonalVpnProcessHost {
     val owner = PersonalVpnRunOwner(SystemClock::elapsedRealtime)
     val state = owner.state
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var appContext: Context? = null
 
     fun start(context: Context, r: PersonalVpnRunOwner.Request) {
         val app = context.applicationContext
+        appContext = app
         scope.launch {
             var lease = false
             var attempted = false
@@ -35,12 +37,15 @@ internal object PersonalVpnProcessHost {
                 lease = true
                 val graph = AppGraph.graph(app)
                 val artifact = AndroidPersonalVpnArtifact.resolve(app).valueOrNull()
-                val network = PersonalVpnPhysicalNetwork.select(app.getSystemService(ConnectivityManager::class.java))
                 val targets = PersonalVpnProtectedEgressCompiler.Transport.entries.map {
                     PersonalVpnProtectedEgressCompiler.Target(r.dns, 53, it, dns = true)
-                }
-                val plan = graph.personalVpn.protectedPlan(r.port, targets).valueOrNull()
-                if (artifact == null || network == null || plan == null) {
+                } + r.additionalTargets
+                val network = PersonalVpnPhysicalNetwork.select(
+                    app.getSystemService(ConnectivityManager::class.java), r.listenIpv4, targets,
+                )
+                val plan = graph.personalVpn.protectedPlan(r.port, targets, r.listenIpv4).valueOrNull()
+                val expectedSlots = graph.personalVpn.inspect().valueOrNull()?.peers?.map { it.slot }?.sorted()
+                if (artifact == null || network == null || plan == null || expectedSlots.isNullOrEmpty()) {
                     failed = true
                     return@launch
                 }
@@ -60,6 +65,11 @@ internal object PersonalVpnProcessHost {
                         failed = true
                         break
                     }
+                    val traffic = PersonalVpnNative.snapshot()
+                    if (traffic == null || traffic.map { it.slot } != expectedSlots || !owner.traffic(r, traffic)) {
+                        failed = !r.cancelled.get()
+                        break
+                    }
                     delay(1_000)
                 }
             } catch (_: Exception) {
@@ -67,7 +77,10 @@ internal object PersonalVpnProcessHost {
             } finally {
                 owner.stopping(r)
                 val cleaned = !attempted || stopNative()
-                if (cleaned && lease) AppGraph.storageRecovery.releasePersonalVpnServer()
+                if (cleaned && lease) {
+                    if (!revokeAfterStop(r)) failed = true
+                    AppGraph.storageRecovery.releasePersonalVpnServer()
+                }
                 owner.finish(r, cleaned, failed)
             }
         }
@@ -79,13 +92,27 @@ internal object PersonalVpnProcessHost {
         false
     }
 
+    fun stopAndRevoke(id: String?, slot: Int): Boolean = owner.requestRevocation(id, slot)
+
+    private fun revokeAfterStop(r: PersonalVpnRunOwner.Request): Boolean {
+        val slot = r.revokeSlot.get()
+        if (slot == 0) return true
+        val context = appContext ?: return false
+        return try {
+            AppGraph.graph(context).personalVpn.revokeSlotAfterStop(slot).isSuccess
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun stop(id: String?) {
         owner.stop(id)
         val r = owner.retry(id) ?: return
         scope.launch {
             val cleaned = stopNative()
+            val revoked = if (cleaned) revokeAfterStop(r) else false
             if (cleaned) AppGraph.storageRecovery.releasePersonalVpnServer()
-            owner.finish(r, cleaned, failed = false)
+            owner.finish(r, cleaned, failed = cleaned && !revoked)
         }
     }
 }
