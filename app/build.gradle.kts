@@ -110,12 +110,14 @@ android {
         // (экран «О программе», уведомление на своём экране) — @string/app_name.
         manifestPlaceholders["appLabel"] = AppIdentity.STABLE.label
         manifestPlaceholders["rootAcceptanceCandidate"] = false
+        manifestPlaceholders["rootHotspotExperiment"] = false
         // Тесты на телефоне (D-75): свой Instrumentation без AndroidX Test (D-34).
         testInstrumentationRunner = "com.dpsmpx.dppass.app.device.DeviceTestRunner"
     }
 
     buildTypes {
         debug {
+            manifestPlaceholders["rootHotspotExperiment"] = true
             if (v2flyEnabled) {
                 applicationIdSuffix = ".v2fly"
                 manifestPlaceholders["appLabel"] = "DPpass V2Fly (test)"

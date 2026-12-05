@@ -935,6 +935,7 @@
     <string name="root_share_retry_cleanup">Retry session cleanup</string>
     <string name="root_share_stop_confirm">Stop this exact experimental session? Unrelated persisted records are not deleted.</string>
     <string name="root_share_stop_refused">Command not accepted. Check current status.</string>
+    <string name="root_share_experiment_notice">Experimental session; not physical acceptance</string>
     <string name="root_share_permissions">Prepare Wi-Fi permissions for the ROOT router</string>
     <string name="root_share_permissions_ready">Permissions granted. The router has not been started.</string>
     <string name="root_share_check">Check ROOT router readiness</string>

@@ -26,6 +26,12 @@ internal class RootHotspotServiceCoordinator(
     fun start(
         mode: RootHotspotAdmission.Mode,
         factory: (RootHotspotLifecycle.Request) -> RootHotspotServiceOwner.Runtime,
+    ): Boolean = start(mode, completed = {}, factory = factory)
+
+    fun start(
+        mode: RootHotspotAdmission.Mode,
+        completed: () -> Unit,
+        factory: (RootHotspotLifecycle.Request) -> RootHotspotServiceOwner.Runtime,
     ): Boolean {
         synchronized(monitor) {
             if (queuedStart || owner.snapshot().state != RootHotspotServiceOwner.State.IDLE) return false
@@ -46,6 +52,7 @@ internal class RootHotspotServiceCoordinator(
                 } finally {
                     synchronized(monitor) { queuedStart = false }
                     report()
+                    try { completed() } catch (_: Exception) { }
                 }
             }
             true

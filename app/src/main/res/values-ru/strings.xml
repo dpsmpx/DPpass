@@ -964,6 +964,7 @@
     <string name="root_share_retry_cleanup">Повторить очистку сессии</string>
     <string name="root_share_stop_confirm">Остановить именно текущую экспериментальную сессию? Чужие сохранённые записи не удаляются.</string>
     <string name="root_share_stop_refused">Команда не принята. Проверьте текущее состояние.</string>
+    <string name="root_share_experiment_notice">Экспериментальная сессия; не физическая приёмка</string>
     <string name="root_share_permissions">Подготовить разрешения Wi-Fi для ROOT-роутера</string>
     <string name="root_share_permissions_ready">Разрешения выданы. Роутер не запущен.</string>
     <string name="root_share_check">Проверить готовность ROOT-роутера</string>

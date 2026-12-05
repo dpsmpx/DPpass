@@ -100,6 +100,20 @@ class RootHotspotServiceCoordinatorTest {
         assertFalse(f.start())
     }
 
+    @Test fun completionRunsAfterRefusedStartWithoutPublishingReady() {
+        val f = Fixture()
+        var completed = false
+        assertTrue(f.host.start(RootHotspotAdmission.Mode.VPN, completed = {
+            assertEquals(RootHotspotServiceOwner.State.IDLE, f.host.snapshot().state)
+            completed = true
+        }) { RootHotspotUnstartedRuntime })
+        assertFalse(completed)
+        f.worker.next()
+        assertTrue(completed)
+        assertTrue(f.statuses.none { it.state == RootHotspotServiceOwner.State.READY })
+        assertTrue(f.worker.timers.isEmpty())
+    }
+
     @Test fun schedulerFailureNeverPublishesReady() {
         val f = Fixture()
         f.worker.rejectTimers = true

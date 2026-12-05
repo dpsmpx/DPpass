@@ -43,3 +43,18 @@ python3 tools/device/summarize_hotspot_field.py --journal hotspot.json > hotspot
 Проверка TUN, клиентских пакетов, fail-closed, очистки и offload
 должна опираться на независимые наблюдения в стенде D-120.
 Синтетические тесты проверяют только валидатор и сводку.
+
+## Проверка Android Service без изменения сети
+
+В debug APK и соответствующем androidTest APK отдельный ручной тест
+`RootHotspotManual.foregroundSyntheticLifecycle` запускает сервис с
+синтетическим runtime и проверяет READY и точную остановку при уничтожении
+сервиса. Не использует ROOT, AP, TUN, реальную подписку или сетевые пакеты.
+Запускать только на тестовом устройстве без действующего туннеля:
+
+```sh
+adb shell am instrument -w -e tests RootHotspotManual.foregroundSyntheticLifecycle com.dpsmpx.dppass.test/com.dpsmpx.dppass.app.device.DeviceTestRunner
+```
+
+Для вариантов с suffix использовать фактический applicationId тестового
+APK. Это не заменяет полевой журнал и не подтверждает реальную раздачу.

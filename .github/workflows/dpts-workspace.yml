@@ -4,6 +4,10 @@ on:
     paths:
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/Dpts*.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/RootHotspotDiagnosticSlot.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/RootHotspot*Service*.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/RootHotspotService*Test.kt'
+      - 'app/src/main/AndroidManifest.xml'
+      - 'app/build.gradle.kts'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/RootHotspotDiagnosticsScreen.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/ShareScreen.kt'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/RootHotspotDiagnosticSlotTest.kt'
@@ -83,6 +87,7 @@ jobs:
           --tests com.dpsmpx.dppass.app.PendingDocumentExportTest
           --tests com.dpsmpx.dppass.app.RootHotspotDiagnosticSlotTest
           --tests com.dpsmpx.dppass.app.RootHotspotServiceOwnerTest
+          --tests com.dpsmpx.dppass.app.RootHotspotServiceLaunchTest
           --tests com.dpsmpx.dppass.app.RootHotspotServiceCoordinatorTest
           --tests com.dpsmpx.dppass.app.RootHotspotServiceHealthTest
           --tests com.dpsmpx.dppass.app.RootHotspotReadinessTest
