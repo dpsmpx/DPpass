@@ -194,7 +194,7 @@ class ConnectionOrchestrator(
             }
             // Локальный прокси не поднялся (D-95): порт занят на этом устройстве — у
             // следующих кандидатов то же, а сервер ни при чём. Так же — TUN ядра (D-97).
-            if ((t is Try.Fail && t.firewallStartFailed) ||
+            if (t.firewallStartFailed ||
                 failure.code == DiagCode.LOCAL_PROXY_UNAVAILABLE || failure.code == DiagCode.TUN_ESTABLISH_FAILED
             ) {
                 log.diagnostic(failure)

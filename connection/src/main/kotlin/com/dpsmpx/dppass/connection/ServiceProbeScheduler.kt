@@ -96,6 +96,23 @@ class ServiceProbeScheduler(
 
     /** A completion is accepted once, only for the current unexpired
      * reservation. User-flow first-byte/close events must never call this. */
+    /** Check without consuming the reservation. An executor must use the
+     * actual current scope, not the scope copied from an old ticket. */
+    @Synchronized
+    fun isCurrent(scope: ServiceProbeScope, ticket: ServiceProbeTicket): Boolean {
+        val now = now() ?: return false
+        return synchronize(scope, now) && active?.ticket === ticket && now < ticket.deadlineMillis
+    }
+
+    /** Abandon only this exact reservation, without entering an old epoch.
+     * Budget is never refunded. */
+    @Synchronized
+    fun abandon(ticket: ServiceProbeTicket): Boolean {
+        if (active?.ticket !== ticket) return false
+        active = null
+        return true
+    }
+
     @Synchronized
     fun complete(scope: ServiceProbeScope, ticket: ServiceProbeTicket, result: ServiceProbeOutcome): Boolean {
         val now = now() ?: return false
