@@ -50,6 +50,8 @@ on:
       - 'app/build.gradle.kts'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PortableArchive*.kt'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/PortableArchiveDocumentTest.kt'
+      - 'app/src/androidTest/kotlin/com/dpsmpx/dppass/app/device/PortableArchiveDeviceTests.kt'
+      - 'app/src/androidTest/kotlin/com/dpsmpx/dppass/app/device/DeviceTests.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/RootDpiExecutor.kt'
       - 'desktop/build.gradle.kts'
       - '.github/workflows/zapret2-auto-regression.yml'
@@ -220,6 +222,11 @@ jobs:
         run: |
           bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests '*V2FlyTunOwnerTest' --tests '*PortableArchiveDocumentTest' --tests '*StorageRecoveryGateTest' \
             -Pdppass.nativeAbis=arm64-v8a -Pdppass.v2flyCandidateDir="$RUNNER_TEMP/v2fly-arm64"
+      - name: Compile synthetic Android instrumentation acceptance
+        run: |
+          python3 tools/hostcheck/check_device_tests.py
+          bash tools/ci/gradle-resolution-retry.sh :app:assembleDebugAndroidTest \
+            -Pdppass.nativeAbis=arm64-v8a -Pdppass.v2flyCandidateDir="$RUNNER_TEMP/v2fly-arm64"
       - name: Assemble isolated developer APK
         run: |
           bash tools/ci/gradle-resolution-retry.sh :app:assembleDebug \
@@ -244,6 +251,12 @@ jobs:
           cp "$apk" "$RUNNER_TEMP/v2fly-debug-apk/DPpass-V2Fly-arm64-debug.apk"
           cp "$RUNNER_TEMP/v2fly-arm64/manifest.json" "$RUNNER_TEMP/v2fly-debug-apk/worker-manifest.json"
           (cd "$RUNNER_TEMP/v2fly-debug-apk" && sha256sum DPpass-V2Fly-arm64-debug.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b2-arm64-instrumentation
+          path: app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: v2fly-arm64-debug-apk

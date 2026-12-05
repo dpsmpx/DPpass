@@ -8,6 +8,24 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 
 class PortableArchiveCipherTest {
+    /** Independently generated with Python hashlib.pbkdf2_hmac and AESGCM.
+     * Fixed salt/nonce belong only to the fixture, never to export.
+     */
+    @Test
+    fun independentUtf8PasswordVector() {
+        val hex = "4450505355423031000102030405060708090a0b0c0d0e0f101112131415161718191a1b590e946d021cb09139381b5f9b91d3db9a8e0301cea66ac68c3c0f9053fe2906b0750ae75d852078cafa2cd54311a6367032a5"
+        val archive = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val password = "DPpass тестовый пароль 🔐".toCharArray()
+        try {
+            assertContentEquals(
+                "synthetic archive: подписка".encodeToByteArray(),
+                PortableArchiveCipher.open(archive, password).valueOrNull(),
+            )
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
     @Test
     fun roundTripAndTampering() {
         val password = "Длинный тестовый пароль 42".toCharArray()

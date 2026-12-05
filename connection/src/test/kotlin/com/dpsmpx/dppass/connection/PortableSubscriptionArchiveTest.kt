@@ -1,17 +1,23 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.core.ManualClock
+import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.mock.MockBackendCompiler
 import com.dpsmpx.dppass.engine.mock.MockBehavior
 import com.dpsmpx.dppass.engine.mock.MockProxyEngine
 import com.dpsmpx.dppass.storage.BlobStore
 import com.dpsmpx.dppass.storage.EncryptingBlobStore
+import com.dpsmpx.dppass.storage.FileBlobStore
 import com.dpsmpx.dppass.storage.InMemoryBlobStore
 import com.dpsmpx.dppass.storage.KeyProvider
 import com.dpsmpx.dppass.subscriptions.SubscriptionRequest
 import com.dpsmpx.dppass.subscriptions.SubscriptionFetcher
 import com.dpsmpx.dppass.subscriptions.FetchedPayload
+import com.dpsmpx.dppass.subscriptions.HttpsSubscriptionFetcher
+import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import com.dpsmpx.dppass.tunnel.PlatformTraits
 import kotlin.test.Test
@@ -156,6 +162,120 @@ class PortableSubscriptionArchiveTest {
             assertEquals(PortableMergeResult(0, 2), dest.subscriptions.mergePortableSources(preview, PortableRegistrationMode.NEW_REGISTRATION).valueOrNull())
         } finally {
             password.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun reinstallWithNewLocalKeyKeepsOneProviderRegistration() = runBlocking<Unit> {
+        val root = Files.createTempDirectory("dppass-portable-reinstall")
+        val password = "DPpass тестовый пароль 🔐".toCharArray()
+        try {
+            val oldDir = root.resolve("old").toFile()
+            val old = core(1, FileBlobStore(oldDir))
+            val provider = SingleDeviceProvider()
+            val id = assertNotNull(old.subscriptions.add("https://sub.example.test/synthetic", "test").valueOrNull()).id
+            assertTrue(old.subscriptions.setDeviceId(id, true).isSuccess)
+            val registration = assertNotNull(old.subscriptions.state().valueOrNull()?.find(id)?.deviceId)
+            val first = assertNotNull(old.subscriptions.refresh(id, provider.fetcher, "test").valueOrNull())
+            assertTrue(first.applied)
+            assertEquals(1, provider.registeredCount)
+            assertEquals(1, provider.requests)
+            val config = assertNotNull(old.activation.state.activeConfig)
+            val profile = config.profiles.single().id
+            val archive = assertNotNull(old.subscriptions.exportPortable(password, true, profile).valueOrNull())
+            val archivePath = root.resolve("backup.dppsub")
+            Files.write(archivePath, archive)
+            archive.fill(0)
+            assertTrue(oldDir.deleteRecursively())
+            assertFalse(oldDir.exists())
+
+            val raw = FileBlobStore(root.resolve("new").toFile())
+            val same = core(2, raw)
+            val bytes = Files.readAllBytes(archivePath)
+            val wrong = "incorrect archive password".toCharArray()
+            try {
+                assertIs<Outcome.Failure>(PortableSubscriptionArchive.inspect(bytes, wrong))
+            } finally { wrong.fill('\u0000') }
+            assertNull(raw.read(SubscriptionBook.KEY).valueOrNull())
+            assertNull(raw.read(ActivationStore.KEY).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
+            bytes.fill(0)
+            assertEquals(1, provider.requests)
+            val restored = assertNotNull(same.subscriptions.restorePortableWithConfig(
+                preview, PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS,
+            ).valueOrNull())
+            assertEquals(profile, restored.selectedProfile)
+            assertEquals(config, same.activation.state.activeConfig)
+            assertEquals(1, provider.requests)
+            assertNull(same.subscriptions.nextDueMillis())
+            val restarted = core(2, raw)
+            restarted.restore()
+            assertEquals(registration, restarted.subscriptions.state().valueOrNull()?.find(id)?.deviceId)
+            val refreshed = assertNotNull(restarted.subscriptions.refresh(id, provider.fetcher, "test").valueOrNull())
+            assertTrue(refreshed.applied)
+            assertEquals(2, provider.requests)
+            assertEquals(1, provider.registeredCount)
+            assertEquals(config.profiles, restarted.activation.state.activeConfig?.profiles)
+            val stored = assertNotNull(raw.read(SubscriptionBook.KEY).valueOrNull())
+            assertFalse(stored.toString(Charsets.ISO_8859_1).contains(registration.reveal()))
+            assertFalse(stored.toString(Charsets.ISO_8859_1).contains("https://sub.example.test/synthetic"))
+
+            // An import onto another device must not send the old identity.
+            val other = core(3, FileBlobStore(root.resolve("other").toFile()))
+            assertTrue(other.subscriptions.restorePortableSources(preview, PortableRegistrationMode.NEW_REGISTRATION).isSuccess)
+            assertNull(other.subscriptions.state().valueOrNull()?.find(id)?.deviceId)
+            val refused = assertNotNull(other.subscriptions.refresh(id, provider.fetcher, "test").valueOrNull())
+            assertTrue(refused.diagnostics.any { it.code == DiagCode.SUBSCRIPTION_DEVICE_ID_REQUIRED })
+            assertTrue(other.subscriptions.setDeviceId(id, true).isSuccess)
+            val denied = assertNotNull(other.subscriptions.refresh(id, provider.fetcher, "test").valueOrNull())
+            assertTrue(denied.diagnostics.any { it.code == DiagCode.SUBSCRIPTION_DEVICE_LIMIT_REACHED })
+            assertEquals(4, provider.requests)
+            assertEquals(1, provider.registeredCount)
+            assertNull(other.activation.state.activeConfig)
+        } finally {
+            password.fill('\u0000')
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    /** In-memory HTTPS adapter: the real fetcher writes actual request headers,
+     * but no socket, real account or vendor service is involved.
+     */
+    private class SingleDeviceProvider {
+        private var registered: String? = null
+        var requests: Int = 0
+            private set
+        val registeredCount: Int get() = if (registered == null) 0 else 1
+
+        val fetcher = HttpsSubscriptionFetcher(ManualClock(1_000)) { url ->
+            requests++
+            object : HttpURLConnection(url) {
+                private val headers = mutableMapOf<String, String>()
+                private var denial: String? = null
+                override fun setRequestProperty(key: String, value: String) {
+                    headers[key] = value
+                }
+                override fun getResponseCode(): Int {
+                    val candidate = headers[SubscriptionRequest.DEVICE_ID_HEADER]
+                    denial = when {
+                        candidate.isNullOrEmpty() -> "x-hwid-not-supported"
+                        registered != null && candidate != registered -> "x-hwid-max-devices-reached"
+                        else -> null
+                    }
+                    if (denial != null) return 404
+                    registered = candidate
+                    return 200
+                }
+                override fun getHeaderFields(): Map<String?, List<String>> =
+                    denial?.let { mapOf(it to listOf("true")) } ?: emptyMap()
+                override fun getInputStream() = ByteArrayInputStream(
+                    "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
+                )
+                override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+            }
         }
     }
 
