@@ -283,7 +283,10 @@ func (d *trackingDispatcher) forcedRoute(ctx context.Context) string {
 func (d *trackingDispatcher) Dispatch(ctx context.Context, dest xnet.Destination) (*transport.Link, error) {
 	ctx, flow, err := d.admission.admit(ctx, dest)
 	if err != nil { return nil, err }
-	ctx, c := tracker.open(ctx, dest, d.forcedRoute(ctx))
+	var c *trackedConn
+	if ctx.Value(serviceProbeContextKey{}) == nil {
+		ctx, c = tracker.open(ctx, dest, d.forcedRoute(ctx))
+	}
 	link, err := d.inner.Dispatch(ctx, dest)
 	if err != nil || link == nil {
 		if c != nil { c.finish(true) }

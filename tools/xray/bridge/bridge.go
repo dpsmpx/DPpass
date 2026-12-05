@@ -272,6 +272,7 @@ func startCoreWithAdmission(config []byte, tun Tun, p Protector, next coreCompan
 		return rollbackCoreStart(inst, coreFD, tun, fail(KindStart, "worker generation retired during startup"))
 	}
 	current, uplink, downlink = inst, up, down
+	advanceServiceProbeGeneration()
 	return nil
 }
 
