@@ -1186,6 +1186,14 @@
     <string name="portable_confirm">Confirm offline import</string>
     <string name="portable_full_done">Restored %1$d subscriptions and %2$d profiles. Auto-update is off.</string>
     <string name="portable_merge_done">Added: %1$d; existing skipped: %2$d. No network request made.</string>
+    <string name="service_probe_title">Measure service</string>
+    <string name="service_probe_unavailable">Requires an ordinary Xray local proxy session, learning enabled, and an exact allowed domain in the active profile.</string>
+    <string name="service_probe_confirm">Send one HTTPS HEAD request to %1$s:443? Up to 10 seconds and 16 KiB of TLS stream data. DNS and tunnel overhead are excluded. Normal routing is used; no server switching.</string>
+    <string name="service_probe_success">Verified HTTPS response: %1$d ms, %2$d TLS bytes. Observation recorded locally.</string>
+    <string name="service_probe_limit">Probe budget, interval or active reservation prevents this request. Try later.</string>
+    <string name="service_probe_busy">Another probe is running.</string>
+    <string name="service_probe_stale">Network, session or profile changed. Review the destination again.</string>
+    <string name="service_probe_unverified">No verified result. Server rating was not changed.</string>
     <string name="service_title">Adaptive profiles</string>
     <string name="service_warning">Experimental: ordinary Xray, IP rules in TUN and explicit destinations in local proxy. ROOT, relay, sharing, V2Fly and traffic outside the scope are not covered. No automatic switching yet. Learning requires the analyzer.</string>
     <string name="service_firewall_on">Enable firewall</string>

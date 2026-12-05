@@ -12,6 +12,8 @@ import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.connection.ServiceFirewallStatus
 import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.connection.ServiceProfileEditor
+import com.dpsmpx.dppass.connection.ServiceProbeChoice
+import com.dpsmpx.dppass.connection.ServiceProbeRequestStatus
 import com.dpsmpx.dppass.connection.ServiceProfileState
 import com.dpsmpx.dppass.connection.ServiceSelectorText
 import com.dpsmpx.dppass.diagnostics.Outcome
@@ -66,6 +68,43 @@ class ServiceProfilesDialog(private val host: Host) {
         }
     }
 
+    private fun chooseProbe(state: ServiceProfileState) {
+        val core = host.graph?.core ?: return
+        host.scope.launch {
+            val choices = withContext(Dispatchers.IO) { core.serviceProbeController.choices(state.revision) }
+            if (choices.isEmpty()) {
+                dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_title)
+                    .setMessage(R.string.service_probe_unavailable).setPositiveButton(android.R.string.ok) { _, _ -> show() })
+                return@launch
+            }
+            dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_title)
+                .setItems(choices.map { "${it.groupName} · ${it.host}" }.toTypedArray()) { _, i ->
+                    val choice = choices[i]
+                    dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_title)
+                        .setMessage(context.getString(R.string.service_probe_confirm, choice.host))
+                        .setPositiveButton(android.R.string.ok) { _, _ -> runProbe(choice) }
+                        .setNegativeButton(android.R.string.cancel, null))
+                }.setNegativeButton(android.R.string.cancel, null))
+        }
+    }
+
+    private fun runProbe(choice: ServiceProbeChoice) {
+        val core = host.graph?.core ?: return
+        host.scope.launch {
+            val result = withContext(Dispatchers.IO) { core.serviceProbeController.run(choice) }
+            val message = when (result.status) {
+                ServiceProbeRequestStatus.RECORDED -> context.getString(R.string.service_probe_success, result.elapsedMillis ?: 0L, result.streamBytes ?: 0)
+                ServiceProbeRequestStatus.LIMIT -> label(R.string.service_probe_limit)
+                ServiceProbeRequestStatus.BUSY -> label(R.string.service_probe_busy)
+                ServiceProbeRequestStatus.STALE -> label(R.string.service_probe_stale)
+                ServiceProbeRequestStatus.UNAVAILABLE -> label(R.string.service_probe_unavailable)
+                ServiceProbeRequestStatus.UNVERIFIED -> label(R.string.service_probe_unverified)
+            }
+            dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_title).setMessage(message)
+                .setPositiveButton(android.R.string.ok) { _, _ -> show() })
+        }
+    }
+
     private fun menu(editor: ServiceProfileEditor, state: ServiceProfileState, live: ServiceFirewallStatus?) {
         val active = editor.active(state) ?: return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
@@ -93,6 +132,7 @@ class ServiceProfilesDialog(private val host: Host) {
             if (state.learningEnabled) save { editor.learning(state, false) }
             else confirm(R.string.service_learning_note) { save { editor.learning(state, true) } }
         }
+        if (state.learningEnabled) actions += label(R.string.service_probe_title) to { chooseProbe(state) }
         actions += label(R.string.service_reset) to {
             confirm(R.string.service_reset) {
                 host.graph?.core?.serviceProfiles?.clearLearning()

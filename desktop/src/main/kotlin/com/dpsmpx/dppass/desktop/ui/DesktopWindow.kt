@@ -192,7 +192,7 @@ class DesktopWindow(
                         addActionListener { SiteListsDialog.show(frame, graph.core, scope, { session.reconnectIfConnected() }) }
                     },
                 )
-                val serviceProfiles = ServiceProfilesDialog(frame, graph.core.serviceProfiles, scope, graph.core.serviceFirewall)
+                val serviceProfiles = ServiceProfilesDialog(frame, graph.core.serviceProfiles, scope, graph.core.serviceFirewall, graph.core.serviceProbeController)
                 add(JMenuItem("Адаптивные профили…").apply { addActionListener { serviceProfiles.show() } })
                 // Подключение без VPN (D-95): локальный прокси с паролем вместо TUN.
                 add(

@@ -4,6 +4,9 @@ import com.dpsmpx.dppass.connection.ServiceFirewallController
 import com.dpsmpx.dppass.connection.ServiceFirewallStatus
 import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.connection.ServiceProfileEditor
+import com.dpsmpx.dppass.connection.ServiceProbeController
+import com.dpsmpx.dppass.connection.ServiceProbeChoice
+import com.dpsmpx.dppass.connection.ServiceProbeRequestStatus
 import com.dpsmpx.dppass.connection.ServiceProfileState
 import com.dpsmpx.dppass.connection.ServiceProfiles
 import com.dpsmpx.dppass.connection.ServiceSelectorText
@@ -35,6 +38,7 @@ class ServiceProfilesDialog(
     private val service: ServiceProfiles,
     private val scope: CoroutineScope,
     private val firewall: ServiceFirewallController,
+    private val probes: ServiceProbeController,
 ) {
     private val editor = ServiceProfileEditor(service)
     private var busy = false
@@ -85,6 +89,44 @@ class ServiceProfilesDialog(
         return "Область: $area; правил: ${applied.ruleCount}; применённая ревизия: ${current.appliedSavedRevision}. $status"
     }
 
+    private fun chooseProbe(s: ServiceProfileState) {
+        if (busy) return
+        busy = true
+        scope.launch(Edt) {
+            val choices = withContext(Dispatchers.IO) { probes.choices(s.revision) }
+            busy = false
+            if (choices.isEmpty()) {
+                JOptionPane.showMessageDialog(parent, PROBE_UNAVAILABLE, "Проба сервиса", JOptionPane.INFORMATION_MESSAGE)
+                show()
+                return@launch
+            }
+            val i = choose("Проба сервиса", choices.map { "${it.groupName} · ${it.host}" },
+                "Выберите явно настроенный точный домен.")
+            if (i < 0) return@launch
+            val choice = choices[i]
+            if (confirm("Один HTTPS HEAD-запрос к ${choice.host}:443? До 10 секунд и 16 КиБ TLS-потока. DNS и накладные расходы туннеля не включены. Запрос идёт по штатной маршрутизации; смены сервера не будет.")) runProbe(choice)
+        }
+    }
+
+    private fun runProbe(choice: ServiceProbeChoice) {
+        if (busy) return
+        busy = true
+        scope.launch(Edt) {
+            val result = withContext(Dispatchers.IO) { probes.run(choice) }
+            busy = false
+            val message = when (result.status) {
+                ServiceProbeRequestStatus.RECORDED -> "Подтверждённый HTTPS-ответ: ${result.elapsedMillis} мс, ${result.streamBytes} байт TLS. Наблюдение записано локально."
+                ServiceProbeRequestStatus.LIMIT -> "Лимит проб, интервал или активная резервация. Повторите позднее."
+                ServiceProbeRequestStatus.BUSY -> "Другая проба уже выполняется."
+                ServiceProbeRequestStatus.STALE -> "Сеть, сессия или профиль изменились. Выберите назначение заново."
+                ServiceProbeRequestStatus.UNAVAILABLE -> PROBE_UNAVAILABLE
+                ServiceProbeRequestStatus.UNVERIFIED -> "Подтверждённого результата нет. Рейтинг сервера не изменён."
+            }
+            JOptionPane.showMessageDialog(parent, message, "Проба сервиса", JOptionPane.INFORMATION_MESSAGE)
+            show()
+        }
+    }
+
     private fun menu(s: ServiceProfileState, live: ServiceFirewallStatus?) {
         val active = editor.active(s) ?: return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
@@ -111,6 +153,7 @@ class ServiceProfilesDialog(
         actions += (if (s.learningEnabled) "Выключить обучение" else "Включить обучение") to {
             if (s.learningEnabled || confirm(LEARNING)) save { editor.learning(s, !s.learningEnabled) }
         }
+        if (s.learningEnabled) actions += "Проба сервиса" to { chooseProbe(s) }
         actions += "Сбросить наблюдения" to { if (confirm("Удалить локальные агрегаты обучения?")) { service.clearLearning(); show() } }
         actions += "Добавить группу" to { name("Добавить группу", "")?.let { save { editor.addGroup(s, it) } } }
         active.groups.filter { it.kind != ServiceKind.UNKNOWN }.forEach { g ->
@@ -165,6 +208,7 @@ class ServiceProfilesDialog(
     private fun error(text: String) = JOptionPane.showMessageDialog(parent, text, "Не сохранено", JOptionPane.WARNING_MESSAGE)
 
     companion object {
+        private const val PROBE_UNAVAILABLE = "Нужны обычное подключение Xray в режиме локального прокси, включённое обучение и точный разрешённый домен в активном профиле."
         private const val WARNING = "Эксперимент: обычный Xray, в TUN только IP, в локальном прокси IP и явное имя назначения. ROOT, relay, раздача, V2Fly и трафик вне области не охвачены. Автопереключение пока не реализовано. Обучение требует анализатора."
         private const val LEARNING = "Разрешить локальные агрегаты метаданных? Адреса и содержимое не сохраняются этой моделью. Журнал анализатора управляется отдельно."
         private const val RULES = "Правило на строку. AND: ; OR: запятая. Например suffix=example.org; protocol=tcp; port=443. Поля: domain, suffix, ip, app, protocol, port."
