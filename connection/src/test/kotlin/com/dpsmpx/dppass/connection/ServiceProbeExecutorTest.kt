@@ -5,6 +5,8 @@ import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
+import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
+import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.network.NetworkType
 import com.dpsmpx.dppass.network.RestrictionClass
@@ -50,11 +52,14 @@ class ServiceProbeExecutorTest {
         RouteQuery(domain = "game.example", port = 443, protocol = TransportProtocol.TCP), DomainEvidence.FLOW_NAME,
     )
 
-    private inner class Session : EngineSession {
+    private inner class Session : EngineSession, ServiceProbeEngineSession {
         override val compiled = CompiledConfig("test", "1", candidate, "{}", "synthetic")
         private var state = EngineState.RUNNING
         override fun state() = state
         override fun stats() = TrafficStats(0, 0)
+        override fun serviceProbeAvailable() = state == EngineState.RUNNING
+        override suspend fun measureServiceEndpoint(host: String, maxBytes: Int, timeoutMillis: Long) =
+            ServiceEndpointMeasurement(50, 128)
         override suspend fun stop() { state = EngineState.STOPPED }
     }
 
@@ -70,6 +75,58 @@ class ServiceProbeExecutorTest {
     }
 
     private fun success() = ServiceProbeOutcome(ServiceProbeResult.VERIFIED_SUCCESS, 50, 128)
+
+    @Test
+    fun manualChoiceUsesProductionTransportOnceAndRespectsBudget() = runBlocking {
+        enable()
+        val owner = ServiceProbeController(profiles, scheduler, executor)
+        assertTrue(owner.choices(1).isEmpty())
+        owner.bind(session) { scope }
+        val choice = owner.choices(1).single()
+        assertEquals("game.example", choice.host)
+        assertEquals(ServiceProbeRequestResult(ServiceProbeRequestStatus.RECORDED, 50, 128), owner.run(choice))
+        clock.advance(61_000)
+        assertEquals(ServiceProbeRequestStatus.STALE, owner.run(choice).status)
+        repeat(ServiceProbeScheduler.MAX_PROBES_HOUR - 1) {
+            assertEquals(ServiceProbeRequestStatus.RECORDED, owner.run(owner.choices(1).single()).status)
+            clock.advance(61_000)
+        }
+        owner.clearObservations()
+        assertEquals(ServiceProbeRequestStatus.LIMIT, owner.run(owner.choices(1).single()).status)
+    }
+
+    @Test
+    fun reviewedChoiceExpiresOnNetworkChangeAndOwnerReplacement() = runBlocking {
+        enable()
+        val owner = ServiceProbeController(profiles, scheduler, executor)
+        owner.bind(session) { scope }
+        val before = owner.choices(1).single()
+        owner.networkChanged(session)
+        assertEquals(ServiceProbeRequestStatus.STALE, owner.run(before).status)
+        val old = owner.choices(1).single()
+        val next = Session()
+        owner.bind(next) { scope }
+        owner.unbind(session)
+        assertEquals(ServiceProbeRequestStatus.STALE, owner.run(old).status)
+        val reset = owner.choices(1).single()
+        owner.clearObservations()
+        assertEquals(ServiceProbeRequestStatus.STALE, owner.run(reset).status)
+        val fresh = owner.choices(1).single()
+        assertTrue(profiles.replace(1, "p1", listOf(profile), false).isSuccess)
+        assertEquals(ServiceProbeRequestStatus.STALE, owner.run(fresh).status)
+        assertTrue(owner.choices(2).isEmpty())
+        owner.unbind(next)
+    }
+
+    @Test
+    fun manualRequestNeverConsumesUnrelatedQueuedJob() = runBlocking {
+        enable()
+        val owner = ServiceProbeController(profiles, scheduler, executor)
+        owner.bind(session) { scope }
+        assertTrue(scheduler.enqueue(scope, 1, observation, "exact", ProfileId("other")))
+        assertEquals(ServiceProbeRequestStatus.RECORDED, owner.run(owner.choices(1).single()).status)
+        assertEquals(ProfileId("other"), scheduler.next(scope)?.key?.candidate)
+    }
 
     @Test
     fun onlyExplicitExactDomainAndCurrentXrayMayBeApproved() {

@@ -5,6 +5,7 @@ import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
 import com.dpsmpx.dppass.routing.DomainMatcher
 import kotlinx.coroutines.sync.Mutex
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** One explicit UI choice tied to the exact reviewed session and revision.
  * No discovered domains, suffix expansion or persistent approvals. */
@@ -13,6 +14,8 @@ class ServiceProbeChoice internal constructor(
     val host: String,
     internal val approval: ServiceProbeApproval,
 ) {
+    private val used = AtomicBoolean(false)
+    internal fun consume(): Boolean = used.compareAndSet(false, true)
     override fun toString(): String = "ServiceProbeChoice"
 }
 
@@ -60,6 +63,16 @@ class ServiceProbeController(
         scheduler.invalidateEpoch()
     }
 
+    @Synchronized
+    fun clearObservations() {
+        profiles.clearLearning()
+        val b = owner
+        if (b != null) {
+            if (b.networkVersion == Long.MAX_VALUE) owner = null else b.networkVersion++
+        }
+        scheduler.invalidateEpoch()
+    }
+
     private fun current(): ServiceProbeSession? {
         val b = owner ?: return null
         if (b.session.state() != EngineState.RUNNING ||
@@ -90,6 +103,7 @@ class ServiceProbeController(
     suspend fun run(choice: ServiceProbeChoice): ServiceProbeRequestResult {
         if (!request.tryLock()) return result(ServiceProbeRequestStatus.BUSY)
         try {
+            if (!choice.consume()) return result(ServiceProbeRequestStatus.STALE)
             val approval = choice.approval
             val live = current() ?: return result(ServiceProbeRequestStatus.UNAVAILABLE)
             if (live.session !== approval.session || live.scope != approval.scope ||
@@ -97,7 +111,7 @@ class ServiceProbeController(
             ) return result(ServiceProbeRequestStatus.STALE)
             val ticket = synchronized(this) {
                 val actual = current()
-                if (actual?.session !== live.session || actual.scope != live.scope) null
+                if (actual == null || actual.session !== live.session || actual.scope != live.scope) null
                 else scheduler.reserveApproved(approval)
             } ?: return result(ServiceProbeRequestStatus.LIMIT)
             var measurement: ServiceProbeOutcome? = null
@@ -115,7 +129,7 @@ class ServiceProbeController(
                 }
                 ServiceProbeExecution.REJECTED -> {
                     val now = current()
-                    if (now?.session !== live.session || now.scope != live.scope ||
+                    if (now == null || now.session !== live.session || now.scope != live.scope ||
                         profiles.learningRevision() != approval.revision
                     ) result(ServiceProbeRequestStatus.STALE) else result(ServiceProbeRequestStatus.UNVERIFIED)
                 }
