@@ -207,3 +207,15 @@ and socket options, and filters receive/send peers. Guard epoch prevents
 use after retirement. Native tests exercise the actual Xray client
 against a fixed loopback WG peer, not the Kotlin HTTPS relay in this
 particular path. JNI callback and Android owner integration are open.
+
+### B5.25: JNI source handoff
+
+Explicit JNI entry receives a trusted owner and fixed relay port.
+The callback method is resolved on the initiating JVM thread; the
+existing global-ref lifecycle retains the object until native guard
+retirement. Callback exceptions refuse the socket; no ordinary start
+fallback. Windows explicitly refuses. Kotlin handoff reserves a loopback
+socket and connects to the actual bound source synchronously in the
+callback, with single ownership transfer to a future pump. No network
+I/O in callback. Host JNI CI tests actual UDP source and exception
+refusal; Android service wiring and attach/pump ordering are still open.

@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, JNI handoff): explicit nativeStartPersonalRelay,
+per-session JVM callback relaySocketBound, fail-closed exception
+handling and Windows/legacy refusal. Kotlin local socket reservation
+and one-time port handoff; JVM/JNI fixture checks actual port and
+throwing callback. R8 rules and targeted host JNI CI in existing
+Storage regression workflow. CI e7ae29d 7/7 PASS; new CI pending.
+No Android service activation yet; attach/pump ordering, runtime
+integration and physical CGNAT remain open.
+
 B5.25 (D-190, native socket admission): pinned Xray default UDP
 dialer returns the actual bound source port before WG can send.
 Explicit native PersonalRelayProtector contract, one loopback peer,

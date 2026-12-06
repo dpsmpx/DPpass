@@ -89,6 +89,37 @@ static jobject dppass_hold_protector(JNIEnv *env, jobject p) {
 	return (*env)->NewGlobalRef(env, p);
 }
 
+// Resolve the callback on the initiating Java thread. The method ID
+// lives as long as the corresponding global object reference.
+static jmethodID dppass_relay_bound_method(JNIEnv *env, jobject ref) {
+    jclass cls = (*env)->GetObjectClass(env, ref);
+    if (cls == NULL) {
+        (*env)->ExceptionClear(env);
+        return NULL;
+    }
+    jmethodID method = (*env)->GetMethodID(env, cls, "relaySocketBound", "(I)Z");
+    (*env)->DeleteLocalRef(env, cls);
+    if (method == NULL) (*env)->ExceptionClear(env);
+    return method;
+}
+
+static int dppass_relay_bound(jobject p, jmethodID method, int port) {
+    JNIEnv *env = NULL;
+    int attached = 0;
+    jint st = (*dppass_vm)->GetEnv(dppass_vm, (void **)&env, JNI_VERSION_1_6);
+    if (st == JNI_EDETACHED) {
+        if ((*dppass_vm)->AttachCurrentThread(dppass_vm, DPPASS_ENV(&env), NULL) != JNI_OK) return 0;
+        attached = 1;
+    } else if (st != JNI_OK) return 0;
+    jboolean ok = (*env)->CallBooleanMethod(env, p, method, (jint)port);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        ok = JNI_FALSE;
+    }
+    if (attached) (*dppass_vm)->DetachCurrentThread(dppass_vm);
+    return ok == JNI_TRUE;
+}
+
 static void dppass_release(JNIEnv *env, jobject ref) {
 	(*env)->DeleteGlobalRef(env, ref);
 }
@@ -124,6 +155,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -149,6 +181,17 @@ const (
 type jvmProtector struct{ ref C.jobject }
 
 func (p jvmProtector) Protect(fd int) bool { return C.dppass_protect(p.ref, C.int(fd)) != 0 }
+
+type jvmRelayProtector struct {
+    jvmProtector
+    port uint16
+    bound C.jmethodID
+}
+
+func (p jvmRelayProtector) RelayPort() uint16 { return p.port }
+func (p jvmRelayProtector) RelaySocketBound(port uint16) bool {
+    return C.dppass_relay_bound(p.ref, p.bound, C.int(port)) != 0
+}
 
 var (
 	jmu     sync.Mutex
@@ -277,7 +320,7 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeValidate(env *C.JNIEnv, _ 
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStart(
 	env *C.JNIEnv, _ C.jclass, config C.jbyteArray, tunFd C.jint, tunMtu C.jint, protector C.jobject,
 ) C.jbyteArray {
-	return startOrdinary(env, config, tunFd, tunMtu, protector, nil)
+	return startOrdinary(env, config, tunFd, tunMtu, protector, nil, 0)
 }
 
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartWithServiceAdmission
@@ -287,12 +330,23 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartWithServiceAdmission(
 	if n := C.dppass_length(env, policy); n <= 0 || n > 2*1024*1024 {
 		return status(env, byte(bridge.KindConfig), "service firewall: invalid initial policy size")
 	}
-	return startOrdinary(env, config, tunFd, tunMtu, protector, bytesOf(env, policy))
+	return startOrdinary(env, config, tunFd, tunMtu, protector, bytesOf(env, policy), 0)
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartPersonalRelay
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartPersonalRelay(
+    env *C.JNIEnv, _ C.jclass, config C.jbyteArray, tunFd C.jint, tunMtu C.jint, protector C.jobject, port C.jint,
+) C.jbyteArray {
+    if runtime.GOOS == "windows" || protector == 0 || port < 1024 || port > 65535 ||
+        C.dppass_length(env, config) <= 0 || C.dppass_length(env, config) > 4*1024*1024 {
+        return status(env, byte(bridge.KindContract), "personal relay unavailable or invalid parameters")
+    }
+    return startOrdinary(env, config, tunFd, tunMtu, protector, nil, uint16(port))
 }
 
 // startOrdinary owns the JNI protector reference under the existing
 // lifecycle mutex. A rejected initial snapshot never uses plain Start.
-func startOrdinary(env *C.JNIEnv, config C.jbyteArray, tunFd C.jint, tunMtu C.jint, protector C.jobject, initial []byte) C.jbyteArray {
+func startOrdinary(env *C.JNIEnv, config C.jbyteArray, tunFd C.jint, tunMtu C.jint, protector C.jobject, initial []byte, relayPort uint16) C.jbyteArray {
 	jmu.Lock()
 	defer jmu.Unlock()
 	if personalWorker!=nil {
@@ -306,6 +360,14 @@ func startOrdinary(env *C.JNIEnv, config C.jbyteArray, tunFd C.jint, tunMtu C.ji
 			return status(env, byte(bridge.KindContract), "защитник сокетов не принят JNI (нет SocketProtector.protect)")
 		}
 		p = jvmProtector{ref: ref}
+        if relayPort != 0 {
+            bound := C.dppass_relay_bound_method(env, ref)
+            if bound == nil {
+                C.dppass_release(env, ref)
+                return status(env, byte(bridge.KindContract), "personal relay callback unavailable")
+            }
+            p = jvmRelayProtector{jvmProtector: jvmProtector{ref:ref}, port:relayPort, bound:bound}
+        }
 	}
 	tun := bridge.Tun{FD: int(tunFd), MTU: int(tunMtu)}
 	cfg := bytesOf(env, config)

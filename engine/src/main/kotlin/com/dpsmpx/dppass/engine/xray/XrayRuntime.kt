@@ -13,6 +13,7 @@ import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.InboundKind
 import com.dpsmpx.dppass.engine.RouteKind
 import com.dpsmpx.dppass.engine.SocketProtector
+import com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector
 import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.engine.Zapret2Stages
@@ -38,6 +39,11 @@ interface XrayRuntime {
      * сокет ядра до соединения; с TUN он обязателен.
      */
     fun start(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): XrayResult
+
+    /** Separate opt-in native entry. A legacy library must not use ordinary Start. */
+    fun startPersonalRelay(
+        config: ByteArray, tunFd: Int, tunMtu: Int, protector: PersonalVpnRelaySocketProtector,
+    ): XrayResult = XrayResult.Failed(XrayFailureKind.CONTRACT, "personal relay unavailable")
 
     /** Explicit initial policy; legacy runtimes must refuse, never fall back to start(). */
     fun startWithServiceAdmission(
@@ -210,6 +216,10 @@ internal object XrayJni {
     @JvmStatic external fun nativeValidate(config: ByteArray): ByteArray
 
     @JvmStatic external fun nativeStart(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): ByteArray
+
+    @JvmStatic external fun nativeStartPersonalRelay(
+        config: ByteArray, tunFd: Int, tunMtu: Int, protector: PersonalVpnRelaySocketProtector, relayPort: Int,
+    ): ByteArray
 
     @JvmStatic external fun nativeStartWithServiceAdmission(
         config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?, policy: ByteArray,
@@ -445,6 +455,14 @@ class JniXrayRuntime private constructor() : XrayRuntime {
 
     override fun start(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): XrayResult =
         XrayJni.decode(XrayJni.nativeStart(config, tunFd, tunMtu, protector))
+
+    override fun startPersonalRelay(
+        config: ByteArray, tunFd: Int, tunMtu: Int, protector: PersonalVpnRelaySocketProtector,
+    ): XrayResult = try {
+        XrayJni.decode(XrayJni.nativeStartPersonalRelay(config, tunFd, tunMtu, protector, protector.relayPort))
+    } catch (_: UnsatisfiedLinkError) {
+        XrayResult.Failed(XrayFailureKind.CONTRACT, "personal relay unavailable")
+    }
 
     override fun startWithServiceAdmission(
         config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?, policy: ByteArray,

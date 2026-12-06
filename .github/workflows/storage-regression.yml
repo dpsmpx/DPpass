@@ -14,6 +14,8 @@ on:
       - 'engine/src/test/kotlin/com/dpsmpx/dppass/engine/xray/PersonalVpn*Test.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PersonalVpn*Test.kt'
       - 'tools/xray/bridge/personal_vpn_relay_fixture_test.go'
+      - 'tools/xray/jni/jni.go'
+      - 'tests/integration/src/xrayJni/**'
       - '.github/workflows/storage-regression.yml'
 permissions:
   contents: read
@@ -39,3 +41,9 @@ jobs:
         env:
           DPPASS_RELAY_FIXTURE_BINARY: ${{ runner.temp }}/dppass-relay-fixture
       - run: bash tools/ci/gradle-resolution-retry.sh :engine:test --tests '*PersonalVpn*Test'
+      - name: Build host JNI relay test library
+        working-directory: tools/xray
+        run: |
+          CGO_ENABLED=1 CGO_CFLAGS="-I$JAVA_HOME/include -I$JAVA_HOME/include/linux" go build -buildmode=c-shared -trimpath -tags dppass_testinbound -o "$RUNNER_TEMP/libdppass-relay-jni.so" ./jni
+      - name: Verify native relay callback through JVM
+        run: bash tools/ci/gradle-resolution-retry.sh :tests:integration:xrayJniTest --tests '*personalRelayPublishesActualPortAndRejectsThrowingCallback' -Pdppass.xray.lib="$RUNNER_TEMP/libdppass-relay-jni.so"

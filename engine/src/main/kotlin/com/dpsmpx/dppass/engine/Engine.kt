@@ -372,6 +372,14 @@ fun interface SocketProtector {
     fun protect(socketFd: Int): Boolean
 }
 
+/** Explicit experimental owner, never selected by a subscription.
+ * Callbacks run on native threads: no blocking network I/O or engine reentry.
+ */
+interface PersonalVpnRelaySocketProtector : SocketProtector {
+    val relayPort: Int
+    fun relaySocketBound(sourcePort: Int): Boolean
+}
+
 /**
  * Вход TUN для ядра: fd от платформы, MTU и защитник сокетов ядра от
  * петли через этот же TUN. Домен про fd больше ничего не знает; fd
