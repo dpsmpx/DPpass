@@ -14,6 +14,7 @@ on:
       - 'engine/src/test/kotlin/com/dpsmpx/dppass/engine/xray/PersonalVpn*Test.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PersonalVpn*Test.kt'
       - 'tools/xray/bridge/personal_vpn_relay_fixture_test.go'
+      - 'tools/xray/bridge/socks4_client*.go'
       - 'tools/xray/jni/jni.go'
       - 'cli/**'
       - 'tools/device/*summarize_personal_vpn.py'
@@ -37,6 +38,9 @@ jobs:
         with:
           go-version-file: tools/xray/go.mod
           cache-dependency-path: tools/xray/go.sum
+      - name: Verify SOCKS4 and SOCKS4a wire client
+        working-directory: tools/xray
+        run: go test -count=1 -timeout=60s -run '^TestSocks4' ./bridge
       - name: Build native WireGuard relay test fixture
         working-directory: tools/xray
         run: go test -c -o "$RUNNER_TEMP/dppass-relay-fixture" ./bridge
