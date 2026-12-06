@@ -13,6 +13,7 @@ on:
       - 'engine/src/main/kotlin/com/dpsmpx/dppass/engine/xray/PersonalVpn*.kt'
       - 'engine/src/test/kotlin/com/dpsmpx/dppass/engine/xray/PersonalVpn*Test.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PersonalVpn*Test.kt'
+      - 'tools/xray/bridge/personal_vpn_relay_fixture_test.go'
       - '.github/workflows/storage-regression.yml'
 permissions:
   contents: read
@@ -27,5 +28,14 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/xray/go.mod
+          cache-dependency-path: tools/xray/go.sum
+      - name: Build native WireGuard relay test fixture
+        working-directory: tools/xray
+        run: go test -c -o "$RUNNER_TEMP/dppass-relay-fixture" ./bridge
       - run: bash tools/ci/gradle-resolution-retry.sh :storage:test :connection:test
+        env:
+          DPPASS_RELAY_FIXTURE_BINARY: ${{ runner.temp }}/dppass-relay-fixture
       - run: bash tools/ci/gradle-resolution-retry.sh :engine:test --tests '*PersonalVpn*Test'

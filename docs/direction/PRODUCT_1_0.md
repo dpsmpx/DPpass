@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, продолжение): cross-language native WireGuard fixture
+with two independent generated keys and userspace netstack peers;
+real UDP through Kotlin relay API and fixed-peer adapters; TCP echo,
+UDP echo, tunnel DNS and server-side handshake timestamp assertions.
+Linux Storage regression builds the test executable and runs the JVM
+driver; ordinary tests explicitly skip absent fixture. CI d7255f4
+7/7 PASS, new CI pending. No APK integration, real TLS in this
+particular fixture, public listener or physical CGNAT acceptance.
+
 B5.25 (D-190, начало): laboratory connected UDP adapter with fixed
 IPv4 loopback peer, explicit single upload/download step, bounded
 read, oversize/truncation rejection and fail-closed ambiguous transport

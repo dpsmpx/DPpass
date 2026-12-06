@@ -147,3 +147,15 @@ Download выполняет один RECEIVE, DATAGRAM доставляется 
 Тестовые UDP payload не являются реальными WireGuard handshake/data.
 Следующий шаг — controlled WG fixture с настоящими ключами и доказанным
 handshake через адаптер, затем отдельный lifecycle и physical binding.
+
+### B5.25: cross-language WireGuard fixture
+
+Linux CI compiles a Go test executable; JVM test launches only the
+explicit fixture with a deadline. Generated independent WireGuard keys,
+userspace TUN peers, public key/port control pipe, fixed UDP endpoints
+through Kotlin relay API. TCP echo, UDP echo, DNS and expected server
+peer handshake must all pass, then explicit revoke closes the local
+adapter. The fixture uses loopback endpoints and in-process relay API,
+not the HTTPS transport; no external destinations, APK runtime or
+physical CGNAT claimed. Local ordinary JVM tests skip when the binary
+is absent, CI supplies it as a declared Gradle test input.
