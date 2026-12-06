@@ -368,3 +368,16 @@ uses 10 ms first wait and up to three 1 ms drains. Partial acceptance
 never triggers retry; step status is aggregate rather than a packet
 counter. Existing Android opt-in persistent mode and CLI native test
 exercise the same path. No physical bandwidth or latency claim yet.
+
+### B5.25: adaptive polling and exact packet counters
+
+951669d native fixture passed: persistent batching 125/44/44 ms
+(TCP/UDP/DNS) vs HTTPS duplex 836/326/238 ms. TLS handshakes 2 vs 42.
+Previous forwarded metric counted aggregate successful directions,
+not individual packets. Step now exposes confirmed sent/delivered
+and rejected/invalid counts. Adaptive receive pacing is 1 ms after
+full local or inbound batch, 10 ms active, 20 ms after four empty
+steps, 40 ms after twelve. Drain wait remains 1 ms; no remote
+queue or rate-limit changes. CLI four-datagram bursts compare equal
+workloads over persistent duplex and batch with actual UDP delivery,
+request counts and median/max elapsed time, not external throughput.

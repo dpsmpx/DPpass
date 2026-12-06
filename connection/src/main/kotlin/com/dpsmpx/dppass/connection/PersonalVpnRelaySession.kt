@@ -31,7 +31,12 @@ class PersonalVpnRelaySession private constructor(
 
     enum class State { ACTIVE, STALE, FAILED, STOPPED }
     enum class Cleanup { CONFIRMED, UNCONFIRMED, ALREADY_CLOSED }
-    data class Step(val state: State, val upload: Result?, val download: Result?)
+    data class Step(
+        val state: State, val upload: Result?, val download: Result?,
+        val sentPackets: Int = if (upload == Result.FORWARDED) 1 else 0,
+        val receivedPackets: Int = if (download == Result.FORWARDED) 1 else 0,
+        val droppedPackets: Int = if (upload == Result.DROPPED) 1 else 0,
+    )
 
     private val status = AtomicReference(State.ACTIVE)
     private val claimed = AtomicBoolean(false)
@@ -60,13 +65,13 @@ class PersonalVpnRelaySession private constructor(
         return true
     }
 
-    /** At most one upload and one download; no retry on ambiguous failure. */
+    /** One bounded exchange step; no retry on ambiguous failure. */
     fun step(): Step {
         if (!checkCurrent()) return Step(state, null, null)
         if (transport.batching) {
-            val (up, down) = adapter.batchStep()
-            if (accept(up) && down != null) accept(down)
-            return Step(state, up, down)
+            val result = adapter.batchStep()
+            if (accept(result.upload) && result.download != null) accept(result.download)
+            return Step(state, result.upload, result.download, result.sent, result.received, result.dropped)
         }
         if (transport.duplex) {
             val (up, down) = adapter.duplexStep()

@@ -392,6 +392,17 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, adaptive packet pump): 951669d storage regression
+PASS; native persistent batch TCP/UDP/DNS 125/44/44 ms vs
+single-request HTTPS 836/326/238 ms, 2 vs 42 TLS handshakes.
+Adaptive first UDP wait 1 ms after a full batch, 10 ms active,
+20/40 ms after consecutive empty exchanges. Four-packet capacity
+unchanged; no change to rate/queue limits. Session step now reports
+confirmed sent, received and dropped packet counts; ambiguous
+operations are not counted as accepted. Same-workload UDP burst
+benchmark compares persistent single-datagram and batch modes.
+Physical network acceptance remains open. New CI pending.
+
 B5.25 (D-190, bounded packet batching): bd3b867 CI 7/7 PASS
 after retry of the two Maven 429 jobs, including Android APK.
 Persistent sessions use a dedicated batch route, up to four packets

@@ -5,13 +5,13 @@ import com.dpsmpx.dppass.connection.PersonalVpnRelayApi
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
 import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
 import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
-import com.dpsmpx.dppass.connection.PersonalVpnRelayDatagram
 import com.dpsmpx.dppass.connection.PersonalVpnServerRelay
 import com.dpsmpx.dppass.diagnostics.Secret
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.Socket
 import java.net.DatagramSocket
+import java.net.DatagramPacket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketException
@@ -160,9 +160,7 @@ class RelayTlsServerTest {
                                     while (child.isAlive && System.nanoTime() < deadline) {
                                         for (session in listOf(client, server)) {
                                             val step = session.step()
-                                            forwarded += listOf(step.upload, step.download).count {
-                                                it == PersonalVpnRelayDatagram.Result.FORWARDED
-                                            }
+                                            forwarded += step.sentPackets + step.receivedPackets
                                             if (child.isAlive) assertEquals(PersonalVpnRelaySession.State.ACTIVE, step.state)
                                         }
                                     }
@@ -276,6 +274,77 @@ class RelayTlsServerTest {
                         assertTrue(relay.revoke(pair.pair))
                         assertNull(a.exchange(Kind.RECEIVE, ByteArray(0)))
                         assertNull(a.exchange(Kind.RECEIVE, ByteArray(0)))
+                    }
+                }
+            }
+        }
+    }
+
+    /** Equal four-packet workload in both modes. Actual session steps and
+     * UDP delivery; no timing threshold and no external network.
+     */
+    @Test fun measuresPersistentBurstBatchAgainstDuplex() = tls { serverContext, clientContext ->
+        for (batch in listOf(false, true)) {
+            for (size in listOf(64, 512, 1420, 2048)) {
+                PersonalVpnRelay().use { relay ->
+                    val pair = assertNotNull(relay.provision(key(9), key(10)))
+                    RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay)).use { listener ->
+                        RelayPersistentTransport(listener.port, pair.clientCapability, clientContext).use { a ->
+                            RelayPersistentTransport(listener.port, pair.serverCapability, clientContext).use { b ->
+                                var requests = 0
+                                fun mode(delegate: RelayPersistentTransport) = object : PersonalVpnRelaySession.Transport by delegate {
+                                    override val batching = batch
+                                    override fun exchange(kind: Kind, payload: ByteArray): com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Frame? {
+                                        requests++
+                                        return delegate.exchange(kind, payload)
+                                    }
+                                }
+                                val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+                                fun udp() = DatagramSocket(InetSocketAddress(loop, 0)).apply { soTimeout = 2_000 }
+                                udp().use { ap -> udp().use { bp -> udp().use { ab -> udp().use { bb ->
+                                    ap.connect(loop, ab.localPort); ab.connect(loop, ap.localPort)
+                                    bp.connect(loop, bb.localPort); bb.connect(loop, bp.localPort)
+                                    val client = assertNotNull(PersonalVpnRelaySession.start(ab, mode(a)) { true })
+                                    val server = assertNotNull(PersonalVpnRelaySession.start(bb, mode(b)) { true })
+                                    client.use { server.use {
+                                        val samples = ArrayList<Long>()
+                                        repeat(4) { sample ->
+                                            val outbound = List(4) { n -> ByteArray(size) { (it + n + sample).toByte() } }
+                                            val inbound = List(4) { n -> ByteArray(size) { (it + n + sample + 19).toByte() } }
+                                            for (wire in outbound) ap.send(DatagramPacket(wire, wire.size, ap.remoteSocketAddress))
+                                            for (wire in inbound) bp.send(DatagramPacket(wire, wire.size, bp.remoteSocketAddress))
+                                            var sent = 0
+                                            var received = 0
+                                            val start = System.nanoTime()
+                                            for (iteration in 0 until 8) {
+                                                for (session in listOf(client, server)) {
+                                                    val step = session.step()
+                                                    assertEquals(PersonalVpnRelaySession.State.ACTIVE, step.state)
+                                                    assertEquals(0, step.droppedPackets)
+                                                    sent += step.sentPackets
+                                                    received += step.receivedPackets
+                                                }
+                                                if (received == 8) break
+                                            }
+                                            assertEquals(8, sent)
+                                            assertEquals(8, received)
+                                            samples.add(TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - start))
+                                            fun verify(socket: DatagramSocket, expected: List<ByteArray>) {
+                                                for (wire in expected) {
+                                                    val packet = DatagramPacket(ByteArray(2048), 2048)
+                                                    socket.receive(packet)
+                                                    assertContentEquals(wire, packet.data.copyOf(packet.length))
+                                                }
+                                            }
+                                            verify(bp, outbound)
+                                            verify(ap, inbound)
+                                        }
+                                        samples.sort()
+                                        println("CLI_RELAY_BURST batch=$batch bytes=$size samples=4 packets=32 requests=$requests median_us=${(samples[1] + samples[2]) / 2} max_us=${samples.last()}")
+                                    } }
+                                } } } }
+                            }
+                        }
                     }
                 }
             }

@@ -24,6 +24,15 @@ class PersonalVpnRelayDatagram private constructor(
 
     private val closed = AtomicBoolean(false)
 
+    internal data class BatchStep(
+        val upload: Result,
+        val download: Result?,
+        val sent: Int = 0,
+        val received: Int = 0,
+        val dropped: Int = 0,
+    )
+    private val pace = PersonalVpnRelayPollPace()
+
     private val packet = DatagramPacket(ByteArray(PersonalVpnRelay.MAX_DATAGRAM_BYTES + 1), PersonalVpnRelay.MAX_DATAGRAM_BYTES + 1)
 
     private fun readLocal(): Pair<Result, ByteArray?> {
@@ -83,40 +92,45 @@ class PersonalVpnRelayDatagram private constructor(
         }
     }
 
-    /** At most four datagrams in each direction; first receive waits 10 ms,
-     * subsequent reads 1 ms each. No buffering or replay on ambiguous failure.
-     * Step reports aggregate progress (FORWARDED if any were accepted).
+    /** At most four datagrams each way. Adaptive first wait 1–40 ms,
+     * subsequent reads 1 ms. No buffering or replay on ambiguous failure.
+     * Counts reflect confirmed acceptance and successful local delivery only.
      */
-    @Synchronized internal fun batchStep(): Pair<Result, Result?> {
+    @Synchronized internal fun batchStep(): BatchStep {
         val packets = ArrayList<ByteArray>(PersonalVpnRelayBatch.MAX_PACKETS)
-        var dropped = false
+        var invalid = 0
         try {
             for (index in 0 until PersonalVpnRelayBatch.MAX_PACKETS) {
-                socket.soTimeout = if (index == 0) 10 else 1
+                socket.soTimeout = if (index == 0) pace.waitMillis else 1
                 val (result, wire) = readLocal()
-                if (result == Result.FAILED || result == Result.CLOSED) return result to null
+                if (result == Result.FAILED || result == Result.CLOSED) return BatchStep(result, null, dropped = invalid)
                 if (result == Result.IDLE) break
-                if (wire != null) packets.add(wire) else dropped = true
+                if (wire != null) packets.add(wire) else invalid++
             }
         } catch (_: IOException) {
-            return failed() to null
+            return BatchStep(failed(), null, dropped = invalid)
         }
         val frame = request(Kind.BATCH, PersonalVpnRelayBatch.request(packets))
-        if (closed.get()) return Result.CLOSED to null
-        if (frame?.kind != Kind.BATCH_RESULT) return failed() to null
-        val reply = PersonalVpnRelayBatch.parseReply(frame.payload) ?: return failed() to null
-        if (reply.count != packets.size) return failed() to null
+        if (closed.get()) return BatchStep(Result.CLOSED, null, dropped = invalid)
+        if (frame?.kind != Kind.BATCH_RESULT) return BatchStep(failed(), null, dropped = invalid)
+        val reply = PersonalVpnRelayBatch.parseReply(frame.payload) ?: return BatchStep(failed(), null, dropped = invalid)
+        if (reply.count != packets.size) return BatchStep(failed(), null, dropped = invalid)
+        val sent = Integer.bitCount(reply.accepted)
+        val dropped = invalid + packets.size - sent
         val up = when {
-            reply.accepted != 0 -> Result.FORWARDED
-            packets.isNotEmpty() || dropped -> Result.DROPPED
+            sent > 0 -> Result.FORWARDED
+            dropped > 0 -> Result.DROPPED
             else -> Result.IDLE
         }
         var down = Result.IDLE
+        var received = 0
         for (payload in reply.incoming) {
             down = deliver(payload)
             if (down != Result.FORWARDED) break
+            received++
         }
-        return up to down
+        pace.observe(packets.size + invalid, reply.incoming.size)
+        return BatchStep(up, down, sent, received, dropped)
     }
 
     private fun deliver(payload: ByteArray): Result {
