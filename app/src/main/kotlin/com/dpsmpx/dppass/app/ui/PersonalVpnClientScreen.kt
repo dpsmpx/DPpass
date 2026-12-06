@@ -15,6 +15,7 @@ import com.dpsmpx.dppass.app.TunnelStatus
 import com.dpsmpx.dppass.app.TunnelState
 import com.dpsmpx.dppass.app.PersonalVpnAndroidService
 import com.dpsmpx.dppass.app.MainActivity
+import com.dpsmpx.dppass.app.PersonalVpnClientStartTickets
 import com.dpsmpx.dppass.app.AppGraph
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
@@ -154,15 +155,41 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
             return
         }
         val before = epoch
-        Ui.secure(AlertDialog.Builder(context)
+        val origin = Ui.field(context, R.string.personal_vpn_broker_origin, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI).apply {
+            filters = arrayOf(InputFilter.LengthFilter(2048))
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val token = Ui.field(context, R.string.personal_vpn_broker_token, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+            filters = arrayOf(InputFilter.LengthFilter(43))
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val fields = Ui.column(context, 8)
+        fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_connect_note, expected.endpoint, expected.port)))
+        fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_auto_refresh_note)))
+        fields.addView(origin, Ui.matchWidth())
+        fields.addView(token, Ui.matchWidth())
+        refreshDialog?.dismiss()
+        refreshDialog = Ui.secure(AlertDialog.Builder(context)
             .setTitle(R.string.personal_vpn_client_connect)
-            .setMessage(context.getString(R.string.personal_vpn_client_connect_note, expected.endpoint, expected.port))
+            .setView(fields)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                if (visible && !generating && epoch == before && identity === client) {
-                    (host.activity as? MainActivity)?.connectPersonalClient(expected)
+                val address = origin.text.toString().trim()
+                val raw = token.text.toString()
+                token.text.clear()
+                if (!visible || generating || epoch != before || identity !== client) return@setPositiveButton
+                val broker = if (address.isEmpty() && raw.isEmpty()) null else {
+                    val options = PersonalVpnClientStartTickets.BrokerOptions.create(address, Secret(raw))
+                    if (options == null) {
+                        host.toast(context.getString(R.string.personal_vpn_refresh_failed))
+                        return@setPositiveButton
+                    }
+                    options
                 }
-            }.show())
+                (host.activity as? MainActivity)?.connectPersonalClient(PersonalVpnClientStartTickets.Request(expected, broker))
+            }.show().apply {
+                setOnDismissListener { token.text.clear() }
+            })
     }
 
     private fun confirmRefresh() {

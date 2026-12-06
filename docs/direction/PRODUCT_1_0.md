@@ -392,6 +392,14 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.23 (D-188, продолжение): fix D-187 nullable Prepared
+compile error; opt-in RAM-only broker capability in explicit
+client start, guarded verified endpoint refresh after network
+reattach, same peer/TUN, no fallback on configured broker
+failure. D-187 CI 5/7 PASS; DPTS and Android APK failed
+compileDebugKotlin. Новый CI ожидается. Device acceptance,
+native handshake/cleanup evidence and relay remain open.
+
 B5.23 (D-187, продолжение): same-TUN bounded client reattach,
 confirmed previous worker stop, 2 s stable validated network,
 60 s wait, up to 3 reattaches per explicit run, exact assignment,

@@ -1370,4 +1370,6 @@
     <string name="personal_vpn_client_start_failed">Personal VPN client could not start or the saved pair changed</string>
     <string name="personal_vpn_client_network_lost">Personal VPN network or engine changed; stop the tunnel before retrying</string>
     <string name="personal_vpn_client_recovering">Restoring personal VPN</string>
+    <string name="personal_vpn_client_auto_refresh_note">Optional: enter the trusted HTTPS broker origin and client capability for automatic address refresh on network change. Leave both blank to retry the saved address. If configured broker refresh fails, the tunnel stays blocked. Capability is held only in memory for this run.</string>
+    <string name="personal_vpn_client_auto_refresh_failed">Could not verify the new personal VPN address; traffic remains blocked</string>
 </resources>

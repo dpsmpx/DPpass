@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **188**); шапку с журналом сверяет
+  свободный номер (сейчас — **189**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7356,6 +7356,33 @@ handshake/cleanup telemetry ещё открыты; нужен physical device te
 stable selection, timeout, lifetime attempt budget, cancellation
 and frozen clock. D-186 CI 6/7 PASS, Subscription fetch ещё
 выполняется на момент проверки. Новый CI ожидается.
+
+### D-188 — opt-in client Rendezvous refresh при reattach
+
+**Решение (06.12.2026).** Исправить nullable inference D-187:
+explicit non-null Prepared type. Client start request хранит
+optional validated HTTPS origin и capability только в RAM,
+через existing one-shot ticket/consent, не в Intent/storage.
+Оба поля пусты — прежний direct reattach; один незаполненный
+или неверный параметр отвергается. После confirmed STOPPED
+и stable validated physical network, before engine restart,
+проверить exact current pair/TUN. При opt-in один bounded
+D-182/D-183 exchange через Network.openConnection с platform
+TLS, guarded by network and status revision. Ответ может
+менять только endpoint/port; generation-protected storage
+commit и новый prepared ticket. При отказе — blocked failure,
+без silent fallback или другого peer. Initial connect использует
+confirmed saved assignment; не выполняет запрос до первого
+network loss. Нет persistent credential, native handshake
+timestamp, public reachability proof или relay.
+Уже начатая операция записи может завершиться при stop; новый
+engine не запускается после cancellation/stale generation.
+
+**Проверка.** Ticket tests: optional validated configuration,
+no cross-run reuse. Existing rendezvous crypto/generation and
+recovery window fixtures retained. D-187 CI 5/7 PASS:
+DPTS и Android APK compileDebugKotlin nullable Prepared.
+Новый CI ожидается; device acceptance остаётся открытой.
 
 ## Отложено
 

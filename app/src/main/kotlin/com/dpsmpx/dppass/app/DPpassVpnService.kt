@@ -22,6 +22,11 @@ import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.ui.Formats
 import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.connection.ConnectionReport
+import com.dpsmpx.dppass.connection.PersonalVpnClientRuntime
+import com.dpsmpx.dppass.connection.PersonalVpnRecoveryCoordinator
+import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
+import java.io.IOException
+import javax.net.ssl.HttpsURLConnection
 import com.dpsmpx.dppass.connection.DPpassCore
 import com.dpsmpx.dppass.connection.Degradation
 import com.dpsmpx.dppass.connection.HealthChecker
@@ -50,7 +55,6 @@ import com.dpsmpx.dppass.routing.DnsRoute
 import com.dpsmpx.dppass.routing.DnsTransport
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
-import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import com.dpsmpx.dppass.tunnel.TunnelHandle
 import com.dpsmpx.dppass.engine.ServerlessPlan
 import com.dpsmpx.dppass.engine.ShareSpec
@@ -449,7 +453,8 @@ class DPpassVpnService : VpnService() {
      * is established once; only a confirmed STOPPED session may be
      * replaced. Stop/revoke cancels and joins this job before TUN close.
      */
-    private suspend fun connectPersonalClient(expected: PersonalVpnClientConfig.Assignment) {
+    private suspend fun connectPersonalClient(request: PersonalVpnClientStartTickets.Request) {
+        var expected = request.assignment
         fun refused() = personalClientFailure(Diagnostic.error(DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_client_start_failed)))
         fun lost() = personalClientFailure(Diagnostic.error(DiagCode.PAYLOAD_STALLED, getString(R.string.personal_vpn_client_network_lost)))
         if (personalStopping || VpnService.prepare(this) != null ||
@@ -483,7 +488,7 @@ class DPpassVpnService : VpnService() {
             refused()
             return
         }
-        var prepared = initial
+        var prepared: PersonalVpnClientRuntime.Prepared = initial
         val handle = withContext(NonCancellable) {
             val opened = AndroidTunnelProvider(this@DPpassVpnService, network).establish(initial.tunnelSpec).valueOrNull()
             if (opened != null) tunnel.replace(opened)
@@ -594,6 +599,47 @@ class DPpassVpnService : VpnService() {
             if (network == null || !current(network) || !setUnderlyingNetworks(arrayOf(network))) {
                 lost()
                 return
+            }
+            val physicalNext: Network = network
+            val previous = runtime.prepare(expected.serverId).valueOrNull()
+            if (previous == null || previous.assignment != expected || previous.tunnelSpec != handle.spec) {
+                refused()
+                return
+            }
+            val broker = request.broker
+            if (broker != null) {
+                val beforeRefresh = TunnelState.snapshot()
+                if (beforeRefresh.status !is TunnelStatus.Connecting || !current(physicalNext)) {
+                    lost()
+                    return
+                }
+                val session = PersonalVpnRendezvousBrokerHttps.createBound(broker.origin, broker.capability) { url ->
+                    if (!current(physicalNext)) throw IOException("physical network changed")
+                    val connection = physicalNext.openConnection(url) as? HttpsURLConnection ?: throw IOException("HTTPS required")
+                    if (!current(physicalNext)) {
+                        connection.disconnect()
+                        throw IOException("physical network changed")
+                    }
+                    connection
+                }.valueOrNull()?.session()
+                if (session == null) {
+                    refused()
+                    return
+                }
+                val coordinator = PersonalVpnRecoveryCoordinator(graph.personalVpnClient)
+                val generation = coordinator.beginNetwork()
+                val updated = try {
+                    coordinator.refresh(generation, session) { current(physicalNext) && TunnelState.snapshot() == beforeRefresh }
+                } finally { coordinator.stop() }
+                if (!active()) return
+                val assignment = updated.valueOrNull()?.assignment
+                if (assignment == null || assignment.copy(endpoint = expected.endpoint, port = expected.port) != expected ||
+                    !current(physicalNext) || TunnelState.snapshot() != beforeRefresh
+                ) {
+                    personalClientFailure(Diagnostic.error(DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_client_auto_refresh_failed)))
+                    return
+                }
+                expected = assignment
             }
             val refreshed = runtime.prepare(expected.serverId).valueOrNull()
             if (refreshed == null || refreshed.assignment != expected || refreshed.tunnelSpec != handle.spec) {
@@ -2593,7 +2639,7 @@ class DPpassVpnService : VpnService() {
         /** Между двумя снимками интерфейсов раздачи при подключении (D-51): короче опроса — подключение не ждёт 5 с. */
         private const val SHARE_CONFIRM_MILLIS = 1_500L
 
-        internal fun startPersonalClient(context: Context, expected: PersonalVpnClientConfig.Assignment): Boolean {
+        internal fun startPersonalClient(context: Context, expected: PersonalVpnClientStartTickets.Request): Boolean {
             if (!PersonalVpnAndroidService.enabled(context) || AppGraph.storageRecovery.blocked() ||
                 TunnelState.status.value != TunnelStatus.Idle || VpnService.prepare(context) != null
             ) return false

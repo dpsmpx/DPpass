@@ -165,6 +165,10 @@ TUN across bounded physical-network reattach; only after
 confirmed engine stop, same assignment and stable network.
 No retry after failed probe or unconfirmed stop.
 
+D-188: opt-in client broker capability is process-only and
+one-shot; verified endpoint refresh after stable physical
+reattach, before restarting the same TUN and peer.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

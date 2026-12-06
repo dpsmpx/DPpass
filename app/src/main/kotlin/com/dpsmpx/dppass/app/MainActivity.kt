@@ -84,7 +84,7 @@ class MainActivity : Activity(), Host {
     private var tab = Host.TAB_CONNECT
     private var askedNotifications = false
     private var pendingVpnReconnect = false
-    private var pendingPersonalClient: com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig.Assignment? = null
+    private var pendingPersonalClient: PersonalVpnClientStartTickets.Request? = null
     private var pendingImport: String? = null
 
     /** Документ экспорта до выбора файла (D-11): только в памяти, после записи — забыт. */
@@ -459,7 +459,7 @@ class MainActivity : Activity(), Host {
         recoveryDialog = builder.show().also(Ui::secure)
     }
 
-    internal fun connectPersonalClient(expected: com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig.Assignment) {
+    internal fun connectPersonalClient(expected: PersonalVpnClientStartTickets.Request) {
         if (!PersonalVpnAndroidService.enabled(this) || AppGraph.storageRecovery.blocked() ||
             TunnelState.status.value != TunnelStatus.Idle || pendingPersonalClient != null
         ) return

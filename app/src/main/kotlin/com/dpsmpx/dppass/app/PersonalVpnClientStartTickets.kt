@@ -2,24 +2,35 @@ package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import java.util.UUID
+import com.dpsmpx.dppass.diagnostics.Secret
+import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
 
 /** Process-only, exact confirmed assignment. No key/assignment in Intent. */
 internal class PersonalVpnClientStartTickets(private val now: () -> Long) {
-    private class Ticket(val id: String, val issued: Long, val assignment: PersonalVpnClientConfig.Assignment)
-    private var pending: Ticket? = null
-
-    @Synchronized fun issue(assignment: PersonalVpnClientConfig.Assignment): String? {
-        expire()
-        if (pending != null) return null
-        return UUID.randomUUID().toString().also { pending = Ticket(it, now(), assignment) }
+    class BrokerOptions private constructor(val origin: String, val capability: Secret) {
+        companion object {
+            fun create(origin: String, capability: Secret): BrokerOptions? =
+                if (PersonalVpnRendezvousBrokerHttps.validConfiguration(origin, capability)) BrokerOptions(origin, capability) else null
+        }
     }
 
-    @Synchronized fun take(id: String?): PersonalVpnClientConfig.Assignment? {
+    class Request(val assignment: PersonalVpnClientConfig.Assignment, val broker: BrokerOptions? = null)
+
+    private class Ticket(val id: String, val issued: Long, val request: Request)
+    private var pending: Ticket? = null
+
+    @Synchronized fun issue(request: Request): String? {
+        expire()
+        if (pending != null) return null
+        return UUID.randomUUID().toString().also { pending = Ticket(it, now(), request) }
+    }
+
+    @Synchronized fun take(id: String?): Request? {
         expire()
         val ticket = pending ?: return null
         if (ticket.id != id) return null
         pending = null
-        return ticket.assignment
+        return ticket.request
     }
 
     @Synchronized fun discard(id: String?) {
