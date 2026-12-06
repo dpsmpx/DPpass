@@ -4,6 +4,7 @@ import com.dpsmpx.dppass.connection.PersonalVpnRelay
 import com.dpsmpx.dppass.connection.PersonalVpnRelayApi
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
 import com.dpsmpx.dppass.connection.PersonalVpnClientBundle
+import com.dpsmpx.dppass.connection.PersonalVpnServerBundle
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import com.sun.net.httpserver.Headers
 import java.io.File
@@ -114,23 +115,33 @@ internal object RelayCli {
                                     continue
                                 }
                                 val bundlePassword = console.readPassword("Пароль клиентского пакета (12–256 символов): ") ?: continue
+                                val serverPassword = console.readPassword("Отдельный пароль серверного пакета: ")
+                                if (serverPassword == null || bundlePassword.contentEquals(serverPassword)) {
+                                    bundlePassword.fill(' ')
+                                    serverPassword?.fill(' ')
+                                    console.printf("Требуются разные пароли.%n")
+                                    continue
+                                }
                                 val issued = operator.issue(assignment.serverPublicKey, assignment.clientPublicKey, true, lifetime)
                                 try {
                                     val encrypted = issued?.let { (_, pair) ->
                                         PersonalVpnClientBundle.seal(assignment, origin, pair.clientCapability,
                                             pair.clientRecovery, bundlePassword).valueOrNull()
                                     }
-                                    if (issued == null || encrypted == null) {
+                                    val serverEncrypted = issued?.let { (_, pair) ->
+                                        PersonalVpnServerBundle.seal(assignment, origin, pair.serverCapability,
+                                            pair.serverRecovery, serverPassword).valueOrNull()
+                                    }
+                                    if (issued == null || encrypted == null || serverEncrypted == null) {
                                         issued?.let { operator.revoke(it.first) }
                                         console.printf("Пакет не создан.%n")
                                     } else {
-                                        val (id, pair) = issued
-                                        console.printf("Пара %d; передайте клиенту зашифрованный пакет и пароль отдельно.%n", id)
+                                        val id = issued.first
+                                        console.printf("Пара %d; передайте каждому устройству только его пакет и пароль отдельно.%n", id)
                                         console.printf("CLIENT BUNDLE: %s%n", encrypted)
-                                        console.printf("SERVER: %s%nRECOVERY SERVER: %s%n",
-                                            pair.serverCapability.reveal(), checkNotNull(pair.serverRecovery).reveal())
+                                        console.printf("SERVER BUNDLE: %s%n", serverEncrypted)
                                     }
-                                } finally { bundlePassword.fill(' ') }
+                                } finally { bundlePassword.fill(' '); serverPassword.fill(' ') }
                             }
                             fields == listOf("list") -> {
                                 val rows = operator.statuses()

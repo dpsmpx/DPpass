@@ -47,12 +47,16 @@ claim; external interface tests are local-host tests.
 
 The interactive issue-bundle command takes an existing confirmed
 client assignment JSON, relay HTTPS origin and a strong password.
-It issues a recoverable pair and prints encrypted client text plus
-separate server credentials. Failed sealing revokes the new pair.
+It issues a recoverable pair and prints distinct encrypted client and
+server texts, with separate passwords. Failed sealing revokes the new pair.
 Deliver the encrypted text and password through separate trusted
 channels. On Android load the confirmed saved pairing, independently
 verify its fingerprint, then import the bundle. Import requires the
 exact assignment and client key; it only prefills the relay connect
 dialog. Transport preferences remain an explicit client choice.
 The envelope authenticates ciphertext, not the identity of its sender.
-No QR scanner or automatic provisioning is included yet.
+The server import requires the existing single-peer roster to match,
+including its slot. It pins the assignment port and DNS but leaves
+egress and LAN exposure to explicit local approval. The worker
+rechecks the roster under the exclusive lease. No QR scanner or
+automatic provisioning is included yet.

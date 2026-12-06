@@ -392,6 +392,19 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.31 (role-separated server bundle): ea899bf CI 4/7 PASS,
+three failures in client bundle test compilation (Outcome has no
+isFailure member in this module). All nine checks now use
+Outcome.Failure type checks. Distinct encrypted server envelope
+and password; CLI issue-bundle emits two role-specific packages
+and revokes on failure. Android server import only prefills an
+explicit dialog; exact server key, single approved client/slot
+rechecked under exclusive worker lease; port and DNS pinned.
+Dual LAN requires local address equal to assignment endpoint;
+egress allowlist remains locally selected. No automatic start,
+registry mutation, private key transfer or new dependencies.
+New CI pending; QR camera import and WAN acceptance open.
+
 B5.31 (encrypted client transfer): da00b4c CI 7/7 PASS.
 Versioned client-only encrypted text bundle uses existing authenticated
 portable cipher (AES-256-GCM, PBKDF2-HMAC-SHA256 600k). Strict size,

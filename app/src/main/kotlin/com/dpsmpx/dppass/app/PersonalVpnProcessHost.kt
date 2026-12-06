@@ -11,6 +11,7 @@ import com.dpsmpx.dppass.connection.PersonalVpnRelayRecoveryHttps
 import com.dpsmpx.dppass.connection.PersonalVpnRelay
 import com.dpsmpx.dppass.connection.PersonalVpnRelayPersistent
 import com.dpsmpx.dppass.connection.PersonalVpnServerRelay
+import com.dpsmpx.dppass.connection.PersonalVpnServerBundle
 import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
 import kotlinx.coroutines.cancelAndJoin
@@ -71,6 +72,10 @@ internal object PersonalVpnProcessHost {
                     relayOnly = relayRequested && !r.dualIngress, dualIngress = r.dualIngress).valueOrNull()
                 val roster = graph.personalVpn.inspect().valueOrNull()
                 val expectedSlots = roster?.peers?.map { it.slot }?.sorted()
+                if (relayOptions?.assignment?.let { !PersonalVpnServerBundle.matches(it, roster) } == true) {
+                    failed = true
+                    return@launch
+                }
                 if (artifact == null || network == null || plan == null || expectedSlots.isNullOrEmpty()) {
                     failed = true
                     return@launch
@@ -224,7 +229,7 @@ internal object PersonalVpnProcessHost {
                         failed = true
                         break
                     }
-                    selectedOptions = PersonalVpnRunOwner.RelayOptions(activeRelay.origin, fresh, activeRelay.persistent, grant, dualIngress = r.dualIngress)
+                    selectedOptions = PersonalVpnRunOwner.RelayOptions(activeRelay.origin, fresh, activeRelay.persistent, grant, dualIngress = r.dualIngress, assignment = activeRelay.assignment)
                     selectedNetwork = next
                     // The original artifact, roster, protected egress plan and
                     // exclusive storage lease remain pinned for every generation.

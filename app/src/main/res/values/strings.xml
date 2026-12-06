@@ -1394,4 +1394,6 @@
     <string name="personal_vpn_bundle_password">Bundle password</string>
     <string name="personal_vpn_bundle_note">Enter the independently confirmed server fingerprint and the saved assignment first. Import only fills a connection dialog; it does not save credentials or connect automatically.</string>
     <string name="personal_vpn_bundle_failed">Bundle does not match the confirmed assignment or password</string>
+    <string name="personal_vpn_server_bundle_import">Import encrypted server bundle</string>
+    <string name="personal_vpn_server_bundle_note">The local server identity and its single approved client must match. Import fills the start dialog only. Egress targets and LAN exposure still require local approval.</string>
 </resources>

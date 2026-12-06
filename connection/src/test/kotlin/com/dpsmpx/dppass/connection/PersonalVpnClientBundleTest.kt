@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.diagnostics.Secret
+import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import com.dpsmpx.dppass.engine.xray.PersonalVpnIdentity
 import kotlin.test.Test
@@ -30,22 +31,22 @@ class PersonalVpnClientBundleTest {
         assertEquals(token.reveal(), preview.capability.reveal())
         assertEquals(recovery.reveal(), preview.recovery?.reveal())
         assertFalse(preview.toString().contains(token.reveal()))
-        assertTrue(PersonalVpnClientBundle.open(wire, password, server.publicKey, assignment.serverId).isFailure)
-        assertTrue(PersonalVpnClientBundle.open(wire, password, client.publicKey, "0".repeat(64)).isFailure)
-        assertTrue(PersonalVpnClientBundle.open(wire, "another-long-password".toCharArray(), client.publicKey, assignment.serverId).isFailure)
+        assertTrue(PersonalVpnClientBundle.open(wire, password, server.publicKey, assignment.serverId) is Outcome.Failure)
+        assertTrue(PersonalVpnClientBundle.open(wire, password, client.publicKey, "0".repeat(64)) is Outcome.Failure)
+        assertTrue(PersonalVpnClientBundle.open(wire, "another-long-password".toCharArray(), client.publicKey, assignment.serverId) is Outcome.Failure)
         val at = wire.length / 2
         val changed = wire.replaceRange(at, at + 1, if (wire[at] == 'A') "B" else "A")
-        assertTrue(PersonalVpnClientBundle.open(changed, password, client.publicKey, assignment.serverId).isFailure)
-        assertTrue(PersonalVpnClientBundle.open(wire + "=", password, client.publicKey, assignment.serverId).isFailure)
+        assertTrue(PersonalVpnClientBundle.open(changed, password, client.publicKey, assignment.serverId) is Outcome.Failure)
+        assertTrue(PersonalVpnClientBundle.open(wire + "=", password, client.publicKey, assignment.serverId) is Outcome.Failure)
         password.fill(' ')
     }
 
     @Test fun invalidCredentialsAndOriginAreRejectedBeforeEncryption() {
         val password = "test-only-long-password".toCharArray()
-        assertTrue(PersonalVpnClientBundle.seal(assignment, "http://relay.example.test", token, recovery, password).isFailure)
-        assertTrue(PersonalVpnClientBundle.seal(assignment, origin, token, token, password).isFailure)
-        assertTrue(PersonalVpnClientBundle.seal(assignment, origin, Secret("invalid"), null, password).isFailure)
-        assertTrue(PersonalVpnClientBundle.open("x".repeat(8193), password, client.publicKey, assignment.serverId).isFailure)
+        assertTrue(PersonalVpnClientBundle.seal(assignment, "http://relay.example.test", token, recovery, password) is Outcome.Failure)
+        assertTrue(PersonalVpnClientBundle.seal(assignment, origin, token, token, password) is Outcome.Failure)
+        assertTrue(PersonalVpnClientBundle.seal(assignment, origin, Secret("invalid"), null, password) is Outcome.Failure)
+        assertTrue(PersonalVpnClientBundle.open("x".repeat(8193), password, client.publicKey, assignment.serverId) is Outcome.Failure)
         password.fill(' ')
     }
 }

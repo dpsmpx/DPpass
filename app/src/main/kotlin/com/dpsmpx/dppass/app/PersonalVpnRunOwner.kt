@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.Target
 import com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic
+import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
 import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
@@ -16,7 +17,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     enum class Phase { IDLE, PENDING, STARTING, READY, STOPPING, CLEANUP_PENDING, FAILED }
     enum class BrokerStatus { DISABLED, WAITING, ANSWERED, REFUSED, UNAVAILABLE }
     class BrokerOptions(val origin: String, val capability: Secret)
-    class RelayOptions(val origin: String, val capability: Secret, val persistent: Boolean = false, val recovery: Secret? = null, val dualIngress: Boolean = false)
+    class RelayOptions(val origin: String, val capability: Secret, val persistent: Boolean = false, val recovery: Secret? = null, val dualIngress: Boolean = false, val assignment: PersonalVpnClientConfig.Assignment? = null)
     data class Snapshot(
         val phase: Phase, val id: String? = null, val listener: String? = null,
         val traffic: List<PersonalVpnTraffic> = emptyList(),
@@ -54,6 +55,9 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         if (current != null || (broker != null && (listenIpv4 == null || !PersonalVpnRendezvousBrokerHttps.validConfiguration(broker.origin, broker.capability)))) return null
         if (relay != null && ((listenIpv4 != null) != relay.dualIngress ||
             (listenIpv4 != null && !com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.isLanIpv4(listenIpv4)) ||
+            relay.assignment?.let { it.port != port || it.dnsIpv4 != dns ||
+                PersonalVpnClientConfig.encode(it).valueOrNull() == null ||
+                (listenIpv4 != null && it.endpoint != listenIpv4) } == true ||
             broker != null || PersonalVpnRelayHttps.create(relay.origin, relay.capability) == null ||
             relay.recovery?.let { it.reveal() == relay.capability.reveal() ||
                 !PersonalVpnRendezvousBrokerHttps.validConfiguration(relay.origin, it) } == true)) return null
