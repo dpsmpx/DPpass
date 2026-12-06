@@ -1366,7 +1366,8 @@
     <string name="personal_vpn_owner_refused">Rendezvous: request refused</string>
     <string name="personal_vpn_owner_unavailable">Rendezvous: broker unavailable</string>
     <string name="personal_vpn_client_connect">Connect saved personal VPN</string>
-    <string name="personal_vpn_client_connect_note">Connect the exact saved pair to %1$s:%2$d using the experimental client. IPv6 is blocked. Save the pair first. On network loss, stop the blocked tunnel explicitly before connecting again.</string>
+    <string name="personal_vpn_client_connect_note">Connect the exact saved pair to %1$s:%2$d using the experimental client. IPv6 is blocked. Save the pair first. After a network change the client attempts a bounded reattach. If recovery fails, stop the blocked tunnel explicitly before retrying.</string>
     <string name="personal_vpn_client_start_failed">Personal VPN client could not start or the saved pair changed</string>
     <string name="personal_vpn_client_network_lost">Personal VPN network or engine changed; stop the tunnel before retrying</string>
+    <string name="personal_vpn_client_recovering">Restoring personal VPN</string>
 </resources>

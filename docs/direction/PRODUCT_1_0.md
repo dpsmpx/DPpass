@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.23 (D-187, продолжение): same-TUN bounded client reattach,
+confirmed previous worker stop, 2 s stable validated network,
+60 s wait, up to 3 reattaches per explicit run, exact assignment,
+mandatory payload probe, stop/revoke guard and revision-safe
+status. D-186 CI 6/7 PASS, Subscription fetch in progress.
+Новый CI ожидается. Endpoint refresh inside service, actual
+device acceptance, independent native cleanup/handshake and
+relay still open.
+
 B5.23 (D-186, продолжение): Android explicit saved-pair client
 via existing VPN Service in isolated debug package, exact
 assignment, separate consent, single-use ticket, exclusive

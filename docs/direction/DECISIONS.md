@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **187**); шапку с журналом сверяет
+  свободный номер (сейчас — **188**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7329,6 +7329,33 @@ proof; acceptance on physical Android remains required.
 D-185 compiler/orchestrator tests retained. D-185 CI 7/7 PASS.
 Новый CI ожидается. No production enablement, automatic roaming,
 real handshake telemetry or relay deployment.
+
+### D-187 — bounded Android client reattach на прежнем TUN
+
+**Решение (06.12.2026).** В isolated debug personalvpn run одна
+caller-scoped coroutine владеет initial connect, monitoring и
+reattach. Stop/revoke/destroy прекращают новые операции; status
+revision guard не принимает устаревший результат. После потери
+физической сети успешной сессии old worker.stop и проверка
+EngineState.STOPPED; без подтверждения новый запуск запрещён.
+TUN остаётся во владении VpnService (Android coreTun не закрывает
+fd), underlying network обновляется только после выбора validated
+non-VPN сети и её стабильности 2 s. Monotonic wait budget 60 s,
+не более 60 samples и 3 reattach за явный run. Пустая сеть не
+расходует попытки; возврат той же сети допустим. Новый runtime
+ticket обязан соответствовать exact assignment и прежнему TUN spec.
+DNS payload probe обязателен, HEALTH_CHECK_SKIPPED не успех.
+Не восстанавливаться после failed start/probe или worker failure
+на действующей сети: cleanup proof ограничен существующим engine
+contract. Исчерпание бюджета/отказ -> blocked failure, без fallback.
+Никаких изменений подписок, новых ключей или public endpoints.
+Rendezvous endpoint refresh внутри client service и native
+handshake/cleanup telemetry ещё открыты; нужен physical device test.
+
+**Проверка.** PersonalVpnClientRecoveryWindowTest: instability,
+stable selection, timeout, lifetime attempt budget, cancellation
+and frozen clock. D-186 CI 6/7 PASS, Subscription fetch ещё
+выполняется на момент проверки. Новый CI ожидается.
 
 ## Отложено
 

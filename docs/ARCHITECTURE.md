@@ -160,6 +160,11 @@ package accepts only explicit saved-pair ticket; exclusive
 client lease, physical binding, DNS payload probe and
 blocked failure on network loss.
 
+D-187: Android personal client coroutine keeps the original
+TUN across bounded physical-network reattach; only after
+confirmed engine stop, same assignment and stable network.
+No retry after failed probe or unconfirmed stop.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный
