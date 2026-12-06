@@ -102,6 +102,25 @@ class XrayCompilerTest {
     private fun shareKey(n: Int) = java.util.Base64.getEncoder().encodeToString(ByteArray(32) { n.toByte() })
 
     @Test
+    fun socks4ProfilesCompileToDedicatedBridgeWithoutTransportOrPassword() {
+        for (variant in listOf("socks4", "socks4a")) {
+            val profile = """{"id":"s","name":"S","server":"192.0.2.1","port":1080,
+                "protocol":{"type":"$variant","user_id":"test-user"},"security":{"type":"none"}}"""
+            val input = ir(profile)
+            val out = outbound(payload(input, withTun = false), "proxy")
+            assertEquals("dppass:socks4", out["protocol"].text)
+            assertEquals(JsonBool(variant == "socks4a"), out["settings"]["remote_dns"])
+            assertEquals("test-user", out["settings"]["user_id"].text)
+            assertNull(out["settings"]["password"])
+            assertNull(out["streamSettings"])
+            val writer = com.dpsmpx.dppass.config.ConfigWriter
+            val saved = writer.write(input, com.dpsmpx.dppass.config.ConfigWriter.Mode.FULL)
+            assertEquals(input, ConfigLoader().load(saved).valueOrNull()!!.ir)
+            assertTrue(ConfigLoader().load(saved).valueOrNull()!!.sourceVersion == 11)
+        }
+    }
+
+    @Test
     fun matrixLacksOnlyWhatXrayCannotExpress() {
         val diff = capabilityDiff(MockBackend.FULL, XrayBackend.CAPABILITIES)
         assertEquals(setOf("feature:DNS_DOT", "feature:APP_RULES_IN_ENGINE", "feature:NETWORK_CONDITION"), diff.removed)

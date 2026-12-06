@@ -398,9 +398,10 @@ class XrayCompiler(
     }
 
     private fun supportsServiceCandidate(profile: ServerProfile): Boolean =
-        profile.transport is TransportSpec.Tcp && when (profile.protocol) {
+        profile.transport is TransportSpec.Tcp && when (val proto = profile.protocol) {
             is ProtocolSpec.Vless, is ProtocolSpec.Vmess, is ProtocolSpec.Trojan,
-            is ProtocolSpec.Shadowsocks, is ProtocolSpec.HttpsProxy, is ProtocolSpec.PlainProxy -> true
+            is ProtocolSpec.Shadowsocks, is ProtocolSpec.HttpsProxy -> true
+            is ProtocolSpec.PlainProxy -> !proto.variant.legacySocks
             else -> false
         }
 
@@ -502,7 +503,16 @@ class XrayCompiler(
                 )
                 is ProtocolSpec.PlainProxy -> {
                     problems += ConfigValidator.validateProfile(p, path)
-                    Json.obj(
+                    if (proto.variant.legacySocks) Json.obj(
+                        "tag" to Json.str(XrayBackend.TAG_PROXY),
+                        "protocol" to Json.str("dppass:socks4"),
+                        "settings" to Json.obj(
+                            "address" to address,
+                            "port" to port,
+                            "user_id" to Json.str(proto.user?.reveal().orEmpty()),
+                            "remote_dns" to Json.bool(proto.variant == PlainProxyKind.SOCKS4A),
+                        ),
+                    ) else Json.obj(
                         "tag" to Json.str(XrayBackend.TAG_PROXY),
                         "protocol" to Json.str(if (proto.variant == PlainProxyKind.SOCKS5) "socks" else "http"),
                         "settings" to Json.obj(

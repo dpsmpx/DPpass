@@ -34,7 +34,8 @@ object ConfigWriter {
                 is ProtocolSpec.HttpsProxy -> Json.obj("type" to Json.str("https-proxy"), "user" to secret(pr.user), "password" to secret(pr.password))
                 is ProtocolSpec.PlainProxy -> Json.obj(
                     "type" to Json.str(pr.variant.wire),
-                    "user" to secret(pr.user),
+                    "user" to if (pr.variant.legacySocks) null else secret(pr.user),
+                    "user_id" to if (pr.variant.legacySocks) secret(pr.user) else null,
                     "password" to secret(pr.password),
                 )
                 is ProtocolSpec.WireGuard -> Json.obj(

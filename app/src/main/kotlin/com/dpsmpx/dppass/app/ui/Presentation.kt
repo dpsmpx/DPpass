@@ -176,6 +176,8 @@ object ServerList {
                     "Hysteria2"
                 }
                 ProtocolKind.SOCKS -> "SOCKS5"
+                ProtocolKind.SOCKS4 -> "SOCKS4 (TCP, без TLS)"
+                ProtocolKind.SOCKS4A -> "SOCKS4a (TCP, без TLS)"
                 ProtocolKind.SOCKS5 -> "SOCKS5 (без TLS)"
                 ProtocolKind.HTTP_PROXY -> "HTTP CONNECT (без TLS)"
             },

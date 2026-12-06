@@ -57,7 +57,7 @@ object ShareLinkParser {
     private val PLAIN_PROXIES = PlainProxyKind.entries.associateBy { it.wire }
     private val SUPPORTED = setOf("vless", "trojan", "hysteria2", "hy2", "ss", "vmess", "https-proxy") + PLAIN_PROXIES.keys
     private val KNOWN_OTHER = setOf(
-        "tuic", "wireguard", "wg", "amneziawg", "awg", "openvpn", "ovpn", "socks", "socks4", "socks5", "http", "https",
+        "tuic", "wireguard", "wg", "amneziawg", "awg", "openvpn", "ovpn", "socks", "http", "https",
         "anytls", "naive+https", "naive+quic", "shadowtls", "hysteria",
     )
 
@@ -228,7 +228,10 @@ object ShareLinkParser {
         val host = Host.parse(parts.host) ?: return unsupported("${kind.wire}: адрес")
         val port = parts.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return unsupported("${kind.wire}: порт")
         val rawUserInfo = rest.substringBefore('#').substringBefore('?').substringBeforeLast('@', "")
-        val authentication = if (rawUserInfo.isEmpty()) {
+        val authentication = if (kind.legacySocks) {
+            if (':' in rawUserInfo) return unsupported("${kind.wire}: пароль не поддерживается")
+            ProtocolSpec.PlainProxy(kind, parts.user.takeIf { it.isNotEmpty() }?.let(::Secret))
+        } else if (rawUserInfo.isEmpty()) {
             ProtocolSpec.PlainProxy(kind)
         } else {
             val delimiter = rawUserInfo.indexOf(':')

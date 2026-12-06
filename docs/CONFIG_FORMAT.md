@@ -1,4 +1,4 @@
-# Формат конфигурации DPpass, версия 10
+# Формат конфигурации DPpass, версия 11
 
 Собственный документ DPpass (D-06): JSON с маркером
 `"format": "dppass.config"` и версией формата, не связанной с версиями
@@ -37,7 +37,7 @@ TLS, управление перегрузкой Hysteria2 и настройки
 | Поле | Тип | Обяз. | Смысл |
 |---|---|---|---|
 | `format` | строка | да | ровно `dppass.config`, иначе `FORMAT_NOT_DPPASS` |
-| `format_version` | целое | да | `10`; `1`–`9` — через миграцию (§8); новее — `FORMAT_VERSION_UNSUPPORTED` «создано более новой версией» |
+| `format_version` | целое | да | `11`; `1`–`10` — через миграцию (§8); новее — `FORMAT_VERSION_UNSUPPORTED` «создано более новой версией» |
 | `name` | строка | нет | 1…128 символов после обрезки пробелов, без управляющих (`NAME_INVALID`) |
 | `profiles` | массив объектов | да | профили серверов, хотя бы один (`PROFILES_EMPTY`) |
 | `routing` | объект | нет | маршрутизация (§4); нет — всё через прокси, локальные сети мимо туннеля |
@@ -65,6 +65,7 @@ TLS, управление перегрузкой Hysteria2 и настройки
 | `https-proxy` | `user`, `password` (секреты) | формат 5, TCP и TLS обязательны (D-128); HTTP CONNECT не поддерживает UDP |
 | `socks5` | `user` и `password` (оба или ни одного, секреты длиной до 255 байт UTF-8 каждый) | формат 10, транспорт `tcp`, защита `none`. Для UDP нужен UDP ASSOCIATE у сервера (D-137) |
 | `http-proxy` | `user` и `password` (оба или ни одного, секреты) | формат 10, транспорт `tcp`, защита `none`, только TCP до назначения (D-137) |
+| `socks4`, `socks4a` | `user_id` (необязательный секрет, печатный ASCII до 255 байт) | формат 11 (D-193), числовой IP сервера, TCP, `none`, SOCKS4a разрешает домен на прокси; пароль и UDP запрещены |
 | `wireguard` | `private_key`, `public_key`, необязательный `preshared_key` (32-байтные ключи); `addresses`, `allowed_ips`, `mtu` (1420), `keepalive` (0), `remote_dns` | формат 6, native/none (собственное шифрование); один peer и полные маршруты (D-129) |
 | `trojan` | `password` (секрет) | только с `tls` |
 | `shadowsocks` | `method` — `2022-blake3-aes-128-gcm`, `2022-blake3-aes-256-gcm`, `2022-blake3-chacha20-poly1305`; `password` — ключ base64 (16 байт для aes-128, иначе 32; секрет) | защита `none`, транспорт `tcp` (`TRANSPORT_PROTOCOL_MISMATCH`); неверная длина ключа — `PASSWORD_FORMAT_INVALID`. С формата 7 поддержаны `aes-128-gcm`, `aes-256-gcm`, `chacha20-ietf-poly1305` со строковым паролем (D-131) |
@@ -315,6 +316,7 @@ REALITY — только с `vless` и транспортом `tcp`, `xhttp` и�
 | 8 | UDP/443 в VLESS Vision (D-133) | 7 → 8 — тождественная |
 | 9 | Выбор реализации Hysteria 2 (D-134) | 8 → 9 — тождественная, по умолчанию Xray |
 | 10 | Внешние SOCKS5 и HTTP CONNECT (D-137) | 9 → 10 — тождественная |
+| 11 | SOCKS4/4a (D-193) | 10 → 11 — тождественная |
 
 Новое поле, новое значение в закрытом наборе, изменение смысла поля —
 это **новая версия формата**: `ConfigFormat.CURRENT_VERSION`, миграция с
@@ -334,6 +336,7 @@ IR, известный «по умолчанию» принимается, **л�
 | `vless://UUID@хост:порт?…#имя` | `type` (`tcp`/`raw`, `ws`, `httpupgrade`, `grpc` + `serviceName`, `xhttp`/`splithttp` + `mode` и `extra`), `security` (`none`, `tls`, `reality` + `pbk`, `sid`, `spx`), `sni`, `fp`, `alpn`, `flow` (`xtls-rprx-vision`), `path`, `host`, `encryption` (только `none`), `headerType` (только `none`) |
 | `trojan://пароль@хост:порт?…#имя` | те же, кроме `pbk`/`sid`/`spx`/`flow`/`encryption`; `security` по умолчанию `tls` |
 | `hysteria2://пароль@хост:порт/?…#имя` (и `hy2://`) | `sni`, `obfs` (только `salamander`) вместе с `obfs-password`, `insecure` (только `0`), `fm` — finalmask Xray: `quicParams` (ключи §3.1.1 в написании Xray — `bbrProfile`, `brutalUp`…; скорость Brutal — строкой вида `100 mbps`, как у ядра; `debug` и серверные `maxIncomingStreams`, `disableStatelessReset` отбрасываются с находкой `SHARE_LINK_PARAM_IGNORED` — на соединение клиента не влияют, D-48) и `udp` — маски `salamander` (только `password`; пароль, отличный от `obfs-password`, — отказ) и `udphop` (`mode`, `remotePorts`, `interval`; D-107); пароль — вся часть до `@`; порт — один (диапазоны портов IR не выражает); защита — TLS без `alpn` и `fingerprint` (§3) |
+| `socks4://[user_id@]IP:порт#имя`, `socks4a://[user_id@]IP:порт#имя` | без параметров и пароля; user ID необязателен, %-кодирование допустимо (D-193) |
 | `ss://ДАННЫЕ@хост:порт#имя` | без параметров (`plugin` и др. — отказ); ДАННЫЕ — `метод:пароль` в base64 (стандартный или для URL, с `=` или без) либо открыто с %-кодированием (SIP002); методы SS-2022 и три классических AEAD-метода (§3.1, D-131) |
 
 `allowInsecure=1`/`insecure=1` — профиль отвергается

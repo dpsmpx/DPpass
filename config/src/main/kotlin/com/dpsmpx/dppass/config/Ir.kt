@@ -46,11 +46,15 @@ data class CandidateHints(
     val reachableUnderAllowlist: Boolean = false,
 )
 
-enum class ProtocolKind { VLESS, TROJAN, SHADOWSOCKS, HYSTERIA2, SOCKS, VMESS, HTTPS_PROXY, WIREGUARD, SOCKS5, HTTP_PROXY }
+enum class ProtocolKind { VLESS, TROJAN, SHADOWSOCKS, HYSTERIA2, SOCKS, VMESS, HTTPS_PROXY, WIREGUARD, SOCKS5, HTTP_PROXY, SOCKS4, SOCKS4A }
 
 enum class PlainProxyKind(val wire: String, val protocol: ProtocolKind) {
     SOCKS5("socks5", ProtocolKind.SOCKS5),
     HTTP_CONNECT("http-proxy", ProtocolKind.HTTP_PROXY),
+    SOCKS4("socks4", ProtocolKind.SOCKS4),
+    SOCKS4A("socks4a", ProtocolKind.SOCKS4A);
+
+    val legacySocks: Boolean get() = this == SOCKS4 || this == SOCKS4A
 }
 
 /** VMess AEAD only; no legacy alterId or plaintext payload modes. */

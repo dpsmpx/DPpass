@@ -184,7 +184,16 @@ object ConfigValidator {
                 if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "HTTPS CONNECT требует TLS", "$path.security")
             }
             is ProtocolSpec.PlainProxy -> {
-                if ((proto.user == null) != (proto.password == null)) {
+                if (proto.variant.legacySocks) {
+                    if (proto.password != null) err(DiagCode.PASSWORD_FORMAT_INVALID, "SOCKS4 не поддерживает пароль", "$path.protocol.password")
+                    val ip = (p.endpoint.host as? Host.Ip)?.address
+                    if (ip == null || ip.toBytes().all { it == 0.toByte() } ||
+                        (ip.isV4 && (ip.toBytes()[0].toInt() and 0xf0) == 0xe0) ||
+                        (ip.isV6 && (ip.toBytes()[0].toInt() and 0xff) == 0xff)
+                    ) {
+                        err(DiagCode.HOST_INVALID, "SOCKS4 требует числовой unicast IP сервера", "$path.server")
+                    }
+                } else if ((proto.user == null) != (proto.password == null)) {
                     err(DiagCode.PASSWORD_FORMAT_INVALID, "имя и пароль прокси задаются вместе", "$path.protocol")
                 }
                 for ((name, value) in listOf("user" to proto.user, "password" to proto.password)) {
@@ -192,6 +201,7 @@ object ConfigValidator {
                     if (value == null || !secretPresent(value, at)) continue
                     val text = value.reveal()
                     val invalid = when (proto.variant) {
+                        PlainProxyKind.SOCKS4, PlainProxyKind.SOCKS4A -> text.length !in 1..255 || text.any { it.code !in 0x20..0x7e }
                         PlainProxyKind.SOCKS5 -> text.toByteArray(Charsets.UTF_8).size !in 1..255
                         PlainProxyKind.HTTP_CONNECT -> text.any { it.isISOControl() || (name == "user" && it == ':') }
                     }

@@ -33,7 +33,7 @@ object XrayBackend {
         protocols = setOf(
             ProtocolKind.VLESS, ProtocolKind.TROJAN, ProtocolKind.SHADOWSOCKS, ProtocolKind.HYSTERIA2,
             ProtocolKind.SOCKS, ProtocolKind.VMESS, ProtocolKind.HTTPS_PROXY, ProtocolKind.WIREGUARD,
-            ProtocolKind.SOCKS5, ProtocolKind.HTTP_PROXY,
+            ProtocolKind.SOCKS5, ProtocolKind.HTTP_PROXY, ProtocolKind.SOCKS4, ProtocolKind.SOCKS4A,
         ),
         transports = setOf(
             TransportKind.TCP, TransportKind.WEBSOCKET, TransportKind.GRPC, TransportKind.XHTTP,

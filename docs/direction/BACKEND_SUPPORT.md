@@ -18,7 +18,7 @@
 | HTTPS CONNECT с проверяемым TLS и аутентификацией | Xray, TCP | `https-proxy` URI, Xray/sing-box JSON, Clash/Mihomo |
 | Внешний SOCKS5 | Xray, TCP и UDP ASSOCIATE | `socks5` URI, Xray/sing-box JSON, Clash/Mihomo |
 | HTTP CONNECT | Xray, открытый TCP | `http-proxy` URI, Xray/sing-box JSON, Clash/Mihomo |
-| SOCKS4/4a | Внутренний Xray outbound D-192, TCP CONNECT; IR/TUN-приёмка открыты | B1 |
+| SOCKS4/4a | Xray outbound D-192, TCP CONNECT, частично; TUN-приёмка открыта | URI, DPpass JSON v11 |
 
 HTTPS-подписка загружается конвейером `subscriptions`; базовый набор
 тел — документ DPpass, список ссылок и Base64 списка. Remnawave может

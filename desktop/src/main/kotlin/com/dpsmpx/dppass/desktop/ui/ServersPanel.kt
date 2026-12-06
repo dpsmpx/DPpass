@@ -141,6 +141,8 @@ class ServersPanel(
             is ProtocolSpec.Trojan -> "Trojan"
             is ProtocolSpec.Shadowsocks -> if (spec.method.keyBytes == null) "Shadowsocks AEAD" else "Shadowsocks 2022"
             is ProtocolSpec.PlainProxy -> when (spec.variant) {
+                PlainProxyKind.SOCKS4 -> "SOCKS4 (TCP, без TLS)"
+                PlainProxyKind.SOCKS4A -> "SOCKS4a (TCP, без TLS)"
                 PlainProxyKind.SOCKS5 -> "SOCKS5 (без TLS)"
                 PlainProxyKind.HTTP_CONNECT -> "HTTP CONNECT (без TLS)"
             }
