@@ -23,6 +23,8 @@ import com.dpsmpx.dppass.app.ui.Formats
 import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.connection.ConnectionReport
 import com.dpsmpx.dppass.connection.PersonalVpnClientRuntime
+import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelayRuntimeOwner
 import com.dpsmpx.dppass.connection.PersonalVpnRecoveryCoordinator
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
 import java.io.IOException
@@ -80,6 +82,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -498,6 +501,11 @@ class DPpassVpnService : VpnService() {
             refused()
             return
         }
+        val relay = request.relay
+        if (relay != null) {
+            connectPersonalRelay(runtime, expected, relay, handle, network, ::current, ::active)
+            return
+        }
         val window = PersonalVpnClientRecoveryWindow()
         while (active()) {
             currentCoroutineContext().ensureActive()
@@ -644,6 +652,128 @@ class DPpassVpnService : VpnService() {
             prepared = refreshed
             // Same TUN fd, newly bound socket protector; no ordinary
             // profile or new credentials can be substituted.
+        }
+    }
+
+    /** Developer-only one-shot RELAY. HTTPS is bound to the selected
+     * physical network; WireGuard's protected socket stays on loopback.
+     * No DIRECT fallback or reattach with an already consumed capability.
+     */
+    private suspend fun connectPersonalRelay(
+        runtime: PersonalVpnClientRuntime,
+        expected: com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig.Assignment,
+        options: PersonalVpnClientStartTickets.RelayOptions,
+        handle: TunnelHandle,
+        physical: Network,
+        current: (Network) -> Boolean,
+        active: () -> Boolean,
+    ) = coroutineScope {
+        fun live() = current(physical) && active()
+        fun refused() = personalClientFailure(Diagnostic.error(
+            DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed),
+        ))
+        val graph = AppGraph.graph(this@DPpassVpnService)
+        val https = PersonalVpnRelayHttps.createBound(options.origin, options.capability) { url ->
+            if (!live()) throw IOException("physical network changed")
+            val connection = physical.openConnection(url) as? HttpsURLConnection ?: throw IOException("HTTPS required")
+            if (!live()) {
+                connection.disconnect()
+                throw IOException("physical network changed")
+            }
+            connection
+        }
+        if (https == null || !live()) {
+            refused()
+            return@coroutineScope
+        }
+        var owner: PersonalVpnRelayRuntimeOwner? = null
+        var pump: Job? = null
+        try {
+            // Publish ownership inside the noncancellable block: cancellation
+            // during dispatch back to the caller must not leak the reservation.
+            withContext(NonCancellable + Dispatchers.IO) {
+                owner = PersonalVpnRelayRuntimeOwner.create(https, SocketProtector { fd ->
+                    live() && fd >= 0
+                }, ::live)
+            }
+            val relay = owner
+            if (relay == null || !live()) {
+                refused()
+                return@coroutineScope
+            }
+            val prepared = runtime.prepareRelay(expected, relay).valueOrNull()
+            val before = TunnelState.snapshot()
+            if (prepared == null || prepared.tunnelSpec != handle.spec || before.status !is TunnelStatus.Connecting) {
+                refused()
+                return@coroutineScope
+            }
+            pump = launch(Dispatchers.IO) { relay.pump() }
+            val bound = object : TunnelHandle by handle {
+                // The runtime wrapper calls this before the owner admits the
+                // local socket. Do not bind a loopback socket to the modem.
+                override fun protect(socketFd: Int): Boolean =
+                    live() && handle.protect(socketFd) && live()
+            }
+            val result = runtime.connect(prepared, bound, HealthChecker { owned, _ ->
+                withContext(Dispatchers.IO) { graph.engine.probeSessionHealth(owned, prepared.dnsPolicy, 8_000) }
+            }, ::live).valueOrNull()
+            val connected = result as? ConnectionReport.Connected
+            if (connected == null) {
+                if (result is ConnectionReport.Failed) personalClientFailure(result.reason) else refused()
+                return@coroutineScope
+            }
+            val owned = connected.session
+            val accepted = withContext(NonCancellable) {
+                state.withLock {
+                    if (!live() || !relay.isReady()) false
+                    else {
+                        session = owned
+                        TunnelState.setIfCurrent(before, TunnelStatus.Connected(
+                            connected.profileId, getString(R.string.personal_vpn_client_title),
+                            graph.core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
+                        ))
+                    }
+                }
+            }
+            if (!accepted) {
+                withContext(NonCancellable) {
+                    state.withLock {
+                        // Retain a possibly live engine for the ordinary
+                        // shutdown path if stop cannot be confirmed.
+                        session = owned
+                        owned.stop()
+                        if (owned.state() == EngineState.STOPPED) session = null
+                    }
+                }
+                if (active()) refused()
+                return@coroutineScope
+            }
+            announce()
+            startInForeground(TunnelState.status.value)
+            val meter = TrafficMeter(averageMillis = 5_000)
+            val pace = NotificationPace()
+            while (live() && relay.isReady() && session === owned && owned.state() == EngineState.RUNNING) {
+                val traffic = meter.sample(owned.stats(), Clock.MONOTONIC.nowMillis())
+                TunnelState.traffic(traffic)
+                if (pace.tick(getSystemService(PowerManager::class.java).isInteractive)) {
+                    (TunnelState.status.value as? TunnelStatus.Connected)?.let { startInForeground(it, traffic) }
+                }
+                delay(1_000)
+            }
+            if (active()) {
+                withContext(NonCancellable) {
+                    state.withLock {
+                        if (session === owned) {
+                            owned.stop()
+                            if (owned.state() == EngineState.STOPPED) session = null
+                        }
+                    }
+                }
+                refused()
+            }
+        } finally {
+            owner?.close()
+            withContext(NonCancellable) { pump?.cancelAndJoin() }
         }
     }
 

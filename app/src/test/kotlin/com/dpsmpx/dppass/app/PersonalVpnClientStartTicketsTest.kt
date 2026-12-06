@@ -34,6 +34,25 @@ class PersonalVpnClientStartTicketsTest {
         assertNull(tickets.take(next)?.broker)
     }
 
+    @Test fun explicitRelayTicketIsOneShotAndSeparateFromBroker() {
+        val token = Secret("A".repeat(42) + "E")
+        val relay = assertNotNull(PersonalVpnClientStartTickets.RelayOptions.create("https://relay.example.test", token))
+        assertNull(PersonalVpnClientStartTickets.RelayOptions.create("http://relay.example.test", token))
+        assertNull(PersonalVpnClientStartTickets.RelayOptions.create("https://relay.example.test/path", token))
+        assertNull(PersonalVpnClientStartTickets.RelayOptions.create("https://relay.example.test", Secret("invalid")))
+        val broker = assertNotNull(PersonalVpnClientStartTickets.BrokerOptions.create("https://broker.example.test", token))
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            PersonalVpnClientStartTickets.Request(assignment, broker, relay)
+        }
+        val tickets = PersonalVpnClientStartTickets { 0 }
+        val id = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Request(assignment, relay = relay)))
+        assertNull(tickets.take("wrong"))
+        assertEquals(relay, tickets.take(id)?.relay)
+        assertNull(tickets.take(id))
+        val next = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Request(assignment)))
+        assertNull(tickets.take(next)?.relay)
+    }
+
     @Test fun expiryClockRollbackAndStopRetirePendingTicket() {
         var time = 10L
         val tickets = PersonalVpnClientStartTickets { time }

@@ -108,6 +108,9 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
             panel.addView(Ui.button(context, R.string.personal_vpn_client_connect, Ui.Style.PRIMARY).apply {
                 setOnClickListener { confirmConnect() }
             }, Ui.matchWidth())
+            panel.addView(Ui.button(context, R.string.personal_vpn_relay_connect, Ui.Style.OUTLINE).apply {
+                setOnClickListener { confirmConnect(relayOnly = true) }
+            }, Ui.matchWidth())
             panel.addView(Ui.button(context, R.string.action_disconnect, Ui.Style.OUTLINE).apply {
                 setOnClickListener {
                     if (TunnelState.status.value.busy || TunnelState.status.value is TunnelStatus.Failed) host.disconnect()
@@ -144,7 +147,7 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
         }, Ui.matchWidth())
     }
 
-    private fun confirmConnect() {
+    private fun confirmConnect(relayOnly: Boolean = false) {
         val client = identity ?: return
         if (!visible || generating || TunnelState.status.value != TunnelStatus.Idle) return
         val expected = PersonalVpnClientConfig.decode(assignment.text.toString().trim()).valueOrNull()
@@ -155,22 +158,22 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
             return
         }
         val before = epoch
-        val origin = Ui.field(context, R.string.personal_vpn_broker_origin, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI).apply {
+        val origin = Ui.field(context, if (relayOnly) R.string.personal_vpn_relay_origin else R.string.personal_vpn_broker_origin, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI).apply {
             filters = arrayOf(InputFilter.LengthFilter(2048))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
-        val token = Ui.field(context, R.string.personal_vpn_broker_token, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+        val token = Ui.field(context, if (relayOnly) R.string.personal_vpn_relay_token else R.string.personal_vpn_broker_token, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
             filters = arrayOf(InputFilter.LengthFilter(43))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
         val fields = Ui.column(context, 8)
         fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_connect_note, expected.endpoint, expected.port)))
-        fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_auto_refresh_note)))
+        fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(if (relayOnly) R.string.personal_vpn_relay_note else R.string.personal_vpn_client_auto_refresh_note)))
         fields.addView(origin, Ui.matchWidth())
         fields.addView(token, Ui.matchWidth())
         refreshDialog?.dismiss()
         refreshDialog = Ui.secure(AlertDialog.Builder(context)
-            .setTitle(R.string.personal_vpn_client_connect)
+            .setTitle(if (relayOnly) R.string.personal_vpn_relay_connect else R.string.personal_vpn_client_connect)
             .setView(fields)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -178,6 +181,15 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
                 val raw = token.text.toString()
                 token.text.clear()
                 if (!visible || generating || epoch != before || identity !== client) return@setPositiveButton
+                if (relayOnly) {
+                    val options = PersonalVpnClientStartTickets.RelayOptions.create(address, Secret(raw))
+                    if (options == null) {
+                        host.toast(context.getString(R.string.personal_vpn_relay_failed))
+                        return@setPositiveButton
+                    }
+                    (host.activity as? MainActivity)?.connectPersonalClient(PersonalVpnClientStartTickets.Request(expected, relay = options))
+                    return@setPositiveButton
+                }
                 val broker = if (address.isEmpty() && raw.isEmpty()) null else {
                     val options = PersonalVpnClientStartTickets.BrokerOptions.create(address, Secret(raw))
                     if (options == null) {

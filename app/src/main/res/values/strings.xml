@@ -1372,4 +1372,9 @@
     <string name="personal_vpn_client_recovering">Restoring personal VPN</string>
     <string name="personal_vpn_client_auto_refresh_note">Optional: enter the trusted HTTPS broker origin and client capability for automatic address refresh on network change. Leave both blank to retry the saved address. If configured broker refresh fails, the tunnel stays blocked. Capability is held only in memory for this run.</string>
     <string name="personal_vpn_client_auto_refresh_failed">Could not verify the new personal VPN address; traffic remains blocked</string>
+    <string name="personal_vpn_relay_connect">Connect via relay (experiment)</string>
+    <string name="personal_vpn_relay_origin">HTTPS relay origin</string>
+    <string name="personal_vpn_relay_token">One-time client relay token</string>
+    <string name="personal_vpn_relay_note">Requires a separately provisioned HTTPS relay and paired server. No automatic fallback or reuse after network loss.</string>
+    <string name="personal_vpn_relay_failed">Relay connection not confirmed. Obtain a fresh relay capability before trying again.</string>
 </resources>

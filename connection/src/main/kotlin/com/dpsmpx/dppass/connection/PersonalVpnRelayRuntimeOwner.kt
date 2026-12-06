@@ -32,6 +32,8 @@ class PersonalVpnRelayRuntimeOwner private constructor(
     internal fun current(): Boolean = !retired.get() && !stopRequested.get() && physicalCurrent()
     internal fun claimRuntime(): Boolean = current() && claimed.compareAndSet(false, true) && current()
     internal fun ready(): Boolean = current() && session?.runtimeCurrent() == true
+    /** Local transport liveness only; never a WireGuard authentication proof. */
+    fun isReady(): Boolean = ready()
     override fun protect(socketFd: Int): Boolean = current() && handoff.protect(socketFd) && current()
     override fun relaySocketBound(sourcePort: Int): Boolean =
         current() && claimed.get() && handoff.relaySocketBound(sourcePort) && current()
@@ -45,7 +47,7 @@ class PersonalVpnRelayRuntimeOwner private constructor(
             var local: PersonalVpnRelaySession? = null
             for (sample in 0 until 400) {
                 currentCoroutineContext().ensureActive()
-                if (local == null && current()) {
+                if (current()) {
                     val socket = handoff.takeSocket()
                     if (socket != null) {
                         local = PersonalVpnRelaySession.startAttached(socket, transport) {
@@ -56,6 +58,10 @@ class PersonalVpnRelayRuntimeOwner private constructor(
                             return@withContext PersonalVpnRelaySession.Cleanup.UNCONFIRMED
                         }
                         session = local
+                        if (retired.get() || !physicalCurrent()) {
+                            local.invalidate()
+                            return@withContext PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+                        }
                     }
                 }
                 if (local != null || !current()) break

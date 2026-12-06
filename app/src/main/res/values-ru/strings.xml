@@ -1401,4 +1401,9 @@
     <string name="personal_vpn_client_recovering">Восстановление персонального VPN</string>
     <string name="personal_vpn_client_auto_refresh_note">Необязательно: укажите доверенный HTTPS-брокер и полномочие клиента для обновления адреса при смене сети. Оставьте оба поля пустыми для подключения к сохранённому адресу. При отказе настроенного брокера трафик останется заблокирован. Полномочие хранится только в памяти на время запуска.</string>
     <string name="personal_vpn_client_auto_refresh_failed">Не удалось подтвердить новый адрес персонального VPN; трафик остаётся заблокирован</string>
+    <string name="personal_vpn_relay_connect">Подключить через relay (эксперимент)</string>
+    <string name="personal_vpn_relay_origin">HTTPS-адрес relay</string>
+    <string name="personal_vpn_relay_token">Одноразовый токен клиента relay</string>
+    <string name="personal_vpn_relay_note">Нужны отдельно подготовленные HTTPS relay и сопряжённый сервер. Автоматического перехода на прямое подключение и повторного использования после смены сети нет.</string>
+    <string name="personal_vpn_relay_failed">Подключение через relay не подтверждено. Для новой попытки нужен новый токен relay.</string>
 </resources>

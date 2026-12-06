@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, Android client candidate): explicit developer-only relay
+button, process-only one-shot relay credentials separate from rendezvous,
+physical-network HTTPS, protected local WG UDP, owner/pump lifecycle
+and mandatory payload evidence. Failure retains TUN fail-closed; no
+DIRECT fallback or reused capability on network loss. Fixed Kotlin
+-Werror redundant null check in 2593c97 (2/7 PASS, five compile failures).
+New CI pending. Server relay worker, public deployment, automatic
+route selection and physical CGNAT remain open.
+
 B5.25 (D-190, staged runtime owner): confirmed attach before engine,
 reserved loopback port, one claim and native callback, caller-owned IO
 pump without duplicate attach, explicit cleanup. PersonalVpnClientRuntime

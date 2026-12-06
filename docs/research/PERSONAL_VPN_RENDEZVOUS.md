@@ -231,3 +231,13 @@ current; cancellation retires local resources. XrayProxyEngine selects
 the separate JNI start only for the explicit protector, never ordinary
 fallback. Android service lifecycle and the server counterpart are not
 yet wired. No production transport is enabled.
+
+### B5.25: Android developer client candidate
+
+Explicit separate relay connection dialog and one-shot in-process ticket.
+HTTPS is opened on the selected validated physical Network, whereas
+WireGuard UDP stays on protected loopback. A caller-owned pump and the
+existing payload probe must both be ready. Failure retires the local
+relay, stops the exact engine where confirmed, and retains the TUN on
+failure. No auto fallback or same-token recovery after network change.
+A preprovisioned relay and a compatible server remain prerequisites.

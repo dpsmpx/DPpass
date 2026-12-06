@@ -4,6 +4,7 @@ import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import java.util.UUID
 import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
 
 /** Process-only, exact confirmed assignment. No key/assignment in Intent. */
 internal class PersonalVpnClientStartTickets(private val now: () -> Long) {
@@ -14,7 +15,20 @@ internal class PersonalVpnClientStartTickets(private val now: () -> Long) {
         }
     }
 
-    class Request(val assignment: PersonalVpnClientConfig.Assignment, val broker: BrokerOptions? = null)
+    class RelayOptions private constructor(val origin: String, val capability: Secret) {
+        companion object {
+            fun create(origin: String, capability: Secret): RelayOptions? =
+                if (PersonalVpnRelayHttps.create(origin, capability) != null) RelayOptions(origin, capability) else null
+        }
+    }
+
+    class Request(
+        val assignment: PersonalVpnClientConfig.Assignment,
+        val broker: BrokerOptions? = null,
+        val relay: RelayOptions? = null,
+    ) {
+        init { require(broker == null || relay == null) }
+    }
 
     private class Ticket(val id: String, val issued: Long, val request: Request)
     private var pending: Ticket? = null

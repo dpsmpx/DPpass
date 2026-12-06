@@ -108,7 +108,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
                 return Outcome.failure(DiagCode.BACKEND_ALREADY_RUNNING, "ядро уже запущено; сначала stop()")
             }
             val r = try {
-                if (relay != null && tun != null) {
+                if (relay != null) {
                     rt.startPersonalRelay(payload, tun.fd, tun.mtu, relay)
                 } else if (initial == null) {
                     rt.start(payload, tun?.fd ?: NO_TUN, tun?.mtu ?: 0, tun?.protector)
