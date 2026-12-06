@@ -11,6 +11,8 @@ import com.dpsmpx.dppass.app.TunnelStatus
 import com.dpsmpx.dppass.connection.ActivationResult
 import com.dpsmpx.dppass.connection.ImportClassifier
 import com.dpsmpx.dppass.connection.ImportKind
+import com.dpsmpx.dppass.connection.PersonalVpnBundleText
+import com.dpsmpx.dppass.app.PersonalVpnAndroidService
 import com.dpsmpx.dppass.connection.RelayLink
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
@@ -68,6 +70,22 @@ internal object ImportFlow {
         val c = host.activity
         if (host.graph == null) {
             host.toast(c.getString(R.string.not_ready))
+            return
+        }
+        // Camera, image, clipboard and share use the same path. Never
+        // submit a personal VPN envelope to the subscription classifier.
+        if (PersonalVpnBundleText.candidate(text)) {
+            val wire = text.trim()
+            val role = PersonalVpnBundleText.role(wire)
+            if (role == null || !PersonalVpnAndroidService.enabled(c) ||
+                TunnelState.status.value != TunnelStatus.Idle) {
+                host.toast(c.getString(R.string.personal_vpn_bundle_failed))
+                return
+            }
+            when (role) {
+                PersonalVpnBundleText.Role.CLIENT -> host.push(PersonalVpnClientScreen(host, wire))
+                PersonalVpnBundleText.Role.SERVER -> host.push(PersonalVpnScreen(host, wire))
+            }
             return
         }
         host.scope.launch {

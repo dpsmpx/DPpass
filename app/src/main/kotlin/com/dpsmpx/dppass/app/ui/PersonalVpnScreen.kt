@@ -28,12 +28,13 @@ import kotlinx.coroutines.withContext
 
 /** Local public-key management and opt-in debug-only loopback or Wi-Fi experiment.
  * Traffic activity is not a current handshake or external reachability claim. */
-internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal_vpn_title) {
+internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : SubScreen(host, R.string.personal_vpn_title) {
     private val panel = Ui.column(context, 12)
     private var shown = false
     private var working = false
     private var loaded = false
     private var roster: PersonalVpnRoster? = null
+    private var pendingBundle = initialBundle
     private var problemText: String? = null
     private var publicQr: AlertDialog? = null
     private var bundleDialog: AlertDialog? = null
@@ -60,6 +61,7 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
 
     override fun onHidden() {
         shown = false
+        pendingBundle = null
         runtimeWatch?.cancel()
         runtimeWatch = null
         screenEpoch++
@@ -260,13 +262,14 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
             }.show())
     }
 
-    private fun importServerBundle() {
+    private fun importServerBundle(initialText: String? = null) {
         val expected = roster ?: return
         if (!shown || working || expected.peers.size != 1 || PersonalVpnProcessHost.state.value.id != null) return
         val before = screenEpoch
         val wire = Ui.field(context, R.string.personal_vpn_server_bundle_import, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
             filters = arrayOf(InputFilter.LengthFilter(PersonalVpnServerBundle.MAX_TEXT))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            setText(initialText.orEmpty())
         }
         val password = Ui.field(context, R.string.personal_vpn_bundle_password, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
             filters = arrayOf(InputFilter.LengthFilter(256))
@@ -498,7 +501,15 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
                 }
             } finally {
                 working = false
-                if (shown) drawRoster()
+                if (shown) {
+                    drawRoster()
+                    val wire = pendingBundle
+                    pendingBundle = null
+                    if (wire != null) {
+                        if (roster?.peers?.size == 1 && PersonalVpnProcessHost.state.value.id == null) importServerBundle(wire)
+                        else host.toast(context.getString(R.string.personal_vpn_bundle_failed))
+                    }
+                }
             }
         }
     }
@@ -508,6 +519,7 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
         val manager = host.graph?.personalVpn
         if (manager == null) {
             problemText = context.getString(R.string.personal_vpn_unavailable)
+            pendingBundle = null
             roster = null
             loaded = false
             drawRoster()

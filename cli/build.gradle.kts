@@ -8,6 +8,7 @@ dependencies {
     // Модель сети и фиктивное ядро — фикстуры тестов: cli ими демонстрирует план и замеры.
     implementation(testFixtures(project(":connection")))
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.zxing.core)
 }
 
 application {

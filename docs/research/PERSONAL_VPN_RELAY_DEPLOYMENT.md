@@ -60,3 +60,16 @@ including its slot. It pins the assignment port and DNS but leaves
 egress and LAN exposure to explicit local approval. The worker
 rechecks the roster under the exclusive lease. No QR scanner or
 automatic provisioning is included yet.
+
+## QR transfer
+
+Use the offline CLI relay qr command with a new PNG filename,
+then enter only the previously issued encrypted bundle. Existing
+files are not overwritten. Single QR limit is 2048 characters;
+longer envelopes use the text path. On the Android developer
+candidate, the existing Add > QR camera or QR image import
+recognizes the role and opens its dedicated password dialog after
+loading the existing local pairing or single-peer roster. Unknown
+versions are refused rather than imported as subscriptions.
+QR is ciphertext, not proof of sender identity; keep it private
+and send the password separately. No camera device acceptance yet.

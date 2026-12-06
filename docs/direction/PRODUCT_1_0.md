@@ -392,6 +392,17 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.32 (encrypted bundle QR): f79b1f9 CI 7/7 PASS.
+Reserve client/server envelope namespace before generic Android
+import. Existing camera, image, clipboard and share route to
+the correct role screen, load local confirmed pairing/roster,
+request password and retain existing explicit start confirmation.
+No automatic activation or pair replacement. Offline CLI relay
+qr writes a new PNG only for a structurally valid encrypted
+envelope up to 2048 characters, using existing pinned ZXing.
+Oversize uses text import. Host QR round-trip and namespace
+tests added. New CI pending; physical camera acceptance open.
+
 B5.31 (role-separated server bundle): ea899bf CI 4/7 PASS,
 three failures in client bundle test compilation (Outcome has no
 isFailure member in this module). All nine checks now use

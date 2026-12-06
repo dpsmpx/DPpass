@@ -62,7 +62,21 @@ internal fun relayLifetime(minutes: String?): Long? =
 
 /** Explicit operator-owned candidate. No remote administration or autostart. */
 internal object RelayCli {
+    private fun exportQr(args: List<String>): Int {
+        if (args.size != 2) throw UsageError("relay qr <new-file.png>")
+        val console = System.console() ?: return 1
+        val text = console.readLine("Зашифрованный пакет клиента или сервера: ")?.trim() ?: return 1
+        val path = try { java.nio.file.Path.of(args[1]) } catch (_: IllegalArgumentException) { return 1 }
+        if (!RelayBundleQr.write(text, path)) {
+            console.printf("QR не создан: неверный или слишком длинный пакет, либо файл уже существует. Используйте текстовый импорт.%n")
+            return 1
+        }
+        console.printf("QR записан. Передайте только получателю; пароль отдельно.%n")
+        return 0
+    }
+
     fun run(args: List<String>): Int {
+        if (args.firstOrNull() == "qr") return exportQr(args)
         if (args.size !in setOf(3, 5) || args[0] != "serve" || (args.size == 5 && args[3] != "--bind"))
             throw UsageError("relay serve <tls.p12> <port> [--bind <owned-ipv4>]")
         val port = args[2].toIntOrNull()?.takeIf { it in 1024..65535 }

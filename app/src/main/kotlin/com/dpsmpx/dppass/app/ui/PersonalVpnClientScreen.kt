@@ -29,9 +29,10 @@ import kotlinx.coroutines.withContext
 /** Local client draft: keys never stored by the server or transferred to it.
  * Activity pause hides secret QR; the same screen retains its draft in RAM.
  * Explicit reset or dropping the screen discards it; no automatic connection. */
-internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.personal_vpn_client_title) {
+internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null) : SubScreen(host, R.string.personal_vpn_client_title) {
     private val panel = Ui.column(context, 12)
     private var identity: PersonalVpnIdentity? = null
+    private var pendingBundle = initialBundle
     private var visible = false
     private var epoch = 0L
     private var generating = false
@@ -54,9 +55,13 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
     override fun onShown() {
         visible = true
         drawClient()
+        val wire = pendingBundle
+        pendingBundle = null
+        if (wire != null) loadPair { importBundle(wire) }
     }
     override fun onHidden() {
         visible = false
+        pendingBundle = null
         epoch++
         qr?.dismiss()
         qr = null
@@ -151,7 +156,7 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
         }, Ui.matchWidth())
     }
 
-    private fun importBundle() {
+    private fun importBundle(initialText: String? = null) {
         val client = identity ?: return
         if (!visible || generating || TunnelState.status.value != TunnelStatus.Idle) return
         val expected = fingerprint.text.toString().trim().lowercase(java.util.Locale.ROOT)
@@ -163,6 +168,7 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
         val wire = Ui.field(context, R.string.personal_vpn_bundle_import, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
             filters = arrayOf(InputFilter.LengthFilter(PersonalVpnClientBundle.MAX_TEXT))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            setText(initialText.orEmpty())
         }
         val password = Ui.field(context, R.string.personal_vpn_bundle_password, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
             filters = arrayOf(InputFilter.LengthFilter(256))
@@ -369,13 +375,13 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
             }.show())
     }
 
-    private fun loadPair() {
+    private fun loadPair(afterLoad: (() -> Unit)? = null) {
         if (!visible || generating || identity != null) return
         val store = host.graph?.personalVpnClient ?: return
         generating = true
         val before = epoch
         drawClient()
-        host.scope.launch {
+        refreshJob = host.scope.launch {
             val result = withContext(Dispatchers.IO) { withPairLease { store.load() } }
             if (!visible || epoch != before) return@launch
             generating = false
@@ -392,6 +398,7 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
                 }
             }
             drawClient()
+            if (identity != null) afterLoad?.invoke()
         }
     }
 
