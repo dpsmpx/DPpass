@@ -266,3 +266,17 @@ persistence; exit revokes all pairs. No HTTP administration or keys in URLs.
 The listener binds only 127.0.0.1. JDK HttpServer has no portable strict
 connection read deadlines: do not expose it directly or via reverse proxy.
 This is a local executable test host, not a production remote relay.
+
+### B5.25: deadline-bounded relay TLS listener
+
+The relay CLI now uses a dedicated loopback listener instead of JDK
+HttpServer. An eight-slot admission limit and accept-time watchdog
+close the underlying TCP socket after ten seconds, covering TLS
+handshake, headers, body and response. HTTP/1.1 POST only, strict ASCII
+CRLF headers (8 KiB, at most 32 lines), fixed Content-Length and one
+request per connection; no transfer/content encoding, Expect, Upgrade
+or remote admin. The old rendezvous broker remains unchanged. Tests
+exercise this actual listener and the existing HTTPS client using a
+scoped trust context, maximum-size datagrams, revoke and stalled peers.
+A remote listener still needs explicit operator deployment approval,
+load testing, external admission limits and physical acceptance.

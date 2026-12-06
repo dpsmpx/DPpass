@@ -1,0 +1,200 @@
+package com.dpsmpx.dppass.cli
+
+import com.dpsmpx.dppass.connection.PersonalVpnRelayApi
+import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
+import com.dpsmpx.dppass.connection.PersonalVpnRendezvousHttps
+import com.sun.net.httpserver.Headers
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.Semaphore
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+
+/**
+ * One bounded HTTP/1.1 request per TLS connection. Deadline starts at
+ * accept, includes handshake/read/write, and closes the underlying TCP
+ * socket (not an SSL close_notify that could itself wait on the peer).
+ * No public bind, remote administration, keep-alive or proxy support.
+ */
+internal class RelayTlsServer private constructor(
+    private val listener: ServerSocket,
+    private val context: SSLContext,
+    private val api: PersonalVpnRelayApi,
+    private val deadlineMillis: Long,
+) : AutoCloseable {
+    private val closed = AtomicBoolean(false)
+    private val slots = Semaphore(MAX_CONNECTIONS)
+    private val sockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val workers = Executors.newFixedThreadPool(MAX_CONNECTIONS) { task ->
+        Thread(task, "dppass-relay-tls").apply { isDaemon = true }
+    }
+    private val deadlines = ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "dppass-relay-deadline").apply { isDaemon = true }
+    }.apply { removeOnCancelPolicy = true }
+    private val acceptor = Thread(::acceptLoop, "dppass-relay-accept").apply { isDaemon = true }
+    val port: Int get() = listener.localPort
+
+    private fun acceptLoop() {
+        while (!closed.get()) {
+            val raw = try { listener.accept() } catch (_: IOException) { break }
+            if (!slots.tryAcquire()) {
+                closeSocket(raw)
+                continue
+            }
+            sockets.add(raw)
+            if (closed.get()) {
+                release(raw)
+                break
+            }
+            try {
+                val timer = deadlines.schedule({ closeSocket(raw) }, deadlineMillis, TimeUnit.MILLISECONDS)
+                try {
+                    workers.execute {
+                        try { handle(raw) }
+                        finally {
+                            timer.cancel(false)
+                            release(raw)
+                        }
+                    }
+                } catch (_: RejectedExecutionException) {
+                    timer.cancel(false)
+                    release(raw)
+                }
+            } catch (_: RejectedExecutionException) {
+                release(raw)
+            }
+        }
+    }
+
+    private fun release(raw: Socket) {
+        closeSocket(raw)
+        sockets.remove(raw)
+        slots.release()
+    }
+
+    private fun handle(raw: Socket) {
+        try {
+            val ssl = context.socketFactory.createSocket(raw, "127.0.0.1", raw.port, true) as SSLSocket
+            // The raw socket is always closed by the outer owner.
+            ssl.useClientMode = false
+            ssl.enabledProtocols = ssl.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
+            ssl.soTimeout = deadlineMillis.toInt()
+            ssl.startHandshake()
+            val input = BufferedInputStream(ssl.inputStream, MAX_HEADER_BYTES)
+            val request = readRelayRequest(input)
+            if (request == null) {
+                respond(ssl, 400, ByteArray(0))
+                return
+            }
+            val body = input.readNBytes(request.length)
+            if (body.size != request.length || raw.isClosed || closed.get()) return
+            val result = api.post(request.path, request.credential, body)
+            val response = result.body()
+            if (response.size <= PersonalVpnRelayFrames.MAX_FRAME_BYTES) respond(ssl, result.status, response)
+        } catch (_: IOException) {
+            // No request, token or peer address in diagnostics.
+        }
+    }
+
+    private fun respond(socket: SSLSocket, status: Int, body: ByteArray) {
+        val phrase = when (status) {
+            200 -> "OK"
+            400 -> "Bad Request"
+            403 -> "Forbidden"
+            404 -> "Not Found"
+            else -> return
+        }
+        val header = "HTTP/1.1 $status $phrase\r\nConnection: close\r\nCache-Control: no-store\r\n" +
+            "Content-Type: ${PersonalVpnRendezvousHttps.MEDIA_TYPE}\r\nContent-Length: ${body.size}\r\n\r\n"
+        socket.outputStream.apply {
+            write(header.encodeToByteArray())
+            write(body)
+            flush()
+        }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        try { listener.close() } catch (_: IOException) { }
+        sockets.forEach(::closeSocket)
+        deadlines.shutdownNow()
+        workers.shutdownNow()
+    }
+
+    companion object {
+        const val MAX_CONNECTIONS = 8
+        const val MAX_HEADER_BYTES = 8192
+        const val MAX_HEADER_LINES = 32
+        fun start(port: Int, context: SSLContext, api: PersonalVpnRelayApi, deadlineMillis: Long = 10_000): RelayTlsServer {
+            require(port in 0..65535 && deadlineMillis in 250..15_000)
+            val listener = ServerSocket()
+            try {
+                listener.bind(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port), MAX_CONNECTIONS)
+                return RelayTlsServer(listener, context, api, deadlineMillis).also { it.acceptor.start() }
+            } catch (e: Exception) {
+                listener.close()
+                throw e
+            }
+        }
+
+        private fun closeSocket(socket: Socket) {
+            try { socket.close() } catch (_: IOException) { }
+        }
+    }
+}
+
+/** Strict bounded ASCII request headers. No folded headers, chunking,
+ * ambiguous Content-Length, absolute URI, Expect or Upgrade.
+ * Excess bytes cannot become a second request: the connection is closed.
+ */
+internal fun readRelayRequest(input: InputStream): BrokerHttpRequest? {
+    var remaining = RelayTlsServer.MAX_HEADER_BYTES
+    fun line(): String? {
+        val bytes = ByteArrayOutputStream()
+        while (remaining > 0) {
+            val value = input.read()
+            remaining--
+            if (value == 13) {
+                if (remaining <= 0 || input.read() != 10) return null
+                remaining--
+                return bytes.toByteArray().decodeToString()
+            }
+            if (value !in 32..126) return null
+            bytes.write(value)
+        }
+        return null
+    }
+    val first = line()?.split(' ') ?: return null
+    if (first.size != 3 || first[0] != "POST" || first[2] != "HTTP/1.1") return null
+    val uri = try { URI(first[1]) } catch (_: java.net.URISyntaxException) { return null }
+    val headers = Headers()
+    repeat(RelayTlsServer.MAX_HEADER_LINES) {
+        val header = line() ?: return null
+        if (header.isEmpty()) {
+            val host = headers["Host"]?.singleOrNull()
+            if (host.isNullOrBlank() || headers["Expect"] != null || headers["Upgrade"] != null ||
+                headers["Content-Length"]?.singleOrNull()?.matches(Regex("[1-9][0-9]{0,3}")) != true
+            ) return null
+            return relayHttpRequest(first[0], uri, headers)
+        }
+        val colon = header.indexOf(':')
+        if (colon < 1) return null
+        val name = header.substring(0, colon)
+        if (!name.matches(Regex("[A-Za-z0-9-]+"))) return null
+        headers.add(name, header.substring(colon + 1).trim(' '))
+    }
+    return null
+}

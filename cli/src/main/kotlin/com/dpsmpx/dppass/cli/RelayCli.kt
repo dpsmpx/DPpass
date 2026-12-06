@@ -53,7 +53,7 @@ internal object RelayCli {
             val tls = try { BrokerCli.tlsContext(File(args[1]), password) } finally { password.fill(' ') }
             val relay = PersonalVpnRelay()
             RelayOperator(relay).use { operator ->
-                BrokerLoopbackServer.start(port, tls, ::relayHttpRequest, PersonalVpnRelayApi(relay)::post).use { listener ->
+                RelayTlsServer.start(port, tls, PersonalVpnRelayApi(relay)).use { listener ->
                     console.printf("Relay HTTPS: 127.0.0.1:%d (только loopback)%n", listener.port)
                     console.printf("Команды: issue <server-public-key> <client-public-key>, revoke <id>, quit%n")
                     while (true) {

@@ -392,6 +392,16 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, bounded TLS listener): CLI relay uses a separate
+one-request TLS 1.2/1.3 listener, eight connection slots, absolute
+accept-to-close deadline, 8 KiB/32-line header limits, exact bounded
+body, no keepalive or remote administration. Tests use actual CLI
+listener, trusted local certificate, maximum datagrams and stalled
+handshake/body recovery. Listener remains loopback-only; no public
+deployment or physical CGNAT acceptance. Previous f2695c5 CI was
+4/7 completed successfully, three still running at development start;
+new CI pending.
+
 B5.25 (D-190, relay operator CLI): local interactive TLS listener,
 explicit pair issue/revoke, independent one-time role tokens, volatile
 registry and expired label pruning, strict HTTP data-path admission,
