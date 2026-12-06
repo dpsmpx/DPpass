@@ -35,8 +35,12 @@ internal class RelayOperator(private val relay: PersonalVpnRelay) : AutoCloseabl
 }
 
 internal fun relayHttpRequest(method: String, uri: URI, headers: Headers): BrokerHttpRequest? =
-    boundedHttpRequest(method, uri, headers, setOf(PersonalVpnRelayApi.ATTACH, PersonalVpnRelayApi.EXCHANGE),
-        PersonalVpnRelayFrames.MAX_FRAME_BYTES)
+    if (uri.rawPath == PersonalVpnRelayApi.BATCH) {
+        boundedHttpRequest(method, uri, headers, setOf(PersonalVpnRelayApi.BATCH), PersonalVpnRelayFrames.MAX_BATCH_FRAME_BYTES)
+    } else {
+        boundedHttpRequest(method, uri, headers, setOf(PersonalVpnRelayApi.ATTACH, PersonalVpnRelayApi.EXCHANGE),
+            PersonalVpnRelayFrames.MAX_FRAME_BYTES)
+    }
 
 /** Trusted local laboratory only: no public exposure or remote administration. */
 internal object RelayCli {

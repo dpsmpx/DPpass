@@ -83,6 +83,42 @@ class PersonalVpnRelayDatagram private constructor(
         }
     }
 
+    /** At most four datagrams in each direction; first receive waits 10 ms,
+     * subsequent reads 1 ms each. No buffering or replay on ambiguous failure.
+     * Step reports aggregate progress (FORWARDED if any were accepted).
+     */
+    @Synchronized internal fun batchStep(): Pair<Result, Result?> {
+        val packets = ArrayList<ByteArray>(PersonalVpnRelayBatch.MAX_PACKETS)
+        var dropped = false
+        try {
+            for (index in 0 until PersonalVpnRelayBatch.MAX_PACKETS) {
+                socket.soTimeout = if (index == 0) 10 else 1
+                val (result, wire) = readLocal()
+                if (result == Result.FAILED || result == Result.CLOSED) return result to null
+                if (result == Result.IDLE) break
+                if (wire != null) packets.add(wire) else dropped = true
+            }
+        } catch (_: IOException) {
+            return failed() to null
+        }
+        val frame = request(Kind.BATCH, PersonalVpnRelayBatch.request(packets))
+        if (closed.get()) return Result.CLOSED to null
+        if (frame?.kind != Kind.BATCH_RESULT) return failed() to null
+        val reply = PersonalVpnRelayBatch.parseReply(frame.payload) ?: return failed() to null
+        if (reply.count != packets.size) return failed() to null
+        val up = when {
+            reply.accepted != 0 -> Result.FORWARDED
+            packets.isNotEmpty() || dropped -> Result.DROPPED
+            else -> Result.IDLE
+        }
+        var down = Result.IDLE
+        for (payload in reply.incoming) {
+            down = deliver(payload)
+            if (down != Result.FORWARDED) break
+        }
+        return up to down
+    }
+
     private fun deliver(payload: ByteArray): Result {
         if (closed.get()) return Result.CLOSED
         if (payload.size !in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES) return failed()

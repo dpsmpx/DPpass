@@ -392,6 +392,16 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, bounded packet batching): bd3b867 CI 7/7 PASS
+after retry of the two Maven 429 jobs, including Android APK.
+Persistent sessions use a dedicated batch route, up to four packets
+each direction, per-packet acceptance bitmap, existing per-operation
+budget and FIFO. Legacy frame limit remains unchanged; batch frames
+have their own limit (8207+ bytes). First local UDP wait is 10 ms,
+then at most three 1 ms drains. No retry on ambiguous failure.
+New codec/core/session regressions and existing native persistent
+fixture cover this path. New CI pending; physical CGNAT still open.
+
 B5.25 (D-190, Android persistent candidate): 26fa122 CI 7/7 PASS.
 Same-run persistent control ~164 ms vs NODELAY 0.655–0.737 ms;
 native persistent 659/255/202 ms TCP/UDP/DNS and 2 handshakes

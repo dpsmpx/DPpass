@@ -354,3 +354,17 @@ unchecked persistent TLS option; ordinary relay HTTPS remains default.
 The shared parser uses bounded reads without Java 9 readNBytes on
 Android. Actual CLI end-to-end tests now exercise the shared transport.
 No physical device or public deployment claim.
+
+### B5.25: bounded multi-datagram exchange
+
+Persistent transport uses /v1/relay/batch with BATCH (5) and
+BATCH_RESULT (22). Up to four datagrams of 32–2048 bytes per direction;
+request count and u16 lengths, response outbound count, accepted bitmask,
+incoming count and u16 lengths. Maximum full frame is 8207 bytes.
+Strict decoding precedes queue changes. The existing per-packet rate
+and FIFO bounds are charged independently; an empty poll costs one
+operation. Legacy /exchange retains its 2052-byte limit. UDP batching
+uses 10 ms first wait and up to three 1 ms drains. Partial acceptance
+never triggers retry; step status is aggregate rather than a packet
+counter. Existing Android opt-in persistent mode and CLI native test
+exercise the same path. No physical bandwidth or latency claim yet.

@@ -33,6 +33,7 @@ class PersonalVpnRelayPersistent private constructor(
     private val lowLatency: Boolean,
 ) : PersonalVpnRelaySession.Transport, AutoCloseable {
     override val duplex = true
+    override val batching = true
     private val raw = AtomicReference<Socket?>(null)
     private var tls: SSLSocket? = null
     private var input: BufferedInputStream? = null
@@ -54,11 +55,15 @@ class PersonalVpnRelayPersistent private constructor(
         val allowed = when (kind) {
             Kind.SEND, Kind.SEND_RECEIVE -> payload.size in 32..2048
             Kind.RECEIVE, Kind.DETACH -> payload.isEmpty()
+            Kind.BATCH -> PersonalVpnRelayBatch.parseRequest(payload) != null
             else -> false
         }
         if (!allowed) return null
-        val reply = post(PersonalVpnRelayApi.EXCHANGE, PersonalVpnRelayFrames.encode(kind, payload))
+        val reply = post(if (kind == Kind.BATCH) PersonalVpnRelayApi.BATCH else PersonalVpnRelayApi.EXCHANGE,
+            PersonalVpnRelayFrames.encode(kind, payload))
         val valid = when (kind) {
+            Kind.BATCH -> reply?.kind == Kind.BATCH_RESULT &&
+                PersonalVpnRelayBatch.parseReply(reply.payload)?.count == PersonalVpnRelayBatch.parseRequest(payload)?.size
             Kind.SEND_RECEIVE -> reply?.kind in setOf(Kind.ACCEPTED, Kind.UNAVAILABLE, Kind.ACCEPTED_DATAGRAM, Kind.DROPPED_DATAGRAM)
             Kind.RECEIVE -> reply?.kind in setOf(Kind.UNAVAILABLE, Kind.DATAGRAM)
             Kind.SEND, Kind.DETACH -> reply?.kind in setOf(Kind.ACCEPTED, Kind.UNAVAILABLE)
@@ -190,7 +195,7 @@ internal fun readPersistentReply(input: InputStream): PersistentReply? {
         val header = line() ?: return null
         if (header.isEmpty()) {
             val length = headers["content-length"]?.takeIf { it.matches(Regex("[1-9][0-9]{0,3}")) }?.toIntOrNull() ?: return null
-            if (length !in PersonalVpnRelayFrames.HEADER_BYTES..PersonalVpnRelayFrames.MAX_FRAME_BYTES ||
+            if (length !in PersonalVpnRelayFrames.HEADER_BYTES..PersonalVpnRelayFrames.MAX_BATCH_FRAME_BYTES ||
                 headers["content-type"] != "application/octet-stream" ||
                 headers["transfer-encoding"] != null || headers["content-encoding"] != null
             ) return null

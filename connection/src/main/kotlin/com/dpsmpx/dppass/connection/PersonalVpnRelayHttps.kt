@@ -20,8 +20,12 @@ class PersonalVpnRelayApi(private val relay: PersonalVpnRelay) {
             if (relay.remoteChannel(credential, true) == null) return PersonalVpnRendezvousBrokerApi.Reply(403)
             return PersonalVpnRendezvousBrokerApi.Reply(200, frame.encode(PersonalVpnRelayFrames.Kind.ACCEPTED))
         }
-        if (path != EXCHANGE) return PersonalVpnRendezvousBrokerApi.Reply(404)
-        if (body.size !in frame.HEADER_BYTES..frame.MAX_FRAME_BYTES) return PersonalVpnRendezvousBrokerApi.Reply(400)
+        if (path != EXCHANGE && path != BATCH) return PersonalVpnRendezvousBrokerApi.Reply(404)
+        val max = if (path == BATCH) frame.MAX_BATCH_FRAME_BYTES else frame.MAX_FRAME_BYTES
+        if (body.size !in frame.HEADER_BYTES..max) return PersonalVpnRendezvousBrokerApi.Reply(400)
+        val decoded = frame.decode(body)
+        if (path == BATCH && decoded?.kind != PersonalVpnRelayFrames.Kind.BATCH) return PersonalVpnRendezvousBrokerApi.Reply(400)
+        if (path == EXCHANGE && decoded?.kind == PersonalVpnRelayFrames.Kind.BATCH) return PersonalVpnRendezvousBrokerApi.Reply(400)
         val channel = relay.remoteChannel(credential, false) ?: return PersonalVpnRendezvousBrokerApi.Reply(403)
         return PersonalVpnRendezvousBrokerApi.Reply(200, PersonalVpnRelayExchange(relay, channel).exchange(body))
     }
@@ -29,6 +33,7 @@ class PersonalVpnRelayApi(private val relay: PersonalVpnRelay) {
     companion object {
         const val ATTACH = "/v1/relay/attach"
         const val EXCHANGE = "/v1/relay/exchange"
+        const val BATCH = "/v1/relay/batch"
     }
 }
 

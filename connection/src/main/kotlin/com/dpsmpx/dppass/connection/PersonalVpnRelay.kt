@@ -168,6 +168,22 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
         return DuplexResult(send(channel, wire), receive(channel))
     }
 
+    /** Preserve FIFO, per-datagram budget and queue limits; a rejected send
+     * does not stop independent receive. Empty polling costs one operation.
+     */
+    @Synchronized internal fun batch(channel: Channel, packets: List<ByteArray>): PersonalVpnRelayBatch.Reply {
+        var accepted = 0
+        packets.forEachIndexed { index, wire ->
+            if (send(channel, wire)) accepted = accepted or (1 shl index)
+        }
+        val incoming = ArrayList<ByteArray>()
+        repeat(PersonalVpnRelayBatch.MAX_PACKETS) {
+            val packet = receive(channel) ?: return PersonalVpnRelayBatch.Reply(packets.size, accepted, incoming)
+            incoming.add(packet)
+        }
+        return PersonalVpnRelayBatch.Reply(packets.size, accepted, incoming)
+    }
+
     /** Either participant may retire its own live pair, never another pair. */
     @Synchronized fun detach(channel: Channel): Boolean {
         expire(clock.nowMillis())

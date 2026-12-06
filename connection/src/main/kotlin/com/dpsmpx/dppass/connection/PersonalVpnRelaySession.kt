@@ -24,6 +24,7 @@ class PersonalVpnRelaySession private constructor(
     interface Transport {
         /** Explicit protocol support; legacy/test transports keep separate operations. */
         val duplex: Boolean get() = false
+        val batching: Boolean get() = false
         fun attach(): Boolean
         fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame?
     }
@@ -62,6 +63,11 @@ class PersonalVpnRelaySession private constructor(
     /** At most one upload and one download; no retry on ambiguous failure. */
     fun step(): Step {
         if (!checkCurrent()) return Step(state, null, null)
+        if (transport.batching) {
+            val (up, down) = adapter.batchStep()
+            if (accept(up) && down != null) accept(down)
+            return Step(state, up, down)
+        }
         if (transport.duplex) {
             val (up, down) = adapter.duplexStep()
             if (accept(up) && down != null) accept(down)

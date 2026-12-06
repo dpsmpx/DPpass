@@ -121,7 +121,7 @@ internal class RelayTlsServer private constructor(
                 if (body.size != request.length || raw.isClosed || closed.get()) return
                 val result = api.post(request.path, request.credential, body)
                 val response = result.body()
-                if (response.size > PersonalVpnRelayFrames.MAX_FRAME_BYTES) return
+                if (response.size > (if (request.path == PersonalVpnRelayApi.BATCH) PersonalVpnRelayFrames.MAX_BATCH_FRAME_BYTES else PersonalVpnRelayFrames.MAX_FRAME_BYTES)) return
                 val keep = request.reuse && result.status == 200 && index + 1 < MAX_REQUESTS
                 respond(ssl, result.status, response, keep)
                 if (!keep) return
