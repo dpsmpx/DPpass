@@ -1,0 +1,72 @@
+package com.dpsmpx.dppass.connection
+
+/**
+ * B5.24 laboratory transport body, bound to an already authenticated
+ * relay channel. This is not a listener or an authentication mechanism.
+ * One complete body per exchange; no routing address or credential in it.
+ */
+object PersonalVpnRelayFrames {
+    const val HEADER_BYTES = 4
+    const val MAX_FRAME_BYTES = HEADER_BYTES + PersonalVpnRelay.MAX_DATAGRAM_BYTES
+    private const val VERSION = 1
+
+    enum class Kind(val code: Int) {
+        SEND(1), RECEIVE(2), DETACH(3),
+        ACCEPTED(16), UNAVAILABLE(17), DATAGRAM(18), MALFORMED(19),
+    }
+
+    class Frame internal constructor(val kind: Kind, val payload: ByteArray)
+
+    fun encode(kind: Kind, payload: ByteArray = ByteArray(0)): ByteArray {
+        require(validSize(kind, payload.size))
+        return ByteArray(HEADER_BYTES + payload.size).also {
+            it[0] = VERSION.toByte()
+            it[1] = kind.code.toByte()
+            it[2] = (payload.size ushr 8).toByte()
+            it[3] = payload.size.toByte()
+            payload.copyInto(it, HEADER_BYTES)
+        }
+    }
+
+    fun decode(body: ByteArray): Frame? {
+        if (body.size !in HEADER_BYTES..MAX_FRAME_BYTES || body[0].toInt() != VERSION) return null
+        val kind = Kind.entries.firstOrNull { it.code == body[1].toInt() } ?: return null
+        val length = ((body[2].toInt() and 255) shl 8) or (body[3].toInt() and 255)
+        if (length != body.size - HEADER_BYTES || !validSize(kind, length)) return null
+        return Frame(kind, body.copyOfRange(HEADER_BYTES, body.size))
+    }
+
+    private fun validSize(kind: Kind, size: Int): Boolean = when (kind) {
+        Kind.SEND, Kind.DATAGRAM -> size in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
+        else -> size == 0
+    }
+}
+
+/**
+ * Dispatch only for a locally supplied, authenticated channel.
+ * No frame can select a different pair or role. Unavailable deliberately
+ * conflates empty queue, rate limit, detached/expired channel and rejection.
+ * A transport wrapper must bound allocation and authenticate before dispatch.
+ */
+class PersonalVpnRelayExchange(
+    private val relay: PersonalVpnRelay,
+    private val channel: PersonalVpnRelay.Channel,
+) {
+    fun exchange(body: ByteArray): ByteArray {
+        val frame = PersonalVpnRelayFrames.decode(body)
+        return when (frame?.kind) {
+            PersonalVpnRelayFrames.Kind.SEND -> status(relay.send(channel, frame.payload))
+            PersonalVpnRelayFrames.Kind.RECEIVE -> {
+                val packet = relay.receive(channel)
+                if (packet == null) status(false)
+                else PersonalVpnRelayFrames.encode(PersonalVpnRelayFrames.Kind.DATAGRAM, packet)
+            }
+            PersonalVpnRelayFrames.Kind.DETACH -> status(relay.detach(channel))
+            else -> PersonalVpnRelayFrames.encode(PersonalVpnRelayFrames.Kind.MALFORMED)
+        }
+    }
+
+    private fun status(ok: Boolean): ByteArray = PersonalVpnRelayFrames.encode(
+        if (ok) PersonalVpnRelayFrames.Kind.ACCEPTED else PersonalVpnRelayFrames.Kind.UNAVAILABLE,
+    )
+}

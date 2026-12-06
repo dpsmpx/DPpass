@@ -108,3 +108,15 @@ TTL пары 10 min. При заполнении очередь сохраняе
 оба handle. Для реального транспорта нужны framing,
 отдельная authenticated session, backpressure, TLS,
 согласованный operator и physical CGNAT acceptance.
+
+### B5.24: лабораторный framing v1
+
+Один полный body: version u8=1, opcode u8, длина u16 big endian,
+затем ровно указанное число байт. Предел 2052 B. SEND=1 (32..2048 B),
+RECEIVE=2 и DETACH=3 (пусто); ответы ACCEPTED=16, UNAVAILABLE=17,
+DATAGRAM=18 (32..2048 B), MALFORMED=19. Остальные ответы пусты.
+UNAVAILABLE не раскрывает причину (пустая очередь, лимит, отзыв и т.д.).
+Направление определяется только ранее авторизованным Channel, не body.
+Нет remote attach, listener или TLS; будущая оболочка ограничивает
+размер до allocation и проверяет сессию до dispatch. Не повторять SEND
+автоматически при потерянном ответе: результат мог уже быть принят.

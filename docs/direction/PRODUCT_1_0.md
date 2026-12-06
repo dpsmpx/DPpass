@@ -392,6 +392,13 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.24 (D-190, продолжение): versioned bounded binary frame и локальный
+session-bound dispatch для SEND/RECEIVE/DETACH, без назначения в теле.
+Регрессии: malformed/truncated frame, двусторонний обмен, изоляция,
+backpressure, expiry и отзыв. CI bd6044b 7/7 PASS; новый CI ожидается.
+Это не сетевой транспорт; TLS, authenticated remote session, WireGuard
+socket adapter, deployment и физический CGNAT остаются открытыми.
+
 B5.24 (D-190, начало): volatile pair-scoped opaque datagram
 relay core, independent capabilities per role, one-shot attach,
 FIFO bounded queues, quotas/TTL, revoke/close, no arbitrary
