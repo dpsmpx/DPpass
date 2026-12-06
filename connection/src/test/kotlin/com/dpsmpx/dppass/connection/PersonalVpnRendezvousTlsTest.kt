@@ -175,6 +175,39 @@ class PersonalVpnRendezvousTlsTest {
                     http.close()
                 }
             }
+            val relay = PersonalVpnRelay()
+            val relayGrant = assertNotNull(relay.provision(old.serverPublicKey, old.clientPublicKey))
+            val relayApi = PersonalVpnRelayApi(relay)
+            server.createContext("/v1/relay/") { http ->
+                try {
+                    val headers = http.requestHeaders
+                    val auth = headers["Authorization"]?.singleOrNull()
+                    val length = headers["Content-Length"]?.singleOrNull()?.toIntOrNull()
+                    if (http.requestMethod != "POST" || http.requestURI.rawQuery != null ||
+                        auth == null || !auth.startsWith("Bearer ") || length == null ||
+                        length !in 1..PersonalVpnRelayFrames.MAX_FRAME_BYTES ||
+                        headers["Transfer-Encoding"] != null ||
+                        headers["Content-Type"]?.singleOrNull() != PersonalVpnRendezvousHttps.MEDIA_TYPE
+                    ) {
+                        http.sendResponseHeaders(400, -1)
+                    } else {
+                        val body = http.requestBody.readNBytes(length + 1)
+                        if (body.size != length) http.sendResponseHeaders(400, -1)
+                        else {
+                            val reply = relayApi.post(http.requestURI.rawPath, Secret(auth.removePrefix("Bearer ")), body)
+                            val bytes = reply.body()
+                            if (bytes.isEmpty()) http.sendResponseHeaders(reply.status, -1)
+                            else {
+                                http.responseHeaders.set("Content-Type", PersonalVpnRendezvousHttps.MEDIA_TYPE)
+                                http.sendResponseHeaders(200, bytes.size.toLong())
+                                http.responseBody.write(bytes)
+                            }
+                        }
+                    }
+                } finally {
+                    http.close()
+                }
+            }
             server.start()
             try {
                 val url = "https://127.0.0.1:${server.address.port}/v1/exchange"
@@ -224,7 +257,32 @@ class PersonalVpnRendezvousTlsTest {
                 assertFalse(exchange.refresh(transport()).isSuccess)
                 assertEquals(next, pairs.load().valueOrNull()?.assignment)
                 assertEquals(2, calls.get())
+                fun relayTransport(secret: Secret, host: String = origin) =
+                    PersonalVpnRelayHttps(host, secret, open = {
+                        (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
+                    })
+                val rc = relayTransport(relayGrant.clientCapability)
+                val rs = relayTransport(relayGrant.serverCapability)
+                assertFalse(relayTransport(credential(14)).attach())
+                assertFalse(relayTransport(relayGrant.clientCapability, origin.replace("127.0.0.1", "localhost")).attach())
+                assertFalse(assertNotNull(PersonalVpnRelayHttps.create(origin, relayGrant.clientCapability)).attach())
+                assertNull(rc.exchange(PersonalVpnRelayFrames.Kind.RECEIVE))
+                assertTrue(rc.attach())
+                assertFalse(rc.attach())
+                assertTrue(rs.attach())
+                val packet = ByteArray(64) { 42 }
+                assertEquals(PersonalVpnRelayFrames.Kind.ACCEPTED, rc.exchange(PersonalVpnRelayFrames.Kind.SEND, packet)?.kind)
+                val received = assertNotNull(rs.exchange(PersonalVpnRelayFrames.Kind.RECEIVE))
+                assertEquals(PersonalVpnRelayFrames.Kind.DATAGRAM, received.kind)
+                assertTrue(packet.contentEquals(received.payload))
+                assertEquals(PersonalVpnRelayFrames.Kind.UNAVAILABLE, rs.exchange(PersonalVpnRelayFrames.Kind.RECEIVE)?.kind)
+                assertEquals(PersonalVpnRelayFrames.Kind.ACCEPTED, rs.exchange(PersonalVpnRelayFrames.Kind.SEND, packet)?.kind)
+                assertTrue(packet.contentEquals(assertNotNull(rc.exchange(PersonalVpnRelayFrames.Kind.RECEIVE)).payload))
+                assertTrue(relay.revoke(relayGrant.pair))
+                assertNull(rc.exchange(PersonalVpnRelayFrames.Kind.SEND, packet))
+                assertFalse(rs.attach())
             } finally {
+                relay.close()
                 server.stop(0)
             }
         } finally {

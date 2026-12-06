@@ -216,7 +216,7 @@ class PersonalVpnRendezvousBrokerHttps internal constructor(
                 Outcome.failure(DiagCode.PAIRING_REFUSED, "адрес или полномочия брокера не подтверждены")
             } else Outcome.Success(PersonalVpnRendezvousBrokerHttps(origin, credential, open = open))
 
-        private fun originUri(text: String): URI? {
+        internal fun originUri(text: String): URI? {
             if (text.length !in 1..2048) return null
             return try {
                 val uri = URI(text)
@@ -239,7 +239,7 @@ private val rendezvousDeadlines = ScheduledThreadPoolExecutor(1) { work ->
 }.apply { removeOnCancelPolicy = true }
 
 /** Shared D-174/D-178 HTTP boundary; status 0 is a local refusal, not HTTP. */
-private fun rendezvousPost(
+internal fun rendezvousPost(
     url: URL,
     credential: Secret,
     body: ByteArray,

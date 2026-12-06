@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.24 (D-190, продолжение): отдельный HTTPS POST adapter для
+relay, одноразовый attach и повторная проверка role capability
+на каждом обмене, без remote pair selection. Общая TLS boundary
+D-174/D-178, strict response types, no retry. Добавлены API и
+loopback TLS fixtures (wrong token, trust/hostname, bidirectional
+datagrams, revoke). CI 7af6de9: 6/7 PASS, Storage regression
+в процессе на момент проверки. Новый CI ожидается. Не production
+listener, WireGuard socket adapter или CGNAT acceptance.
+
 B5.24 (D-190, продолжение): versioned bounded binary frame и локальный
 session-bound dispatch для SEND/RECEIVE/DETACH, без назначения в теле.
 Регрессии: malformed/truncated frame, двусторонний обмен, изоляция,

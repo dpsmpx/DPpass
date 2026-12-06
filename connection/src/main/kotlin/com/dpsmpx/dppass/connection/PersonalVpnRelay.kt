@@ -109,6 +109,30 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
         return Channel(pair, role).also { side.channel = it }
     }
 
+    /** Transport admission uses the unique role capability, never a remote
+     * pair identifier. Attach is one-shot; exchange requires prior attach.
+     * Revocation between admission and dispatch is checked again by live().
+     */
+    @Synchronized internal fun remoteChannel(credential: Secret, attach: Boolean): Channel? {
+        expire(clock.nowMillis())
+        val digest = tokenDigest(credential) ?: return null
+        try {
+            for ((handle, state) in pairs) {
+                for (role in Role.entries) {
+                    val side = state.side(role)
+                    if (!MessageDigest.isEqual(side.digest, digest)) continue
+                    return if (attach) {
+                        if (side.channel != null) null
+                        else Channel(handle, role).also { side.channel = it }
+                    } else side.channel
+                }
+            }
+            return null
+        } finally {
+            digest.fill(0)
+        }
+    }
+
     /** Copies exactly one datagram. Full queue rejects newest; no retry or blocking. */
     @Synchronized fun send(channel: Channel, wire: ByteArray): Boolean {
         val now = clock.nowMillis()
