@@ -392,6 +392,16 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, explicit TLS reuse laboratory): CI b088365 7/7 PASS.
+Same-run duplex medians reduced 25.6/34.6/35.0/61.0% at
+64/512/1420/2048 bytes. Native TCP connect+echo 1030 ms, UDP echo
+480 ms, DNS 353 ms. New CLI persistent transport opt-in with
+role-bound requests, at most 32 per connection and existing 10 s
+accept-time deadline; rotates only after explicit close response,
+never after ambiguous failure. Tests compare timings and handshake
+counts, reject role switch and verify revoke. New CI pending.
+Android still uses single-request HTTPS; no deployment/CGNAT evidence.
+
 B5.25 (D-190, duplex exchange): CI 2c0e8a9 7/7 PASS, actual CLI
 native WireGuard TCP connect+echo 1447 ms, UDP echo 506 ms, DNS
 289 ms (loopback only). Baseline median 20.831/61.819/32.661/34.303

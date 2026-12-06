@@ -20,14 +20,16 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import com.dpsmpx.dppass.diagnostics.Secret
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 
 /**
- * One bounded HTTP/1.1 request per TLS connection. Deadline starts at
+ * Bounded HTTP/1.1 requests per TLS connection; explicit role-bound reuse. Deadline starts at
  * accept, includes handshake/read/write, and closes the underlying TCP
  * socket (not an SSL close_notify that could itself wait on the peer).
- * No public bind, remote administration, keep-alive or proxy support.
+ * No public bind, remote administration or proxy support.
  */
 internal class RelayTlsServer private constructor(
     private val listener: ServerSocket,
@@ -46,6 +48,8 @@ internal class RelayTlsServer private constructor(
     }.apply { removeOnCancelPolicy = true }
     private val acceptor = Thread(::acceptLoop, "dppass-relay-accept").apply { isDaemon = true }
     val port: Int get() = listener.localPort
+    private val handshakes = AtomicInteger()
+    internal val completedHandshakes: Int get() = handshakes.get()
 
     private fun acceptLoop() {
         while (!closed.get()) {
@@ -93,23 +97,40 @@ internal class RelayTlsServer private constructor(
             ssl.enabledProtocols = ssl.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
             ssl.soTimeout = deadlineMillis.toInt()
             ssl.startHandshake()
+            handshakes.incrementAndGet()
             val input = BufferedInputStream(ssl.inputStream, MAX_HEADER_BYTES)
-            val request = readRelayRequest(input)
-            if (request == null) {
-                respond(ssl, 400, ByteArray(0))
-                return
+            var role: Secret? = null
+            repeat(MAX_REQUESTS) { index ->
+                val request = readRelayRequest(input)
+                if (request == null) {
+                    respond(ssl, 400, ByteArray(0))
+                    return
+                }
+                // Connection reuse is explicitly requested and bound to
+                // the first role; every operation still authenticates.
+                if (role != null && !java.security.MessageDigest.isEqual(
+                        checkNotNull(role).reveal().encodeToByteArray(), request.credential.reveal().encodeToByteArray(),
+                    )
+                ) {
+                    respond(ssl, 403, ByteArray(0))
+                    return
+                }
+                val body = input.readNBytes(request.length)
+                if (body.size != request.length || raw.isClosed || closed.get()) return
+                val result = api.post(request.path, request.credential, body)
+                val response = result.body()
+                if (response.size > PersonalVpnRelayFrames.MAX_FRAME_BYTES) return
+                val keep = request.reuse && result.status == 200 && index + 1 < MAX_REQUESTS
+                respond(ssl, result.status, response, keep)
+                if (!keep) return
+                role = request.credential
             }
-            val body = input.readNBytes(request.length)
-            if (body.size != request.length || raw.isClosed || closed.get()) return
-            val result = api.post(request.path, request.credential, body)
-            val response = result.body()
-            if (response.size <= PersonalVpnRelayFrames.MAX_FRAME_BYTES) respond(ssl, result.status, response)
         } catch (_: IOException) {
             // No request, token or peer address in diagnostics.
         }
     }
 
-    private fun respond(socket: SSLSocket, status: Int, body: ByteArray) {
+    private fun respond(socket: SSLSocket, status: Int, body: ByteArray, keep: Boolean = false) {
         val phrase = when (status) {
             200 -> "OK"
             400 -> "Bad Request"
@@ -117,7 +138,8 @@ internal class RelayTlsServer private constructor(
             404 -> "Not Found"
             else -> return
         }
-        val header = "HTTP/1.1 $status $phrase\r\nConnection: close\r\nCache-Control: no-store\r\n" +
+        val connection = if (keep) "keep-alive" else "close"
+        val header = "HTTP/1.1 $status $phrase\r\nConnection: $connection\r\nCache-Control: no-store\r\n" +
             "Content-Type: ${PersonalVpnRendezvousHttps.MEDIA_TYPE}\r\nContent-Length: ${body.size}\r\n\r\n"
         socket.outputStream.apply {
             write(header.encodeToByteArray())
@@ -138,6 +160,8 @@ internal class RelayTlsServer private constructor(
         const val MAX_CONNECTIONS = 8
         const val MAX_HEADER_BYTES = 8192
         const val MAX_HEADER_LINES = 32
+        const val MAX_REQUESTS = 32
+        const val REUSE_HEADER = "X-DPpass-Relay-Reuse"
         fun start(port: Int, context: SSLContext, api: PersonalVpnRelayApi, deadlineMillis: Long = 10_000): RelayTlsServer {
             require(port in 0..65535 && deadlineMillis in 250..15_000)
             val listener = ServerSocket()
@@ -158,7 +182,7 @@ internal class RelayTlsServer private constructor(
 
 /** Strict bounded ASCII request headers. No folded headers, chunking,
  * ambiguous Content-Length, absolute URI, Expect or Upgrade.
- * Excess bytes cannot become a second request: the connection is closed.
+ * Reuse is opt-in; every next request is parsed and authenticated anew.
  */
 internal fun readRelayRequest(input: InputStream): BrokerHttpRequest? {
     var remaining = RelayTlsServer.MAX_HEADER_BYTES
@@ -188,7 +212,13 @@ internal fun readRelayRequest(input: InputStream): BrokerHttpRequest? {
             if (host.isNullOrBlank() || headers["Expect"] != null || headers["Upgrade"] != null ||
                 headers["Content-Length"]?.singleOrNull()?.matches(Regex("[1-9][0-9]{0,3}")) != true
             ) return null
-            return relayHttpRequest(first[0], uri, headers)
+            val reuse = headers[RelayTlsServer.REUSE_HEADER]
+            if (reuse != null && reuse.singleOrNull() != "1") return null
+            val connection = headers["Connection"]
+            if (connection != null && connection.singleOrNull()?.lowercase() !in setOf("close", "keep-alive")) return null
+            val request = relayHttpRequest(first[0], uri, headers) ?: return null
+            return BrokerHttpRequest(request.path, request.credential, request.length,
+                reuse != null && connection?.singleOrNull()?.lowercase() != "close")
         }
         val colon = header.indexOf(':')
         if (colon < 1) return null

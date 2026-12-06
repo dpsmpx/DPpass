@@ -226,6 +226,67 @@ class RelayTlsServerTest {
         }
     }
 
+    @Test fun explicitPersistentTransportReusesTlsAndRotatesOnlyAfterConfirmedClose() = tls { serverContext, clientContext ->
+        PersonalVpnRelay().use { relay ->
+            val pair = assertNotNull(relay.provision(key(5), key(6)))
+            RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay)).use { listener ->
+                RelayPersistentTransport(listener.port, pair.clientCapability, clientContext).use { a ->
+                    RelayPersistentTransport(listener.port, pair.serverCapability, clientContext).use { b ->
+                        assertTrue(a.attach())
+                        assertTrue(b.attach())
+                        for (size in listOf(64, 512, 1420, 2048)) {
+                            val before = listener.completedHandshakes
+                            val samples = ArrayList<Long>()
+                            repeat(8) { n ->
+                                val bytes = ByteArray(size) { (it + n).toByte() }
+                                val start = System.nanoTime()
+                                assertEquals(Kind.ACCEPTED, a.exchange(Kind.SEND_RECEIVE, bytes)?.kind)
+                                val response = assertNotNull(b.exchange(Kind.SEND_RECEIVE, bytes))
+                                assertEquals(Kind.ACCEPTED_DATAGRAM, response.kind)
+                                assertContentEquals(bytes, response.payload)
+                                assertContentEquals(bytes, a.exchange(Kind.RECEIVE, ByteArray(0))?.payload)
+                                samples.add(TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - start))
+                            }
+                            samples.sort()
+                            println("CLI_RELAY_PERSISTENT bytes=$size samples=8 median_us=${(samples[3] + samples[4]) / 2} max_us=${samples.last()} new_handshakes=${listener.completedHandshakes - before}")
+                        }
+                        // 2 initial handshakes plus at least one bounded rotation.
+                        assertTrue(listener.completedHandshakes in 3..6)
+                        assertTrue(relay.revoke(pair.pair))
+                        assertNull(a.exchange(Kind.RECEIVE, ByteArray(0)))
+                        assertNull(a.exchange(Kind.RECEIVE, ByteArray(0)))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun persistentConnectionRejectsRoleSwitch() = tls { serverContext, clientContext ->
+        PersonalVpnRelay().use { relay ->
+            val pair = assertNotNull(relay.provision(key(7), key(8)))
+            RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay)).use { listener ->
+                (clientContext.socketFactory.createSocket("127.0.0.1", listener.port) as SSLSocket).use { socket ->
+                    socket.soTimeout = 5_000
+                    socket.startHandshake()
+                    fun attach(secret: Secret) {
+                        val h = head("${RelayTlsServer.REUSE_HEADER}: 1\r\n").replace(token, secret.reveal())
+                        socket.outputStream.write(h.encodeToByteArray() + byteArrayOf(1))
+                        socket.outputStream.flush()
+                    }
+                    val input = java.io.BufferedInputStream(socket.inputStream)
+                    attach(pair.clientCapability)
+                    assertTrue(assertNotNull(readPersistentReply(input)).keep)
+                    attach(pair.serverCapability)
+                    assertNull(readPersistentReply(input))
+                    // Rejected role-switch did not consume server attachment.
+                    RelayPersistentTransport(listener.port, pair.serverCapability, clientContext).use {
+                        assertTrue(it.attach())
+                    }
+                }
+            }
+        }
+    }
+
     private fun tls(block: (SSLContext, SSLContext) -> Unit) {
         val directory = Files.createTempDirectory("dppass-relay-cli-tls").toFile()
         val password = "fixture-only".toCharArray()

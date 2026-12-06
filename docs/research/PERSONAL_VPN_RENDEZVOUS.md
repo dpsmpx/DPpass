@@ -310,3 +310,18 @@ retires the session; no replay or downgrade. The actual CLI fixture
 compares the old four-request and new three-request round-trip at
 each size, without claiming physical network throughput. No batching
 of multiple datagrams or persistent TLS yet.
+
+### B5.25: explicit bounded TLS reuse (CLI laboratory)
+
+The dedicated loopback listener accepts X-DPpass-Relay-Reuse: 1
+with exact HTTP framing; ordinary clients retain one request per
+connection. Every reused request must present the same capability
+and is reauthenticated. Successful replies may request keep-alive;
+errors and the 32nd request close. Absolute accept-time deadline
+remains unchanged, so a connection closed without an explicit final
+response is ambiguous and the CLI transport retires, without replay.
+The CLI-only persistent transport verifies hostname and certificate,
+uses fixed loopback, and opens a new connection only before the next
+operation following a confirmed close. Tests report handshake counts
+and timing for the same three-request duplex baseline. Android network
+binding and cancellable persistent transport integration are still open.

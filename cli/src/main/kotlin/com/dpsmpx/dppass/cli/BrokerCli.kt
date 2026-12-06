@@ -122,7 +122,7 @@ internal object BrokerCli {
 }
 
 /** Strict HTTP framing, checked before reading the bounded body. */
-internal class BrokerHttpRequest(val path: String, val credential: Secret, val length: Int)
+internal class BrokerHttpRequest(val path: String, val credential: Secret, val length: Int, val reuse: Boolean = false)
 
 internal fun brokerHttpRequest(method: String, uri: URI, headers: Headers): BrokerHttpRequest? {
     val a = PersonalVpnRendezvousBrokerApi
