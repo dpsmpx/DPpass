@@ -138,6 +138,11 @@ D-181: JVM-only `cli/rendezvous-broker` uses D-180 host and
 D-177 API; local interactive administration, HTTPS loopback
 only. Not part of APK or production public deployment.
 
+D-182: `PersonalVpnRendezvousCycle` — caller-scoped bounded
+refresh через broker, локальный pair generation guard;
+`PersonalVpnRendezvousOwnerStep` — один poll/reply. Нет
+scheduler или tunnel activation.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

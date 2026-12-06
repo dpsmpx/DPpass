@@ -16,6 +16,19 @@ import java.util.Base64
  * server identity. No auto-create, replacement or portable export. */
 class PersonalVpnClientPairStore(private val blobs: EncryptingBlobStore) {
     class Pairing internal constructor(val identity: PersonalVpnIdentity, val assignment: PersonalVpnClientConfig.Assignment)
+    // Generation is local to the graph-owned store, not a persisted counter.
+    // Prevent forget/re-pair with identical values from accepting an old cycle.
+    private var generation = Any()
+    internal class Snapshot internal constructor(val pair: Pairing, internal val generation: Any)
+
+    @Synchronized internal fun snapshot(): Outcome<Snapshot?> = when (val loaded = load()) {
+        is Outcome.Failure -> loaded
+        is Outcome.Success -> Outcome.Success(loaded.value?.let { Snapshot(it, generation) })
+    }
+
+    @Synchronized internal fun refresh(snapshot: Snapshot, verified: PersonalVpnRendezvous.VerifiedAssignment): Outcome<Pairing> =
+        if (snapshot.generation !== generation) invalid() else refresh(verified)
+
     @Synchronized fun load(): Outcome<Pairing?> {
         val raw = when (val r = blobs.read(KEY)) {
             is Outcome.Failure -> return r
@@ -62,7 +75,9 @@ class PersonalVpnClientPairStore(private val blobs: EncryptingBlobStore) {
             is Outcome.Success -> r.value ?: return invalid()
         }
         if (old.identity.publicKey != clientPublicKey || old.assignment.serverId != expectedServerId) return invalid()
-        return blobs.delete(KEY)
+        val result = blobs.delete(KEY)
+        if (result.isSuccess) generation = Any()
+        return result
     }
 
     private fun save(pairing: Pairing): Outcome<Pairing> {
@@ -78,7 +93,10 @@ class PersonalVpnClientPairStore(private val blobs: EncryptingBlobStore) {
         return try {
             when (val r = blobs.write(KEY, raw)) {
                 is Outcome.Failure -> r
-                is Outcome.Success -> Outcome.Success(pairing)
+                is Outcome.Success -> {
+                    generation = Any()
+                    Outcome.Success(pairing)
+                }
             }
         } finally { raw.fill(0) }
     }

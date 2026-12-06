@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.23 (D-182, частично): bounded caller-scoped broker cycle,
+submit/receive/cancel, distinction pending/refused, verified
+assignment commit guarded by local pair generation; explicit
+owner poll/reply from live roster and trusted endpoint.
+D-181: CI b0978b4 6/7 PASS, ROOT netns PASS, Android APK
+Maven 429. Новый CI ожидается. Не runtime roaming: scheduler,
+physical network binding и authenticated handshake executor
+ещё открыты, production broker не развёрнут.
+
 B5.22 (D-181, продолжение): executable JVM CLI loopback
 HTTPS broker, explicit PKCS12/key/port, offline local register,
 issue/revoke/remove, bounded request framing, worker pool,

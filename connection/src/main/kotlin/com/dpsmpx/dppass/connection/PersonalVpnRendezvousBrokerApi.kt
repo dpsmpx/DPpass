@@ -98,11 +98,26 @@ class PersonalVpnRendezvousBrokerSession(
         return if (reply.status == 200 && PersonalVpnRendezvousBrokerApi.decodeHandle(body) != null) Receipt(body) else null
     }
 
-    fun receive(receipt: Receipt): ByteArray? {
+    sealed interface ReceiveResult {
+        data object Pending : ReceiveResult
+        data object Refused : ReceiveResult
+        class Received internal constructor(private val bytes: ByteArray) : ReceiveResult {
+            fun wire(): ByteArray = bytes.copyOf()
+        }
+    }
+
+    fun receiveResult(receipt: Receipt): ReceiveResult {
         val reply = post(PersonalVpnRendezvousBrokerApi.RECEIVE, receipt.bytes.copyOf())
         val body = reply.body()
-        return body.takeIf { reply.status == 200 && it.size in 30..PersonalVpnRendezvous.MAX_RESPONSE }
+        return when {
+            reply.status == 204 && body.isEmpty() -> ReceiveResult.Pending
+            reply.status == 200 && body.size in 30..PersonalVpnRendezvous.MAX_RESPONSE -> ReceiveResult.Received(body)
+            else -> ReceiveResult.Refused
+        }
     }
+
+    fun receive(receipt: Receipt): ByteArray? =
+        (receiveResult(receipt) as? ReceiveResult.Received)?.wire()
 
     fun cancel(receipt: Receipt): Boolean =
         post(PersonalVpnRendezvousBrokerApi.CANCEL, receipt.bytes.copyOf()).let { it.status == 204 && it.body().isEmpty() }

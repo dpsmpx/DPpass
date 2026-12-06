@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **182**); шапку с журналом сверяет
+  свободный номер (сейчас — **183**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7207,6 +7207,29 @@ provisioning, TLS lifecycle, abuse control и эксплуатационная
 **Проверка.** BrokerCliTest проверяет framing и reject malformed
 headers/path. D-178 TLS fixture сохраняется. Новый CLI
 listener ещё требует runtime smoke и production acceptance.
+
+### D-182 — bounded rendezvous cycle и owner step
+
+**Решение (06.12.2026).** Caller-scoped suspend refresh: один
+submit, максимум пять receive, пауза 1 s, monotonic acceptance
+budget 25 s, без автоматического повторного submit. 204 означает
+pending/недоступную запись, transport refusal завершает цикл.
+I/O через runInterruptible(IO); cancellation/expiry исключают
+запись и дальнейшие операции, кроме best-effort cancel при
+нормальном отказе в пределах бюджета. TTL очищает abandoned
+receipt. Бюджет ограничивает принятие результата и запуск
+следующей операции, не hard deadline DNS/socket; HTTP per-call
+deadline D-178 сохраняется. Pair snapshot с локальным identity
+generation исключает ABA forget/re-pair и конкурирующий refresh
+в рамках graph-owned store. Owner step — один явный poll/reply,
+endpoint от доверенного владельца network generation, live
+roster/MAC проверяются management. Нет background worker,
+автоматического Android network binding или активации туннеля.
+
+**Проверка.** PersonalVpnRendezvousCycleTest: delayed owner,
+bounded polling, network refusal, cancel/expiry, no pair,
+identical re-pair, live revocation. D-181 CI 6/7 PASS, ROOT
+netns исправлен, Android APK остановлен на Maven 429.
 
 ## Отложено
 
