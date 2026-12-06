@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, начало): laboratory connected UDP adapter with fixed
+IPv4 loopback peer, explicit single upload/download step, bounded
+read, oversize/truncation rejection and fail-closed ambiguous transport
+failure. Real loopback UDP fixtures use the existing pair-scoped
+frame exchange in both directions. CI 0d41b4a 6/7 PASS (Storage
+regression PASS; Subscription fetch blocked by Maven HTTP 429).
+New CI pending. No native WG integration, public listener, automatic
+fallback or physical CGNAT acceptance yet.
+
 B5.24 (D-190, продолжение): отдельный HTTPS POST adapter для
 relay, одноразовый attach и повторная проверка role capability
 на каждом обмене, без remote pair selection. Общая TLS boundary

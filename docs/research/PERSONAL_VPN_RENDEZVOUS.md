@@ -134,3 +134,16 @@ POST /v1/relay/attach с телом 01; ответ 200 ACCEPTED frame либо
 системное доверие. Нет production listener или выдачи credentials по
 сети. До публикации нужны hard read deadline, внешние лимиты, оператор,
 интеграция реального WireGuard socket и отдельная приёмка CGNAT.
+
+### B5.25: UDP socket adapter (лаборатория)
+
+Один заранее подключённый UDP socket на 127.0.0.1, фиксированный
+локальный peer, никакого обучения адреса по первому пакету.
+Socket принадлежит адаптеру до close. Upload читает максимум 2049 B
+с timeout 50 ms; 32..2048 B передаются одним SEND, остальное drop.
+Download выполняет один RECEIVE, DATAGRAM доставляется тому же peer.
+Неоднозначный отказ транспорта закрывает socket без повтора; UNAVAILABLE
+не доказывает доступность сессии. Владелец отдельно отзывает pair.
+Тестовые UDP payload не являются реальными WireGuard handshake/data.
+Следующий шаг — controlled WG fixture с настоящими ключами и доказанным
+handshake через адаптер, затем отдельный lifecycle и physical binding.

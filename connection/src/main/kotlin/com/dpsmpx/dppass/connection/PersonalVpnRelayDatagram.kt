@@ -1,0 +1,104 @@
+package com.dpsmpx.dppass.connection
+
+import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
+
+/**
+ * B5.25 laboratory adapter. The caller supplies one exclusively owned,
+ * already bound and connected IPv4 loopback UDP socket and an attached
+ * relay session. No learned peer, external destination, VPN permission,
+ * auto-start, retry, or fallback. One explicit step per direction.
+ * Call on one worker thread, never the UI. No claim of WG authentication.
+ */
+class PersonalVpnRelayDatagram private constructor(
+    private val socket: DatagramSocket,
+    private val exchange: (Kind, ByteArray) -> PersonalVpnRelayFrames.Frame?,
+) : AutoCloseable {
+    enum class Result { FORWARDED, IDLE, DROPPED, FAILED, CLOSED }
+
+    private var closed = false
+
+    @Synchronized fun upload(): Result {
+        if (closed) return Result.CLOSED
+        val packet = DatagramPacket(ByteArray(PersonalVpnRelay.MAX_DATAGRAM_BYTES + 1), PersonalVpnRelay.MAX_DATAGRAM_BYTES + 1)
+        try {
+            socket.receive(packet)
+        } catch (_: SocketTimeoutException) {
+            return Result.IDLE
+        } catch (_: IOException) {
+            return failed()
+        }
+        if (packet.length !in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES) return Result.DROPPED
+        return when (request(Kind.SEND, packet.data.copyOfRange(packet.offset, packet.offset + packet.length))?.kind) {
+            Kind.ACCEPTED -> Result.FORWARDED
+            Kind.UNAVAILABLE -> Result.DROPPED
+            else -> failed()
+        }
+    }
+
+    @Synchronized fun download(): Result {
+        if (closed) return Result.CLOSED
+        val frame = request(Kind.RECEIVE, ByteArray(0)) ?: return failed()
+        if (frame.kind == Kind.UNAVAILABLE) return Result.IDLE
+        if (frame.kind != Kind.DATAGRAM ||
+            frame.payload.size !in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
+        ) return failed()
+        return try {
+            socket.send(DatagramPacket(frame.payload, frame.payload.size, socket.remoteSocketAddress))
+            Result.FORWARDED
+        } catch (_: IOException) {
+            failed()
+        }
+    }
+
+    private fun request(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? = try {
+        exchange(kind, payload)
+    } catch (_: IOException) {
+        null
+    }
+
+    private fun failed(): Result {
+        close()
+        return Result.FAILED
+    }
+
+    /** Local close only: the session owner must explicitly detach/revoke.
+     * Socket timeout is bounded, HTTPS calls have their own deadline.
+     */
+    @Synchronized override fun close() {
+        if (closed) return
+        closed = true
+        socket.close()
+    }
+
+    companion object {
+        const val READ_TIMEOUT_MS = 50
+        private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+
+        /** Socket ownership transfers only on success. Never rebind or
+         * reconnect it while the adapter owns it.
+         */
+        fun create(
+            socket: DatagramSocket,
+            exchange: (Kind, ByteArray) -> PersonalVpnRelayFrames.Frame?,
+        ): PersonalVpnRelayDatagram? {
+            val remote = socket.remoteSocketAddress as? InetSocketAddress ?: return null
+            if (socket.isClosed || !socket.isBound || !socket.isConnected ||
+                socket.localAddress != loopback || remote.address != loopback ||
+                remote.port !in 1..65535 || socket.localPort !in 1..65535 ||
+                remote.port == socket.localPort
+            ) return null
+            return try {
+                socket.soTimeout = READ_TIMEOUT_MS
+                PersonalVpnRelayDatagram(socket, exchange)
+            } catch (_: IOException) {
+                null
+            }
+        }
+    }
+}
