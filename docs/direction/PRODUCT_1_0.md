@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, lifecycle): explicit single-worker relay session owner
+with attach/step/stop, generation guard before/after each exchange,
+callback invalidation and immediate local socket retirement, confirmed
+vs ambiguous detach, no retry or fallback. New tests cover stale
+attach, stale receive, callback race, graceful stop and ambiguous
+responses. CI 37134c7: 6/7 PASS, Storage regression PASS; Android
+candidate blocked by Maven HTTP 429. New CI pending. Android service
+and recovery-plan integration, real CGNAT remain open.
+
 B5.25 (D-190, продолжение): real native WireGuard fixture extended
 to HTTPS relay, local ephemeral CA trust and hostname validation,
 same TCP/UDP/DNS and peer handshake assertions, transport request

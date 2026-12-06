@@ -170,3 +170,15 @@ server peer handshake remain mandatory, then revoke. A request counter
 provides evidence that the HTTPS path was exercised. The explicit
 createBound factory accepts a platform HTTPS opener without changing
 TLS validation; Android network/lifecycle integration remains open.
+
+### B5.25: session lifecycle
+
+One explicit worker owns attach, bounded step and stop. A physical-network
+callback can invalidate the session and close its local socket without
+waiting for a synchronized HTTPS step. A late reply is discarded; a
+request already in flight may have completed remotely. No retries,
+implicit reattach or unprotected direct fallback. A graceful stop closes
+local resources first and sends one DETACH only on a current generation;
+only ACCEPTED confirms retirement. Failed or stale sessions require
+local operator revoke or TTL. This owner is not yet attached to Android
+VPN Service; payload health remains separate from transport progress.

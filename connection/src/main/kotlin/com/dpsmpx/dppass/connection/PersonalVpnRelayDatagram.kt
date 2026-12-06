@@ -7,6 +7,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * B5.25 laboratory adapter. The caller supplies one exclusively owned,
@@ -21,10 +22,10 @@ class PersonalVpnRelayDatagram private constructor(
 ) : AutoCloseable {
     enum class Result { FORWARDED, IDLE, DROPPED, FAILED, CLOSED }
 
-    private var closed = false
+    private val closed = AtomicBoolean(false)
 
     @Synchronized fun upload(): Result {
-        if (closed) return Result.CLOSED
+        if (closed.get()) return Result.CLOSED
         val packet = DatagramPacket(ByteArray(PersonalVpnRelay.MAX_DATAGRAM_BYTES + 1), PersonalVpnRelay.MAX_DATAGRAM_BYTES + 1)
         try {
             socket.receive(packet)
@@ -33,8 +34,11 @@ class PersonalVpnRelayDatagram private constructor(
         } catch (_: IOException) {
             return failed()
         }
+        if (closed.get()) return Result.CLOSED
         if (packet.length !in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES) return Result.DROPPED
-        return when (request(Kind.SEND, packet.data.copyOfRange(packet.offset, packet.offset + packet.length))?.kind) {
+        val reply = request(Kind.SEND, packet.data.copyOfRange(packet.offset, packet.offset + packet.length))
+        if (closed.get()) return Result.CLOSED
+        return when (reply?.kind) {
             Kind.ACCEPTED -> Result.FORWARDED
             Kind.UNAVAILABLE -> Result.DROPPED
             else -> failed()
@@ -42,8 +46,10 @@ class PersonalVpnRelayDatagram private constructor(
     }
 
     @Synchronized fun download(): Result {
-        if (closed) return Result.CLOSED
-        val frame = request(Kind.RECEIVE, ByteArray(0)) ?: return failed()
+        if (closed.get()) return Result.CLOSED
+        val reply = request(Kind.RECEIVE, ByteArray(0))
+        if (closed.get()) return Result.CLOSED
+        val frame = reply ?: return failed()
         if (frame.kind == Kind.UNAVAILABLE) return Result.IDLE
         if (frame.kind != Kind.DATAGRAM ||
             frame.payload.size !in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
@@ -62,18 +68,16 @@ class PersonalVpnRelayDatagram private constructor(
         null
     }
 
-    private fun failed(): Result {
-        close()
-        return Result.FAILED
-    }
+    private fun failed(): Result = if (closed.compareAndSet(false, true)) {
+        socket.close()
+        Result.FAILED
+    } else Result.CLOSED
 
     /** Local close only: the session owner must explicitly detach/revoke.
      * Socket timeout is bounded, HTTPS calls have their own deadline.
      */
-    @Synchronized override fun close() {
-        if (closed) return
-        closed = true
-        socket.close()
+    override fun close() {
+        if (closed.compareAndSet(false, true)) socket.close()
     }
 
     companion object {

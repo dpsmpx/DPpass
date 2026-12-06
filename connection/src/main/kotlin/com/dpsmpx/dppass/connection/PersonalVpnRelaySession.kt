@@ -1,0 +1,119 @@
+package com.dpsmpx.dppass.connection
+
+import com.dpsmpx.dppass.connection.PersonalVpnRelayDatagram.Result
+import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
+import java.net.DatagramSocket
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * B5.25: explicit owner of one relay role and one connected UDP adapter.
+ * Start, step and stop belong to one worker thread. invalidate() may be
+ * called by a network/lifecycle callback on another thread. No background
+ * worker, automatic reconnect, credential refresh or direct fallback.
+ * A healthy step only proves transport progress, not WG authentication.
+ */
+class PersonalVpnRelaySession private constructor(
+    private val adapter: PersonalVpnRelayDatagram,
+    private val transport: Transport,
+    private val current: () -> Boolean,
+    private val invalid: AtomicBoolean,
+) : AutoCloseable {
+    interface Transport {
+        fun attach(): Boolean
+        fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame?
+    }
+
+    enum class State { ACTIVE, STALE, FAILED, STOPPED }
+    enum class Cleanup { CONFIRMED, UNCONFIRMED, ALREADY_CLOSED }
+    data class Step(val state: State, val upload: Result?, val download: Result?)
+
+    private val status = AtomicReference(State.ACTIVE)
+    val state: State get() = status.get()
+
+    private fun live(): Boolean = !invalid.get() && current()
+
+    private fun checkCurrent(): Boolean {
+        if (state != State.ACTIVE) return false
+        if (!live()) invalidate()
+        return state == State.ACTIVE
+    }
+
+    private fun accept(result: Result): Boolean {
+        if (!checkCurrent()) return false
+        if (result == Result.FAILED || result == Result.CLOSED) {
+            if (status.compareAndSet(State.ACTIVE, State.FAILED)) adapter.close()
+            return false
+        }
+        return true
+    }
+
+    /** At most one upload and one download; no retry on ambiguous failure. */
+    fun step(): Step {
+        if (!checkCurrent()) return Step(state, null, null)
+        val up = adapter.upload()
+        if (!accept(up)) return Step(state, up, null)
+        val down = adapter.download()
+        accept(down)
+        return Step(state, up, down)
+    }
+
+    /** Immediately retire the local socket, even during a blocking step.
+     * An already issued HTTPS request may have completed remotely.
+     * Never attempt network cleanup via a stale physical generation.
+     */
+    fun invalidate() {
+        invalid.set(true)
+        status.compareAndSet(State.ACTIVE, State.STALE)
+        adapter.close()
+    }
+
+    /** Explicit graceful stop, called only by the worker. Local resources
+     * are closed first. Remote retirement is confirmed only by ACCEPTED.
+     * Ambiguous failures require operator revoke or pair expiry.
+     */
+    fun stop(): Cleanup {
+        if (!checkCurrent()) return Cleanup.ALREADY_CLOSED
+        if (!status.compareAndSet(State.ACTIVE, State.STOPPED)) return Cleanup.ALREADY_CLOSED
+        adapter.close()
+        if (!live()) return Cleanup.UNCONFIRMED
+        val reply = try { transport.exchange(Kind.DETACH, ByteArray(0)) } catch (_: IOException) { null }
+        return if (live() && reply?.kind == Kind.ACCEPTED) Cleanup.CONFIRMED else Cleanup.UNCONFIRMED
+    }
+
+    /** Nonblocking local retirement only; remote cleanup is explicit stop. */
+    override fun close() = invalidate()
+
+    companion object {
+        /** Ownership transfers once the socket passes adapter validation.
+         * A failed or ambiguous attach closes the socket; no retry.
+         */
+        fun start(socket: DatagramSocket, transport: Transport, current: () -> Boolean): PersonalVpnRelaySession? {
+            val invalid = AtomicBoolean(false)
+            fun live() = !invalid.get() && current()
+            if (!live()) return null
+            val adapter = PersonalVpnRelayDatagram.create(socket) { kind, payload ->
+                if (!live()) null
+                else transport.exchange(kind, payload).takeIf { live() }
+            } ?: return null
+            var retained = false
+            try {
+                if (!live() || !transport.attach() || !live()) return null
+                val session = PersonalVpnRelaySession(adapter, transport, current, invalid)
+                retained = true
+                return session
+            } catch (_: IOException) {
+                return null
+            } finally {
+                if (!retained) adapter.close()
+            }
+        }
+
+        fun start(socket: DatagramSocket, transport: PersonalVpnRelayHttps, current: () -> Boolean): PersonalVpnRelaySession? =
+            start(socket, object : Transport {
+                override fun attach() = transport.attach()
+                override fun exchange(kind: Kind, payload: ByteArray) = transport.exchange(kind, payload)
+            }, current)
+    }
+}
