@@ -505,10 +505,11 @@ class DPpassVpnService : VpnService() {
             return
         }
         val relay = request.relay
-        if (relay != null) {
+        if (relay != null && !relay.directFirst) {
             connectPersonalRelay(runtime, expected, relay, handle, network, ::current, ::active)
             return
         }
+        val auto = PersonalVpnAutoRoute(relay)
         val window = PersonalVpnClientRecoveryWindow()
         while (active()) {
             currentCoroutineContext().ensureActive()
@@ -525,16 +526,43 @@ class DPpassVpnService : VpnService() {
                 override fun protect(socketFd: Int): Boolean =
                     current(physical) && handle.protect(socketFd) && RelayNetworks.bind(physical, socketFd) && current(physical)
             }
+            // Capture the exact engine tested by the health checker. The
+            // orchestrator stops it on probe failure but does not publish
+            // cleanup evidence in its failure report.
+            var probed: EngineSession? = null
             val result = runtime.connect(candidate, bound, HealthChecker { owned, _ ->
+                probed = owned
                 withContext(Dispatchers.IO) { graph.engine.probeSessionHealth(owned, candidate.dnsPolicy, 8_000) }
             }, { current(physical) }).valueOrNull()
             val connected = when (result) {
-                is ConnectionReport.Connected -> result
+                is ConnectionReport.Connected -> {
+                    auto.retire()
+                    result
+                }
                 is ConnectionReport.Failed -> {
+                    val tested = probed
+                    val stopped = tested?.state()
+                    val exactFailure = result.attempts.singleOrNull()?.failure?.code
+                    val fresh = runtime.prepare(expected.serverId).valueOrNull()
+                    val fallback = auto.take(exactFailure, stopped,
+                        current(physical) && TunnelState.snapshot() == before &&
+                            session == null && fresh != null && fresh.assignment == expected && fresh.tunnelSpec == handle.spec)
+                    if (tested != null && stopped != EngineState.STOPPED) {
+                        // Retain uncertain cleanup for explicit Stop; never
+                        // replace the old session or close its TUN.
+                        withContext(NonCancellable) {
+                            state.withLock { if (session == null) session = tested }
+                        }
+                    }
+                    if (fallback != null && current(physical) && TunnelState.snapshot() == before && session == null) {
+                        connectPersonalRelay(runtime, expected, fallback, handle, physical, ::current, ::active)
+                        return
+                    }
                     personalClientFailure(result.reason)
                     return
                 }
                 null -> {
+                    auto.retire()
                     refused()
                     return
                 }

@@ -15,10 +15,10 @@ internal class PersonalVpnClientStartTickets(private val now: () -> Long) {
         }
     }
 
-    class RelayOptions private constructor(val origin: String, val capability: Secret, val persistent: Boolean) {
+    class RelayOptions private constructor(val origin: String, val capability: Secret, val persistent: Boolean, val directFirst: Boolean) {
         companion object {
-            fun create(origin: String, capability: Secret, persistent: Boolean = false): RelayOptions? =
-                if (PersonalVpnRelayHttps.create(origin, capability) != null) RelayOptions(origin, capability, persistent) else null
+            fun create(origin: String, capability: Secret, persistent: Boolean = false, directFirst: Boolean = false): RelayOptions? =
+                if (PersonalVpnRelayHttps.create(origin, capability) != null) RelayOptions(origin, capability, persistent, directFirst) else null
         }
     }
 

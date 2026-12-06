@@ -171,7 +171,15 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
         val persistent = android.widget.CheckBox(context).apply {
             text = context.getString(R.string.personal_vpn_relay_persistent)
         }
-        if (relayOnly) fields.addView(persistent, Ui.matchWidth())
+        val directFirst = android.widget.CheckBox(context).apply {
+            text = context.getString(R.string.personal_vpn_relay_direct_first)
+        }
+        if (relayOnly) {
+            fields.addView(directFirst, Ui.matchWidth())
+            fields.addView(persistent, Ui.matchWidth())
+            fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary,
+                context.getString(R.string.personal_vpn_relay_auto_note)))
+        }
         fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(if (relayOnly) R.string.personal_vpn_relay_note else R.string.personal_vpn_client_auto_refresh_note)))
         fields.addView(origin, Ui.matchWidth())
         fields.addView(token, Ui.matchWidth())
@@ -186,7 +194,7 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
                 token.text.clear()
                 if (!visible || generating || epoch != before || identity !== client) return@setPositiveButton
                 if (relayOnly) {
-                    val options = PersonalVpnClientStartTickets.RelayOptions.create(address, Secret(raw), persistent.isChecked)
+                    val options = PersonalVpnClientStartTickets.RelayOptions.create(address, Secret(raw), persistent.isChecked, directFirst.isChecked)
                     if (options == null) {
                         host.toast(context.getString(R.string.personal_vpn_relay_failed))
                         return@setPositiveButton

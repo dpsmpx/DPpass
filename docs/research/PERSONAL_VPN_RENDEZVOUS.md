@@ -381,3 +381,19 @@ steps, 40 ms after twelve. Drain wait remains 1 ms; no remote
 queue or rate-limit changes. CLI four-datagram bursts compare equal
 workloads over persistent duplex and batch with actual UDP delivery,
 request counts and median/max elapsed time, not external throughput.
+
+### B5.26: explicit DIRECT-first AUTO candidate
+
+The existing experimental relay client dialog offers an unchecked
+DIRECT-first option. The selected pair, relay origin, one-shot role
+credential and transport selection travel only in the existing
+process ticket. DIRECT is attempted with the existing TUN. Fallback
+requires the exact failed health probe, an eligible failure code,
+confirmed STOPPED state of its captured engine, unchanged assignment,
+physical network, TUN spec and Connecting snapshot. Uncertain old
+engine cleanup is retained for explicit Stop; no second core is
+started. The local authorization is consumed or retired once within
+60 seconds from the attempt; this is not the remote pair TTL.
+DIRECT success retires fallback; no relay retry or implicit broker
+credential substitution. Multi-generation recovery with newly issued
+capabilities, automatic provisioning and device validation remain open.

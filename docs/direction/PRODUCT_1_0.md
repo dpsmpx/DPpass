@@ -392,6 +392,19 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.26 (explicit AUTO candidate): 66f3a11 CI 7/7 PASS; packet
+burst benchmark 40 vs 16 requests, 101.9–103.5 ms vs 3.6–5.5 ms
+per bidirectional burst (different UDP wait policy, loopback only).
+Android experimental relay dialog now offers DIRECT-first.
+One fallback after a failed payload probe (endpoint unreachable,
+payload stalled or health-check failure), only if the exact probed
+engine is confirmed STOPPED, physical generation and assignment
+remain current, and the same TUN is retained. Local grant age 60 s,
+server expiry independent. Success retires the unused grant.
+No retry after uncertain stop, authentication/configuration failure,
+or consumed relay capability. Explicit RELAY and DIRECT unchanged.
+New CI pending; full multi-generation relay recovery still open.
+
 B5.25 (D-190, adaptive packet pump): 951669d storage regression
 PASS; native persistent batch TCP/UDP/DNS 125/44/44 ms vs
 single-request HTTPS 836/326/238 ms, 2 vs 42 TLS handshakes.
