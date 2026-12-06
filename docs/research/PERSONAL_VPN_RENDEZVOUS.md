@@ -159,3 +159,14 @@ adapter. The fixture uses loopback endpoints and in-process relay API,
 not the HTTPS transport; no external destinations, APK runtime or
 physical CGNAT claimed. Local ordinary JVM tests skip when the binary
 is absent, CI supplies it as a declared Gradle test input.
+
+### B5.25: native WireGuard over HTTPS fixture
+
+Second native fixture path goes through the actual HTTPS client and
+local TLS listener (ephemeral keytool certificate, trust scoped to the
+fixture, no global changes). Before attach, wrong hostname and default
+untrusted CA must fail without accepted requests. TCP/UDP/DNS and the
+server peer handshake remain mandatory, then revoke. A request counter
+provides evidence that the HTTPS path was exercised. The explicit
+createBound factory accepts a platform HTTPS opener without changing
+TLS validation; Android network/lifecycle integration remains open.

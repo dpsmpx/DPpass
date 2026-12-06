@@ -73,5 +73,17 @@ class PersonalVpnRelayHttps internal constructor(
         fun create(origin: String, credential: Secret): PersonalVpnRelayHttps? =
             if (PersonalVpnRendezvousBrokerHttps.validConfiguration(origin, credential))
                 PersonalVpnRelayHttps(origin, credential) else null
+
+        /** Platform-selected physical network. The caller must keep normal
+         * certificate and hostname verification and own network lifetime.
+         * No default network fallback is performed here.
+         */
+        fun createBound(
+            origin: String,
+            credential: Secret,
+            open: (URL) -> HttpsURLConnection,
+        ): PersonalVpnRelayHttps? =
+            if (PersonalVpnRendezvousBrokerHttps.validConfiguration(origin, credential))
+                PersonalVpnRelayHttps(origin, credential, open = open) else null
     }
 }

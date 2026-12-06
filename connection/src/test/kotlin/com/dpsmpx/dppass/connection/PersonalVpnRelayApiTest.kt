@@ -53,5 +53,7 @@ class PersonalVpnRelayApiTest {
         assertNull(PersonalVpnRelayHttps.create("http://example.test", p.clientCapability))
         assertNull(PersonalVpnRelayHttps.create("https://example.test/?token=bad", p.clientCapability))
         assertNull(PersonalVpnRelayHttps.create("https://example.test", Secret("invalid")))
+        assertNull(PersonalVpnRelayHttps.createBound("http://example.test", p.clientCapability) { error("must not open") })
+        assertNotNull(PersonalVpnRelayHttps.createBound("https://example.test", p.clientCapability) { error("must not open before use") })
     }
 }

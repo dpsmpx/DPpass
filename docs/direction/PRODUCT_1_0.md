@@ -392,6 +392,14 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, продолжение): real native WireGuard fixture extended
+to HTTPS relay, local ephemeral CA trust and hostname validation,
+same TCP/UDP/DNS and peer handshake assertions, transport request
+evidence and revoke. Explicit createBound for future platform network
+binding, no implicit fallback. CI e1409ce 7/7 PASS including native
+fixture build and connection:test. New CI pending. No public listener,
+Android runtime binding, failover or physical CGNAT acceptance.
+
 B5.25 (D-190, продолжение): cross-language native WireGuard fixture
 with two independent generated keys and userspace netstack peers;
 real UDP through Kotlin relay API and fixed-peer adapters; TCP echo,
