@@ -55,6 +55,7 @@ class PersonalVpnManagement(blobs: EncryptingBlobStore) {
     fun protectedPlan(
         port: Int, targets: List<PersonalVpnProtectedEgressCompiler.Target>, listenIpv4: String? = null,
         relayOnly: Boolean = false,
+        dualIngress: Boolean = false,
     ): Outcome<PersonalVpnProtectedEgressCompiler.Document> {
         val identity = when (val result = identities.load()) {
             is Outcome.Failure -> return result
@@ -64,7 +65,7 @@ class PersonalVpnManagement(blobs: EncryptingBlobStore) {
             is Outcome.Failure -> return result
             is Outcome.Success -> result.value
         }
-        return PersonalVpnLabPlan.compileProtected(identity, roster, port, targets, listenIpv4, relayOnly)
+        return PersonalVpnLabPlan.compileProtected(identity, roster, port, targets, listenIpv4, relayOnly, dualIngress)
     }
 
     /** Used only after a confirmed stop under the exclusive generation

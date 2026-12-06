@@ -173,9 +173,19 @@ class PersonalVpnRelayDatagram private constructor(
             socket: DatagramSocket,
             exchange: (Kind, ByteArray) -> PersonalVpnRelayFrames.Frame?,
         ): PersonalVpnRelayDatagram? {
+            return createLocal(socket, loopback, exchange)
+        }
+
+        /** Trusted server-only local handoff. Both ends must use the
+         * exact same explicitly selected address; no learned endpoint.
+         */
+        internal fun createLocal(
+            socket: DatagramSocket, address: InetAddress,
+            exchange: (Kind, ByteArray) -> PersonalVpnRelayFrames.Frame?,
+        ): PersonalVpnRelayDatagram? {
             val remote = socket.remoteSocketAddress as? InetSocketAddress ?: return null
             if (socket.isClosed || !socket.isBound || !socket.isConnected ||
-                socket.localAddress != loopback || remote.address != loopback ||
+                socket.localAddress != address || remote.address != address ||
                 remote.port !in 1..65535 || socket.localPort !in 1..65535 ||
                 remote.port == socket.localPort
             ) return null

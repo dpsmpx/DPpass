@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.connection
 import com.dpsmpx.dppass.connection.PersonalVpnRelayDatagram.Result
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
 import java.net.DatagramSocket
+import java.net.InetAddress
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -121,15 +122,23 @@ class PersonalVpnRelaySession private constructor(
         internal fun startAttached(socket: DatagramSocket, transport: Transport, current: () -> Boolean): PersonalVpnRelaySession? =
             startInternal(socket, transport, current, false)
 
-        private fun startInternal(socket: DatagramSocket, transport: Transport, current: () -> Boolean, attach: Boolean): PersonalVpnRelaySession? {
+        internal fun startLocalServer(socket: DatagramSocket, address: InetAddress, transport: Transport,
+            current: () -> Boolean,
+        ): PersonalVpnRelaySession? = startInternal(socket, transport, current, true, address)
+
+        private fun startInternal(socket: DatagramSocket, transport: Transport, current: () -> Boolean,
+            attach: Boolean, localAddress: InetAddress? = null,
+        ): PersonalVpnRelaySession? {
             val invalid = AtomicBoolean(false)
             fun live() = !invalid.get() && current()
             if (!live()) return null
             val localPort = socket.localPort
-            val adapter = PersonalVpnRelayDatagram.create(socket) { kind, payload ->
+            val exchange: (Kind, ByteArray) -> PersonalVpnRelayFrames.Frame? = { kind, payload ->
                 if (!live()) null
                 else transport.exchange(kind, payload).takeIf { live() }
-            } ?: return null
+            }
+            val adapter = (if (localAddress == null) PersonalVpnRelayDatagram.create(socket, exchange)
+                else PersonalVpnRelayDatagram.createLocal(socket, localAddress, exchange)) ?: return null
             var retained = false
             try {
                 if (!live() || (attach && !transport.attach()) || !live()) return null

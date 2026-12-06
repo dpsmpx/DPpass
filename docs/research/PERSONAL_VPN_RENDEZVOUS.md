@@ -460,3 +460,20 @@ the exact expiry boundary; this is not an eight-hour physical soak.
 DIRECT return remains gated: relay-only native worker binds only
 loopback; a dual-ingress single-peer contract and network-bound
 handoff fixture are needed before enabling automatic DIRECT return.
+
+### B5.28: exact-address dual ingress foundation
+
+Version 4 requires an explicit RFC1918 LAN listener and exactly one
+approved peer; native validation independently enforces it. Compile
+to one WireGuard inbound on the selected address, with the original
+key, peer slot and exact protected egress policy. The local server
+relay connects from that same owned address to that exact worker
+port, no learned peer or wildcard. Public client adapter stays
+loopback-only. The Android caller must still verify ownership of the
+selected Wi-Fi interface and retire its pump on network loss. Native
+fixture uses 127.0.0.2 only in test executable and a fixed UDP bridge;
+DIRECT, bridge and DIRECT again use one client device and one live
+server worker, checking actual payload and cumulative counters.
+No claim of concurrent independent WG sessions or WAN validation.
+Android dual-ingress wiring, automatic return and physical tests
+remain open.

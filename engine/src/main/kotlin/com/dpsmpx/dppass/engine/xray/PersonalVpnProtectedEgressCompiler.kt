@@ -22,9 +22,11 @@ object PersonalVpnProtectedEgressCompiler {
         targets: List<Target>,
         listenIpv4: String? = null,
         relayOnly: Boolean = false,
+        dualIngress: Boolean = false,
     ): Outcome<Document> {
         val snapshot = targets.toList()
-        if ((relayOnly && (listenIpv4 != null || peers.size != 1)) || (listenIpv4 != null && !isLanIpv4(listenIpv4)) || snapshot.isEmpty() || snapshot.size > MAX_TARGETS ||
+        if ((dualIngress && (relayOnly || listenIpv4 == null || peers.size != 1)) ||
+            (relayOnly && (listenIpv4 != null || peers.size != 1)) || (listenIpv4 != null && !isLanIpv4(listenIpv4)) || snapshot.isEmpty() || snapshot.size > MAX_TARGETS ||
             snapshot.any { !isPublicIpv4(it.ip) || it.port !in 1..65535 || it.dns != (it.port == 53) } ||
             snapshot.distinct().size != snapshot.size
         ) return Outcome.failure(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "выход личного VPN не подтверждён")
@@ -33,7 +35,7 @@ object PersonalVpnProtectedEgressCompiler {
             is Outcome.Success -> r.value
         }
         val root = Json.obj(
-            "version" to Json.num(if (relayOnly) 3 else if (listenIpv4 == null) 1 else 2),
+            "version" to Json.num(if (dualIngress) 4 else if (relayOnly) 3 else if (listenIpv4 == null) 1 else 2),
             "listen_ipv4" to listenIpv4?.let(Json::str),
             "lab" to Json.parse(lab.payload.reveal()),
             "targets" to Json.arr(snapshot.map {

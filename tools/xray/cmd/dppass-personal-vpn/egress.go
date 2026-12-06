@@ -100,9 +100,9 @@ func compileEgress(raw []byte,fixture bool) ([]byte,map[routeKey]bool,error) {
 	dec:=json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var d egressDocument
-	if dec.Decode(&d)!=nil || dec.Decode(new(any))!=io.EOF || (d.Version!=1 && d.Version!=2 && d.Version!=3) { return nil,nil,errEgress }
+	if dec.Decode(&d)!=nil || dec.Decode(new(any))!=io.EOF || (d.Version!=1 && d.Version!=2 && d.Version!=3 && d.Version!=4) { return nil,nil,errEgress }
 	if (d.Version==1 || d.Version==3) && d.ListenIPv4!="" {return nil,nil,errEgress}
-	if d.Version==2 {
+	if d.Version==2 || d.Version==4 {
 		ip,err:=netip.ParseAddr(d.ListenIPv4)
 		if err!=nil || ip.String()!=d.ListenIPv4 || (!lanIPv4(ip) && !(fixture && ip==netip.MustParseAddr("127.0.0.2"))) {return nil,nil,errEgress}
 	}
@@ -113,7 +113,7 @@ func compileEgress(raw []byte,fixture bool) ([]byte,map[routeKey]bool,error) {
 	if err!=nil { return nil,nil,err }
 	var root map[string]any
 	if json.Unmarshal(lab,&root)!=nil { return nil,nil,errEgress }
-    if d.Version==3 {
+    if d.Version==3 || d.Version==4 {
         var validated labDocument
         if json.Unmarshal(lab,&validated)!=nil || len(validated.Inbounds)!=1 ||
             len(validated.Inbounds[0].Settings.Peers)!=1 || validated.Inbounds[0].Listen!="127.0.0.1" {

@@ -15,6 +15,17 @@ class PersonalVpnServerRelayTest {
     private fun frame(kind: Kind, payload: ByteArray = ByteArray(0)) =
         assertNotNull(PersonalVpnRelayFrames.decode(PersonalVpnRelayFrames.encode(kind, payload)))
 
+    @Test fun lanAdapterRejectsNonLocalOrUnconfirmedAddressBeforeAttach() {
+        val transport = object : PersonalVpnRelaySession.Transport {
+            override fun attach(): Boolean = error("unconfirmed address must not attach")
+            override fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? = error("unexpected")
+        }
+        for (ip in listOf("127.0.0.1", "0.0.0.0", "8.8.8.8", "10.214.128.2", "::1", "example.test")) {
+            assertNull(PersonalVpnServerRelay.openLan(51820, ip, transport) { true })
+        }
+        assertNull(PersonalVpnServerRelay.openLan(51820, "192.168.1.12", transport) { false })
+    }
+
     @Test fun fixedWorkerReceivesAndReturnsDatagramsThroughOneAttach() {
         val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         DatagramSocket(InetSocketAddress(loop, 0)).use { worker ->

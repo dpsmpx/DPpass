@@ -85,3 +85,25 @@ func TestRelayOnlyIngressContract(t *testing.T) {
     b,_=json.Marshal(egressDocument{Version:3,Lab:payload(t,d),Targets:targets})
     if _,_,err:=compileEgress(b,false);err==nil{t.Fatal("relay accepted multiple peers")}
 }
+
+
+func TestDualIngressContract(t *testing.T) {
+    d:=doc(t,51820)
+    targets:=[]target{{IP:"8.8.8.8",Port:53,Network:"udp",DNS:true}}
+    b,_:=json.Marshal(egressDocument{Version:4,Lab:payload(t,d),Targets:targets,ListenIPv4:"192.168.1.12"})
+    out,policy,err:=compileEgress(b,false)
+    if err!=nil || len(policy)!=1 {t.Fatal("dual ingress contract refused",err)}
+    var root struct{Inbounds []labInbound `json:"inbounds"`}
+    if json.Unmarshal(out,&root)!=nil || len(root.Inbounds)!=1 ||
+        root.Inbounds[0].Listen!="192.168.1.12" || len(root.Inbounds[0].Settings.Peers)!=1 {
+        t.Fatal("dual ingress must retain one exact listener and peer")
+    }
+    for _,ip:=range []string{"","0.0.0.0","127.0.0.1","8.8.8.8","10.214.128.2"} {
+        b,_=json.Marshal(egressDocument{Version:4,Lab:payload(t,d),Targets:targets,ListenIPv4:ip})
+        if _,_,err:=compileEgress(b,false);err==nil{t.Fatal("invalid dual address")}
+    }
+    _,other:=keyPair(t)
+    d.Inbounds[0].Settings.Peers=append(d.Inbounds[0].Settings.Peers,labPeer{PublicKey:other,AllowedIPs:[]string{"10.214.128.3/32"},Email:"peer-3"})
+    b,_=json.Marshal(egressDocument{Version:4,Lab:payload(t,d),Targets:targets,ListenIPv4:"192.168.1.12"})
+    if _,_,err:=compileEgress(b,false);err==nil{t.Fatal("dual ingress accepted multiple peers")}
+}

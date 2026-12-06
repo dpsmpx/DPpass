@@ -392,6 +392,18 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.28 (dual-ingress single-worker foundation): 0310be9 CI 6/7 PASS,
+Android candidate running at development start. New explicit v4
+protected contract requires one approved peer and exact RFC1918
+LAN address. Same one WG listener/key/slot and original protected
+egress allowlist; never two duplicate WG instances or wildcard.
+Server-only local-to-self fixed UDP adapter verifies local address
+ownership; ordinary client remains loopback-only. Native fixture
+exercises DIRECT -> fixed UDP handoff -> DIRECT with the same
+WireGuard device and live worker counters. This fixture simulates
+the local relay handoff, not WAN/TLS. Android UI/owner admission
+and actual automatic route changes remain next; new CI pending.
+
 B5.27 (bounded long sessions): 6cd0cbf CI 6/7 PASS, Android
 candidate still running at development start. Local operator can
 explicitly choose 10–480 minutes of pair lifetime; default 10 minutes

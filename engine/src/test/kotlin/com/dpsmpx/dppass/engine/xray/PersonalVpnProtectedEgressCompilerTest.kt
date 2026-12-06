@@ -45,6 +45,26 @@ class PersonalVpnProtectedEgressCompilerTest {
         assertFalse(PersonalVpnProtectedEgressCompiler.compile(server, listOf(peer), 51820, targets, "192.168.1.12", relayOnly = true).isSuccess)
     }
 
+    @Test fun dualIngressRequiresOnePeerAndExactLanAddress() {
+        val targets = listOf(Target("8.8.8.8", 53, Transport.UDP, dns = true))
+        val doc = assertNotNull(PersonalVpnProtectedEgressCompiler.compile(server, listOf(peer), 51820,
+            targets, "192.168.1.12", dualIngress = true).valueOrNull())
+        val root = Json.parse(doc.payload.reveal()) as JsonObject
+        assertEquals(Json.num(4), root["version"])
+        assertEquals(JsonString("192.168.1.12"), root["listen_ipv4"])
+        val lab = root["lab"] as JsonObject
+        assertEquals(1, (lab["inbounds"] as JsonArray).items.size)
+        val second = PersonalVpnLabCompiler.Peer(assertNotNull(PersonalVpnIdentity.generate().valueOrNull()).publicKey, 3)
+        assertFalse(PersonalVpnProtectedEgressCompiler.compile(server, listOf(peer, second), 51820,
+            targets, "192.168.1.12", dualIngress = true).isSuccess)
+        assertFalse(PersonalVpnProtectedEgressCompiler.compile(server, listOf(peer), 51820, targets,
+            dualIngress = true).isSuccess)
+        assertFalse(PersonalVpnProtectedEgressCompiler.compile(server, listOf(peer), 51820, targets,
+            "192.168.1.12", relayOnly = true, dualIngress = true).isSuccess)
+        assertFalse(PersonalVpnProtectedEgressCompiler.compile(server, listOf(peer), 51820, targets,
+            "0.0.0.0", dualIngress = true).isSuccess)
+    }
+
     @Test fun exactPublicIpv4Only() {
         for (ip in listOf(
             "0.1.2.3", "10.214.128.3", "100.64.1.2", "127.0.0.1", "169.254.169.254",
