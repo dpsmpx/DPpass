@@ -197,8 +197,11 @@ class PersonalVpnRendezvousBrokerHttps internal constructor(
     }
 
     companion object {
+        fun validConfiguration(origin: String, credential: Secret): Boolean =
+            originUri(origin) != null && tokenDigest(credential) != null
+
         fun create(origin: String, credential: Secret): Outcome<PersonalVpnRendezvousBrokerHttps> =
-            if (originUri(origin) == null || tokenDigest(credential) == null) {
+            if (!validConfiguration(origin, credential)) {
                 Outcome.failure(DiagCode.PAIRING_REFUSED, "адрес или полномочия брокера не подтверждены")
             } else Outcome.Success(PersonalVpnRendezvousBrokerHttps(origin, credential))
 

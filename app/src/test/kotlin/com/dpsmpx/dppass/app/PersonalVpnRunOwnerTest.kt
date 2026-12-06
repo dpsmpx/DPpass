@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.app
 
+import com.dpsmpx.dppass.diagnostics.Secret
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -8,6 +9,27 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PersonalVpnRunOwnerTest {
+    @Test fun brokerOptionsRequireLanAndDisappearOnStop() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val options = PersonalVpnRunOwner.BrokerOptions("https://broker.example.test", Secret("A".repeat(42) + "E"))
+        assertNull(owner.offer(51820, "1.1.1.1", broker = options))
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1", "192.168.1.12", broker = options))
+        assertNull(owner.brokerOptions(run))
+        owner.take(run.id)
+        assertTrue(owner.ready(run))
+        assertEquals(options, owner.brokerOptions(run))
+        assertEquals(PersonalVpnRunOwner.BrokerStatus.WAITING, owner.state.value.brokerStatus)
+        assertTrue(owner.brokerStatus(run, PersonalVpnRunOwner.BrokerStatus.ANSWERED))
+        owner.stop(run.id)
+        assertNull(owner.brokerOptions(run))
+        assertFalse(owner.brokerStatus(run, PersonalVpnRunOwner.BrokerStatus.ANSWERED))
+        owner.finish(run, cleaned = true, failed = false)
+        val replacement = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(replacement.id)
+        assertTrue(owner.ready(replacement))
+        assertEquals(PersonalVpnRunOwner.BrokerStatus.DISABLED, owner.state.value.brokerStatus)
+    }
+
     @Test fun exactGenerationActivityAndRevocation() {
         val o = PersonalVpnRunOwner { 0 }
         val r = assertNotNull(o.offer(51820, "1.1.1.1", "192.168.1.12"))

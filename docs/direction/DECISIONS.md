@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **184**); шапку с журналом сверяет
+  свободный номер (сейчас — **185**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7254,6 +7254,29 @@ network callback, действующего WG handshake executor или relay.
 commit, direct attempt, same-clock network replacement,
 physical loss, re-pair и stop. Android device acceptance
 остаётся открытой. D-182 CI 6/7 PASS, Storage regression Maven 429.
+
+### D-184 — owner polling внутри запущенного Android LAN VPN
+
+**Решение (06.12.2026).** Opt-in broker settings в debug-only
+LAN server start, origin/capability только RAM и process ticket,
+не Intent, disk или logs. Owner publishes только реально
+выбранный LAN listener IP, port и DNS текущего запуска,
+не STUN mapping или guessed public IP. Sequential child
+coroutine, 1 s normal poll, 2/4/8/16 s backoff на transport
+failure, без независимого worker/boot. PollResult различает
+empty и transport refusal; live roster/MAC проверяются
+перед reply. current guard перед/после I/O, при stop/network
+loss новые операции прекращаются; уже выполняющийся HTTP
+не гарантированно прерывается. Existing service owns native
+cleanup, broker job cancelled before stop, status не содержит
+token/endpoint/peer. Опциональный broker failure не останавливает
+сам LAN VPN. No public reachability claim, client tunnel
+executor, auto-restart, dynamic public mapping или relay.
+
+**Проверка.** PersonalVpnRendezvousOwnerLoopTest, RunOwnerTest:
+backoff, stale poll without reply, authenticated LAN reply,
+empty vs refusal, RAM-only scope и stop invalidation.
+D-183 CI 7/7 PASS; новый CI ожидается.
 
 ## Отложено
 

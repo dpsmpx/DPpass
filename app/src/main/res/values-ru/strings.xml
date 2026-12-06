@@ -1387,4 +1387,11 @@
     <string name="personal_vpn_refresh_pair_note">Используйте явно настроенный доверенный HTTPS-брокер и проверенную физическую сеть. Полномочие используется только для этого запроса. При успехе сохранённое назначение заменит черновик; туннель не подключается.</string>
     <string name="personal_vpn_refresh_failed">Некорректный адрес или полномочие брокера</string>
     <string name="personal_vpn_refresh_success">Адрес VPN обновлён; туннель не подключён</string>
+    <string name="personal_vpn_owner_enable">Отвечать на Rendezvous во время LAN-эксперимента</string>
+    <string name="personal_vpn_owner_note">Требуется привязка к LAN и явно настроенный HTTPS-брокер. Передаётся только фактический адрес Wi-Fi-сервера. Публичная доступность не подтверждается. Полномочие остаётся в памяти на время запуска.</string>
+    <string name="personal_vpn_owner_token">Полномочие владельца брокера</string>
+    <string name="personal_vpn_owner_waiting">Rendezvous: ожидание</string>
+    <string name="personal_vpn_owner_answered">Rendezvous: запрос обработан</string>
+    <string name="personal_vpn_owner_refused">Rendezvous: запрос отклонён</string>
+    <string name="personal_vpn_owner_unavailable">Rendezvous: брокер недоступен</string>
 </resources>

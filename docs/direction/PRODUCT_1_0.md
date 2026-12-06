@@ -392,6 +392,14 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.23 (D-184, продолжение): opt-in owner polling внутри
+Android debug-only LAN server, scoped credentials, actual
+listener address, sequential loop and backoff, stale guard,
+non-secret UI status. D-183 CI cc152ca 7/7 PASS. Новый CI
+ожидается. Physical network loss stops existing server;
+automatic restart, integrated client WG executor, verified
+public endpoint and production broker remain open.
+
 B5.23 (D-183, продолжение): network generation coordinator,
 verified commit + recovery plan, stale attempt invalidation,
 explicit Android refresh saved pair через physical network HTTPS

@@ -122,18 +122,27 @@ class PersonalVpnRendezvousBrokerSession(
     fun cancel(receipt: Receipt): Boolean =
         post(PersonalVpnRendezvousBrokerApi.CANCEL, receipt.bytes.copyOf()).let { it.status == 204 && it.body().isEmpty() }
 
-    fun poll(server: String): Request? {
-        val key = serverBytes(server) ?: return null
+    sealed interface PollResult {
+        data object Empty : PollResult
+        data object Refused : PollResult
+        class Delivered internal constructor(val request: Request) : PollResult
+    }
+
+    fun poll(server: String): Request? = (pollResult(server) as? PollResult.Delivered)?.request
+
+    fun pollResult(server: String): PollResult {
+        val key = serverBytes(server) ?: return PollResult.Refused
         val reply = post(PersonalVpnRendezvousBrokerApi.POLL, key)
         val bytes = reply.body()
         val n = PersonalVpnRendezvousBrokerApi.HANDLE_BYTES
+        if (reply.status == 204 && bytes.isEmpty()) return PollResult.Empty
         return if (reply.status == 200 && bytes.size == n + PersonalVpnRendezvous.REQUEST_BYTES &&
             PersonalVpnRendezvousBrokerApi.decodeHandle(bytes.copyOfRange(0, n)) != null &&
             PersonalVpnRendezvous.requestedClient(bytes.copyOfRange(n, bytes.size)) != null &&
             bytes.copyOfRange(n + 1, n + 33).contentEquals(key)
         ) {
-            Request(bytes.copyOfRange(0, n), bytes.copyOfRange(n, bytes.size))
-        } else null
+            PollResult.Delivered(Request(bytes.copyOfRange(0, n), bytes.copyOfRange(n, bytes.size)))
+        } else PollResult.Refused
     }
 
     fun respond(server: String, request: Request, response: ByteArray): Boolean {

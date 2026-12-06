@@ -99,6 +99,7 @@ internal class PersonalVpnAndroidService : Service() {
 
         fun launch(
             context: Context, port: Int, dns: String, listenIpv4: String? = null, additional: String = "",
+            broker: PersonalVpnRunOwner.BrokerOptions? = null,
         ): Boolean {
             if (!enabled(context) || port !in 1024..65535 ||
                 !PersonalVpnProtectedEgressCompiler.isPublicIpv4(dns) ||
@@ -106,7 +107,7 @@ internal class PersonalVpnAndroidService : Service() {
                 TunnelState.status.value != TunnelStatus.Idle
             ) return false
             val targets = PersonalVpnProtectedEgressCompiler.parseAdditionalTargets(additional).valueOrNull() ?: return false
-            val request = PersonalVpnProcessHost.owner.offer(port, dns, listenIpv4, targets) ?: return false
+            val request = PersonalVpnProcessHost.owner.offer(port, dns, listenIpv4, targets, broker) ?: return false
             return try {
                 context.startForegroundService(Intent(context, PersonalVpnAndroidService::class.java).putExtra(EXTRA, request.id))
                 true

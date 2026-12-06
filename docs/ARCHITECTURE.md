@@ -147,6 +147,10 @@ D-183: `PersonalVpnRecoveryCoordinator` связывает verified
 commit и generation-bound recovery plan; Android explicit
 refresh via physical Network.openConnection, no tunnel activation.
 
+D-184: `PersonalVpnRendezvousOwnerLoop` lives inside opted-in
+Android LAN server run; actual listener address, RAM-only
+capability, sequential polling/backoff and stop guard.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

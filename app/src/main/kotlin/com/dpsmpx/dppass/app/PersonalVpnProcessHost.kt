@@ -5,6 +5,10 @@ import android.net.ConnectivityManager
 import android.os.SystemClock
 import com.dpsmpx.dppass.engine.xray.PersonalVpnNative
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
+import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRendezvousOwnerLoop
+import com.dpsmpx.dppass.connection.PersonalVpnRendezvousOwnerStep
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +30,7 @@ internal object PersonalVpnProcessHost {
             var lease = false
             var attempted = false
             var failed = false
+            var brokerJob: Job? = null
             try {
                 if (r.cancelled.get()) return@launch
                 if (TunnelState.status.value != TunnelStatus.Idle ||
@@ -60,6 +65,36 @@ internal object PersonalVpnProcessHost {
                     return@launch
                 }
                 if (!owner.ready(r)) return@launch
+                val options = owner.brokerOptions(r)
+                val endpoint = r.listenIpv4
+                if (options != null && endpoint != null) {
+                    val session = PersonalVpnRendezvousBrokerHttps.createBound(
+                        options.origin, options.capability, network::openHttps,
+                    ).valueOrNull()?.session()
+                    if (session == null) owner.brokerStatus(r, PersonalVpnRunOwner.BrokerStatus.UNAVAILABLE)
+                    else {
+                        val step = PersonalVpnRendezvousOwnerStep(graph.personalVpn)
+                        fun current() = !r.cancelled.get() && network.current() &&
+                            owner.state.value.id == r.id && owner.state.value.phase == PersonalVpnRunOwner.Phase.READY &&
+                            TunnelState.status.value == TunnelStatus.Idle && PersonalVpnNative.running()
+                        brokerJob = launch {
+                            PersonalVpnRendezvousOwnerLoop().run(
+                                ::current,
+                                { step.step(session, endpoint, r.port, r.dns, ::current) },
+                                { result ->
+                                    val status = when (result) {
+                                        PersonalVpnRendezvousOwnerStep.Result.NO_REQUEST -> PersonalVpnRunOwner.BrokerStatus.WAITING
+                                        PersonalVpnRendezvousOwnerStep.Result.ANSWERED -> PersonalVpnRunOwner.BrokerStatus.ANSWERED
+                                        PersonalVpnRendezvousOwnerStep.Result.REFUSED -> PersonalVpnRunOwner.BrokerStatus.REFUSED
+                                        PersonalVpnRendezvousOwnerStep.Result.TRANSPORT_FAILED,
+                                        PersonalVpnRendezvousOwnerStep.Result.STALE -> PersonalVpnRunOwner.BrokerStatus.UNAVAILABLE
+                                    }
+                                    owner.brokerStatus(r, status)
+                                },
+                            )
+                        }
+                    }
+                }
                 while (!r.cancelled.get()) {
                     if (!network.current() || !PersonalVpnNative.running() || TunnelState.status.value != TunnelStatus.Idle) {
                         failed = true
@@ -76,6 +111,7 @@ internal object PersonalVpnProcessHost {
                 failed = true
             } finally {
                 owner.stopping(r)
+                brokerJob?.cancel()
                 val cleaned = !attempted || stopNative()
                 if (cleaned && lease) {
                     if (!revokeAfterStop(r)) failed = true

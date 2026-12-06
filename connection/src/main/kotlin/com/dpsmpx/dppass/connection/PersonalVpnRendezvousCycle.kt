@@ -105,14 +105,30 @@ class PersonalVpnRendezvousCycle(
  * The live management roster and request MAC are checked again.
  */
 class PersonalVpnRendezvousOwnerStep(private val management: PersonalVpnManagement) {
-    enum class Result { NO_REQUEST, ANSWERED, REFUSED }
+    enum class Result { NO_REQUEST, ANSWERED, REFUSED, TRANSPORT_FAILED, STALE }
 
-    fun step(session: PersonalVpnRendezvousBrokerSession, endpoint: String, port: Int, dnsIpv4: String): Result {
-        if (port !in 1..65535 || endpoint.isBlank() || dnsIpv4.isBlank()) return Result.REFUSED
+    fun step(
+        session: PersonalVpnRendezvousBrokerSession,
+        endpoint: String,
+        port: Int,
+        dnsIpv4: String,
+        current: () -> Boolean = { true },
+    ): Result {
+        if (!current()) return Result.STALE
+        if (port !in 1024..65535 || endpoint.isBlank() || dnsIpv4.isBlank()) return Result.REFUSED
         val roster = management.inspect().valueOrNull() ?: return Result.REFUSED
-        val delivery = session.poll(roster.serverPublicKey) ?: return Result.NO_REQUEST
+        if (!current()) return Result.STALE
+        val polled = session.pollResult(roster.serverPublicKey)
+        if (!current()) return Result.STALE
+        val delivery = when (polled) {
+            PersonalVpnRendezvousBrokerSession.PollResult.Empty -> return Result.NO_REQUEST
+            PersonalVpnRendezvousBrokerSession.PollResult.Refused -> return Result.TRANSPORT_FAILED
+            is PersonalVpnRendezvousBrokerSession.PollResult.Delivered -> polled.request
+        }
         val reply = management.answerRendezvous(delivery.wire(), endpoint, port, dnsIpv4).valueOrNull()
             ?: return Result.REFUSED
-        return if (session.respond(roster.serverPublicKey, delivery, reply)) Result.ANSWERED else Result.REFUSED
+        if (!current()) return Result.STALE
+        val sent = session.respond(roster.serverPublicKey, delivery, reply)
+        return if (!current()) Result.STALE else if (sent) Result.ANSWERED else Result.TRANSPORT_FAILED
     }
 }
