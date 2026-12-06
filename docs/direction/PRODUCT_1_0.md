@@ -392,6 +392,19 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.26 (Android client relay recovery): 7444348 CI 7/7 PASS.
+Optional distinct recovery credential in process-only client ticket.
+After a previously connected relay loses its physical network,
+confirmed engine stop and local pump retirement precede waiting
+for a stable network and selecting it as TUN underlying network.
+Pair generation pinned across the run, five-second issuance
+cooldown, at most three reattachments, one renewal request per
+attempt and fresh one-shot attach; same TUN and normal TLS trust.
+No retry on ambiguous issuance, live-network worker failure,
+changed pairing or uncertain cleanup. Server Android recovery,
+DIRECT re-evaluation and physical acceptance remain open.
+New CI pending.
+
 B5.26 (recoverable relay authorization): d6f417d CI 7/7 PASS.
 Operator can explicitly issue recoverable pairs with separate
 per-role recovery secrets. Dedicated HTTPS renewal returns a fresh

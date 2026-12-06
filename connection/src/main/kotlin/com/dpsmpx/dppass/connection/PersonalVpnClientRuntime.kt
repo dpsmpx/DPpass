@@ -34,6 +34,9 @@ class PersonalVpnClientRuntime(
         val dnsPolicy: com.dpsmpx.dppass.routing.DnsPolicy get() = ir.dns
     }
 
+    /** Pair-generation guard for a caller retaining the initial DIRECT preparation. */
+    fun pairCurrent(prepared: Prepared): Boolean = prepared.owner === this && prepared.snapshot.generation === pairs.generationToken()
+
     fun prepare(expectedServerId: String): Outcome<Prepared> = prepareInternal(expectedServerId, null, null, null)
 
     /** Experimental entry for a trusted platform owner. Requires exact

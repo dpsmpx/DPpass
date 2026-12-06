@@ -1381,5 +1381,6 @@
     <string name="personal_vpn_server_relay_note">Relay requires exactly one approved peer. Disable LAN and rendezvous; enter the relay HTTPS origin and server capability in the fields below. A fresh capability is required after stop or network loss.</string>
     <string name="personal_vpn_relay_persistent">Persistent TLS (experimental, no fallback)</string>
     <string name="personal_vpn_relay_direct_first">AUTO: try DIRECT first</string>
-    <string name="personal_vpn_relay_auto_note">AUTO uses the relay capability once after a failed payload probe and confirmed shutdown of DIRECT. It does not retry the capability after network loss.</string>
+    <string name="personal_vpn_relay_auto_note">AUTO uses the relay capability once after a failed payload probe and confirmed shutdown of DIRECT. An optional recovery token permits fresh authorization after physical network loss.</string>
+    <string name="personal_vpn_relay_recovery_token">Recovery token (optional)</string>
 </resources>

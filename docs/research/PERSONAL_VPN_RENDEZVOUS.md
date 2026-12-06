@@ -413,3 +413,19 @@ of pair TTL. Ambiguous issuance consumes its slot; caller must never
 blindly retry. Existing detach/revoke destroys both grants. Shared
 HTTPS renewal client uses injected physical-network opener; Android
 lifecycle integration is the next stage. CLI remains loopback only.
+
+### B5.26: Android client recovery on the same TUN
+
+Optional separate recovery secret travels only in the existing
+process ticket, not storage or Intent; UI clears password fields.
+The original direct preparation pins the pair generation. A
+connected relay losing its selected network stops the exact engine,
+requires STOPPED, retires local relay owner and joins pump, and
+retains the original TUN. Recovery window admits a validated stable
+physical network (maximum three per run); setUnderlyingNetworks,
+wait five seconds for renewal cooldown, verify assignment generation
+and Connecting snapshot, issue once over selected-network HTTPS,
+attach a fresh capability and check actual payload. Lost issuance
+or stale network is terminal, no blind replay. This is client-side
+recovery only; server-side Android recovery and return to DIRECT
+remain subsequent stages. No physical network acceptance claim.

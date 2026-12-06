@@ -83,6 +83,23 @@ class PersonalVpnClientStartTicketsTest {
         assertEquals(true, tickets.take(id)?.relay?.directFirst)
     }
 
+    @Test fun recoveryCredentialIsOptionalDistinctAndBoundToTheRelayTicket() {
+        val token = Secret("A".repeat(42) + "E")
+        val recovery = Secret("B".repeat(42) + "E")
+        val origin = "https://relay.example.test"
+        assertNull(PersonalVpnClientStartTickets.RelayOptions.create(origin, token, recovery = token))
+        assertNull(PersonalVpnClientStartTickets.RelayOptions.create(origin, token, recovery = Secret("invalid")))
+        val options = assertNotNull(PersonalVpnClientStartTickets.RelayOptions.create(origin, token,
+            persistent = true, directFirst = true, recovery = recovery))
+        val tickets = PersonalVpnClientStartTickets { 0 }
+        val id = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Request(assignment, relay = options)))
+        assertNull(tickets.take("wrong"))
+        assertEquals(recovery, tickets.take(id)?.relay?.recovery)
+        assertNull(tickets.take(id))
+        val next = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Request(assignment)))
+        assertNull(tickets.take(next)?.relay?.recovery)
+    }
+
     @Test fun expiryClockRollbackAndStopRetirePendingTicket() {
         var time = 10L
         val tickets = PersonalVpnClientStartTickets { time }

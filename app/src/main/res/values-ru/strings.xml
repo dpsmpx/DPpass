@@ -1410,5 +1410,6 @@
     <string name="personal_vpn_server_relay_note">Для relay нужен ровно один одобренный клиент. Отключите LAN и rendezvous, введите HTTPS-адрес relay и токен сервера в поля ниже. После остановки или смены сети нужен новый токен.</string>
     <string name="personal_vpn_relay_persistent">Постоянный TLS (эксперимент, без переключения на другой транспорт)</string>
     <string name="personal_vpn_relay_direct_first">AUTO: сначала DIRECT</string>
-    <string name="personal_vpn_relay_auto_note">AUTO использует токен relay один раз после неудачной проверки данных и подтверждённой остановки DIRECT. После потери сети токен не используется повторно.</string>
+    <string name="personal_vpn_relay_auto_note">AUTO использует токен relay один раз после неудачной проверки данных и подтверждённой остановки DIRECT. Токен восстановления позволяет получить новую авторизацию после смены физической сети.</string>
+    <string name="personal_vpn_relay_recovery_token">Токен восстановления (необязательно)</string>
 </resources>

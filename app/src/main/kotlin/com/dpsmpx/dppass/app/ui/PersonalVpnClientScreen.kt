@@ -166,6 +166,10 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
             filters = arrayOf(InputFilter.LengthFilter(43))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
+        val recovery = Ui.field(context, R.string.personal_vpn_relay_recovery_token, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+            filters = arrayOf(InputFilter.LengthFilter(43))
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
         val fields = Ui.column(context, 8)
         if (!relayOnly) fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_connect_note, expected.endpoint, expected.port)))
         val persistent = android.widget.CheckBox(context).apply {
@@ -183,6 +187,7 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
         fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(if (relayOnly) R.string.personal_vpn_relay_note else R.string.personal_vpn_client_auto_refresh_note)))
         fields.addView(origin, Ui.matchWidth())
         fields.addView(token, Ui.matchWidth())
+        if (relayOnly) fields.addView(recovery, Ui.matchWidth())
         refreshDialog?.dismiss()
         refreshDialog = Ui.secure(AlertDialog.Builder(context)
             .setTitle(if (relayOnly) R.string.personal_vpn_relay_connect else R.string.personal_vpn_client_connect)
@@ -191,10 +196,13 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val address = origin.text.toString().trim()
                 val raw = token.text.toString()
+                val recoveryRaw = recovery.text.toString()
+                recovery.text.clear()
                 token.text.clear()
                 if (!visible || generating || epoch != before || identity !== client) return@setPositiveButton
                 if (relayOnly) {
-                    val options = PersonalVpnClientStartTickets.RelayOptions.create(address, Secret(raw), persistent.isChecked, directFirst.isChecked)
+                    val options = PersonalVpnClientStartTickets.RelayOptions.create(address, Secret(raw), persistent.isChecked, directFirst.isChecked,
+                        recoveryRaw.takeIf { it.isNotEmpty() }?.let(::Secret))
                     if (options == null) {
                         host.toast(context.getString(R.string.personal_vpn_relay_failed))
                         return@setPositiveButton
@@ -212,7 +220,7 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
                 }
                 (host.activity as? MainActivity)?.connectPersonalClient(PersonalVpnClientStartTickets.Request(expected, broker))
             }.show().apply {
-                setOnDismissListener { token.text.clear() }
+                setOnDismissListener { token.text.clear(); recovery.text.clear() }
             })
     }
 
