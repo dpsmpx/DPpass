@@ -1381,4 +1381,10 @@
     <string name="personal_vpn_stun_different">Наблюдались разные трансляции; зависимость от назначения или сети</string>
     <string name="personal_vpn_stun_carrier">Локальный адрес из shared range; CGNAT не доказан</string>
     <string name="personal_vpn_stun_not_endpoint">Только диагностический сокет. Не используйте измеренный порт как endpoint VPN.</string>
+    <string name="personal_vpn_refresh_pair">Обновить адрес сохранённой VPN-пары</string>
+    <string name="personal_vpn_broker_origin">HTTPS-адрес брокера</string>
+    <string name="personal_vpn_broker_token">Полномочие клиента брокера</string>
+    <string name="personal_vpn_refresh_pair_note">Используйте явно настроенный доверенный HTTPS-брокер и проверенную физическую сеть. Полномочие используется только для этого запроса. При успехе сохранённое назначение заменит черновик; туннель не подключается.</string>
+    <string name="personal_vpn_refresh_failed">Некорректный адрес или полномочие брокера</string>
+    <string name="personal_vpn_refresh_success">Адрес VPN обновлён; туннель не подключён</string>
 </resources>

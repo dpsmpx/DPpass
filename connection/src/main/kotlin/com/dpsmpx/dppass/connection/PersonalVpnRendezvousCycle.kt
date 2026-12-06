@@ -23,9 +23,17 @@ class PersonalVpnRendezvousCycle(
     private val clock: Clock = Clock.MONOTONIC,
     private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
-    suspend fun refresh(session: PersonalVpnRendezvousBrokerSession): Outcome<PersonalVpnClientPairStore.Pairing> {
+    suspend fun refresh(session: PersonalVpnRendezvousBrokerSession): Outcome<PersonalVpnClientPairStore.Pairing> =
+        refreshGuarded(session, { true }, pairs::refresh)
+
+    internal suspend fun refreshGuarded(
+        session: PersonalVpnRendezvousBrokerSession,
+        current: () -> Boolean,
+        commit: (PersonalVpnClientPairStore.Snapshot, PersonalVpnRendezvous.VerifiedAssignment) -> Outcome<PersonalVpnClientPairStore.Pairing>,
+    ): Outcome<PersonalVpnClientPairStore.Pairing> {
         val context = currentCoroutineContext()
         context.ensureActive()
+        if (!current()) return refused()
         val snapshot = when (val loaded = pairs.snapshot()) {
             is Outcome.Failure -> return loaded
             is Outcome.Success -> loaded.value ?: return refused()
@@ -39,20 +47,20 @@ class PersonalVpnRendezvousCycle(
             is Outcome.Failure -> return begun
             is Outcome.Success -> begun.value
         }
-        if (!withinBudget()) return refused()
+        if (!withinBudget() || !current()) return refused()
         val receipt = runInterruptible(Dispatchers.IO) { session.submit(challenge.wire()) } ?: return refused()
         var received = false
         var cancelled = false
         try {
             repeat(MAX_RECEIVES) { index ->
                 context.ensureActive()
-                if (!withinBudget()) return refused()
+                if (!withinBudget() || !current()) return refused()
                 if (index != 0) pause(POLL_INTERVAL_MS)
                 context.ensureActive()
-                if (!withinBudget()) return refused()
+                if (!withinBudget() || !current()) return refused()
                 val response = runInterruptible(Dispatchers.IO) { session.receiveResult(receipt) }
                 context.ensureActive()
-                if (!withinBudget()) return refused()
+                if (!withinBudget() || !current()) return refused()
                 when (response) {
                     PersonalVpnRendezvousBrokerSession.ReceiveResult.Pending -> Unit
                     PersonalVpnRendezvousBrokerSession.ReceiveResult.Refused -> return refused()
@@ -63,8 +71,8 @@ class PersonalVpnRendezvousCycle(
                             is Outcome.Success -> result.value
                         }
                         context.ensureActive()
-                        if (!withinBudget()) return refused()
-                        return pairs.refresh(snapshot, verified)
+                        if (!withinBudget() || !current()) return refused()
+                        return commit(snapshot, verified)
                     }
                 }
             }
@@ -75,7 +83,7 @@ class PersonalVpnRendezvousCycle(
         } finally {
             // No cleanup I/O after cancellation or budget expiry. Broker TTL
             // also covers a lost submit response or failed cancel.
-            if (!received && !cancelled && withinBudget()) {
+            if (!received && !cancelled && withinBudget() && current()) {
                 context.ensureActive()
                 runInterruptible(Dispatchers.IO) { session.cancel(receipt) }
             }

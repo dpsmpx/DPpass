@@ -33,14 +33,15 @@ class PersonalVpnRendezvousExchange(
      * Успех означает только новое назначение, не handshake туннеля.
      */
     fun refresh(transport: Transport): Outcome<PersonalVpnClientPairStore.Pairing> =
-        pairs.load().then { pair ->
-            if (pair == null) {
+        pairs.snapshot().then { snapshot ->
+            if (snapshot == null) {
                 Outcome.failure(DiagCode.PAIRING_REFUSED, "нет сохранённой клиентской пары")
             } else {
+                val pair = snapshot.pair
                 PersonalVpnRendezvous.begin(pair.identity, pair.assignment, pair.assignment.serverId, clock)
                     .then { request ->
                         transport.exchange(request.wire()).then { response ->
-                            request.complete(response).then(pairs::refresh)
+                            request.complete(response).then { pairs.refresh(snapshot, it) }
                         }
                     }
             }

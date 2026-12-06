@@ -11,6 +11,9 @@ import java.net.InetAddress
 import java.net.Inet4Address
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
+import java.net.URL
+import java.io.IOException
+import javax.net.ssl.HttpsURLConnection
 
 /** A fixed validated physical default network. LAN ingress is an exact
  * observed Wi-Fi address, not a wildcard or a public listener. */
@@ -32,6 +35,17 @@ internal class PersonalVpnPhysicalNetwork private constructor(
             }
     } catch (_: Exception) {
         false
+    }
+
+    /** No default-network fallback or TLS override. */
+    fun openHttps(url: URL): HttpsURLConnection {
+        if (!current() || url.protocol != "https") throw IOException("physical network changed")
+        val connection = network.openConnection(url) as? HttpsURLConnection ?: throw IOException("HTTPS required")
+        if (!current()) {
+            connection.disconnect()
+            throw IOException("physical network changed")
+        }
+        return connection
     }
 
     fun protector(): SocketProtector = SocketProtector { fd ->

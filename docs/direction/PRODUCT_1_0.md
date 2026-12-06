@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.23 (D-183, продолжение): network generation coordinator,
+verified commit + recovery plan, stale attempt invalidation,
+explicit Android refresh saved pair через physical network HTTPS
+binding и StorageRecoveryGate, без сохранения capability.
+D-182: CI ab56b3a 6/7 PASS, Android APK PASS, Storage regression
+Maven 429. Новый CI ожидается. Не автоматический roaming:
+network callback, owner scheduling, WG activation/handshake
+executor и deployment ещё открыты.
+
 B5.23 (D-182, частично): bounded caller-scoped broker cycle,
 submit/receive/cancel, distinction pending/refused, verified
 assignment commit guarded by local pair generation; explicit

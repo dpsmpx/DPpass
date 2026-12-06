@@ -1,0 +1,100 @@
+package com.dpsmpx.dppass.connection
+
+import com.dpsmpx.dppass.core.ManualClock
+import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.diagnostics.Secret
+import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
+import com.dpsmpx.dppass.engine.xray.PersonalVpnIdentity
+import com.dpsmpx.dppass.storage.EncryptingBlobStore
+import com.dpsmpx.dppass.storage.InMemoryBlobStore
+import com.dpsmpx.dppass.storage.KeyProvider
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class PersonalVpnRecoveryCoordinatorTest {
+    private val clock = ManualClock()
+    private val manager = PersonalVpnManagement(store(81))
+    private val pairs = PersonalVpnClientPairStore(store(82))
+    private val client = assertNotNull(PersonalVpnIdentity.generate().valueOrNull())
+    private val roster = assertNotNull(manager.initialize().valueOrNull())
+    private val old = PersonalVpnClientConfig.Assignment(
+        roster.serverPublicKey, client.publicKey, 2, "8.8.4.4", 51820, "1.1.1.1",
+    )
+    private val next = old.copy(endpoint = "8.8.8.8", port = 51821)
+    private val broker = PersonalVpnRendezvousBroker(clock)
+    private val api = PersonalVpnRendezvousBrokerApi(broker)
+    private val owner = assertNotNull(broker.register(old.serverPublicKey))
+    private val grant = assertNotNull(broker.issue(old.serverPublicKey, owner, client.publicKey))
+
+    private fun store(seed: Byte) =
+        EncryptingBlobStore(InMemoryBlobStore(), KeyProvider { Outcome.Success(ByteArray(32) { seed }) })
+    private fun session(secret: Secret) = PersonalVpnRendezvousBrokerSession { path, body -> api.post(path, secret, body) }
+    private fun pair() {
+        assertTrue(manager.approveLocal(client.publicKey).isSuccess)
+        assertTrue(pairs.pair(client, old, old.serverId).isSuccess)
+    }
+    private fun reply() = PersonalVpnRendezvousOwnerStep(manager).step(session(owner), next.endpoint, next.port, next.dnsIpv4)
+    private fun coordinator(action: () -> Unit = {}) = PersonalVpnRecoveryCoordinator(
+        pairs, clock, PersonalVpnRendezvousCycle(pairs, clock) {
+            clock.advance(it)
+            assertEquals(PersonalVpnRendezvousOwnerStep.Result.ANSWERED, reply())
+            action()
+        },
+    )
+
+    @Test fun verifiedCommitProducesDirectAttemptAndOnlyAuthenticatedCompletionConnects() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        assertNull(recovery.next(generation, false))
+        assertTrue(recovery.refresh(generation, session(grant)).isSuccess)
+        assertEquals(next, pairs.load().valueOrNull()?.assignment)
+        val attempt = assertNotNull(recovery.next(generation, false))
+        assertEquals(next, attempt.assignment)
+        assertEquals(PersonalVpnRecoveryPlan.Route.DIRECT, attempt.route)
+        assertTrue(recovery.complete(generation, attempt, true))
+        assertEquals(PersonalVpnRecoveryPlan.State.CONNECTED, recovery.state(generation))
+        assertFalse(recovery.refresh(generation, session(grant)).isSuccess)
+        val fresh = recovery.beginNetwork()
+        assertFalse(recovery.complete(generation, attempt, true))
+        assertNull(recovery.next(fresh, false))
+        assertNull(recovery.state(generation))
+    }
+
+    @Test fun sameClockNetworkChangeAndPhysicalLossRefuseLateCommit() = runBlocking {
+        pair()
+        lateinit var recovery: PersonalVpnRecoveryCoordinator
+        recovery = coordinator { recovery.beginNetwork() }
+        val generation = recovery.beginNetwork()
+        assertFalse(recovery.refresh(generation, session(grant)).isSuccess)
+        assertEquals(old, pairs.load().valueOrNull()?.assignment)
+        assertNull(recovery.next(generation, false))
+        clock.advance(30_000)
+        var physical = true
+        val second = coordinator { physical = false }
+        val current = second.beginNetwork()
+        assertFalse(second.refresh(current, session(grant)) { physical }.isSuccess)
+        assertEquals(old, pairs.load().valueOrNull()?.assignment)
+        assertNull(second.next(current, false))
+    }
+
+    @Test fun forgottenOrReplacedPairInvalidatesReadyPlanAndStopInvalidatesGeneration() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        assertTrue(recovery.refresh(generation, session(grant)).isSuccess)
+        val attempt = assertNotNull(recovery.next(generation, true))
+        assertTrue(pairs.forget(client.publicKey, old.serverId).isSuccess)
+        assertTrue(pairs.pair(client, next, next.serverId).isSuccess)
+        assertFalse(recovery.complete(generation, attempt, true))
+        assertNull(recovery.next(generation, true))
+        recovery.stop()
+        assertNull(recovery.state(generation))
+        assertFalse(recovery.refresh(generation, session(grant)).isSuccess)
+    }
+}

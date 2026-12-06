@@ -21,6 +21,8 @@ class PersonalVpnClientPairStore(private val blobs: EncryptingBlobStore) {
     private var generation = Any()
     internal class Snapshot internal constructor(val pair: Pairing, internal val generation: Any)
 
+    @Synchronized internal fun generationToken(): Any = generation
+
     @Synchronized internal fun snapshot(): Outcome<Snapshot?> = when (val loaded = load()) {
         is Outcome.Failure -> loaded
         is Outcome.Success -> Outcome.Success(loaded.value?.let { Snapshot(it, generation) })

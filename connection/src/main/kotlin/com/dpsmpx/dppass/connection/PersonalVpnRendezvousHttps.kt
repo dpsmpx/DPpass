@@ -202,6 +202,17 @@ class PersonalVpnRendezvousBrokerHttps internal constructor(
                 Outcome.failure(DiagCode.PAIRING_REFUSED, "адрес или полномочия брокера не подтверждены")
             } else Outcome.Success(PersonalVpnRendezvousBrokerHttps(origin, credential))
 
+        /** Platform-selected physical network; TLS verification remains mandatory.
+         * The platform opener must not override certificate or hostname checks. */
+        fun createBound(
+            origin: String,
+            credential: Secret,
+            open: (URL) -> HttpsURLConnection,
+        ): Outcome<PersonalVpnRendezvousBrokerHttps> =
+            if (originUri(origin) == null || tokenDigest(credential) == null) {
+                Outcome.failure(DiagCode.PAIRING_REFUSED, "адрес или полномочия брокера не подтверждены")
+            } else Outcome.Success(PersonalVpnRendezvousBrokerHttps(origin, credential, open = open))
+
         private fun originUri(text: String): URI? {
             if (text.length !in 1..2048) return null
             return try {

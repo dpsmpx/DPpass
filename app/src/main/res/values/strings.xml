@@ -1352,4 +1352,10 @@
     <string name="personal_vpn_stun_different">Different mappings observed; destination or network dependent</string>
     <string name="personal_vpn_stun_carrier">Local shared-address range observed; CGNAT not proven</string>
     <string name="personal_vpn_stun_not_endpoint">Diagnostic socket only. Do not use this mapped port as the VPN endpoint.</string>
+    <string name="personal_vpn_refresh_pair">Refresh saved VPN address</string>
+    <string name="personal_vpn_broker_origin">HTTPS broker origin</string>
+    <string name="personal_vpn_broker_token">Client broker capability</string>
+    <string name="personal_vpn_refresh_pair_note">Use your explicitly configured trusted HTTPS broker on a validated physical network. The capability is used for this request only. The saved assignment replaces the draft on success; this does not connect the tunnel.</string>
+    <string name="personal_vpn_refresh_failed">Broker address or capability is invalid</string>
+    <string name="personal_vpn_refresh_success">Saved VPN address updated; tunnel not connected</string>
 </resources>

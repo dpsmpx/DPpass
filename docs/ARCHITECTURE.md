@@ -143,6 +143,10 @@ refresh через broker, локальный pair generation guard;
 `PersonalVpnRendezvousOwnerStep` — один poll/reply. Нет
 scheduler или tunnel activation.
 
+D-183: `PersonalVpnRecoveryCoordinator` связывает verified
+commit и generation-bound recovery plan; Android explicit
+refresh via physical Network.openConnection, no tunnel activation.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

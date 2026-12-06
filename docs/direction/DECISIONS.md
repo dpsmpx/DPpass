@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **183**); шапку с журналом сверяет
+  свободный номер (сейчас — **184**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7230,6 +7230,30 @@ roster/MAC проверяются management. Нет background worker,
 bounded polling, network refusal, cancel/expiry, no pair,
 identical re-pair, live revocation. D-181 CI 6/7 PASS, ROOT
 netns исправлен, Android APK остановлен на Maven 429.
+
+### D-183 — network generation coordinator и явный Android refresh
+
+**Решение (06.12.2026).** RecoveryCoordinator выдаёт identity
+generation на сеть; старый refresh, attempt и completion
+не принимаются после beginNetwork/stop. Только один refresh
+на generation до успешного commit, проверка current до I/O
+и при записи; pair generation и monitor защищают от re-pair.
+Verified assignment передаётся candidate recovery plan, затем
+атомарно сохраняется, только после успеха plan публикуется.
+Существующий прямой D-172 exchange также использует snapshot.
+Android client screen: явный refresh сохранённой пары через
+HTTPS origin и разовый capability, физическая сеть через
+Network.openConnection с системным TLS, без default fallback.
+StorageRecoveryGate на время операции, cancellation при скрытии
+экрана; результат меняет только сохранённый адрес и draft.
+Нет автоматического сервиса, persistent broker credential,
+network callback, действующего WG handshake executor или relay.
+Проверка current не является атомарной блокировкой ОС network.
+
+**Проверка.** PersonalVpnRecoveryCoordinatorTest: verified
+commit, direct attempt, same-clock network replacement,
+physical loss, re-pair и stop. Android device acceptance
+остаётся открытой. D-182 CI 6/7 PASS, Storage regression Maven 429.
 
 ## Отложено
 
