@@ -477,3 +477,18 @@ server worker, checking actual payload and cumulative counters.
 No claim of concurrent independent WG sessions or WAN validation.
 Android dual-ingress wiring, automatic return and physical tests
 remain open.
+
+### B5.28: Android explicit dual-mode admission
+
+Native v4 listener propagation fixed after Go CI showed that
+validation accepted a LAN address but compiled loopback. Existing
+v1–v3 behavior stays unchanged. Android owner accepts LAN+relay
+only with explicit dualIngress, rejects broker coexistence, and
+pins the exact observed Wi-Fi address. Worker uses v4, local
+server relay uses the same owned address and port; HTTPS and
+persistent transport remain supported. The single-peer compiler
+and exclusive lease remain authoritative. Recovery retains the
+same address and mode; mobile-only or changed LAN address cannot
+silently widen or downgrade ingress. Status exposes mode only.
+New CI and physical tests pending; automatic client return to
+DIRECT remains separate.

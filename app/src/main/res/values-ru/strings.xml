@@ -1412,4 +1412,7 @@
     <string name="personal_vpn_relay_direct_first">AUTO: сначала DIRECT</string>
     <string name="personal_vpn_relay_auto_note">AUTO использует токен relay один раз после неудачной проверки данных и подтверждённой остановки DIRECT. Токен восстановления позволяет получить новую авторизацию после смены физической сети.</string>
     <string name="personal_vpn_relay_recovery_token">Токен восстановления (необязательно)</string>
+    <string name="personal_vpn_server_dual_enable">Включить DIRECT + RELAY на этом адресе Wi-Fi</string>
+    <string name="personal_vpn_server_dual_note">Двухрежимный запуск требует LAN и RELAY, одного разрешённого клиента и подтверждённого адреса Wi-Fi. Публичный адрес и wildcard запрещены. При смене адреса требуется подтвердить новый запуск.</string>
+    <string name="personal_vpn_server_dual_ready">DIRECT + RELAY: единый worker WireGuard</string>
 </resources>

@@ -16,12 +16,14 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     enum class Phase { IDLE, PENDING, STARTING, READY, STOPPING, CLEANUP_PENDING, FAILED }
     enum class BrokerStatus { DISABLED, WAITING, ANSWERED, REFUSED, UNAVAILABLE }
     class BrokerOptions(val origin: String, val capability: Secret)
-    class RelayOptions(val origin: String, val capability: Secret, val persistent: Boolean = false, val recovery: Secret? = null)
+    class RelayOptions(val origin: String, val capability: Secret, val persistent: Boolean = false, val recovery: Secret? = null, val dualIngress: Boolean = false)
     data class Snapshot(
         val phase: Phase, val id: String? = null, val listener: String? = null,
         val traffic: List<PersonalVpnTraffic> = emptyList(),
         val activeSlots: Set<Int> = emptySet(),
         val brokerStatus: BrokerStatus = BrokerStatus.DISABLED,
+        val relayEnabled: Boolean = false,
+        val dualIngress: Boolean = false,
     )
     class Request internal constructor(
         val id: String, val port: Int, val dns: String, internal val issued: Long,
@@ -30,6 +32,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         internal var relay: RelayOptions? = null,
     ) {
         internal val relayRequested = relay != null
+        internal val dualIngress = relay?.dualIngress == true
         private val recoveryAllowed = relay?.recovery != null
         internal var recoveries = 0
             private set
@@ -49,7 +52,9 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     @Synchronized fun offer(port: Int, dns: String, listenIpv4: String? = null, additionalTargets: List<Target> = emptyList(), broker: BrokerOptions? = null, relay: RelayOptions? = null): Request? {
         expirePending()
         if (current != null || (broker != null && (listenIpv4 == null || !PersonalVpnRendezvousBrokerHttps.validConfiguration(broker.origin, broker.capability)))) return null
-        if (relay != null && (listenIpv4 != null || broker != null || PersonalVpnRelayHttps.create(relay.origin, relay.capability) == null ||
+        if (relay != null && ((listenIpv4 != null) != relay.dualIngress ||
+            (listenIpv4 != null && !com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.isLanIpv4(listenIpv4)) ||
+            broker != null || PersonalVpnRelayHttps.create(relay.origin, relay.capability) == null ||
             relay.recovery?.let { it.reveal() == relay.capability.reveal() ||
                 !PersonalVpnRendezvousBrokerHttps.validConfiguration(relay.origin, it) } == true)) return null
         return Request(UUID.randomUUID().toString(), port, dns, now(), listenIpv4, additionalTargets.toList(), broker, relay).also {
@@ -82,7 +87,8 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
 
     @Synchronized fun ready(r: Request): Boolean {
         if (current !== r || r.cancelled.get() || flow.value.phase != Phase.STARTING) return false
-        flow.value = Snapshot(Phase.READY, r.id, "${r.listenIpv4 ?: "127.0.0.1"}:${r.port}", brokerStatus = if (r.broker == null) BrokerStatus.DISABLED else BrokerStatus.WAITING)
+        flow.value = Snapshot(Phase.READY, r.id, "${r.listenIpv4 ?: "127.0.0.1"}:${r.port}", brokerStatus = if (r.broker == null) BrokerStatus.DISABLED else BrokerStatus.WAITING,
+            relayEnabled = r.relayRequested, dualIngress = r.dualIngress)
         return true
     }
 

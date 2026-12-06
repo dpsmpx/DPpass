@@ -1383,4 +1383,7 @@
     <string name="personal_vpn_relay_direct_first">AUTO: try DIRECT first</string>
     <string name="personal_vpn_relay_auto_note">AUTO uses the relay capability once after a failed payload probe and confirmed shutdown of DIRECT. An optional recovery token permits fresh authorization after physical network loss.</string>
     <string name="personal_vpn_relay_recovery_token">Recovery token (optional)</string>
+    <string name="personal_vpn_server_dual_enable">Enable DIRECT + RELAY on this Wi-Fi address</string>
+    <string name="personal_vpn_server_dual_note">Explicit dual mode requires LAN and RELAY, one approved peer, and the same confirmed Wi-Fi address. No public or wildcard listener. If that address changes, stop and confirm a new start.</string>
+    <string name="personal_vpn_server_dual_ready">DIRECT + RELAY: one WireGuard worker</string>
 </resources>

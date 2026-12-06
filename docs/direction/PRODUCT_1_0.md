@@ -392,6 +392,19 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.28 (Android dual ingress): 5fbc9a7 six workflows passed;
+Go job inside Zapret2 AUTO failed TestDualIngressContract and
+TestDualIngressRoaming because v4 validation did not propagate
+the exact LAN listener into Xray JSON. Corrected the version gate.
+Explicit Android dual checkbox requires LAN and relay enabled,
+no broker, verified Wi-Fi address and one approved peer.
+Single worker, same-address local relay adapter, normal HTTPS
+or persistent transport, same protected egress and owner lease.
+Recovery preserves the originally confirmed LAN address; changed
+address requires new explicit start. UI shows dual mode, no
+secret in state. New CI pending; actual client automatic return
+and physical acceptance remain open.
+
 B5.28 (dual-ingress single-worker foundation): 0310be9 CI 6/7 PASS,
 Android candidate running at development start. New explicit v4
 protected contract requires one approved peer and exact RFC1918

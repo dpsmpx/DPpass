@@ -96,6 +96,39 @@ class PersonalVpnRunOwnerTest {
         assertFalse(owner.recovering(lan, stopped = true))
     }
 
+    @Test fun dualIngressRequiresExplicitConsentAndExactLan() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val token = Secret("A".repeat(42) + "E")
+        val recovery = Secret("B".repeat(42) + "E")
+        val origin = "https://relay.example.test"
+        val dual = PersonalVpnRunOwner.RelayOptions(origin, token, true, recovery, dualIngress = true)
+        val ordinary = PersonalVpnRunOwner.RelayOptions(origin, token)
+        assertNull(owner.offer(51820, "1.1.1.1", relay = dual))
+        assertNull(owner.offer(51820, "1.1.1.1", "0.0.0.0", relay = dual))
+        assertNull(owner.offer(51820, "1.1.1.1", "8.8.8.8", relay = dual))
+        assertNull(owner.offer(51820, "1.1.1.1", "192.168.1.12", relay = ordinary))
+        val broker = PersonalVpnRunOwner.BrokerOptions("https://broker.example.test", token)
+        assertNull(owner.offer(51820, "1.1.1.1", "192.168.1.12", broker = broker, relay = dual))
+        val r = assertNotNull(owner.offer(51820, "1.1.1.1", "192.168.1.12", relay = dual))
+        owner.take(r.id)
+        assertTrue(r.dualIngress)
+        assertTrue(r.relayRequested)
+        assertEquals(dual, owner.takeRelay(r))
+        assertTrue(owner.ready(r))
+        assertEquals("192.168.1.12:51820", owner.state.value.listener)
+        assertTrue(owner.state.value.dualIngress)
+        assertTrue(owner.state.value.relayEnabled)
+        assertTrue(owner.recovering(r, stopped = true))
+        assertTrue(r.dualIngress)
+        assertTrue(owner.ready(r))
+        assertTrue(owner.state.value.dualIngress)
+        owner.stop(r.id)
+        assertFalse(owner.ready(r))
+        owner.finish(r, cleaned = true, failed = false)
+        assertFalse(owner.state.value.dualIngress)
+        assertFalse(owner.state.value.relayEnabled)
+    }
+
     @Test fun exactGenerationActivityAndRevocation() {
         val o = PersonalVpnRunOwner { 0 }
         val r = assertNotNull(o.offer(51820, "1.1.1.1", "192.168.1.12"))

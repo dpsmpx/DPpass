@@ -120,7 +120,7 @@ func compileEgress(raw []byte,fixture bool) ([]byte,map[routeKey]bool,error) {
             return nil,nil,errEgress
         }
     }
-	if d.Version==2 {root["inbounds"].([]any)[0].(map[string]any)["listen"]=d.ListenIPv4}
+	if d.Version==2 || d.Version==4 {root["inbounds"].([]any)[0].(map[string]any)["listen"]=d.ListenIPv4}
 	root["stats"]=map[string]any{}
 	root["policy"]=map[string]any{"levels":map[string]any{"0":map[string]any{"statsUserUplink":true,"statsUserDownlink":true}}}
 	routes:=make([]any,0,len(d.Targets))

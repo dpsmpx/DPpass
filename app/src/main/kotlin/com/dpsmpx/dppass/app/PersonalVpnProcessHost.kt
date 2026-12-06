@@ -12,6 +12,7 @@ import com.dpsmpx.dppass.connection.PersonalVpnRelay
 import com.dpsmpx.dppass.connection.PersonalVpnRelayPersistent
 import com.dpsmpx.dppass.connection.PersonalVpnServerRelay
 import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
+import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -66,7 +67,8 @@ internal object PersonalVpnProcessHost {
                     failed = true
                     return@launch
                 }
-                val plan = graph.personalVpn.protectedPlan(r.port, targets, r.listenIpv4, relayOnly = relayRequested).valueOrNull()
+                val plan = graph.personalVpn.protectedPlan(r.port, targets, r.listenIpv4,
+                    relayOnly = relayRequested && !r.dualIngress, dualIngress = r.dualIngress).valueOrNull()
                 val roster = graph.personalVpn.inspect().valueOrNull()
                 val expectedSlots = roster?.peers?.map { it.slot }?.sorted()
                 if (artifact == null || network == null || plan == null || expectedSlots.isNullOrEmpty()) {
@@ -95,15 +97,28 @@ internal object PersonalVpnProcessHost {
                         fun relayCurrent() = !r.cancelled.get() && physical.current() &&
                             owner.state.value.id == r.id && TunnelState.status.value == TunnelStatus.Idle &&
                             PersonalVpnNative.running()
+                        fun attach(transport: PersonalVpnRelaySession.Transport): PersonalVpnRelaySession? {
+                            val lan = r.listenIpv4
+                            return if (r.dualIngress) {
+                                if (lan == null) null else PersonalVpnServerRelay.openLan(r.port, lan, transport, ::relayCurrent)
+                            } else PersonalVpnServerRelay.open(r.port, transport, ::relayCurrent)
+                        }
                         val attached = if (activeRelay.persistent) {
                             val transport = PersonalVpnRelayPersistent.createBound(
                                 activeRelay.origin, activeRelay.capability, physical::resolveRelay, physical::relaySocket, ::relayCurrent,
                             )
                             persistent = transport
-                            transport?.let { PersonalVpnServerRelay.open(r.port, it, ::relayCurrent) }
+                            transport?.let(::attach)
                         } else {
                             val transport = PersonalVpnRelayHttps.createBound(activeRelay.origin, activeRelay.capability, physical::openHttps)
-                            transport?.let { PersonalVpnServerRelay.open(r.port, it, ::relayCurrent) }
+                            transport?.let { https ->
+                                attach(object : PersonalVpnRelaySession.Transport {
+                                    override val duplex = true
+                                    override fun attach() = https.attach()
+                                    override fun exchange(kind: PersonalVpnRelayFrames.Kind, payload: ByteArray) =
+                                        https.exchange(kind, payload)
+                                })
+                            }
                         }
                         if (attached == null) {
                             failed = true
@@ -209,7 +224,7 @@ internal object PersonalVpnProcessHost {
                         failed = true
                         break
                     }
-                    selectedOptions = PersonalVpnRunOwner.RelayOptions(activeRelay.origin, fresh, activeRelay.persistent, grant)
+                    selectedOptions = PersonalVpnRunOwner.RelayOptions(activeRelay.origin, fresh, activeRelay.persistent, grant, dualIngress = r.dualIngress)
                     selectedNetwork = next
                     // The original artifact, roster, protected egress plan and
                     // exclusive storage lease remain pinned for every generation.

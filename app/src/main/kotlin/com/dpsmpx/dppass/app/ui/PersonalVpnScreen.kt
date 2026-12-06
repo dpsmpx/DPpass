@@ -96,6 +96,8 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
                     panel.addView(Ui.text(context, R.style.Text_DPpass_Body, listener).apply { setTextIsSelectable(true) })
                 }
                 if (runtime.phase == PersonalVpnRunOwner.Phase.READY) {
+                    if (runtime.relayEnabled) panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary,
+                        context.getString(if (runtime.dualIngress) R.string.personal_vpn_server_dual_ready else R.string.personal_vpn_server_relay_enable)))
                     panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_traffic_note)))
                     if (runtime.brokerStatus != PersonalVpnRunOwner.BrokerStatus.DISABLED) {
                         val brokerLabel = when (runtime.brokerStatus) {
@@ -268,6 +270,10 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
         val relay = CheckBox(context).apply {
             text = context.getString(R.string.personal_vpn_server_relay_enable)
         }
+        val dual = CheckBox(context).apply {
+            text = context.getString(R.string.personal_vpn_server_dual_enable)
+            isEnabled = false
+        }
         val persistent = CheckBox(context).apply {
             text = context.getString(R.string.personal_vpn_relay_persistent)
         }
@@ -285,7 +291,14 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
             isEnabled = false
         }
         persistent.isEnabled = false
+        fun syncDual() {
+            dual.isEnabled = wifi != null && lan.isChecked && relay.isChecked && !advertise.isChecked
+            if (!dual.isEnabled) dual.isChecked = false
+        }
+        lan.setOnCheckedChangeListener { _, _ -> syncDual() }
+        advertise.setOnCheckedChangeListener { _, _ -> syncDual() }
         relay.setOnCheckedChangeListener { _, checked ->
+            syncDual()
             recovery.isEnabled = checked
             persistent.isEnabled = checked
             if (!checked) {
@@ -301,6 +314,8 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
             addView(dns, Ui.matchWidth())
             addView(advertise, Ui.matchWidth())
             addView(relay, Ui.matchWidth())
+            addView(dual, Ui.matchWidth())
+            addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_server_dual_note)))
             addView(persistent, Ui.matchWidth())
             addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_server_relay_note)))
             addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_owner_note)))
@@ -322,10 +337,10 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
                 ) else null
                 val relayOptions = if (relay.isChecked) PersonalVpnRunOwner.RelayOptions(
                     brokerOrigin.text.toString().trim(), Secret(brokerToken.text.toString()), persistent.isChecked,
-                    recoveryRaw.takeIf { it.isNotEmpty() }?.let(::Secret),
+                    recoveryRaw.takeIf { it.isNotEmpty() }?.let(::Secret), dualIngress = dual.isChecked,
                 ) else null
                 brokerToken.text.clear()
-                if ((relay.isChecked && (advertise.isChecked || lan.isChecked)) || p == null || !PersonalVpnAndroidService.launch(context, p, dns.text.toString().trim(), if (lan.isChecked) wifi else null, targets.text.toString(), broker, relayOptions)) {
+                if ((relay.isChecked && (advertise.isChecked || (lan.isChecked != dual.isChecked))) || p == null || !PersonalVpnAndroidService.launch(context, p, dns.text.toString().trim(), if (lan.isChecked) wifi else null, targets.text.toString(), broker, relayOptions)) {
                     host.toast(context.getString(R.string.personal_vpn_lab_failed))
                 }
             }.show().apply {
