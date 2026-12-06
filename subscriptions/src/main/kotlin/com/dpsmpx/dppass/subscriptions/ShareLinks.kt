@@ -137,11 +137,38 @@ object ShareLinkParser {
             return Outcome.failure(DiagCode.INSECURE_TLS_REJECTED, "ссылка отключает проверку сертификата — такой профиль не принимается")
         }
 
+        if (listOf(q["allowinsecure"], q["insecure"]).any { it !in setOf(null, "0", "false") }) {
+            return unsupported("insecure / allowInsecure (кроме 0 и false)")
+        }
+        // D-05: известный ключ не означает, что выбранная комбинация его выражает.
+        // Пустые поля и стандартные заглушки типичных генераторов сохраняем.
+        val type = q["type"] ?: "tcp"
+        val securityType = q["security"] ?: if (scheme == "trojan") "tls" else "none"
+        val inapplicable = mutableListOf<String>()
+        if (type !in setOf("ws", "httpupgrade", "xhttp", "splithttp")) {
+            if (!q["host"].isNullOrEmpty()) inapplicable += "host"
+            if (q["path"] !in setOf(null, "", "/")) inapplicable += "path"
+        }
+        if (type != "grpc" && !q["servicename"].isNullOrEmpty()) inapplicable += "serviceName"
+        if (type !in setOf("xhttp", "splithttp") && q["mode"] !in setOf(null, "", "auto")) inapplicable += "mode"
+        if (securityType != "reality") {
+            for (key in listOf("pbk", "sid", "spx")) {
+                if (!q[key].isNullOrEmpty()) inapplicable += key
+            }
+        }
+        if (securityType != "tls" && !q["alpn"].isNullOrEmpty()) inapplicable += "alpn"
+        if (securityType == "none") {
+            for (key in listOf("sni", "fp")) {
+                if (!q[key].isNullOrEmpty()) inapplicable += key
+            }
+        }
+        if (inapplicable.isNotEmpty()) return unsupported(inapplicable.sorted().joinToString())
+
         val hostHeader = domainParam(q["host"])
         // Пустое значение — как отсутствие параметра; неверный путь или serviceName остаётся
         // как есть — его отвергает ConfigValidator.validateProfile с путём, как и у документа.
         val path = q["path"]?.takeIf { it.isNotEmpty() } ?: "/"
-        val transport = when (val type = q["type"] ?: "tcp") {
+        val transport = when (type) {
             "tcp", "raw" -> TransportSpec.Tcp
             "ws" -> TransportSpec.WebSocket(path, hostHeader)
             "httpupgrade" -> TransportSpec.HttpUpgrade(path, hostHeader)
@@ -162,7 +189,7 @@ object ShareLinkParser {
         if (q["extra"].let { !it.isNullOrEmpty() } && transport !is TransportSpec.XHttp) return unsupported("extra (только у xhttp)")
         val fp = q["fp"]?.let { f -> TlsFingerprint.entries.firstOrNull { it.wire == f } ?: return unsupported("fp") }
         val sni = domainParam(q["sni"])
-        val security = when (val s = q["security"] ?: if (scheme == "trojan") "tls" else "none") {
+        val security = when (securityType) {
             "none" -> SecuritySpec.None
             "tls" -> SecuritySpec.Tls(sni, q["alpn"]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList(), fp)
             "reality" -> SecuritySpec.Reality(

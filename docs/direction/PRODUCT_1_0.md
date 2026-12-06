@@ -46,6 +46,18 @@ Android — первый целевой клиент; пригодные общ�
       серверах, обновление подписок и fail-closed IPv4/IPv6/DNS;
       таблица частичной/полной/отсутствующей поддержки в интерфейсе.
 
+### Проверка применимости параметров URI (B1)
+
+Общий ShareLinkParser отклоняет известные, но неприменимые непустые
+параметры транспорта (host/path/serviceName/mode) и безопасности
+(pbk/sid/spx/alpn/sni/fp), вместо их молчаливого удаления. Пустые
+неиспользуемые поля и нейтральные заглушки path=/, mode=auto остаются
+допустимы. Флаги insecure/allowInsecure принимают только явные 0/false;
+1/true по-прежнему дают INSECURE_TLS_REJECTED, остальные значения
+отклоняются. Диагностика называет ключи, не значения. Добавлены
+положительные и отрицательные JVM-регрессии; CI ожидается.
+Формат IR и подключение существующих профилей не изменены.
+
 ### Первый пакет импорта B1
 
 Импорт самостоятельных исходящих JSON-профилей Xray и sing-box (в том
@@ -400,7 +412,7 @@ relay, recovery timing, QR/admission, isolation and lifecycle/soak.
 All observations default to not_tested; no raw endpoints or credentials,
 no automatic device or network actions. ALL_REPORTED_PASS is not a
 release decision. Device resource workflow covers the new regressions;
-new CI and physical acceptance remain open. See the deployment checklist.
+CI 47681544398 PASS; physical acceptance remains open. See the deployment checklist.
 
 B5.34 (synthetic host acceptance): 80f8d12 CI 6/7 PASS,
 Android candidate running at development start. Existing native
