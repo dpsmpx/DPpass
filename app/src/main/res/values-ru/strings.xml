@@ -1394,4 +1394,8 @@
     <string name="personal_vpn_owner_answered">Rendezvous: запрос обработан</string>
     <string name="personal_vpn_owner_refused">Rendezvous: запрос отклонён</string>
     <string name="personal_vpn_owner_unavailable">Rendezvous: брокер недоступен</string>
+    <string name="personal_vpn_client_connect">Подключить сохранённый персональный VPN</string>
+    <string name="personal_vpn_client_connect_note">Подключить именно сохранённую пару к %1$s:%2$d экспериментальным клиентом. IPv6 блокируется. Сначала сохраните пару. При потере сети явно остановите заблокированный туннель перед новым подключением.</string>
+    <string name="personal_vpn_client_start_failed">Не удалось запустить клиент персонального VPN или сохранённая пара изменилась</string>
+    <string name="personal_vpn_client_network_lost">Сеть или движок персонального VPN изменились; остановите туннель перед повтором</string>
 </resources>

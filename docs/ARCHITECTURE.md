@@ -155,6 +155,11 @@ D-185: `PersonalVpnClientRuntime` prepares an ephemeral
 single-peer Xray WG IR and guarded one-shot TUN execution.
 No ordinary subscription mutation, fallback or IPv6 forwarding.
 
+D-186: existing Android VPN Service in debug personalvpn
+package accepts only explicit saved-pair ticket; exclusive
+client lease, physical binding, DNS payload probe and
+blocked failure on network loss.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

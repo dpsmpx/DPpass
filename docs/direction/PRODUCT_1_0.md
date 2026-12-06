@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.23 (D-186, продолжение): Android explicit saved-pair client
+via existing VPN Service in isolated debug package, exact
+assignment, separate consent, single-use ticket, exclusive
+storage/client lease, physical network socket binding and
+payload probe. Loss -> blocked failure until explicit Stop.
+D-185 CI 5ccb211 7/7 PASS. Новый CI ожидается.
+Physical device acceptance, native cleanup/handshake evidence,
+automatic roaming and relay remain open.
+
 B5.23 (D-185, продолжение): ephemeral personal WG client IR
 через Xray, single peer, IPv4 only / IPv6 BLOCK, tunnel DNS,
 one-shot prepared TUN spec and existing orchestrator, no

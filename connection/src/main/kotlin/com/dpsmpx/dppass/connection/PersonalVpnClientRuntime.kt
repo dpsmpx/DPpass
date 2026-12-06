@@ -29,6 +29,7 @@ class PersonalVpnClientRuntime(
     ) {
         internal var consumed = false
         val assignment: PersonalVpnClientConfig.Assignment get() = snapshot.pair.assignment
+        val dnsPolicy: com.dpsmpx.dppass.routing.DnsPolicy get() = ir.dns
     }
 
     fun prepare(expectedServerId: String): Outcome<Prepared> {

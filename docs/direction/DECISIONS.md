@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **186**); шапку с журналом сверяет
+  свободный номер (сейчас — **187**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7305,6 +7305,30 @@ compiler, routing/DNS, peer binding); PersonalVpnClientRuntimeTest
 health failure). Существующий Go WireGuard fixture проверяет
 protected userspace TCP/UDP на loopback, не Android acceptance.
 D-184 CI 7/7 PASS; новый CI ожидается.
+
+### D-186 — Android explicit saved-pair client in isolated debug package
+
+**Решение (06.12.2026).** Только debug personalvpn package,
+existing DPpassVpnService с отдельным ACTION_PERSONAL_CLIENT,
+one-shot process ticket TTL 30 s, точное подтверждённое assignment
+без ключа/assignment в Intent. Activity consent отдельным request
+code, без sticky/always-on, обычные start/reconnect не активируют
+персональный режим. Exclusive StorageRecoveryGate client lease
+на срок service и asynchronous destruction, исключает pair writes,
+server, reset, archive, другие tunnel owners. D-185 runtime,
+physical network bound via protect + RelayNetworks.bind,
+exact saved pair check, TUN both families and IPv6 BLOCK.
+Existing Xray DNS payload probe through configured WG, не raw
+handshake timestamp. Network loss/engine change -> stop worker,
+retain TUN and explicit blocked failure until Stop. Не менять
+subscription/preferences, no automatic retry/fallback. Existing
+engine stop semantics do not provide independent native cleanup
+proof; acceptance on physical Android remains required.
+
+**Проверка.** Process tickets and exclusive gate regression,
+D-185 compiler/orchestrator tests retained. D-185 CI 7/7 PASS.
+Новый CI ожидается. No production enablement, automatic roaming,
+real handshake telemetry or relay deployment.
 
 ## Отложено
 

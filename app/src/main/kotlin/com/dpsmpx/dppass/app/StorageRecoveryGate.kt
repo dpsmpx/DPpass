@@ -16,11 +16,12 @@ internal class StorageRecoveryGate {
     private var owners = 0
     private var archiveImport = false
     private var personalServer = false
+    private var personalClient = false
 
     fun blocked(): Boolean = flow.value != State.Open
 
     @Synchronized fun acquireTunnel(): Boolean {
-        if (blocked() || archiveImport || personalServer) return false
+        if (blocked() || archiveImport || personalServer || personalClient) return false
         owners++
         return true
     }
@@ -31,7 +32,7 @@ internal class StorageRecoveryGate {
     }
 
     @Synchronized fun acquirePersonalVpnServer(): Boolean {
-        if (blocked() || archiveImport || owners != 0 || personalServer) return false
+        if (blocked() || archiveImport || owners != 0 || personalServer || personalClient) return false
         personalServer = true
         return true
     }
@@ -41,13 +42,24 @@ internal class StorageRecoveryGate {
         personalServer = false
     }
 
+    @Synchronized fun acquirePersonalVpnClient(): Boolean {
+        if (blocked() || archiveImport || owners != 0 || personalServer || personalClient) return false
+        personalClient = true
+        return true
+    }
+
+    @Synchronized fun releasePersonalVpnClient() {
+        check(personalClient)
+        personalClient = false
+    }
+
     // Local writes to the personal VPN registry share the same recovery exclusion.
     @Synchronized fun acquirePersonalVpn(): Boolean = acquireTunnel()
 
     @Synchronized fun releasePersonalVpn() = releaseTunnel()
 
     @Synchronized fun acquireArchiveImport(status: TunnelStatus): Boolean {
-        if (blocked() || archiveImport || personalServer || owners != 0 || status.busy || status == TunnelStatus.Stopping) return false
+        if (blocked() || archiveImport || personalServer || personalClient || owners != 0 || status.busy || status == TunnelStatus.Stopping) return false
         archiveImport = true
         return true
     }
@@ -58,7 +70,7 @@ internal class StorageRecoveryGate {
     }
 
     @Synchronized fun begin(status: TunnelStatus): Boolean {
-        if (blocked() || archiveImport || personalServer || owners != 0 || status.busy || status == TunnelStatus.Stopping) return false
+        if (blocked() || archiveImport || personalServer || personalClient || owners != 0 || status.busy || status == TunnelStatus.Stopping) return false
         flow.value = State.Resetting
         return true
     }
