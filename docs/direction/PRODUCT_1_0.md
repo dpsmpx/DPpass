@@ -392,6 +392,14 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, staged runtime owner): confirmed attach before engine,
+reserved loopback port, one claim and native callback, caller-owned IO
+pump without duplicate attach, explicit cleanup. PersonalVpnClientRuntime
+accepts the staged owner; XrayProxyEngine dispatches only explicit
+relay protector to dedicated JNI, requires real payload plus live pump.
+CI bbb0d73 7/7 PASS; new CI pending. No Android service wiring,
+server relay worker, automatic fallback or physical CGNAT yet.
+
 B5.25 (D-190, JNI handoff): explicit nativeStartPersonalRelay,
 per-session JVM callback relaySocketBound, fail-closed exception
 handling and Windows/legacy refusal. Kotlin local socket reservation

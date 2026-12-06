@@ -219,3 +219,15 @@ socket and connects to the actual bound source synchronously in the
 callback, with single ownership transfer to a future pump. No network
 I/O in callback. Host JNI CI tests actual UDP source and exception
 refusal; Android service wiring and attach/pump ordering are still open.
+
+### B5.25: staged client runtime owner
+
+Attach is performed before engine startup, the loopback destination is
+reserved, and the native callback connects it before first WG send.
+The caller launches the single IO pump alongside the bounded payload
+probe. The pump takes the socket exactly once and does not attach again.
+Explicit stop requests one DETACH while the physical generation remains
+current; cancellation retires local resources. XrayProxyEngine selects
+the separate JNI start only for the explicit protector, never ordinary
+fallback. Android service lifecycle and the server counterpart are not
+yet wired. No production transport is enabled.

@@ -97,7 +97,13 @@ class PersonalVpnRelaySession private constructor(
         /** Ownership transfers once the socket passes adapter validation.
          * A failed or ambiguous attach closes the socket; no retry.
          */
-        fun start(socket: DatagramSocket, transport: Transport, current: () -> Boolean): PersonalVpnRelaySession? {
+        fun start(socket: DatagramSocket, transport: Transport, current: () -> Boolean): PersonalVpnRelaySession? =
+            startInternal(socket, transport, current, true)
+
+        internal fun startAttached(socket: DatagramSocket, transport: Transport, current: () -> Boolean): PersonalVpnRelaySession? =
+            startInternal(socket, transport, current, false)
+
+        private fun startInternal(socket: DatagramSocket, transport: Transport, current: () -> Boolean, attach: Boolean): PersonalVpnRelaySession? {
             val invalid = AtomicBoolean(false)
             fun live() = !invalid.get() && current()
             if (!live()) return null
@@ -108,7 +114,7 @@ class PersonalVpnRelaySession private constructor(
             } ?: return null
             var retained = false
             try {
-                if (!live() || !transport.attach() || !live()) return null
+                if (!live() || (attach && !transport.attach()) || !live()) return null
                 val session = PersonalVpnRelaySession(adapter, transport, current, invalid, localPort)
                 retained = true
                 return session

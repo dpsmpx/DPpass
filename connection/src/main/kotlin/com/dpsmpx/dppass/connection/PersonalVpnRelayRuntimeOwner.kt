@@ -1,0 +1,121 @@
+package com.dpsmpx.dppass.connection
+
+import com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector
+import com.dpsmpx.dppass.engine.SocketProtector
+import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+/**
+ * One explicit client relay attempt. Attach on a worker before core start;
+ * reserve loopback destination before preparation; the native callback
+ * connects the exact socket. A caller-owned coroutine pumps it concurrently
+ * with the engine health probe. No automatic retry or fallback.
+ */
+class PersonalVpnRelayRuntimeOwner private constructor(
+    private val handoff: PersonalVpnRelayPortHandoff,
+    private val transport: PersonalVpnRelaySession.Transport,
+    private val physicalCurrent: () -> Boolean,
+    private val retired: AtomicBoolean,
+) : PersonalVpnRelaySocketProtector, AutoCloseable {
+    private val claimed = AtomicBoolean(false)
+    private val pumping = AtomicBoolean(false)
+    private val stopRequested = AtomicBoolean(false)
+    @Volatile private var session: PersonalVpnRelaySession? = null
+    override val relayPort: Int get() = handoff.relayPort
+
+    internal fun current(): Boolean = !retired.get() && !stopRequested.get() && physicalCurrent()
+    internal fun claimRuntime(): Boolean = current() && claimed.compareAndSet(false, true) && current()
+    internal fun ready(): Boolean = current() && session?.runtimeCurrent() == true
+    override fun protect(socketFd: Int): Boolean = current() && handoff.protect(socketFd) && current()
+    override fun relaySocketBound(sourcePort: Int): Boolean =
+        current() && claimed.get() && handoff.relaySocketBound(sourcePort) && current()
+
+    /** Single pump, caller-owned scope. Network loss or cancellation retires
+     * the local socket; no stale-network DETACH. Explicit requestStop allows
+     * one graceful DETACH on the still-current generation. */
+    suspend fun pump(): PersonalVpnRelaySession.Cleanup = withContext(Dispatchers.IO) {
+        if (!pumping.compareAndSet(false, true)) return@withContext PersonalVpnRelaySession.Cleanup.ALREADY_CLOSED
+        try {
+            var local: PersonalVpnRelaySession? = null
+            for (sample in 0 until 400) {
+                currentCoroutineContext().ensureActive()
+                if (local == null && current()) {
+                    val socket = handoff.takeSocket()
+                    if (socket != null) {
+                        local = PersonalVpnRelaySession.startAttached(socket, transport) {
+                            !retired.get() && physicalCurrent()
+                        }
+                        if (local == null) {
+                            socket.close()
+                            return@withContext PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+                        }
+                        session = local
+                    }
+                }
+                if (local != null || !current()) break
+                delay(25)
+            }
+            val active = local
+            if (active == null) {
+                // No native source arrived. Graceful retirement is still
+                // possible, because ATTACH was confirmed before startup.
+                if (stopRequested.get() && !retired.get() && physicalCurrent()) {
+                    val reply = try { transport.exchange(Kind.DETACH, ByteArray(0)) } catch (_: IOException) { null }
+                    return@withContext if (!retired.get() && physicalCurrent() && reply?.kind == Kind.ACCEPTED)
+                        PersonalVpnRelaySession.Cleanup.CONFIRMED else PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+                }
+                return@withContext PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+            }
+            while (current()) {
+                currentCoroutineContext().ensureActive()
+                if (active.step().state != PersonalVpnRelaySession.State.ACTIVE) break
+            }
+            if (stopRequested.get() && !retired.get() && physicalCurrent()) active.stop()
+            else PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+        } finally {
+            close()
+        }
+    }
+
+    fun requestStop() { stopRequested.set(true) }
+
+    override fun close() {
+        retired.set(true)
+        handoff.close()
+        session?.invalidate()
+    }
+
+    companion object {
+        /** Call outside UI thread. Ownership is local and per attempt.
+         * Failure of attach is ambiguous and never retried. */
+        fun create(
+            transport: PersonalVpnRelaySession.Transport, protection: SocketProtector, physicalCurrent: () -> Boolean,
+        ): PersonalVpnRelayRuntimeOwner? {
+            val retired = AtomicBoolean(false)
+            val h = PersonalVpnRelayPortHandoff.create(protection) { !retired.get() && physicalCurrent() } ?: return null
+            var retained = false
+            try {
+                if (!physicalCurrent() || !transport.attach() || !physicalCurrent()) return null
+                val result = PersonalVpnRelayRuntimeOwner(h, transport, physicalCurrent, retired)
+                retained = true
+                return result
+            } catch (_: IOException) {
+                return null
+            } finally {
+                if (!retained) h.close()
+            }
+        }
+
+        fun create(transport: PersonalVpnRelayHttps, protection: SocketProtector, physicalCurrent: () -> Boolean): PersonalVpnRelayRuntimeOwner? =
+            create(object : PersonalVpnRelaySession.Transport {
+                override fun attach() = transport.attach()
+                override fun exchange(kind: Kind, payload: ByteArray) = transport.exchange(kind, payload)
+            }, protection, physicalCurrent)
+    }
+}

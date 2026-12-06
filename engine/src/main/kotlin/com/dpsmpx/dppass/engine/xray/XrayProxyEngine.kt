@@ -26,6 +26,7 @@ import com.dpsmpx.dppass.engine.ServiceFirewallStarter
 import com.dpsmpx.dppass.engine.ServiceFirewallUpdate
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ProxyEngine
+import com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.engine.TunInput
 import com.dpsmpx.dppass.engine.Zapret2Stages
@@ -97,13 +98,19 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
             is Outcome.Failure -> return unavailable()
             is Outcome.Success -> runtime.value
         }
+        val relay = tun?.protector as? PersonalVpnRelaySocketProtector
+        if (relay != null && (initial != null || relay.relayPort !in 1024..65535)) {
+            return Outcome.failure(DiagCode.BACKEND_START_FAILED, "неверный владелец личного relay")
+        }
         val payload = config.payloadForEngine().encodeToByteArray()
         synchronized(lock) {
             if (current != null || hotspot != null || candidate != null) {
                 return Outcome.failure(DiagCode.BACKEND_ALREADY_RUNNING, "ядро уже запущено; сначала stop()")
             }
             val r = try {
-                if (initial == null) {
+                if (relay != null && tun != null) {
+                    rt.startPersonalRelay(payload, tun.fd, tun.mtu, relay)
+                } else if (initial == null) {
                     rt.start(payload, tun?.fd ?: NO_TUN, tun?.mtu ?: 0, tun?.protector)
                 } else {
                     rt.startWithServiceAdmission(payload, tun?.fd ?: NO_TUN, tun?.mtu ?: 0, tun?.protector, initial.bytes())
@@ -112,7 +119,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
                 payload.fill(0)
             }
             if (r is XrayResult.Failed) return failed(r, "ядро Xray не запустилось")
-            if (initial != null && r != XrayResult.Ok) {
+            if ((initial != null || relay != null) && r != XrayResult.Ok) {
                 return Outcome.failure(DiagCode.BACKEND_START_FAILED, "запуск с фаерволом не подтверждён")
             }
             val session = Session(config, rt, initial?.let { ServiceFirewallApplied(it.scope, it.revision, it.ruleCount) }, rt.serviceProbeToken())
