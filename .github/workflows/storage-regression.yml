@@ -55,13 +55,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          go test -json -count=1 -timeout=90s -run '^(TestDualIngressRoaming|TestDualIngressContract|TestEgressPolicy)
-        working-directory: tools/xray
-        run: |
-          CGO_ENABLED=1 CGO_CFLAGS="-I$JAVA_HOME/include -I$JAVA_HOME/include/linux" go build -buildmode=c-shared -trimpath -tags dppass_testinbound -o "$RUNNER_TEMP/libdppass-relay-jni.so" ./jni
-      - name: Verify native relay callback through JVM
-        run: bash tools/ci/gradle-resolution-retry.sh :tests:integration:xrayJniTest --tests '*personalRelayPublishesActualPortAndRejectsThrowingCallback' -Pdppass.xray.lib="$RUNNER_TEMP/libdppass-relay-jni.so"
- ./cmd/dppass-personal-vpn | tee "$RUNNER_TEMP/personal-vpn-go.jsonl"
+          go test -json -count=1 -timeout=90s -run '^(TestDualIngressRoaming|TestDualIngressContract|TestEgressPolicy)$' ./cmd/dppass-personal-vpn | tee "$RUNNER_TEMP/personal-vpn-go.jsonl"
       - name: Verify synthetic personal VPN acceptance evidence
         if: always()
         run: python3 tools/device/summarize_personal_vpn.py --go-json "$RUNNER_TEMP/personal-vpn-go.jsonl" --out "$RUNNER_TEMP/personal-vpn-acceptance.json"
