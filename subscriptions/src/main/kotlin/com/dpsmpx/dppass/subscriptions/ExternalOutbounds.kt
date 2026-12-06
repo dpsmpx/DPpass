@@ -23,24 +23,37 @@ internal object ExternalOutbounds {
         return decodeEntries(entries, prefix, maxEntries, root.fields.keys.any { it !in setOf("outbounds", "endpoints") })
     }
 
-    /** Массив отдельных конфигураций Xray либо отдельных outbounds. */
+    /** Массив конфигураций и отдельных записей разных JSON-диалектов. */
     fun decodeArray(root: JsonArray, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         val entries = root.items.asSequence().flatMapIndexed { index, value ->
             val item = value as? JsonObject
             val records = item?.takeIf { it["format"] == null }?.let(::externalEntries)
-            if (records != null) {
-                // Пустой документ также занимает одну запись в бюджете.
-                records.map { (path, entry) -> "documents[$index].$path" to entry }
-                    .ifEmpty { sequenceOf("documents[$index]" to value) }
-            } else {
-                sequenceOf("outbounds[$index]" to value)
+            val proxies = item?.takeIf {
+                it["format"] == null && it["outbounds"] == null && it["endpoints"] == null
+            }?.get("proxies") as? JsonArray
+            when {
+                records != null -> records.map { (path, entry) -> Record("documents[$index].$path", entry, false) }
+                    .ifEmpty { sequenceOf(Record("documents[$index]", value, false)) }
+                proxies != null -> proxies.items.asSequence().mapIndexed { proxyIndex, entry ->
+                    Record("documents[$index].proxies[$proxyIndex]", entry, true)
+                }.ifEmpty { sequenceOf(Record("documents[$index]", value, false)) }
+                item != null && isStandaloneClash(item) -> sequenceOf(Record("proxies[$index]", value, true))
+                else -> sequenceOf(Record("outbounds[$index]", value, false))
             }
         }
-        return decodeEntries(entries, prefix, maxEntries, root.items.any {
+        return decodeRecords(entries, prefix, maxEntries, root.items.any {
             val item = it as? JsonObject
-            item?.get("outbounds") != null || item?.get("endpoints") != null
+            item?.get("outbounds") != null || item?.get("endpoints") != null || item?.get("proxies") != null
         })
     }
+
+    /** Не переключаем диалект по результату ошибки разбора. */
+    fun isStandaloneClash(item: JsonObject): Boolean =
+        item["format"] == null && item["protocol"] == null && item["type"] != null &&
+            item["name"] != null && item["server_port"] == null &&
+            (item["port"] != null || item["type"] == JsonString("wireguard"))
+
+    private data class Record(val path: String, val value: JsonValue, val clash: Boolean)
 
     private fun externalEntries(root: JsonObject): Sequence<Pair<String, JsonValue>>? {
         if (root["proxies"] != null || (root["outbounds"] == null && root["endpoints"] == null)) return null
@@ -53,9 +66,9 @@ internal object ExternalOutbounds {
     fun decodeClash(root: JsonObject, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         val entries = (root["proxies"] as? JsonArray)?.items
             ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался массив proxies")
-        return decodeEntries(
-            entries.asSequence().mapIndexed { index, value -> "proxies[$index]" to value },
-            prefix, maxEntries, root.fields.keys.any { it != "proxies" }, ::clash,
+        return decodeRecords(
+            entries.asSequence().mapIndexed { index, value -> Record("proxies[$index]", value, true) },
+            prefix, maxEntries, root.fields.keys.any { it != "proxies" },
         )
     }
 
@@ -64,7 +77,16 @@ internal object ExternalOutbounds {
         prefix: String,
         maxEntries: Int,
         ignoredSections: Boolean,
-        converter: ((JsonObject) -> String)? = null,
+    ): Outcome<DecodedPayload> = decodeRecords(
+        entries.map { (path, entry) -> Record(path, entry, false) },
+        prefix, maxEntries, ignoredSections,
+    )
+
+    private fun decodeRecords(
+        entries: Sequence<Record>,
+        prefix: String,
+        maxEntries: Int,
+        ignoredSections: Boolean,
     ): Outcome<DecodedPayload> {
         val notes = mutableListOf<Diagnostic>()
         val profiles = mutableListOf<ServerProfile>()
@@ -80,12 +102,12 @@ internal object ExternalOutbounds {
                 notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "записей больше $maxEntries — остальные не читались")
                 break
             }
-            val (path, entry) = pair
+            val (path, entry, clashDialect) = pair
             val wireGuard = (entry as? JsonObject)?.let { item ->
                 when {
-                    converter != null && item["type"] == JsonString("wireguard") -> WireGuardImport.clash(item, prefix)
-                    converter == null && item["protocol"] == JsonString("wireguard") -> WireGuardImport.xray(item, prefix)
-                    converter == null && item["type"] == JsonString("wireguard") -> WireGuardImport.singBox(item, prefix)
+                    clashDialect && item["type"] == JsonString("wireguard") -> WireGuardImport.clash(item, prefix)
+                    !clashDialect && item["protocol"] == JsonString("wireguard") && item["type"] == null -> WireGuardImport.xray(item, prefix)
+                    !clashDialect && item["type"] == JsonString("wireguard") && item["protocol"] == null -> WireGuardImport.singBox(item, prefix)
                     else -> null
                 }
             }
@@ -103,8 +125,8 @@ internal object ExternalOutbounds {
             }
             val link = try {
                 val item = entry.obj()
-                if (converter != null) {
-                    converter(item)
+                if (clashDialect) {
+                    clash(item)
                 } else {
                     val isXray = item["protocol"] != null
                     val isSingBox = item["type"] != null

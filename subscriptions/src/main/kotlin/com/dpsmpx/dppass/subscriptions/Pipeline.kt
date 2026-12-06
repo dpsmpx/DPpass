@@ -109,7 +109,7 @@ object PayloadDecoder {
             return ExternalOutbounds.decodeClash(root, idPrefix, maxEntries)
         }
         if (root["format"] == null && root["proxies"] == null && root["outbounds"] == null && root["endpoints"] == null) {
-            if (root["type"] != null && root["name"] != null && (root["port"] != null || root["type"] == JsonString("wireguard"))) {
+            if (ExternalOutbounds.isStandaloneClash(root)) {
                 return ExternalOutbounds.decodeClash(Json.obj("proxies" to Json.arr(listOf(root))), idPrefix, maxEntries)
             }
             if (root["protocol"] != null || root["type"] != null) {

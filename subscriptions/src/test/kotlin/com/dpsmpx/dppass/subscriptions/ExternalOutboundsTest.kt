@@ -36,6 +36,37 @@ class ExternalOutboundsTest {
     private fun document(vararg entries: String) = """{"outbounds":[${entries.joinToString(",")}]}"""
 
     @Test
+    fun mixedArrayAcceptsClashRecordsAndDocumentsWithSharedBudget() {
+        val clash = """{"type":"trojan","name":"Clash","server":"192.0.2.20","port":443,"password":"test-password-3"}"""
+        val invalid = clash.replace("\"port\":443", "\"port\":0")
+        val nested = """{"proxies":[$invalid,$clash],"rules":["MATCH,DIRECT"]}"""
+        val raw = """[$vless,$clash,$nested,{"outbounds":[$trojan]}]"""
+        val result = PayloadDecoder.decode(raw.toByteArray(), "s", 10)
+        val decoded = result.valueOrNull()!!
+        assertEquals(
+            listOf("outbounds[0]", "proxies[1]", "documents[2].proxies[1]", "documents[3].outbounds[0]"),
+            decoded.paths,
+        )
+        assertEquals(null, decoded.providerRouting)
+        assertTrue(result.diagnostics.any { it.code == DiagCode.SUBSCRIPTION_DIRECTIVE_IGNORED })
+        assertTrue(result.diagnostics.any { it.path == "documents[2].proxies[0]" })
+        val limited = PayloadDecoder.decode(raw.toByteArray(), "s", 3)
+        assertEquals(listOf("outbounds[0]", "proxies[1]"), limited.valueOrNull()!!.paths)
+        assertTrue(limited.diagnostics.any { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED && it.path == null })
+    }
+
+    @Test
+    fun ambiguousStandaloneRecordsAreNotReinterpreted() {
+        val clash = """{"type":"trojan","name":"Clash","server":"192.0.2.20","port":443,"password":"test-password-3"}"""
+        val ambiguous = clash.dropLast(1) + ",\"server_port\":443}"
+        val mixedProtocol = clash.dropLast(1) + ",\"protocol\":\"trojan\"}"
+        val raw = """[$ambiguous,$mixedProtocol,$clash]"""
+        val result = PayloadDecoder.decode(raw.toByteArray(), "s", 10)
+        assertEquals(listOf("proxies[2]"), result.valueOrNull()!!.paths)
+        assertEquals(2, result.diagnostics.count { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED })
+    }
+
+    @Test
     fun importsPlainProxyProfilesAndRejectsLegacySocks() {
         val socks = """{"protocol":"socks","settings":{"servers":[{"address":"192.0.2.11","port":1080,
             "users":[{"user":"test-user","pass":"test-password"}]}]}}"""
