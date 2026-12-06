@@ -86,3 +86,16 @@ no dequeue, no retry. A failure is deliberately ambiguous (including
 old server, rate limit, network, TLS, expiry or revoked token).
 The elapsed time is one HTTPS request; attachment is registration,
 not proof of a currently live worker, WireGuard handshake, or payload.
+
+## Synthetic host acceptance report
+
+Storage regression publishes personal-vpn-host-acceptance.json
+from actual JVM test XML and selected Go JSON events, with a fixed
+schema and required checks. A skipped native fixture, missing test,
+duplicate result or failed test cannot be reported as a PASS.
+Measures actual native HTTPS and persistent TCP/UDP/DNS payloads
+and DIRECT/local bridge/return UDP on a separate fixture. These
+measurements are not equivalent WAN benchmarks. No raw logs,
+credentials or addresses in artifact. Host PASS is not a release
+gate override: physical Android, camera, WAN/CGNAT and soak remain
+unverified. Report intentionally leaves release_ready false.

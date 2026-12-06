@@ -16,6 +16,8 @@ on:
       - 'tools/xray/bridge/personal_vpn_relay_fixture_test.go'
       - 'tools/xray/jni/jni.go'
       - 'cli/**'
+      - 'tools/device/*summarize_personal_vpn.py'
+      - 'tools/xray/cmd/dppass-personal-vpn/**'
       - 'tests/integration/src/xrayJni/**'
       - '.github/workflows/storage-regression.yml'
 permissions:
@@ -46,6 +48,31 @@ jobs:
         run: bash tools/ci/gradle-resolution-retry.sh :cli:test
         env:
           DPPASS_RELAY_FIXTURE_BINARY: ${{ runner.temp }}/dppass-relay-fixture
+      - name: Verify acceptance report parser
+        run: python3 -m unittest discover -s tools/device -p 'test_summarize_personal_vpn.py'
+      - name: Collect native DIRECT and handoff evidence
+        working-directory: tools/xray
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -json -count=1 -timeout=90s -run '^(TestDualIngressRoaming|TestDualIngressContract|TestEgressPolicy)
+        working-directory: tools/xray
+        run: |
+          CGO_ENABLED=1 CGO_CFLAGS="-I$JAVA_HOME/include -I$JAVA_HOME/include/linux" go build -buildmode=c-shared -trimpath -tags dppass_testinbound -o "$RUNNER_TEMP/libdppass-relay-jni.so" ./jni
+      - name: Verify native relay callback through JVM
+        run: bash tools/ci/gradle-resolution-retry.sh :tests:integration:xrayJniTest --tests '*personalRelayPublishesActualPortAndRejectsThrowingCallback' -Pdppass.xray.lib="$RUNNER_TEMP/libdppass-relay-jni.so"
+ ./cmd/dppass-personal-vpn | tee "$RUNNER_TEMP/personal-vpn-go.jsonl"
+      - name: Verify synthetic personal VPN acceptance evidence
+        if: always()
+        run: python3 tools/device/summarize_personal_vpn.py --go-json "$RUNNER_TEMP/personal-vpn-go.jsonl" --out "$RUNNER_TEMP/personal-vpn-acceptance.json"
+      - name: Upload privacy-safe personal VPN acceptance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: personal-vpn-host-acceptance
+          path: ${{ runner.temp }}/personal-vpn-acceptance.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Build host JNI relay test library
         working-directory: tools/xray
         run: |

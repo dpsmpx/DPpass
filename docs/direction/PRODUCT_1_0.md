@@ -392,6 +392,21 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.34 (synthetic host acceptance): 80f8d12 CI 6/7 PASS,
+Android candidate running at development start. Existing native
+and TLS test results are assembled into one allowlisted JSON
+report inside Storage regression, with no extra workflow.
+Required evidence covers encrypted role bundles, QR roundtrip,
+pair isolation, probe, native WireGuard payload, HTTPS and
+persistent relay, recovery, lifetime, TLS deadline, batching,
+DIRECT/local-bridge/DIRECT, exact listener and egress policy.
+Missing, skipped, duplicate or failed checks fail acceptance.
+Report includes measured host UDP and TCP/UDP/DNS request times;
+different fixtures are not a fair speed ratio. No raw logs or
+credentials in artifact. Release readiness remains false:
+physical Android, WAN/CGNAT, camera and soak are unverified.
+New CI pending.
+
 B5.33 (non-consuming relay preflight): e343a7a CI 6/7 PASS,
 Storage recovery blocked resolving Gradle Kotlin DSL plugin 6.7.6
 before tests. New authenticated nonce-bound probe gives own

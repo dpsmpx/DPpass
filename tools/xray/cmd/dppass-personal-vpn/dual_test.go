@@ -61,12 +61,14 @@ func TestDualIngressRoaming(t *testing.T) {
     if err:=dev.IpcSet(fmt.Sprintf("private_key=%x\npublic_key=%x\nendpoint=%s\nallowed_ip=0.0.0.0/0\n",private,public,direct));err!=nil{t.Fatal(err)}
     if err:=dev.Up();err!=nil{t.Fatal(err)}
     target:=netip.AddrPortFrom(netip.MustParseAddr("192.0.2.10"),targetPort)
-    check:=func(label string){
+    check:=func(label,phase string){
         t.Helper()
         want:=[]byte(label)
+        started:=time.Now()
         if !bytes.Equal(exchangeUDP(t,n,target,want),want){t.Fatal("wrong payload",label)}
+        t.Logf("DUAL_UDP_METRIC phase=%s elapsed_ms=%d",phase,time.Since(started).Milliseconds())
     }
-    check("direct before relay")
+    check("direct before relay","direct_initial")
     before,err:=s.Snapshot(context.Background())
     if err!=nil || len(before)!=19 || binary.BigEndian.Uint64(before[3:11])==0 {t.Fatal("missing initial traffic",err)}
 
@@ -112,13 +114,13 @@ func TestDualIngressRoaming(t *testing.T) {
     }()
     relayEndpoint:=front.LocalAddr().(*net.UDPAddr).AddrPort()
     if err:=dev.IpcSet(fmt.Sprintf("public_key=%x\nendpoint=%s\n",public,relayEndpoint));err!=nil{t.Fatal(err)}
-    check("same peer through relay handoff")
+    check("same peer through relay handoff","local_bridge")
     // Close the handoff so no delayed relayed traffic can move the endpoint
     // back after returning to DIRECT.
     _=front.Close()
     _=back.Close()
     if err:=dev.IpcSet(fmt.Sprintf("public_key=%x\nendpoint=%s\n",public,direct));err!=nil{t.Fatal(err)}
-    check("same peer direct again")
+    check("same peer direct again","direct_return")
     after,err:=s.Snapshot(context.Background())
     if err!=nil || len(after)!=19 || binary.BigEndian.Uint64(after[3:11])<=binary.BigEndian.Uint64(before[3:11]) {
         t.Fatal("worker counters did not survive route changes",err)
