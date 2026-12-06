@@ -38,6 +38,35 @@ private const val UUID1 = "00000000-0000-4000-8000-000000000011"
 
 class ShareLinkParserTest {
     @Test
+    fun externalProxyUrisSupportOptionalAuthenticationWithoutChangingTheScheme() {
+        val socks = ShareLinkParser.parse("socks5://test%3Auser:test%40password@[2001:db8::5]:1080", "s").valueOrNull()!!
+        val account = assertIs<ProtocolSpec.PlainProxy>(socks.protocol)
+        assertEquals("socks5", account.variant.wire)
+        assertEquals(Secret("test:user"), account.user)
+        assertEquals(Secret("test@password"), account.password)
+        assertEquals(SecuritySpec.None, socks.security)
+        val http = ShareLinkParser.parse("http-proxy://192.0.2.17:8080", "s").valueOrNull()!!
+        assertNull(assertIs<ProtocolSpec.PlainProxy>(http.protocol).user)
+        assertIs<Outcome.Failure>(ShareLinkParser.parse("http-proxy://test-user@192.0.2.17:8080", "s"))
+        assertIs<Outcome.Failure>(ShareLinkParser.parse("socks5://192.0.2.17:1080?security=tls", "s"))
+        assertIs<Outcome.Failure>(ShareLinkParser.parse("socks5://${"é".repeat(128)}:test-password@192.0.2.17:1080", "s"))
+    }
+
+    @Test
+    fun upstreamHysteria2BackendIsExplicit() {
+        val link = "hy2://test-password@[2001:db8::5]:443?sni=hysteria.example.test"
+        val default = ShareLinkParser.parse(link, "s").valueOrNull()!!
+        assertEquals("xray", assertIs<ProtocolSpec.Hysteria2>(default.protocol).backend.wire)
+        val upstream = ShareLinkParser.parse("$link&dppass_backend=upstream", "s").valueOrNull()!!
+        assertEquals("upstream", assertIs<ProtocolSpec.Hysteria2>(upstream.protocol).backend.wire)
+        assertTrue(ConfigValidator.validateProfile(upstream, "p").none { it.isError })
+        assertIs<Outcome.Failure>(ShareLinkParser.parse("$link&dppass_backend=other", "s"))
+        val masked = ShareLinkParser.parse("$link&dppass_backend=upstream&obfs=salamander&obfs-password=test-mask", "s")
+        val diagnostics = ConfigValidator.validateProfile(masked.valueOrNull()!!, "p")
+        assertTrue(diagnostics.any { it.isError && it.path == "p.protocol.obfs_password" })
+    }
+
+    @Test
     fun percentDecodingKeepsSupplementaryUnicodeAndDiagnosticsOmitValues() {
         assertEquals("🇩🇪 Germany 👩\u200d💻", ShareLinkParser.percentDecode("🇩🇪%20Germany%20👩\u200d💻"))
         val value = "private-value" + "%0A" + "forged".repeat(1000)
@@ -58,6 +87,14 @@ class ShareLinkParserTest {
         assertEquals("www.example.com", sec.serverName)
         assertEquals(KEY, sec.publicKey)
         assertTrue(p.id.value.startsWith("s."))
+    }
+
+    @Test
+    fun explicitVisionUdp443FromVlessLink() {
+        val link = "vless://00000000-0000-4000-8000-000000000011@192.0.2.1:443?security=tls&sni=example.com&flow=xtls-rprx-vision-udp443"
+        val profile = ShareLinkParser.parse(link, "s").valueOrNull()!!
+        assertEquals(VlessFlow.VISION_UDP443, assertIs<ProtocolSpec.Vless>(profile.protocol).flow)
+        assertTrue(ConfigValidator.validateProfile(profile, "p").none { it.isError })
     }
 
     @Test
@@ -187,9 +224,25 @@ class ShareLinkParserTest {
     }
 
     @Test
-    fun shadowsocksLegacyMethodsAndPluginsAreExplicitlyUnsupported() {
-        val legacy = Base64.getEncoder().encodeToString("chacha20-ietf-poly1305:test-password-3".toByteArray())
-        assertTrue("D-16" in unsupportedNames(ShareLinkParser.parse("ss://$legacy@192.0.2.40:8388#Old", "s")))
+    fun shadowsocksClassicAeadImportsPasswordWithoutTreatingItAsAKey() {
+        val password = "test-password:with-colon"
+        for (method in listOf(ShadowsocksMethod.AES_128_GCM, ShadowsocksMethod.AES_256_GCM, ShadowsocksMethod.CHACHA20_IETF_POLY1305)) {
+            val credentials = Base64.getUrlEncoder().withoutPadding().encodeToString("${method.wire}:$password".toByteArray())
+            val profile = ShareLinkParser.parse("ss://$credentials@192.0.2.40:8388#AEAD", "s").valueOrNull()!!
+            val protocol = assertIs<ProtocolSpec.Shadowsocks>(profile.protocol)
+            assertEquals(method, protocol.method)
+            assertEquals(password, protocol.password.reveal())
+            assertTrue(ConfigValidator.validateProfile(profile, "p").none { it.isError })
+        }
+        val alias = ShareLinkParser.parse("ss://chacha20-poly1305:test-password@192.0.2.40:8388", "s").valueOrNull()!!
+        assertEquals(ShadowsocksMethod.CHACHA20_IETF_POLY1305, assertIs<ProtocolSpec.Shadowsocks>(alias.protocol).method)
+    }
+
+    @Test
+    fun shadowsocksStreamCiphersAndPluginsAreExplicitlyUnsupported() {
+        for (method in listOf("aes-256-cfb", "rc4-md5", "none")) {
+            assertTrue("method" in unsupportedNames(ShareLinkParser.parse("ss://$method:test-password@192.0.2.40:8388", "s")))
+        }
         val key = Base64.getEncoder().encodeToString("2022-blake3-aes-128-gcm:AAECAwQFBgcICQoLDA0ODw==".toByteArray())
         assertTrue("plugin" in unsupportedNames(ShareLinkParser.parse("ss://$key@192.0.2.40:8388?plugin=obfs-local#P", "s")))
         assertEquals(DiagCode.SHARE_LINK_INVALID, ShareLinkParser.parse("ss://bm9jb2xvbg@192.0.2.40:8388", "s").errors.single().code)

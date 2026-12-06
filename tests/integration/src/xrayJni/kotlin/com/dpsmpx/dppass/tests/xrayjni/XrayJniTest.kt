@@ -19,6 +19,8 @@ import com.dpsmpx.dppass.engine.DesyncTrick
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.SocketProtector
+import com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector
+import com.dpsmpx.dppass.engine.xray.PersonalVpnIdentity
 import com.dpsmpx.dppass.engine.xray.DnsProbeOutcome
 import com.dpsmpx.dppass.engine.xray.GeoKind
 import com.dpsmpx.dppass.engine.xray.GeoMatchResult
@@ -223,6 +225,54 @@ class XrayJniTest {
             Thread.sleep(20)
         }
         echo.close()
+    }
+
+    @Test
+    fun personalRelayPublishesActualPortAndRejectsThrowingCallback() {
+        val server = assertNotNull(PersonalVpnIdentity.generate().valueOrNull())
+        val loop = java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        for (accept in listOf(true, false)) {
+            DatagramSocket(InetSocketAddress(loop, 0)).use { udp ->
+                val bound = LinkedBlockingQueue<Int>()
+                val owner = object : PersonalVpnRelaySocketProtector {
+                    override val relayPort = udp.localPort
+                    override fun protect(socketFd: Int) = socketFd >= 0
+                    override fun relaySocketBound(sourcePort: Int): Boolean {
+                        bound.add(sourcePort)
+                        if (!accept) error("fixture refuses native port")
+                        return true
+                    }
+                }
+                // Synthetic key material; no actual remote server.
+                val payload = """{
+                    "log":{"loglevel":"none"},"stats":{},
+                    "policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
+                    "outbounds":[{"tag":"proxy","protocol":"wireguard","settings":{
+                        "secretKey":"${shareKey(9)}","address":["10.214.128.2"],
+                        "noKernelTun":true,"mtu":1420,
+                        "peers":[{"publicKey":"${server.publicKey}","endpoint":"127.0.0.1:${udp.localPort}","allowedIPs":["0.0.0.0/0"]}]
+                    }}]
+                }""".encodeToByteArray()
+                assertEquals(XrayResult.Ok, runtime.startPersonalRelay(payload, NO_TUN, 0, owner))
+                try {
+                    val probe = runtime.probeDns("udp://10.214.128.1:53", 1500)
+                    assertTrue(probe.outcome != DnsProbeOutcome.OK)
+                    val port = assertNotNull(bound.poll(3, TimeUnit.SECONDS))
+                    udp.soTimeout = 500
+                    val packet = DatagramPacket(ByteArray(2048), 2048)
+                    if (accept) {
+                        udp.receive(packet)
+                        assertEquals(port, packet.port)
+                        assertTrue(packet.length >= 32)
+                    } else {
+                        kotlin.test.assertFailsWith<SocketTimeoutException> { udp.receive(packet) }
+                    }
+                } finally {
+                    payload.fill(0)
+                    assertEquals(XrayResult.Ok, runtime.stop())
+                }
+            }
+        }
     }
 
     // ---- учёт соединений (D-106) ----

@@ -30,6 +30,9 @@ internal class RootHotspotServiceOwner {
 
     fun snapshot(): Snapshot = synchronized(monitor) { Snapshot(state, owner?.request) }
 
+    /** Idle generation changes even if a complete operation occurs between UI observations. */
+    fun idleEpoch(): Long? = synchronized(monitor) { generation.takeIf { state == State.IDLE } }
+
     /** Factory must not acquire resources. The runtime start owns all side
      * effects and must publish cleanup pending if rollback is uncertain. */
     fun start(
@@ -171,7 +174,9 @@ internal class RootHotspotServiceOwner {
     /** Stop is exact-generation. An event from an old AP cannot stop a new
      * session. During startup it records cancellation; the startup worker
      * performs rollback before the service publishes READY. */
-    fun stop(request: RootHotspotLifecycle.Request): Result {
+    fun stop(request: RootHotspotLifecycle.Request): Result = stop(request) {}
+
+    fun stop(request: RootHotspotLifecycle.Request, onStopping: () -> Unit): Result {
         val operation = synchronized(monitor) {
             val current = owner ?: return Result.STALE
             if (current.request != request) return Result.STALE
@@ -189,6 +194,8 @@ internal class RootHotspotServiceOwner {
             }
             current
         }
+        // Reporting is outside the owner lock and must not prevent cleanup.
+        try { onStopping() } catch (_: Exception) { }
         return completeStop(operation)
     }
 

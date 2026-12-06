@@ -13,6 +13,7 @@ import (
 var (
 	guardMu sync.RWMutex
 	guard   Protector = denyAll{}
+	guardEpoch uint64
 
 	hookOnce sync.Once
 	hookErr  error
@@ -23,6 +24,7 @@ var (
 func setGuard(p Protector) {
 	guardMu.Lock()
 	guard = p
+	guardEpoch++
 	guardMu.Unlock()
 }
 

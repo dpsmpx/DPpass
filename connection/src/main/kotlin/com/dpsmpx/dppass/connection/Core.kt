@@ -26,6 +26,8 @@ import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.LocalProxySpec
 import com.dpsmpx.dppass.engine.ProxyEngine
+import com.dpsmpx.dppass.engine.ServiceFirewallScope
+import com.dpsmpx.dppass.engine.ServiceFirewallStarter
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.SystemTun
@@ -155,6 +157,20 @@ class DPpassCore(
 
     /** Анализатор соединений ядра и журнал уникальных соединений (D-106). */
     val analyzer: ConnectionAnalyzer = ConnectionAnalyzer(engine, store, quarantine, clock)
+
+    /** B3 saved service policy intent and opt-in ephemeral aggregates. */
+    val serviceProfiles = ServiceProfiles(store, clock)
+
+    /** Explicit service-policy session binding; does not change ordinary starts by itself. */
+    val serviceFirewall = ServiceFirewallController(serviceProfiles, engine as? ServiceFirewallStarter)
+
+    /** In-memory scheduler and explicit session-bound executor; no automatic transport registered. */
+    val serviceProbes = ServiceProbeScheduler(serviceProfiles)
+    val serviceProbeExecutor = ServiceProbeExecutor(serviceProfiles, serviceProbes)
+    val serviceProbeController = ServiceProbeController(
+        serviceProfiles, serviceProbes, serviceProbeExecutor,
+        configurationRevision = { activation.state.active?.revision },
+    )
 
     fun restore(): List<Diagnostic> = activation.restore().also { it.forEach(log::diagnostic) }
 
@@ -292,7 +308,8 @@ class DPpassCore(
         rerank: ((ConnectionPlan) -> ConnectionPlan)? = null,
         pause: suspend (Long) -> Unit,
     ): ConnectionReport? {
-        val ir = activation.state.activeConfig ?: return null
+        val configuration = activation.state
+        val ir = configuration.activeConfig ?: return null
         val full = plan(assessment, preferred, regime) ?: return null
         val plan = if (pinned && preferred != null) {
             pinTo(full, preferred)
@@ -314,7 +331,31 @@ class DPpassCore(
             }
         }
         val orchestrator = ConnectionOrchestrator(compiler, engine, checker, health, clock, log, policy, stability, assessment ?: regime, splitMemory, pause)
-        return orchestrator.connect(ir, plan, tun, share, splitClientHello, splitSites, local, systemTun)
+        val saved = serviceProfiles.state()
+        if (saved is Outcome.Failure) return ConnectionReport.Failed(saved.errors.first(), emptyList(), plan)
+        val serviceState = checkNotNull(saved.valueOrNull())
+        val firewall = if (serviceState.firewallEnabled) {
+            val scope = when {
+                tun != null || systemTun != null -> ServiceFirewallScope.TUN_IP
+                local != null -> ServiceFirewallScope.LOCAL_DESTINATION
+                else -> return ConnectionReport.Failed(
+                    Diagnostic.error(DiagCode.BACKEND_REJECTED_CONFIG, "нет поддерживаемого входа фаервола"), emptyList(), plan,
+                )
+            }
+            ServiceFirewallStartRequest(serviceFirewall, scope, serviceState.revision)
+        } else {
+            null
+        }
+        val candidates = if (serviceState.alternativeProbesEnabled && serviceState.learningEnabled &&
+            local != null && share == null && tun == null && systemTun == null && !splitClientHello && splitSites.isEmpty
+        ) compiler.eligibleServiceProbeCandidates(ir, full.attempts.map { it.profile.id })
+        else emptyList()
+        val report = orchestrator.connect(ir, plan, tun, share, splitClientHello, splitSites, local, systemTun, firewall, candidates)
+        if (report is ConnectionReport.Connected) {
+            serviceFirewall.publish(report.firewall)
+            return report.copy(configurationRevision = configuration.active?.revision)
+        }
+        return report
     }
 
     /**
@@ -381,6 +422,9 @@ class DPpassCore(
     fun tunnelSpec(): Outcome<TunnelSpec>? = activation.state.activeConfig?.let(::tunnelSpecFor)
 
     fun tunnelSpecFor(ir: ConfigIr): Outcome<TunnelSpec> = TunnelSpecBuilder.build(ir, selfPackage, platform)
+
+    /** Explicit personal VPN runtime, isolated from the active subscription. */
+    fun personalVpnClientRuntime(pairs: PersonalVpnClientPairStore): PersonalVpnClientRuntime = PersonalVpnClientRuntime(this, pairs)
 
     /**
      * Конфигурация подключения через устройство раздачи (D-55): единственный

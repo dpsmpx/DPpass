@@ -51,10 +51,15 @@ SET_DIR = "notices"
 FILE = "NOTICES.txt"
 LICENSE_NAMES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "LICENCE", "COPYING", "LICENSE-APACHE")
 XRAY_SOURCE = "https://github.com/XTLS/Xray-core/tree/v{version}"
+MPL_SOURCE = {
+    "github.com/xtls/reality": "https://github.com/XTLS/REALITY/tree/{revision}",
+    "layeh.com/gopher-luar": "https://github.com/layeh/gopher-luar/tree/{version}",
+}
 # NOTICE библиотек Apache-2.0 (§4(d) лицензии): строки об авторских правах из
 # NOTICE проекта на теге той версии, что в каталоге (docs/PROVENANCE.md).
 # Версия сменилась — NOTICE сверяется заново, иначе уведомления не собираются.
 MAVEN_NOTICES = {
+    "org.yaml:snakeyaml": ("2.6", ("Copyright (c) 2008, SnakeYAML",)),
     "com.google.zxing:core": ("3.5.4", (
         "NOTICE ZXing (github.com/zxing/zxing, тег zxing-3.5.4):",
         "Barcode4J — Copyright 2002-2010 Jeremias Märki, Copyright 2005-2006 Dietmar Bürkle;",
@@ -184,7 +189,11 @@ def build(out_dir, jars=None):
             apache = t
         if kind == "xray":
             continue
-        entries.append((name, version, license_, number(t), None))
+        source = MPL_SOURCE.get(module)
+        note = None if source is None else "исходный код этой версии: " + source.format(
+            version=version, revision=version.rsplit("-", 1)[-1],
+        )
+        entries.append((name, version, license_, number(t), note))
     if apache is None:
         raise SystemExit("✗ notices: нет текста Apache-2.0 среди модулей Go — нечем снабдить библиотеки Kotlin")
 

@@ -39,9 +39,11 @@ internal class RootHotspotHealthScheduler(
     }
 
     /** Explicit stop; cancellation is not proof of resource retirement. */
-    fun stop(request: RootHotspotLifecycle.Request): RootHotspotServiceOwner.Result {
+    fun stop(request: RootHotspotLifecycle.Request): RootHotspotServiceOwner.Result = stop(request) {}
+
+    fun stop(request: RootHotspotLifecycle.Request, onStopping: () -> Unit): RootHotspotServiceOwner.Result {
         if (pending?.request == request) cancelPending()
-        return owner.stop(request).also { report(request, it) }
+        return owner.stop(request, onStopping).also { report(request, it) }
     }
 
     private fun enqueue(request: RootHotspotLifecycle.Request): Boolean {

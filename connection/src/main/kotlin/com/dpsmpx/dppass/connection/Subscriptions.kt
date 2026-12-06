@@ -66,6 +66,20 @@ class SubscriptionBook(private val blobs: BlobStore, private val quarantine: Qua
         }
     }
 
+    /** Import never quarantines or overwrites an unreadable book. */
+    internal fun loadForPortable(): Outcome<SubscriptionsState> {
+        val clear = SubscriptionCommitJournal(blobs).requireClear()
+        if (clear is Outcome.Failure) return clear
+        val read = blobs.read(KEY)
+        if (read is Outcome.Failure) return read
+        val bytes = read.valueOrNull() ?: return Outcome.Success(SubscriptionsState.EMPTY)
+        return try {
+            SubscriptionCodec.read(bytes.decodeToString(throwOnInvalidSequence = true))
+        } catch (_: Exception) {
+            Outcome.failure(DiagCode.STORAGE_CORRUPTED, "книга подписок не прошла проверку импорта")
+        }
+    }
+
     fun save(state: SubscriptionsState): Outcome<Unit> {
         val ready = SubscriptionCommitJournal(blobs).requireClear()
         if (ready is Outcome.Failure) return ready
@@ -168,6 +182,108 @@ class SubscriptionService(
     private fun commit(next: SubscriptionsState): Outcome<SubscriptionsState> = when (val w = book.save(next)) {
         is Outcome.Failure -> w
         is Outcome.Success -> Outcome.Success(next.also { cached = it })
+    }
+
+    /**
+     * Explicit encrypted export; snapshot selection is serialized with
+     * subscription mutations, expensive password derivation is outside the lock.
+     */
+    fun exportPortable(password: CharArray, includeRegistration: Boolean, selected: ProfileId?): Outcome<ByteArray> {
+        val snapshot = mutate {
+            state().map { it to core.activation.state }
+        }
+        if (snapshot is Outcome.Failure) return snapshot
+        val (subscriptions, activation) = checkNotNull(snapshot.valueOrNull())
+        return PortableSubscriptionArchive.export(subscriptions, activation, selected, includeRegistration, password)
+    }
+
+    /** Always inspect the persisted book again under the mutation lock. */
+    private fun portableCurrent(): Outcome<SubscriptionsState> {
+        val read = book.loadForPortable()
+        if (read is Outcome.Failure) return read
+        val current = checkNotNull(read.valueOrNull())
+        if (read.diagnostics.isNotEmpty() || (cached != null && cached != current)) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "книга подписок изменилась или недоступна")
+        }
+        return Outcome.Success(current)
+    }
+
+    /** Source-only import, no activation, no fetch, no replacement. */
+    fun restorePortableSources(preview: PortableSubscriptionPreview, mode: PortableRegistrationMode): Outcome<SubscriptionsState> = mutate {
+        when (val current = portableCurrent()) {
+            is Outcome.Failure -> current
+            is Outcome.Success -> {
+                if (current.value != SubscriptionsState.EMPTY) {
+                    Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "восстановление требует пустой книги подписок")
+                } else {
+                    commit(PortableSubscriptionArchive.restoredSources(preview, mode))
+                }
+            }
+        }
+    }
+
+    /** Explicit append-only conflict policy. Existing records stay byte-for-byte equivalent. */
+    fun mergePortableSources(preview: PortableSubscriptionPreview, mode: PortableRegistrationMode): Outcome<PortableMergeResult> = mutate {
+        val read = portableCurrent()
+        if (read is Outcome.Failure) return@mutate read
+        val current = checkNotNull(read.valueOrNull())
+        val incoming = PortableSubscriptionArchive.restoredSources(preview, mode)
+        val additions = mutableListOf<Subscription>()
+        var skippedCount = 0
+        for (sub in incoming.items) {
+            val sameId = current.find(sub.id)
+            if (sameId != null && sameId.source != sub.source) {
+                return@mutate Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "конфликт идентификаторов подписок; ничего не изменено")
+            }
+            if (current.items.any { it.source == sub.source }) {
+                skippedCount++
+                continue
+            }
+            if (sub.deviceId != null && (current.items + additions).any { it.deviceId == sub.deviceId }) {
+                return@mutate Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "конфликт регистрации подписки; ничего не изменено")
+            }
+            additions += sub
+        }
+        if (current.items.size + additions.size > MAX_SUBSCRIPTIONS) {
+            return@mutate Outcome.failure(DiagCode.LIMIT_EXCEEDED, "превышен предел подписок")
+        }
+        if (additions.isEmpty()) return@mutate Outcome.Success(PortableMergeResult(0, skippedCount))
+        commit(current.copy(items = current.items + additions)).map { PortableMergeResult(additions.size, skippedCount) }
+    }
+
+    /**
+     * Restore the accepted configuration only on a fresh installation.
+     * Explicit UI confirmation of routing/DNS policy is required by the
+     * caller. This does not start a VPN or perform a provider request.
+     */
+    suspend fun restorePortableWithConfig(
+        preview: PortableSubscriptionPreview,
+        mode: PortableRegistrationMode,
+    ): Outcome<PortableRestoreResult> = mutations.withLock {
+        val current = portableCurrent()
+        if (current is Outcome.Failure) return@withLock current
+        if (current.valueOrNull() != SubscriptionsState.EMPTY) {
+            return@withLock Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "восстановление профилей требует пустой книги подписок")
+        }
+        val ir = preview.accepted
+            ?: return@withLock Outcome.failure(DiagCode.PROFILES_EMPTY, "в архиве нет принятой конфигурации")
+        val id = preview.acceptedSubscription
+            ?: return@withLock Outcome.failure(DiagCode.PROFILES_EMPTY, "в архиве нет источника принятой конфигурации")
+        val next = PortableSubscriptionArchive.restoredSources(preview, mode).copy(activeId = id)
+        val bytes = book.encode(next)
+        try {
+            val activated = core.activation.restorePortable(
+                ir, PortableSubscriptionArchive.restoredSource(id), preview.selectedProfile, bytes,
+            ) { book.saveRelated(bytes) }
+            if (activated is Outcome.Failure) return@withLock activated
+            cached = next
+            Outcome.Success(
+                PortableRestoreResult(next.items.size, ir.profiles.size, preview.selectedProfile),
+                activated.diagnostics,
+            )
+        } finally {
+            bytes.fill(0)
+        }
     }
 
     /**

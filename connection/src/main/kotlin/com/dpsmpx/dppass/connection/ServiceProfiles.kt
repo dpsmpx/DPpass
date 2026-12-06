@@ -1,0 +1,247 @@
+package com.dpsmpx.dppass.connection
+
+import com.dpsmpx.dppass.core.Clock
+import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
+import com.dpsmpx.dppass.routing.ClassificationConfidence
+import com.dpsmpx.dppass.routing.DomainEvidence
+import com.dpsmpx.dppass.routing.DomainMatcher
+import com.dpsmpx.dppass.routing.RouteQuery
+import com.dpsmpx.dppass.routing.TransportProtocol
+import com.dpsmpx.dppass.routing.ServiceAccess
+import com.dpsmpx.dppass.routing.ServiceDecision
+import com.dpsmpx.dppass.routing.ServiceObservation
+import com.dpsmpx.dppass.routing.ServicePolicy
+import com.dpsmpx.dppass.routing.ServiceStrategy
+import com.dpsmpx.dppass.storage.BlobStore
+
+/** Metadata aggregates only. Executor is a closed enum, never an arbitrary label. */
+enum class ServiceExecutor { XRAY, V2FLY, ROOT, LOCAL_PROXY, OTHER }
+
+data class ServiceLearningKey(
+    val profileId: String,
+    val groupId: String,
+    val network: NetworkContext,
+    val executor: ServiceExecutor,
+)
+
+data class ServiceLearningSummary(
+    val key: ServiceLearningKey,
+    val observations: Int,
+    val lastMillis: Long,
+    val responseSamples: Int = 0,
+    val meanFirstByteMillis: Double? = null,
+    val meanFirstByteVariationMillis: Double = 0.0,
+)
+
+data class VersionedServiceDecision(val revision: Long, val decision: ServiceDecision)
+
+/**
+ * Single process owner, compare-and-set edits. A failed read or write is
+ * not treated as an empty book. No quarantine or destructive repair here.
+ * Persist user intent in one encrypted BlobStore record; never publish
+ * it before the write succeeds. No live engine enforcement in this slice.
+ */
+class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
+    private data class Snapshot(val state: ServiceProfileState, val policy: ServicePolicy)
+    private var cached: Snapshot? = null
+    private val learning = LinkedHashMap<ServiceLearningKey, ServiceLearningSummary>()
+    private var lastClock: Long? = null
+
+    @Synchronized
+    fun state(): Outcome<ServiceProfileState> = when (val result = load()) {
+        is Outcome.Failure -> result
+        is Outcome.Success -> Outcome.Success(copyState(result.value.state))
+    }
+
+    /** Cheap consent check for polling loops; no copy or disk write. */
+    @Synchronized
+    fun learningRevision(): Long? = load().valueOrNull()?.state?.takeIf { it.learningEnabled }?.revision
+
+    @Synchronized
+    internal fun alternativesAllowed(revision: Long): Boolean =
+        load().valueOrNull()?.state?.let { it.revision == revision && it.learningEnabled && it.alternativeProbesEnabled } == true
+
+    /**
+     * Authorize scheduling, not networking. Only a selected, explicitly
+     * configured service with adaptation enabled can request a probe.
+     * The selected selector is independently checked, not supplied by
+     * a caller as a claimed classification.
+     */
+    @Synchronized
+    internal fun probeIntent(expectedRevision: Long, observation: ServiceObservation, selectorId: String): ServiceProbeIntent? {
+        val s = load().valueOrNull() ?: return null
+        if (!s.state.learningEnabled || expectedRevision != s.state.revision) return null
+        val d = s.policy.decide(observation)
+        val group = d.selectedGroup ?: return null
+        if (d.access != ServiceAccess.KEEP_BASE_POLICY || d.confidence != ClassificationConfidence.CONFIRMED_SELECTOR ||
+            d.strategy == ServiceStrategy.OFF || selectorId !in d.matchedSelectors
+        ) return null
+        val profile = s.state.profiles.single { it.id == s.state.activeId }
+        val selected = profile.groups.single { it.id == group }.selectors.singleOrNull { it.id == selectorId } ?: return null
+        // A port-only or IP-only selector is not a service identity.
+        if (selected.conditions.domains.isEmpty() && selected.conditions.apps.isEmpty()) return null
+        return ServiceProbeIntent(expectedRevision, profile.id, group, selectorId, d.priority, d.strategy, profile.observationWindowMillis)
+    }
+
+    /** A manually reviewed HTTPS endpoint must be an exact domain rule,
+     * not a discovered address, suffix expansion or inferred DNS hint. */
+    @Synchronized
+    internal fun approvedProbeIntent(expectedRevision: Long, host: String, selectorId: String): ServiceProbeIntent? {
+        if (Host.normalizeDomain(host) != host) return null
+        val observation = ServiceObservation(
+            RouteQuery(domain = host, port = 443, protocol = TransportProtocol.TCP),
+            DomainEvidence.FLOW_NAME,
+        )
+        val intent = probeIntent(expectedRevision, observation, selectorId) ?: return null
+        val snapshot = load().valueOrNull() ?: return null
+        val selected = snapshot.state.profiles.single { it.id == intent.profile }
+            .groups.single { it.id == intent.group }.selectors.single { it.id == selectorId }
+        if (selected.conditions.domains.none { it is DomainMatcher.Full && it.name == host }) return null
+        return intent
+    }
+
+    /** Explicit edit: callers pass the revision they actually reviewed. */
+    @Synchronized
+    fun replace(
+        expectedRevision: Long,
+        activeId: String,
+        profiles: List<AdaptiveConnectionProfile>,
+        learningEnabled: Boolean,
+        firewallEnabled: Boolean? = null,
+        alternativeProbesEnabled: Boolean? = null,
+    ): Outcome<ServiceProfileState> {
+        val loaded = load()
+        if (loaded is Outcome.Failure) return loaded
+        val current = checkNotNull(loaded.valueOrNull())
+        if (current.state.revision != expectedRevision || expectedRevision >= Long.MAX_VALUE - 1) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "ревизия профилей изменилась; повторите правку")
+        }
+        val proposed = ServiceProfileState(
+            expectedRevision + 1, activeId, profiles, learningEnabled, firewallEnabled ?: current.state.firewallEnabled,
+            learningEnabled && (alternativeProbesEnabled ?: current.state.alternativeProbesEnabled),
+        )
+        val encoded = ServiceProfileCodec.encode(proposed)
+        if (encoded is Outcome.Failure) return encoded
+        val bytes = checkNotNull(encoded.valueOrNull())
+        // Decode the exact bytes before persistence: defensive snapshot and
+        // reject any non-round-trippable input (e.g. duplicate values).
+        val canonical = ServiceProfileCodec.decode(bytes)
+        if (canonical is Outcome.Failure) return canonical
+        val state = checkNotNull(canonical.valueOrNull())
+        if (state != proposed) return Outcome.failure(DiagCode.STORAGE_CORRUPTED, "профиль изменился при нормализации")
+        val next = Snapshot(state, ServicePolicy.compile(state.profiles.single { it.id == state.activeId }))
+        return when (val written = blobs.write(KEY, bytes)) {
+            is Outcome.Failure -> written
+            is Outcome.Success -> {
+                cached = next
+                // Consent revocation, profile switch and any selector edit
+                // invalidate prior observations. No transfer across revisions.
+                learning.clear()
+                lastClock = null
+                Outcome.Success(copyState(state), written.diagnostics)
+            }
+        }
+    }
+
+    @Synchronized
+    fun decide(observation: ServiceObservation): Outcome<VersionedServiceDecision> =
+        when (val loaded = load()) {
+            is Outcome.Failure -> loaded
+            is Outcome.Success -> Outcome.Success(VersionedServiceDecision(
+                loaded.value.state.revision, loaded.value.policy.decide(observation),
+            ))
+        }
+
+    /**
+     * Explicit opt-in; callers cannot supply a claimed classification.
+     * Recompute against the current revision. Only verified groups,
+     * no weak hints, IP-only classifications, blocks or ambiguous matches.
+     * Optional first-byte latency is not network RTT or proof of service success.
+     */
+    @Synchronized
+    fun observe(
+        expectedRevision: Long,
+        observation: ServiceObservation,
+        network: NetworkContext,
+        executor: ServiceExecutor,
+        firstByteMillis: Long? = null,
+    ): Outcome<Boolean> {
+        val loaded = load()
+        if (loaded is Outcome.Failure) return loaded
+        val s = checkNotNull(loaded.valueOrNull())
+        if (!s.state.learningEnabled || expectedRevision != s.state.revision) return Outcome.Success(false)
+        val decision = s.policy.decide(observation)
+        val group = decision.selectedGroup
+        if (group == null || decision.access == ServiceAccess.BLOCK ||
+            decision.confidence != ClassificationConfidence.CONFIRMED_SELECTOR
+        ) return Outcome.Success(false)
+        val now = clock.nowMillis()
+        if (now < 0) return Outcome.Success(false)
+        val window = s.state.profiles.single { it.id == s.state.activeId }.observationWindowMillis
+        prune(now, window)
+        val key = ServiceLearningKey(s.state.activeId, group, network, executor)
+        val previous = learning[key]
+        if (previous != null && now - previous.lastMillis < MIN_SAMPLE_INTERVAL_MILLIS) return Outcome.Success(false)
+        if (previous == null && learning.size >= MAX_RECORDS) return Outcome.Success(false)
+        val response = firstByteMillis?.takeIf { it in 0..StabilityStats.MAX_RTT_MILLIS }?.toDouble()
+        val mean = previous?.meanFirstByteMillis
+        val variation = previous?.meanFirstByteVariationMillis ?: 0.0
+        learning[key] = ServiceLearningSummary(
+            key, ((previous?.observations ?: 0) + 1).coerceAtMost(MAX_COUNT), now,
+            ((previous?.responseSamples ?: 0) + if (response != null) 1 else 0).coerceAtMost(MAX_COUNT),
+            if (response == null) mean else if (mean == null) response else mean + (response - mean) / 8.0,
+            if (response == null || mean == null) variation else variation + (kotlin.math.abs(response - mean) - variation) / 4.0,
+        )
+        return Outcome.Success(true)
+    }
+
+    @Synchronized
+    fun summaries(): Outcome<List<ServiceLearningSummary>> {
+        val loaded = load()
+        if (loaded is Outcome.Failure) return loaded
+        val state = checkNotNull(loaded.valueOrNull()).state
+        if (!state.learningEnabled) return Outcome.Success(emptyList())
+        prune(clock.nowMillis(), state.profiles.single { it.id == state.activeId }.observationWindowMillis)
+        return Outcome.Success(learning.values.toList())
+    }
+
+    @Synchronized
+    fun clearLearning() {
+        learning.clear()
+        lastClock = null
+    }
+
+    private fun prune(now: Long, window: Long) {
+        val previous = lastClock
+        if (now < 0 || (previous != null && now < previous)) learning.clear()
+        else learning.entries.removeAll { now - it.value.lastMillis >= window }
+        lastClock = now
+    }
+
+    private fun load(): Outcome<Snapshot> {
+        cached?.let { return Outcome.Success(it) }
+        val read = blobs.read(KEY)
+        if (read is Outcome.Failure) return read
+        val bytes = read.valueOrNull()
+        val decoded = if (bytes == null) Outcome.Success(ServiceProfileState()) else ServiceProfileCodec.decode(bytes)
+        if (decoded is Outcome.Failure) return decoded
+        val state = checkNotNull(decoded.valueOrNull())
+        val snapshot = Snapshot(state, ServicePolicy.compile(state.profiles.single { it.id == state.activeId }))
+        cached = snapshot
+        return Outcome.Success(snapshot)
+    }
+
+    // Returned collections must not alias the cached policy or state.
+    private fun copyState(state: ServiceProfileState): ServiceProfileState =
+        checkNotNull(ServiceProfileCodec.decode(checkNotNull(ServiceProfileCodec.encode(state).valueOrNull())).valueOrNull())
+
+    companion object {
+        const val KEY = "adaptive/service-profiles"
+        const val MAX_RECORDS = 256
+        const val MAX_COUNT = 100_000
+        const val MIN_SAMPLE_INTERVAL_MILLIS = 1_000L
+    }
+}

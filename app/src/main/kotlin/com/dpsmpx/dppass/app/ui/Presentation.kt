@@ -1,6 +1,8 @@
 package com.dpsmpx.dppass.app.ui
 
+import com.dpsmpx.dppass.config.Hysteria2Backend
 import com.dpsmpx.dppass.config.ProtocolKind
+import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.SecurityKind
 import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.config.TransportKind
@@ -163,10 +165,19 @@ object ServerList {
         val parts = mutableListOf(
             when (p.protocol.kind) {
                 ProtocolKind.VLESS -> "VLESS"
+                ProtocolKind.VMESS -> "VMess AEAD"
+                ProtocolKind.HTTPS_PROXY -> "HTTPS CONNECT (TCP)"
+                ProtocolKind.WIREGUARD -> "WireGuard"
                 ProtocolKind.TROJAN -> "Trojan"
-                ProtocolKind.SHADOWSOCKS -> "Shadowsocks 2022"
-                ProtocolKind.HYSTERIA2 -> "Hysteria2"
+                ProtocolKind.SHADOWSOCKS -> if ((p.protocol as ProtocolSpec.Shadowsocks).method.keyBytes == null) "Shadowsocks AEAD" else "Shadowsocks 2022"
+                ProtocolKind.HYSTERIA2 -> if ((p.protocol as ProtocolSpec.Hysteria2).backend == Hysteria2Backend.UPSTREAM) {
+                    "Hysteria2 (upstream)"
+                } else {
+                    "Hysteria2"
+                }
                 ProtocolKind.SOCKS -> "SOCKS5"
+                ProtocolKind.SOCKS5 -> "SOCKS5 (без TLS)"
+                ProtocolKind.HTTP_PROXY -> "HTTP CONNECT (без TLS)"
             },
         )
         // У Hysteria2 TLS — часть протокола, а транспорт — QUIC.
@@ -183,7 +194,11 @@ object ServerList {
             TransportKind.GRPC -> parts += "gRPC"
             TransportKind.XHTTP -> parts += "XHTTP"
             TransportKind.HTTPUPGRADE -> parts += "HTTPUpgrade"
-            TransportKind.NATIVE -> if (p.protocol.kind == ProtocolKind.HYSTERIA2) parts += "QUIC"
+            TransportKind.NATIVE -> when (p.protocol.kind) {
+                ProtocolKind.HYSTERIA2 -> parts += "QUIC"
+                ProtocolKind.WIREGUARD -> parts += "UDP"
+                else -> Unit
+            }
         }
         return parts.joinToString(SEPARATOR)
     }

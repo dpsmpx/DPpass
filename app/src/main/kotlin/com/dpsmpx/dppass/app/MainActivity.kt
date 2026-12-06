@@ -84,10 +84,14 @@ class MainActivity : Activity(), Host {
     private var tab = Host.TAB_CONNECT
     private var askedNotifications = false
     private var pendingVpnReconnect = false
+    private var pendingPersonalClient: PersonalVpnClientStartTickets.Request? = null
     private var pendingImport: String? = null
 
     /** Документ экспорта до выбора файла (D-11): только в памяти, после записи — забыт. */
     private val pendingExport = PendingDocumentExport()
+    private val portableArchive by lazy { PortableArchiveFlow(this) }
+
+    override fun portableSubscriptions() = portableArchive.menu()
     private var pendingDptsImport: DptsWorkspace.ImportRequest<Zapret2AutoTestScreen>? = null
     private var backCallback: OnBackInvokedCallback? = null
     private var firstFrameObserver: StartupFrameObserver? = null
@@ -455,6 +459,26 @@ class MainActivity : Activity(), Host {
         recoveryDialog = builder.show().also(Ui::secure)
     }
 
+    internal fun connectPersonalClient(expected: PersonalVpnClientStartTickets.Request) {
+        if (!PersonalVpnAndroidService.enabled(this) || AppGraph.storageRecovery.blocked() ||
+            TunnelState.status.value != TunnelStatus.Idle || pendingPersonalClient != null
+        ) return
+        askNotifications()
+        val consent = VpnService.prepare(this)
+        if (consent == null) {
+            if (!DPpassVpnService.startPersonalClient(this, expected)) toast(getString(R.string.personal_vpn_client_start_failed))
+        } else {
+            pendingPersonalClient = expected
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(consent, REQUEST_PERSONAL_CLIENT)
+            } catch (_: Exception) {
+                pendingPersonalClient = null
+                toast(getString(R.string.personal_vpn_client_start_failed))
+            }
+        }
+    }
+
     override fun connect() {
         if (AppGraph.storageRecovery.blocked()) return
         askNotifications()
@@ -710,6 +734,18 @@ class MainActivity : Activity(), Host {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_PERSONAL_CLIENT) {
+            val expected = pendingPersonalClient
+            pendingPersonalClient = null
+            if (resultCode == RESULT_OK && expected != null) {
+                if (!DPpassVpnService.startPersonalClient(this, expected)) toast(getString(R.string.personal_vpn_client_start_failed))
+            } else if (expected != null) vpnConsentRefused()
+            return
+        }
+        if (requestCode == PortableArchiveFlow.IMPORT || requestCode == PortableArchiveFlow.EXPORT) {
+            portableArchive.result(requestCode, resultCode == RESULT_OK, data?.data)
+            return
+        }
         if (AppGraph.storageRecovery.blocked()) {
             if (requestCode == REQUEST_EXPORT) pendingExport.clear()
             if (requestCode == REQUEST_DPTS_FILE) pendingDptsImport = null
@@ -794,12 +830,14 @@ class MainActivity : Activity(), Host {
     }
 
     override fun onDestroy() {
+        pendingPersonalClient = null
         firstFrameObserver?.close()
         firstFrameObserver = null
         recoveryDialog?.dismiss()
         recoveryDialog = null
         pendingExport.clear()
         pendingDptsImport = null
+        portableArchive.close()
         scope.cancel()
         super.onDestroy()
     }
@@ -812,6 +850,7 @@ class MainActivity : Activity(), Host {
         const val REQUEST_EXPORT = 5
         const val REQUEST_CAMERA = 6
         const val REQUEST_DPTS_FILE = 7
+        const val REQUEST_PERSONAL_CLIENT = 8
         const val TRANSITION_MILLIS = 180L
     }
 }

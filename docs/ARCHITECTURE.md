@@ -43,9 +43,139 @@
    причинами (D-22); время — через `Clock` (D-21).
 
 Матрица B1 в [документе о поддержке бэкендов](direction/BACKEND_SUPPORT.md)
-показывает фактические границы интерфейсов. Для дополнительных ядер D-126
+показывает фактические границы интерфейсов. Для дополнительных ядер D-130
 требует проверять профиль вместе с политикой и режимом входа. UDP
 приложений и транспорт ядра до сервера учитываются отдельно.
+
+Персональный VPN (D-154, B5): `PersonalVpnEnrollment` и
+`PersonalVpnPeerStore` в connection/ управляют только реестром
+публичных ключей и временными приглашениями. Серверный исполнитель,
+защищённый канал регистрации и сеть обнаружения адреса — отдельные
+границы, ещё не подключённые к Android.
+
+D-155 добавляет `PersonalVpnIdentity` и `PersonalVpnLabCompiler`
+в engine/, а `PersonalVpnLabPlan` в connection/ привязывает документ
+к реестру. Документ стенда не реализует CompiledConfig; штатный мост
+не принимает WireGuard inbound.
+
+D-156: `PersonalVpnIdentityStore` в connection/ использует только
+EncryptingBlobStore, кодек идентичности в engine/. Ни загрузка, ни
+инициализация не открывает сетевых ресурсов. Единственный владелец
+в графе и UI остаются отдельным этапом.
+
+D-157: AppGraph создаёт PersonalVpnManagement на общем зашифрованном
+хранилище; PersonalVpnScreen показывает локальный реестр и не
+выдаёт статус сетевого сервера. Защита восстановления хранилища
+распространяется на операции управления.
+
+D-158: отдельный host-only `cmd/dppass-personal-vpn` использует
+workerproc для закрытого управления лабораторным WireGuard inbound,
+без доступа к shared Xray, без поставки в APK и без egress.
+
+D-159/160: host-only worker имеет отдельный явно выбранный режим
+protected-egress с allowlist, default deny и mandatory socket protection.
+Подключение Android/общего движка отсутствует. Тестовый remap TEST-NET
+в loopback доступен только из тестового бинарника.
+
+D-161/162: проверяемый запуск отдельного worker с закрытым каналом
+защиты; Android-кандидат ещё не поставляется. Публичное назначение
+сервера и локальная клиентская компиляция CONF разделяют ключи.
+Ни UI, ни назначение не запускают сервер.
+
+D-163/164: отдельная debug APK с verified personal VPN worker,
+закрытый foreground service и собственный JNI slot. Exclusive
+storage gate до подтверждённого Stop, физический network binding,
+никакого публичного listener или автоматического восстановления.
+
+D-165/166/167: experimental Wi-Fi ingress is exact private IPv4;
+explicit IPv4 target policy and Android non-default route veto.
+Bounded per-peer traffic snapshot over private IPC; stop-and-revoke
+commits only after worker Wait, under the exclusive lease.
+
+D-168–D-171: authenticated pair-bound rendezvous envelope,
+in-memory mailbox reference, separate encrypted client pairing,
+explicit diagnostic STUN socket and bounded recovery planner.
+No remote service, actual relay or automated connection yet.
+
+D-172: `PersonalVpnRendezvousExchange` в connection/ связывает
+явно переданный транспорт, challenge/response и повторную проверку
+сохранённой пары. Транспорт не владеет ключом; сетевой fixture
+только loopback, production-адаптер ещё не выбран.
+
+D-173: межпроцессный JVM fixture в connection/src/test: отдельная
+серверная идентичность, TCP loopback и контроль жизненного цикла
+дочернего процесса. Никакого production listener или нового модуля.
+
+D-174: `PersonalVpnRendezvousHttps` — явный HTTPS client transport
+в connection/; `PersonalVpnRendezvousOwner` — локальная граница
+авторизации polling/reply. Нет сетевого брокера и автозапуска.
+
+D-175: `PersonalVpnRendezvousAdmission` ограничивает exchange
+одной парой и capability до server MAC/registry check. Реальный
+HTTPS listener только в JVM fixture, не в production.
+
+D-176: `PersonalVpnRendezvousBroker` — закрытый bounded mailbox,
+локальная регистрация владельца, grants и отзыв очередей.
+Нет remote API или persistent registry.
+
+D-177: `PersonalVpnRendezvousBrokerApi` и explicit broker session
+задают бинарный exchange contract без listener и remote
+administration. Wire handles не заменяют credential.
+
+D-178: `PersonalVpnRendezvousBrokerHttps` связывает explicit
+broker session с HTTPS origin, общая ограниченная HTTP граница
+D-174. Server HTTPS только в test fixture.
+
+D-179: optional encrypted broker registry, отдельный key
+`broker/personal-vpn-registry`, atomic mutations и fail-closed.
+Очереди не сохраняются; storage lease принадлежит оператору.
+
+D-180: `PersonalVpnRendezvousBrokerHost` владеет exclusive
+file lease до остановки broker. Отдельный data/; lock advisory,
+не удаляется. Нет listener или production key provisioning.
+
+D-181: JVM-only `cli/rendezvous-broker` uses D-180 host and
+D-177 API; local interactive administration, HTTPS loopback
+only. Not part of APK or production public deployment.
+
+D-182: `PersonalVpnRendezvousCycle` — caller-scoped bounded
+refresh через broker, локальный pair generation guard;
+`PersonalVpnRendezvousOwnerStep` — один poll/reply. Нет
+scheduler или tunnel activation.
+
+D-183: `PersonalVpnRecoveryCoordinator` связывает verified
+commit и generation-bound recovery plan; Android explicit
+refresh via physical Network.openConnection, no tunnel activation.
+
+D-184: `PersonalVpnRendezvousOwnerLoop` lives inside opted-in
+Android LAN server run; actual listener address, RAM-only
+capability, sequential polling/backoff and stop guard.
+
+D-185: `PersonalVpnClientRuntime` prepares an ephemeral
+single-peer Xray WG IR and guarded one-shot TUN execution.
+No ordinary subscription mutation, fallback or IPv6 forwarding.
+
+D-186: existing Android VPN Service in debug personalvpn
+package accepts only explicit saved-pair ticket; exclusive
+client lease, physical binding, DNS payload probe and
+blocked failure on network loss.
+
+D-187: Android personal client coroutine keeps the original
+TUN across bounded physical-network reattach; only after
+confirmed engine stop, same assignment and stable network.
+No retry after failed probe or unconfirmed stop.
+
+D-188: opt-in client broker capability is process-only and
+one-shot; verified endpoint refresh after stable physical
+reattach, before restarting the same TUN and peer.
+
+D-189: strict Xray session-bound payload probe; real Go
+WireGuard peer fixture reads server handshake timestamp,
+not an Android client runtime handshake API.
+
+D-190: `PersonalVpnRelay` is a volatile pair-scoped opaque
+datagram queue contract with independent role capabilities,
+bounded operations/TTL and explicit retirement. No listener.
 
 ## 2. Модули и границы
 
@@ -403,7 +533,7 @@ IR не содержит полей ни одного ядра; секреты �
 `EngineCapabilities` — матрица одной версии одного ядра: протоколы,
 транспорты, защиты, flow, возможности (`APP_RULES_IN_ENGINE`,
 `DOMAIN_RESOLUTION_IF_NO_MATCH`, `DNS_DOH`, `DNS_DOT`, `DNS_RULES`,
-`GEOSITE`, `GEOIP`, `TUN_FD`, `NETWORK_CONDITION`). Смена версии ядра —
+`GEOSITE`, `GEOIP`, `TUN_FD`, `NETWORK_CONDITION`, `HYSTERIA2_UPSTREAM`). Смена версии ядра —
 смена матрицы; `capabilityDiff` — обязательная часть обзора обновления
 (D-18).
 
@@ -423,7 +553,14 @@ IR не содержит полей ни одного ядра; секреты �
 к общему выбору локального AUTO реализовано на Android.
 Контракт и границы описаны в [плане локального ядра](direction/LOCAL_DPI_ENGINE.md).
 
-**Xray** (`engine.xray`, D-24) — первое реальное ядро, версия 26.9.30.
+**Xray** (`engine.xray`, D-24) — первое реальное ядро, версия 26.11.9.
+`protocol.backend=upstream` у Hysteria 2 (D-134) выбирает отдельный
+клиент Hysteria 2 внутри моста. Компилятор задаёт собственный тип
+исходящего. Мост строит маршрутизацию Xray с тем же тегом `proxy` и
+назначает ему реализацию Hysteria 2. Она открывает QUIC через системный
+dialer с платформенной защитой, а переданные пакеты учитывает в общих
+счётчиках. Публичный формат ядра Xray этот тип исходящего не определяет.
+
 `XrayBackend.CAPABILITIES` — всё из IR v1, кроме `DNS_DOT`,
 `APP_RULES_IN_ENGINE` и `NETWORK_CONDITION`. `XrayCompiler` строит JSON
 Xray так, чтобы смысл IR сохранился, а где Xray понял бы иначе или

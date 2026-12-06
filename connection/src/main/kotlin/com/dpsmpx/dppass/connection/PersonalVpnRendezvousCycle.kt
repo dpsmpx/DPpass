@@ -1,0 +1,134 @@
+package com.dpsmpx.dppass.connection
+
+import com.dpsmpx.dppass.core.Clock
+import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.engine.xray.PersonalVpnRendezvous
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
+
+/**
+ * D-182: one explicitly requested, caller-scoped broker exchange.
+ * Bounded attempts; no retry of submit, automatic background task,
+ * default broker, or activation of WireGuard. A failure leaves the pair
+ * unchanged. Cancellation does not start additional network requests;
+ * an outstanding receipt is then abandoned to the broker TTL.
+ */
+class PersonalVpnRendezvousCycle(
+    private val pairs: PersonalVpnClientPairStore,
+    private val clock: Clock = Clock.MONOTONIC,
+    private val pause: suspend (Long) -> Unit = { delay(it) },
+) {
+    suspend fun refresh(session: PersonalVpnRendezvousBrokerSession): Outcome<PersonalVpnClientPairStore.Pairing> =
+        refreshGuarded(session, { true }, pairs::refresh)
+
+    internal suspend fun refreshGuarded(
+        session: PersonalVpnRendezvousBrokerSession,
+        current: () -> Boolean,
+        commit: (PersonalVpnClientPairStore.Snapshot, PersonalVpnRendezvous.VerifiedAssignment) -> Outcome<PersonalVpnClientPairStore.Pairing>,
+    ): Outcome<PersonalVpnClientPairStore.Pairing> {
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        if (!current()) return refused()
+        val snapshot = when (val loaded = pairs.snapshot()) {
+            is Outcome.Failure -> return loaded
+            is Outcome.Success -> loaded.value ?: return refused()
+        }
+        val pair = snapshot.pair
+        val started = clock.nowMillis()
+        fun withinBudget() = clock.nowMillis() - started in 0L until BUDGET_MS
+        val challenge = when (val begun = PersonalVpnRendezvous.begin(
+            pair.identity, pair.assignment, pair.assignment.serverId, clock,
+        )) {
+            is Outcome.Failure -> return begun
+            is Outcome.Success -> begun.value
+        }
+        if (!withinBudget() || !current()) return refused()
+        val receipt = runInterruptible(Dispatchers.IO) { session.submit(challenge.wire()) } ?: return refused()
+        var received = false
+        var cancelled = false
+        try {
+            repeat(MAX_RECEIVES) { index ->
+                context.ensureActive()
+                if (!withinBudget() || !current()) return refused()
+                if (index != 0) pause(POLL_INTERVAL_MS)
+                context.ensureActive()
+                if (!withinBudget() || !current()) return refused()
+                val response = runInterruptible(Dispatchers.IO) { session.receiveResult(receipt) }
+                context.ensureActive()
+                if (!withinBudget() || !current()) return refused()
+                when (response) {
+                    PersonalVpnRendezvousBrokerSession.ReceiveResult.Pending -> Unit
+                    PersonalVpnRendezvousBrokerSession.ReceiveResult.Refused -> return refused()
+                    is PersonalVpnRendezvousBrokerSession.ReceiveResult.Received -> {
+                        received = true
+                        val verified = when (val result = challenge.complete(response.wire())) {
+                            is Outcome.Failure -> return result
+                            is Outcome.Success -> result.value
+                        }
+                        context.ensureActive()
+                        if (!withinBudget() || !current()) return refused()
+                        return commit(snapshot, verified)
+                    }
+                }
+            }
+            return refused()
+        } catch (e: CancellationException) {
+            cancelled = true
+            throw e
+        } finally {
+            // No cleanup I/O after cancellation or budget expiry. Broker TTL
+            // also covers a lost submit response or failed cancel.
+            if (!received && !cancelled && withinBudget() && current()) {
+                context.ensureActive()
+                runInterruptible(Dispatchers.IO) { session.cancel(receipt) }
+            }
+        }
+    }
+
+    companion object {
+        const val MAX_RECEIVES = 5
+        const val POLL_INTERVAL_MS = 1_000L
+        const val BUDGET_MS = 25_000L
+
+        private fun refused() = Outcome.failure(DiagCode.PAIRING_REFUSED, "цикл rendezvous не подтверждён")
+    }
+}
+
+/**
+ * One explicitly scheduled owner step. The trusted network generation
+ * supplies endpoint, port and DNS; the broker cannot choose them.
+ * The live management roster and request MAC are checked again.
+ */
+class PersonalVpnRendezvousOwnerStep(private val management: PersonalVpnManagement) {
+    enum class Result { NO_REQUEST, ANSWERED, REFUSED, TRANSPORT_FAILED, STALE }
+
+    fun step(
+        session: PersonalVpnRendezvousBrokerSession,
+        endpoint: String,
+        port: Int,
+        dnsIpv4: String,
+        current: () -> Boolean = { true },
+    ): Result {
+        if (!current()) return Result.STALE
+        if (port !in 1024..65535 || endpoint.isBlank() || dnsIpv4.isBlank()) return Result.REFUSED
+        val roster = management.inspect().valueOrNull() ?: return Result.REFUSED
+        if (!current()) return Result.STALE
+        val polled = session.pollResult(roster.serverPublicKey)
+        if (!current()) return Result.STALE
+        val delivery = when (polled) {
+            PersonalVpnRendezvousBrokerSession.PollResult.Empty -> return Result.NO_REQUEST
+            PersonalVpnRendezvousBrokerSession.PollResult.Refused -> return Result.TRANSPORT_FAILED
+            is PersonalVpnRendezvousBrokerSession.PollResult.Delivered -> polled.request
+        }
+        val reply = management.answerRendezvous(delivery.wire(), endpoint, port, dnsIpv4).valueOrNull()
+            ?: return Result.REFUSED
+        if (!current()) return Result.STALE
+        val sent = session.respond(roster.serverPublicKey, delivery, reply)
+        return if (!current()) Result.STALE else if (sent) Result.ANSWERED else Result.TRANSPORT_FAILED
+    }
+}

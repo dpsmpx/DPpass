@@ -1,0 +1,195 @@
+package com.dpsmpx.dppass.app
+
+import com.dpsmpx.dppass.diagnostics.Secret
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class PersonalVpnRunOwnerTest {
+    @Test fun brokerOptionsRequireLanAndDisappearOnStop() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val options = PersonalVpnRunOwner.BrokerOptions("https://broker.example.test", Secret("A".repeat(42) + "E"))
+        assertNull(owner.offer(51820, "1.1.1.1", broker = options))
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1", "192.168.1.12", broker = options))
+        assertNull(owner.brokerOptions(run))
+        owner.take(run.id)
+        assertTrue(owner.ready(run))
+        assertEquals(options, owner.brokerOptions(run))
+        assertEquals(PersonalVpnRunOwner.BrokerStatus.WAITING, owner.state.value.brokerStatus)
+        assertTrue(owner.brokerStatus(run, PersonalVpnRunOwner.BrokerStatus.ANSWERED))
+        owner.stop(run.id)
+        assertNull(owner.brokerOptions(run))
+        assertFalse(owner.brokerStatus(run, PersonalVpnRunOwner.BrokerStatus.ANSWERED))
+        owner.finish(run, cleaned = true, failed = false)
+        val replacement = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(replacement.id)
+        assertTrue(owner.ready(replacement))
+        assertEquals(PersonalVpnRunOwner.BrokerStatus.DISABLED, owner.state.value.brokerStatus)
+    }
+
+    @Test fun serverRelayIsExclusiveLoopbackAndCapabilityIsConsumedOnce() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val token = Secret("A".repeat(42) + "E")
+        val relay = PersonalVpnRunOwner.RelayOptions("https://relay.example.test", token)
+        assertNull(owner.offer(51820, "1.1.1.1", "192.168.1.12", relay = relay))
+        assertNull(owner.offer(51820, "1.1.1.1", relay = PersonalVpnRunOwner.RelayOptions("http://relay.example.test", token)))
+        val request = assertNotNull(owner.offer(51820, "1.1.1.1", relay = relay))
+        assertNull(owner.takeRelay(request))
+        owner.take(request.id)
+        assertEquals(relay, owner.takeRelay(request))
+        assertNull(owner.takeRelay(request))
+        assertTrue(owner.ready(request))
+        owner.stop(request.id)
+        assertNull(owner.takeRelay(request))
+        owner.finish(request, cleaned = true, failed = false)
+    }
+
+    @Test fun relayRecoveryRetainsOwnerResetsCountersAndRequiresConfirmedStop() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val token = Secret("A".repeat(42) + "E")
+        val recovery = Secret("B".repeat(42) + "E")
+        val origin = "https://relay.example.test"
+        assertNull(owner.offer(51820, "1.1.1.1", relay = PersonalVpnRunOwner.RelayOptions(origin, token, recovery = token)))
+        assertNull(owner.offer(51820, "1.1.1.1", relay = PersonalVpnRunOwner.RelayOptions(origin, token, recovery = Secret("invalid"))))
+        val r = assertNotNull(owner.offer(51820, "1.1.1.1", relay = PersonalVpnRunOwner.RelayOptions(origin, token, true, recovery)))
+        owner.take(r.id)
+        assertTrue(r.relayRequested)
+        assertEquals(recovery, owner.takeRelay(r)?.recovery)
+        assertNull(owner.takeRelay(r))
+        assertTrue(owner.ready(r))
+        val traffic = com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic(2, 100, 200)
+        assertTrue(owner.traffic(r, listOf(traffic)))
+        assertFalse(owner.recovering(r, stopped = false))
+        repeat(3) {
+            assertTrue(owner.recovering(r, stopped = true))
+            assertEquals(r.id, owner.state.value.id)
+            assertEquals(PersonalVpnRunOwner.Phase.STARTING, owner.state.value.phase)
+            assertEquals(emptyList(), owner.state.value.traffic)
+            assertNull(owner.offer(51820, "1.1.1.1"))
+            assertNull(owner.takeRelay(r))
+            assertTrue(owner.ready(r))
+            assertTrue(owner.traffic(r, listOf(traffic.copy(uplink = 1, downlink = 1))))
+        }
+        assertFalse(owner.recovering(r, stopped = true))
+        owner.stop(r.id)
+        assertFalse(owner.recovering(r, stopped = true))
+        assertFalse(owner.ready(r))
+        owner.finish(r, cleaned = false, failed = true)
+        assertEquals(PersonalVpnRunOwner.Phase.CLEANUP_PENDING, owner.state.value.phase)
+    }
+
+    @Test fun nonRecoverableRelayAndLanCannotRestartThroughRecovery() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val token = Secret("A".repeat(42) + "E")
+        val r = assertNotNull(owner.offer(51820, "1.1.1.1", relay = PersonalVpnRunOwner.RelayOptions("https://relay.example.test", token)))
+        owner.take(r.id)
+        owner.takeRelay(r)
+        assertTrue(owner.ready(r))
+        assertFalse(owner.recovering(r, stopped = true))
+        owner.finish(r, cleaned = true, failed = false)
+        val lan = assertNotNull(owner.offer(51820, "1.1.1.1", "192.168.1.12"))
+        owner.take(lan.id)
+        assertTrue(owner.ready(lan))
+        assertFalse(owner.recovering(lan, stopped = true))
+    }
+
+    @Test fun dualIngressRequiresExplicitConsentAndExactLan() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val token = Secret("A".repeat(42) + "E")
+        val recovery = Secret("B".repeat(42) + "E")
+        val origin = "https://relay.example.test"
+        val dual = PersonalVpnRunOwner.RelayOptions(origin, token, true, recovery, dualIngress = true)
+        val ordinary = PersonalVpnRunOwner.RelayOptions(origin, token)
+        assertNull(owner.offer(51820, "1.1.1.1", relay = dual))
+        assertNull(owner.offer(51820, "1.1.1.1", "0.0.0.0", relay = dual))
+        assertNull(owner.offer(51820, "1.1.1.1", "8.8.8.8", relay = dual))
+        assertNull(owner.offer(51820, "1.1.1.1", "192.168.1.12", relay = ordinary))
+        val broker = PersonalVpnRunOwner.BrokerOptions("https://broker.example.test", token)
+        assertNull(owner.offer(51820, "1.1.1.1", "192.168.1.12", broker = broker, relay = dual))
+        val r = assertNotNull(owner.offer(51820, "1.1.1.1", "192.168.1.12", relay = dual))
+        owner.take(r.id)
+        assertTrue(r.dualIngress)
+        assertTrue(r.relayRequested)
+        assertEquals(dual, owner.takeRelay(r))
+        assertTrue(owner.ready(r))
+        assertEquals("192.168.1.12:51820", owner.state.value.listener)
+        assertTrue(owner.state.value.dualIngress)
+        assertTrue(owner.state.value.relayEnabled)
+        assertTrue(owner.recovering(r, stopped = true))
+        assertTrue(r.dualIngress)
+        assertTrue(owner.ready(r))
+        assertTrue(owner.state.value.dualIngress)
+        owner.stop(r.id)
+        assertFalse(owner.ready(r))
+        owner.finish(r, cleaned = true, failed = false)
+        assertFalse(owner.state.value.dualIngress)
+        assertFalse(owner.state.value.relayEnabled)
+    }
+
+    @Test fun exactGenerationActivityAndRevocation() {
+        val o = PersonalVpnRunOwner { 0 }
+        val r = assertNotNull(o.offer(51820, "1.1.1.1", "192.168.1.12"))
+        o.take(r.id)
+        assertTrue(o.ready(r))
+        val peer = com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic(2, 10, 20)
+        assertTrue(o.traffic(r, listOf(peer)))
+        assertEquals(setOf(2), o.state.value.activeSlots)
+        assertTrue(o.traffic(r, listOf(peer)))
+        assertEquals(emptySet(), o.state.value.activeSlots)
+        assertFalse(o.traffic(r, listOf(peer.copy(uplink = 1))))
+        assertFalse(o.requestRevocation("wrong", 2))
+        assertFalse(o.requestRevocation(r.id, 3))
+        assertTrue(o.requestRevocation(r.id, 2))
+        assertEquals(2, r.revokeSlot.get())
+        assertFalse(o.traffic(r, listOf(peer)))
+        assertFalse(o.requestRevocation(r.id, 2))
+        o.finish(r, cleaned = false, failed = false)
+        assertEquals(r, o.retry(r.id))
+        assertEquals(2, r.revokeSlot.get())
+    }
+
+    @Test fun ticketIsSingleUseAndExpires() {
+        var now = 0L
+        val o = PersonalVpnRunOwner { now }
+        val first = assertNotNull(o.offer(51820, "1.1.1.1"))
+        assertNull(o.offer(51820, "1.1.1.1"))
+        assertNull(o.take("wrong"))
+        now = 30_000
+        assertNull(o.take(first.id))
+        val next = assertNotNull(o.offer(51820, "1.1.1.1"))
+        assertEquals(next, o.take(next.id))
+        assertNull(o.take(next.id))
+    }
+
+    @Test fun cancelledStartCannotBecomeReadyAndCleanupRetainsSlot() {
+        val o = PersonalVpnRunOwner { 0 }
+        val r = assertNotNull(o.offer(51820, "1.1.1.1"))
+        assertEquals(r, o.take(r.id))
+        o.stop(r.id)
+        assertFalse(o.ready(r))
+        o.finish(r, cleaned = false, failed = true)
+        assertEquals(PersonalVpnRunOwner.Phase.CLEANUP_PENDING, o.state.value.phase)
+        assertNull(o.offer(51820, "1.1.1.1"))
+        assertEquals(r, o.retry(r.id))
+        assertNull(o.retry(r.id))
+        o.finish(r, cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.IDLE, o.state.value.phase)
+    }
+
+    @Test fun staleStopAndFinishCannotRetireNextGeneration() {
+        val o = PersonalVpnRunOwner { 0 }
+        val r = assertNotNull(o.offer(51820, "1.1.1.1"))
+        o.take(r.id)
+        assertTrue(o.ready(r))
+        o.finish(r, cleaned = true, failed = false)
+        val n = assertNotNull(o.offer(51820, "1.1.1.1"))
+        o.take(n.id)
+        o.stop(r.id)
+        o.finish(r, cleaned = true, failed = false)
+        assertTrue(o.ready(n))
+        assertEquals(n.id, o.state.value.id)
+    }
+}

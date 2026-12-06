@@ -53,10 +53,13 @@ abstract class RootHelperAssetsTask : DefaultTask() {
     fun build() {
         val output = outputDir.get().asFile
         check(!output.exists() || output.deleteRecursively()) { "Could not clear previous ROOT helper outputs" }
+        val targets = XrayNativeTask.abiArgs(abis.get())
         exec.exec {
             commandLine(
-                "python3", pidfdScript.get().asFile.path, "--ndk", ndkDirectory.get().asFile.path,
-                "--out", output.resolve("root-pidfd").path,
+                listOf(
+                    "python3", pidfdScript.get().asFile.path, "--ndk", ndkDirectory.get().asFile.path,
+                    "--out", output.resolve("root-pidfd").path,
+                ) + targets,
             )
         }
         val helpers = if (includePacket.get()) listOf("root-socket", "root-packet") else listOf("root-socket")
@@ -65,7 +68,7 @@ abstract class RootHelperAssetsTask : DefaultTask() {
                 environment("ANDROID_HOME", sdkDirectory.get().asFile.path)
                 commandLine(
                     listOf("python3", script.get().asFile.path, "$helper-assets", "--out", output.resolve(helper).path) +
-                        abis.get().flatMap { listOf("--abi", it) },
+                        targets,
                 )
             }
         }

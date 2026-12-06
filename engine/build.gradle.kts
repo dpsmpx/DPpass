@@ -8,6 +8,7 @@ plugins {
 
 dependencies {
     api(project(":config"))
+    implementation(libs.kotlinx.coroutines.core)
 }
 
 dependencies {

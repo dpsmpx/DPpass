@@ -29,7 +29,7 @@
 с ожидаемым. (Случайная личность D-47/D-49 — только `-Pdppass.randomIdentity=true`,
 этим скриптом не собирается.)
 
-Шаги: `:app:assembleRelease -Pdppass.abiSplit=true` (APK на ABI, D-28) →
+Шаги для каждого ABI: `:app:assembleRelease -Pdppass.abiSplit=true -Pdppass.nativeAbis=ABI` (D-28, D-136) →
 выравнивание zip (4 байта, библиотеки — 16 КБ) → `apksigner sign` →
 `apksigner verify`: подпись v2/v3 и сертификат = отпечаток из
 docs/PROVENANCE.md, §7 → `check_apk.py --abi --release` (R8 и договор JNI,
@@ -295,18 +295,18 @@ def main():
 
         if args.alpine and list(dict.fromkeys(args.abis)) != ["arm64-v8a"]:
             fail("Alpine-проверка разрешена только для --abis arm64-v8a")
-        if not args.skip_build:
-            # Без кеша конфигурации: личность считается при конфигурации; пакет сверяется ниже (D-114).
-            gradle = [os.path.join(PROJ, "gradlew"), "--quiet", "--no-configuration-cache", "-p", PROJ,
-                      ":app:assembleRelease", "-Pdppass.abiSplit=true"]
-            if args.alpine:
-                gradle += ["-Pdppass.alpine=true", "-Pdppass.nativeAbis=arm64-v8a"]
-            print("… " + " ".join(gradle[4:]), flush=True)
-            subprocess.run(gradle, check=True)
         os.makedirs(args.out, exist_ok=True)
         rev = revision()
         problems, made, packages = [], [], set()
         for abi in dict.fromkeys(args.abis):
+            if not args.skip_build:
+                # Собираем и подписываем один ABI, пока следующий запуск Gradle не заменил выходы.
+                gradle = [os.path.join(PROJ, "gradlew"), "--quiet", "--no-configuration-cache", "-p", PROJ,
+                          ":app:assembleRelease", "-Pdppass.abiSplit=true", f"-Pdppass.nativeAbis={abi}"]
+                if args.alpine:
+                    gradle.append("-Pdppass.alpine=true")
+                print("… " + " ".join(gradle[5:]), flush=True)
+                subprocess.run(gradle, check=True)
             unsigned = os.path.join(OUTPUTS, f"app-{abi}-release-unsigned.apk")
             if not os.path.isfile(unsigned):
                 problems.append(f"{abi}: нет {os.path.relpath(unsigned, PROJ)}")
