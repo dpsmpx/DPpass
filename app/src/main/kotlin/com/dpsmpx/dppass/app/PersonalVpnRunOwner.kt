@@ -4,6 +4,7 @@ import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.Target
 import com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic
 import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -15,6 +16,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     enum class Phase { IDLE, PENDING, STARTING, READY, STOPPING, CLEANUP_PENDING, FAILED }
     enum class BrokerStatus { DISABLED, WAITING, ANSWERED, REFUSED, UNAVAILABLE }
     class BrokerOptions(val origin: String, val capability: Secret)
+    class RelayOptions(val origin: String, val capability: Secret)
     data class Snapshot(
         val phase: Phase, val id: String? = null, val listener: String? = null,
         val traffic: List<PersonalVpnTraffic> = emptyList(),
@@ -25,6 +27,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         val id: String, val port: Int, val dns: String, internal val issued: Long,
         val listenIpv4: String?, val additionalTargets: List<Target>,
         internal var broker: BrokerOptions? = null,
+        internal var relay: RelayOptions? = null,
     ) {
         internal val cancelled = AtomicBoolean(false)
         internal val revokeSlot = AtomicInteger(0)
@@ -34,10 +37,11 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     val state = flow.asStateFlow()
     private var current: Request? = null
 
-    @Synchronized fun offer(port: Int, dns: String, listenIpv4: String? = null, additionalTargets: List<Target> = emptyList(), broker: BrokerOptions? = null): Request? {
+    @Synchronized fun offer(port: Int, dns: String, listenIpv4: String? = null, additionalTargets: List<Target> = emptyList(), broker: BrokerOptions? = null, relay: RelayOptions? = null): Request? {
         expirePending()
         if (current != null || (broker != null && (listenIpv4 == null || !PersonalVpnRendezvousBrokerHttps.validConfiguration(broker.origin, broker.capability)))) return null
-        return Request(UUID.randomUUID().toString(), port, dns, now(), listenIpv4, additionalTargets.toList(), broker).also {
+        if (relay != null && (listenIpv4 != null || broker != null || PersonalVpnRelayHttps.create(relay.origin, relay.capability) == null)) return null
+        return Request(UUID.randomUUID().toString(), port, dns, now(), listenIpv4, additionalTargets.toList(), broker, relay).also {
             current = it
             flow.value = Snapshot(Phase.PENDING, it.id)
         }
@@ -56,6 +60,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         if (r.id != id) return
         r.cancelled.set(true)
         r.broker = null
+        r.relay = null
         if (flow.value.phase == Phase.PENDING) {
             current = null
             flow.value = Snapshot(Phase.IDLE)
@@ -68,6 +73,14 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         if (current !== r || r.cancelled.get() || flow.value.phase != Phase.STARTING) return false
         flow.value = Snapshot(Phase.READY, r.id, "${r.listenIpv4 ?: "127.0.0.1"}:${r.port}", brokerStatus = if (r.broker == null) BrokerStatus.DISABLED else BrokerStatus.WAITING)
         return true
+    }
+
+    /** Consume the server capability once during STARTING; never expose it in state. */
+    @Synchronized fun takeRelay(r: Request): RelayOptions? {
+        if (current !== r || flow.value.phase != Phase.STARTING || r.cancelled.get()) return null
+        val options = r.relay
+        r.relay = null
+        return options
     }
 
     @Synchronized fun brokerOptions(r: Request): BrokerOptions? =
@@ -106,6 +119,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         if (current === r) {
             r.cancelled.set(true)
             r.broker = null
+        r.relay = null
             flow.value = Snapshot(Phase.STOPPING, r.id)
         }
     }
@@ -113,6 +127,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     @Synchronized fun finish(r: Request, cleaned: Boolean, failed: Boolean) {
         if (current !== r) return
         r.broker = null
+        r.relay = null
         if (!cleaned) {
             flow.value = Snapshot(Phase.CLEANUP_PENDING, r.id)
             return
@@ -135,6 +150,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         if (time < r.issued || time - r.issued >= 30_000L) {
             r.cancelled.set(true)
             r.broker = null
+        r.relay = null
             current = null
             flow.value = Snapshot(Phase.FAILED)
         }

@@ -31,6 +31,20 @@ class PersonalVpnProtectedEgressCompilerTest {
         }
     }
 
+    @Test fun relayOnlyRequiresOnePeerAndLoopback() {
+        val targets = listOf(Target("8.8.8.8", 53, Transport.UDP, dns = true))
+        val doc = assertNotNull(PersonalVpnProtectedEgressCompiler.compile(server, listOf(peer), 51820, targets, relayOnly = true).valueOrNull())
+        val root = Json.parse(doc.payload.reveal()) as JsonObject
+        assertEquals(Json.num(3), root["version"])
+        assertEquals(null, root["listen_ipv4"])
+        val lab = root["lab"] as JsonObject
+        val inbound = (lab["inbounds"] as JsonArray).items.single() as JsonObject
+        assertEquals(JsonString("127.0.0.1"), inbound["listen"])
+        val second = PersonalVpnLabCompiler.Peer(assertNotNull(PersonalVpnIdentity.generate().valueOrNull()).publicKey, 3)
+        assertFalse(PersonalVpnProtectedEgressCompiler.compile(server, listOf(peer, second), 51820, targets, relayOnly = true).isSuccess)
+        assertFalse(PersonalVpnProtectedEgressCompiler.compile(server, listOf(peer), 51820, targets, "192.168.1.12", relayOnly = true).isSuccess)
+    }
+
     @Test fun exactPublicIpv4Only() {
         for (ip in listOf(
             "0.1.2.3", "10.214.128.3", "100.64.1.2", "127.0.0.1", "169.254.169.254",

@@ -392,6 +392,16 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, Android server candidate): version-3 protected worker
+document requires one approved WG peer and exact loopback ingress
+in Kotlin and Go. Separate server relay ticket, bound physical HTTPS,
+fixed-peer UDP adapter and owned pump with local retirement before
+worker stop; no LAN/rendezvous coexistence, no wider egress. Tests
+cover contract, one-shot credential and bidirectional local adapter.
+CI 62bf805: 6/7 PASS, Android APK blocked by Maven HTTP 429; new CI
+pending. Relay operator deployment, token provisioning UI, complete
+Android end-to-end/CGNAT acceptance and automatic route selection open.
+
 B5.25 (D-190, Android client candidate): explicit developer-only relay
 button, process-only one-shot relay credentials separate from rendezvous,
 physical-network HTTPS, protected local WG UDP, owner/pump lifecycle

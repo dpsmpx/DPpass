@@ -66,3 +66,22 @@ func TestLanFixtureExactBind(t *testing.T){
 	if err!=nil{t.Fatal(err)}
 	_ = rebound.Close()
 }
+
+func TestRelayOnlyIngressContract(t *testing.T) {
+    d:=doc(t,51820)
+    targets:=[]target{{IP:"8.8.8.8",Port:53,Network:"udp",DNS:true}}
+    b,_:=json.Marshal(egressDocument{Version:3,Lab:payload(t,d),Targets:targets})
+    out,_,err:=compileEgress(b,false)
+    if err!=nil {t.Fatal(err)}
+    var root struct{Inbounds []labInbound `json:"inbounds"`}
+    if json.Unmarshal(out,&root)!=nil || len(root.Inbounds)!=1 ||
+        root.Inbounds[0].Listen!="127.0.0.1" || len(root.Inbounds[0].Settings.Peers)!=1 {
+        t.Fatal("relay listener is not single-peer loopback")
+    }
+    b,_=json.Marshal(egressDocument{Version:3,Lab:payload(t,d),Targets:targets,ListenIPv4:"192.168.1.12"})
+    if _,_,err:=compileEgress(b,false);err==nil{t.Fatal("relay accepted LAN listener")}
+    _,other:=keyPair(t)
+    d.Inbounds[0].Settings.Peers=append(d.Inbounds[0].Settings.Peers,labPeer{PublicKey:other,AllowedIPs:[]string{"10.214.128.3/32"},Email:"peer-3"})
+    b,_=json.Marshal(egressDocument{Version:3,Lab:payload(t,d),Targets:targets})
+    if _,_,err:=compileEgress(b,false);err==nil{t.Fatal("relay accepted multiple peers")}
+}

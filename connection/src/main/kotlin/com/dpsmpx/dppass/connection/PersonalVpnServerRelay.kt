@@ -1,0 +1,40 @@
+package com.dpsmpx.dppass.connection
+
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.SocketException
+import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
+
+/** Local counterpart to the client runtime. The protected worker must
+ * already own the exact loopback listener. No LAN or arbitrary peer.
+ * The caller owns the worker, physical network and pump lifetime.
+ */
+object PersonalVpnServerRelay {
+    fun open(
+        workerPort: Int, transport: PersonalVpnRelayHttps, current: () -> Boolean,
+    ): PersonalVpnRelaySession? = open(workerPort, object : PersonalVpnRelaySession.Transport {
+        override fun attach() = transport.attach()
+        override fun exchange(kind: Kind, payload: ByteArray) = transport.exchange(kind, payload)
+    }, current)
+
+    fun open(
+        workerPort: Int, transport: PersonalVpnRelaySession.Transport, current: () -> Boolean,
+    ): PersonalVpnRelaySession? {
+        if (workerPort !in 1024..65535 || !current()) return null
+        val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        val socket = try { DatagramSocket(InetSocketAddress(loop, 0)) } catch (_: SocketException) { return null }
+        var retained = false
+        try {
+            if (socket.localPort == workerPort || !current()) return null
+            socket.connect(InetSocketAddress(loop, workerPort))
+            val session = PersonalVpnRelaySession.start(socket, transport, current) ?: return null
+            retained = true
+            return session
+        } catch (_: SocketException) {
+            return null
+        } finally {
+            if (!retained) socket.close()
+        }
+    }
+}

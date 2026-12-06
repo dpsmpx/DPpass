@@ -241,3 +241,15 @@ existing payload probe must both be ready. Failure retires the local
 relay, stops the exact engine where confirmed, and retains the TUN on
 failure. No auto fallback or same-token recovery after network change.
 A preprovisioned relay and a compatible server remain prerequisites.
+
+### B5.25: Android server candidate
+
+Explicit version-3 protected worker uses one approved peer and exact
+loopback listener; compiler and native worker enforce this independently.
+Server's separate capability attaches once after worker startup. HTTPS
+uses selected physical network, and the UDP adapter connects only to the
+worker port. Process owner retires the pump before native stop, preserving
+the storage lease on uncertain native cleanup. Stale/failed or stopped
+sessions retire locally; operator revoke/TTL handles remote cleanup.
+Existing limited destination policy remains unchanged. No public relay
+operator deployment or physical acceptance yet.

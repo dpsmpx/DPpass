@@ -1406,4 +1406,6 @@
     <string name="personal_vpn_relay_token">Одноразовый токен клиента relay</string>
     <string name="personal_vpn_relay_note">Нужны отдельно подготовленные HTTPS relay и сопряжённый сервер. Автоматического перехода на прямое подключение и повторного использования после смены сети нет.</string>
     <string name="personal_vpn_relay_failed">Подключение через relay не подтверждено. Для новой попытки нужен новый токен relay.</string>
+    <string name="personal_vpn_server_relay_enable">Сервер через relay (эксперимент)</string>
+    <string name="personal_vpn_server_relay_note">Для relay нужен ровно один одобренный клиент. Отключите LAN и rendezvous, введите HTTPS-адрес relay и токен сервера в поля ниже. После остановки или смены сети нужен новый токен.</string>
 </resources>

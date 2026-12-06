@@ -265,6 +265,9 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
             text = context.getString(R.string.personal_vpn_owner_enable)
             isEnabled = wifi != null
         }
+        val relay = CheckBox(context).apply {
+            text = context.getString(R.string.personal_vpn_server_relay_enable)
+        }
         val brokerOrigin = Ui.field(context, R.string.personal_vpn_broker_origin, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI).apply {
             filters = arrayOf(InputFilter.LengthFilter(2048))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
@@ -280,6 +283,8 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
             addView(port, Ui.matchWidth())
             addView(dns, Ui.matchWidth())
             addView(advertise, Ui.matchWidth())
+            addView(relay, Ui.matchWidth())
+            addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_server_relay_note)))
             addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_owner_note)))
             addView(brokerOrigin, Ui.matchWidth())
             addView(brokerToken, Ui.matchWidth())
@@ -294,8 +299,11 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
                 val broker = if (advertise.isChecked) PersonalVpnRunOwner.BrokerOptions(
                     brokerOrigin.text.toString().trim(), Secret(brokerToken.text.toString()),
                 ) else null
+                val relayOptions = if (relay.isChecked) PersonalVpnRunOwner.RelayOptions(
+                    brokerOrigin.text.toString().trim(), Secret(brokerToken.text.toString()),
+                ) else null
                 brokerToken.text.clear()
-                if (p == null || !PersonalVpnAndroidService.launch(context, p, dns.text.toString().trim(), if (lan.isChecked) wifi else null, targets.text.toString(), broker)) {
+                if ((relay.isChecked && (advertise.isChecked || lan.isChecked)) || p == null || !PersonalVpnAndroidService.launch(context, p, dns.text.toString().trim(), if (lan.isChecked) wifi else null, targets.text.toString(), broker, relayOptions)) {
                     host.toast(context.getString(R.string.personal_vpn_lab_failed))
                 }
             }.show())

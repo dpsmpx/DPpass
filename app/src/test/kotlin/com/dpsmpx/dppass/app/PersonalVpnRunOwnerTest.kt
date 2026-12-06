@@ -30,6 +30,23 @@ class PersonalVpnRunOwnerTest {
         assertEquals(PersonalVpnRunOwner.BrokerStatus.DISABLED, owner.state.value.brokerStatus)
     }
 
+    @Test fun serverRelayIsExclusiveLoopbackAndCapabilityIsConsumedOnce() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val token = Secret("A".repeat(42) + "E")
+        val relay = PersonalVpnRunOwner.RelayOptions("https://relay.example.test", token)
+        assertNull(owner.offer(51820, "1.1.1.1", "192.168.1.12", relay = relay))
+        assertNull(owner.offer(51820, "1.1.1.1", relay = PersonalVpnRunOwner.RelayOptions("http://relay.example.test", token)))
+        val request = assertNotNull(owner.offer(51820, "1.1.1.1", relay = relay))
+        assertNull(owner.takeRelay(request))
+        owner.take(request.id)
+        assertEquals(relay, owner.takeRelay(request))
+        assertNull(owner.takeRelay(request))
+        assertTrue(owner.ready(request))
+        owner.stop(request.id)
+        assertNull(owner.takeRelay(request))
+        owner.finish(request, cleaned = true, failed = false)
+    }
+
     @Test fun exactGenerationActivityAndRevocation() {
         val o = PersonalVpnRunOwner { 0 }
         val r = assertNotNull(o.offer(51820, "1.1.1.1", "192.168.1.12"))

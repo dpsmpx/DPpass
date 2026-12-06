@@ -1377,4 +1377,6 @@
     <string name="personal_vpn_relay_token">One-time client relay token</string>
     <string name="personal_vpn_relay_note">Requires a separately provisioned HTTPS relay and paired server. No automatic fallback or reuse after network loss.</string>
     <string name="personal_vpn_relay_failed">Relay connection not confirmed. Obtain a fresh relay capability before trying again.</string>
+    <string name="personal_vpn_server_relay_enable">Server via relay (experiment)</string>
+    <string name="personal_vpn_server_relay_note">Relay requires exactly one approved peer. Disable LAN and rendezvous; enter the relay HTTPS origin and server capability in the fields below. A fresh capability is required after stop or network loss.</string>
 </resources>
