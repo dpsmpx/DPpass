@@ -22,11 +22,15 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
         val pair: PairHandle,
         val clientCapability: Secret,
         val serverCapability: Secret,
+        val clientRecovery: Secret? = null,
+        val serverRecovery: Secret? = null,
     )
 
     private class Packet(val at: Long, val wire: ByteArray)
 
-    private class Side(val digest: ByteArray) {
+    private class Side(var digest: ByteArray, val recovery: ByteArray? = null) {
+        var renewals = 0
+        var lastRenewal: Long? = null
         var channel: Channel? = null
         val queue = ArrayDeque<Packet>()
         var window: Long? = null
@@ -50,6 +54,7 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
 
         fun clear() {
             digest.fill(0)
+            recovery?.fill(0)
             queue.clear()
             channel = null
         }
@@ -74,29 +79,79 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
     private val pairs = LinkedHashMap<PairHandle, PairState>()
     private var closed = false
 
-    @Synchronized fun provision(serverKey: String, clientKey: String): Provision? {
+    @Synchronized fun provision(serverKey: String, clientKey: String, recoverable: Boolean = false): Provision? {
         val now = clock.nowMillis()
         expire(now)
         if (closed || pairs.size >= MAX_PAIRS || serverKey == clientKey ||
             WireGuardKeys.canonical(serverKey) != serverKey || WireGuardKeys.canonical(clientKey) != clientKey ||
             pairs.values.any { it.serverKey == serverKey && it.clientKey == clientKey }
         ) return null
-        val clientSecret = capability() ?: return null
-        val serverSecret = capability() ?: return null
-        val clientDigest = tokenDigest(clientSecret) ?: return null
-        val serverDigest = tokenDigest(serverSecret) ?: return null
-        if (MessageDigest.isEqual(clientDigest, serverDigest) || pairs.values.any {
-                MessageDigest.isEqual(it.client.digest, clientDigest) || MessageDigest.isEqual(it.server.digest, clientDigest) ||
-                    MessageDigest.isEqual(it.client.digest, serverDigest) || MessageDigest.isEqual(it.server.digest, serverDigest)
+        val issued = ArrayList<Pair<Secret, ByteArray>>()
+        repeat(if (recoverable) 4 else 2) {
+            val next = uniqueCapability(issued.map { it.second })
+            if (next == null) {
+                issued.forEach { it.second.fill(0) }
+                return null
             }
-        ) {
-            clientDigest.fill(0)
-            serverDigest.fill(0)
-            return null
+            issued.add(next)
         }
         val handle = PairHandle()
-        pairs[handle] = PairState(serverKey, clientKey, now, Side(clientDigest), Side(serverDigest))
-        return Provision(handle, clientSecret, serverSecret)
+        pairs[handle] = PairState(serverKey, clientKey, now,
+            Side(issued[0].second, issued.getOrNull(2)?.second),
+            Side(issued[1].second, issued.getOrNull(3)?.second))
+        return Provision(handle, issued[0].first, issued[1].first, issued.getOrNull(2)?.first, issued.getOrNull(3)?.first)
+    }
+
+    /** Explicitly provisioned recovery credential is distinct from any
+     * session capability. Rotate only its own role, preserve pair TTL and
+     * rate window, discard both queues across the generation boundary.
+     * Each successful issuance consumes a bounded slot, even if its reply
+     * is lost. No retry or remote pair creation.
+     */
+    @Synchronized internal fun renew(credential: Secret): Secret? {
+        val now = clock.nowMillis()
+        expire(now)
+        val digest = tokenDigest(credential) ?: return null
+        try {
+            for (pair in pairs.values) {
+                for (role in Role.entries) {
+                    val side = pair.side(role)
+                    val recovery = side.recovery ?: continue
+                    if (!MessageDigest.isEqual(recovery, digest)) continue
+                    if (side.renewals >= MAX_RENEWALS ||
+                        side.lastRenewal?.let { now - it < RENEW_INTERVAL_MS } == true
+                    ) return null
+                    val next = uniqueCapability(emptyList()) ?: return null
+                    side.digest.fill(0)
+                    side.digest = next.second
+                    side.channel = null
+                    side.queue.clear()
+                    pair.other(role).queue.clear()
+                    side.renewals++
+                    side.lastRenewal = now
+                    return next.first
+                }
+            }
+            return null
+        } finally { digest.fill(0) }
+    }
+
+    private fun uniqueCapability(extra: List<ByteArray>): Pair<Secret, ByteArray>? {
+        val secret = capability() ?: return null
+        val digest = tokenDigest(secret) ?: return null
+        val collision = extra.any { MessageDigest.isEqual(it, digest) } ||
+            pairs.values.any { pair ->
+                Role.entries.any { role ->
+                    val side = pair.side(role)
+                    MessageDigest.isEqual(side.digest, digest) ||
+                        side.recovery?.let { MessageDigest.isEqual(it, digest) } == true
+                }
+            }
+        if (collision) {
+            digest.fill(0)
+            return null
+        }
+        return secret to digest
     }
 
     @Synchronized fun attach(pair: PairHandle, role: Role, credential: Secret): Channel? {
@@ -249,5 +304,7 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
         const val WINDOW_MS = 1_000L
         const val DATAGRAM_TTL_MS = 5_000L
         const val PAIR_TTL_MS = 600_000L
+        const val MAX_RENEWALS = 3
+        const val RENEW_INTERVAL_MS = 5_000L
     }
 }

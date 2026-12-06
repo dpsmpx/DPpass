@@ -14,10 +14,10 @@ internal class RelayOperator(private val relay: PersonalVpnRelay) : AutoCloseabl
     private val handles = LinkedHashMap<Int, PersonalVpnRelay.PairHandle>()
     private var next = 1
 
-    @Synchronized fun issue(server: String, client: String): Pair<Int, PersonalVpnRelay.Provision>? {
+    @Synchronized fun issue(server: String, client: String, recoverable: Boolean = false): Pair<Int, PersonalVpnRelay.Provision>? {
         handles.entries.removeAll { !relay.contains(it.value) }
         if (next == Int.MAX_VALUE || handles.size >= PersonalVpnRelay.MAX_PAIRS) return null
-        val pair = relay.provision(server, client) ?: return null
+        val pair = relay.provision(server, client, recoverable) ?: return null
         val id = next++
         handles[id] = pair.pair
         return id to pair
@@ -37,6 +37,8 @@ internal class RelayOperator(private val relay: PersonalVpnRelay) : AutoCloseabl
 internal fun relayHttpRequest(method: String, uri: URI, headers: Headers): BrokerHttpRequest? =
     if (uri.rawPath == PersonalVpnRelayApi.BATCH) {
         boundedHttpRequest(method, uri, headers, setOf(PersonalVpnRelayApi.BATCH), PersonalVpnRelayFrames.MAX_BATCH_FRAME_BYTES)
+    } else if (uri.rawPath == PersonalVpnRelayApi.RENEW) {
+        boundedHttpRequest(method, uri, headers, setOf(PersonalVpnRelayApi.RENEW), 1)
     } else {
         boundedHttpRequest(method, uri, headers, setOf(PersonalVpnRelayApi.ATTACH, PersonalVpnRelayApi.EXCHANGE),
             PersonalVpnRelayFrames.MAX_FRAME_BYTES)
@@ -59,19 +61,23 @@ internal object RelayCli {
             RelayOperator(relay).use { operator ->
                 RelayTlsServer.start(port, tls, PersonalVpnRelayApi(relay)).use { listener ->
                     console.printf("Relay HTTPS: 127.0.0.1:%d (только loopback)%n", listener.port)
-                    console.printf("Команды: issue <server-public-key> <client-public-key>, revoke <id>, quit%n")
+                    console.printf("Команды: issue|issue-recoverable <server-public-key> <client-public-key>, revoke <id>, quit%n")
                     while (true) {
                         val line = console.readLine("relay> ") ?: break
                         val fields = line.trim().split(Regex("\\s+"))
                         when {
                             fields == listOf("quit") -> break
-                            fields.size == 3 && fields[0] == "issue" -> {
-                                val issued = operator.issue(fields[1], fields[2])
+                            fields.size == 3 && fields[0] in setOf("issue", "issue-recoverable") -> {
+                                val issued = operator.issue(fields[1], fields[2], fields[0] == "issue-recoverable")
                                 if (issued == null) console.printf("Пара не создана.%n")
                                 else {
                                     val (id, pair) = issued
                                     console.printf("Пара %d; срок 10 минут. Передайте токены отдельно защищённым способом.%n", id)
                                     console.printf("CLIENT: %s%nSERVER: %s%n", pair.clientCapability.reveal(), pair.serverCapability.reveal())
+                                    if (pair.clientRecovery != null && pair.serverRecovery != null) {
+                                        console.printf("RECOVERY CLIENT: %s%nRECOVERY SERVER: %s%n",
+                                            checkNotNull(pair.clientRecovery).reveal(), checkNotNull(pair.serverRecovery).reveal())
+                                    }
                                 }
                             }
                             fields.size == 2 && fields[0] == "revoke" -> {

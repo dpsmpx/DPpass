@@ -4,6 +4,8 @@ import com.dpsmpx.dppass.connection.PersonalVpnRelay
 import com.dpsmpx.dppass.connection.PersonalVpnRelayApi
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
 import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelayRecoveryHttps
+import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
 import com.dpsmpx.dppass.connection.PersonalVpnServerRelay
 import com.dpsmpx.dppass.diagnostics.Secret
@@ -346,6 +348,47 @@ class RelayTlsServerTest {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    @Test fun recoveryThroughActualTlsRetiresOnlyOldRole() = tls { serverContext, clientContext ->
+        val clock = ManualClock()
+        PersonalVpnRelay(clock).use { relay ->
+            RelayOperator(relay).use { operator ->
+                val (id, pair) = assertNotNull(operator.issue(key(11), key(12), recoverable = true))
+                RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay)).use { listener ->
+                    val origin = "https://127.0.0.1:${listener.port}"
+                    fun open(url: java.net.URL) = (url.openConnection() as HttpsURLConnection).apply {
+                        sslSocketFactory = clientContext.socketFactory
+                    }
+                    val grant = assertNotNull(pair.clientRecovery)
+                    val recovery = assertNotNull(PersonalVpnRelayRecoveryHttps.createBound(origin, grant, ::open))
+                    val wrong = assertNotNull(PersonalVpnRelayRecoveryHttps.createBound(origin, pair.clientCapability, ::open))
+                    assertNull(wrong.renew { true })
+                    RelayPersistentTransport(listener.port, pair.serverCapability, clientContext).use { server ->
+                        RelayPersistentTransport(listener.port, pair.clientCapability, clientContext).use { old ->
+                            assertTrue(old.attach())
+                            assertTrue(server.attach())
+                            assertEquals(Kind.ACCEPTED, old.exchange(Kind.SEND, ByteArray(64))?.kind)
+                            assertNull(recovery.renew { false })
+                            val token = assertNotNull(recovery.renew { true })
+                            assertNull(recovery.renew { true })
+                            assertNull(old.exchange(Kind.RECEIVE, ByteArray(0)))
+                            assertEquals(Kind.UNAVAILABLE, server.exchange(Kind.RECEIVE, ByteArray(0))?.kind)
+                            RelayPersistentTransport(listener.port, token, clientContext).use { fresh ->
+                                assertTrue(fresh.attach())
+                                val packet = ByteArray(2048) { 37 }
+                                assertEquals(Kind.ACCEPTED, fresh.exchange(Kind.SEND, packet)?.kind)
+                                assertContentEquals(packet, server.exchange(Kind.RECEIVE, ByteArray(0))?.payload)
+                                assertTrue(operator.revoke(id))
+                                assertNull(fresh.exchange(Kind.RECEIVE, ByteArray(0)))
+                            }
+                        }
+                    }
+                    clock.advance(PersonalVpnRelay.RENEW_INTERVAL_MS)
+                    assertNull(recovery.renew { true })
                 }
             }
         }

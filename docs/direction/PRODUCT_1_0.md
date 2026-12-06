@@ -392,6 +392,17 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.26 (recoverable relay authorization): d6f417d CI 7/7 PASS.
+Operator can explicitly issue recoverable pairs with separate
+per-role recovery secrets. Dedicated HTTPS renewal returns a fresh
+one-shot role capability, atomically retires the previous channel,
+clears both queues, preserves the other role, rate window and original
+10-minute pair TTL. Maximum three renewals per role, five-second
+cooldown; revoke/detach/expiry destroy recovery grants. No remote
+pair creation. Shared physical-bound HTTPS client and real CLI TLS
+regression added. Android automatic recovery integration remains open.
+New CI pending.
+
 B5.26 (explicit AUTO candidate): 66f3a11 CI 7/7 PASS; packet
 burst benchmark 40 vs 16 requests, 101.9–103.5 ms vs 3.6–5.5 ms
 per bidirectional burst (different UDP wait policy, loopback only).

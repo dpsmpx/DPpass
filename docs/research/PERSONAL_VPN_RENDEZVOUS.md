@@ -397,3 +397,19 @@ started. The local authorization is consumed or retired once within
 DIRECT success retires fallback; no relay retry or implicit broker
 credential substitution. Multi-generation recovery with newly issued
 capabilities, automatic provisioning and device validation remain open.
+
+### B5.26: explicit role-scoped recovery credentials
+
+Existing issue is unchanged. Local operator issue-recoverable
+creates the same bounded ten-minute pair plus distinct recovery
+secrets for each role. POST /v1/relay/renew accepts only the version
+byte and a recovery credential (never a session credential); returns
+43 canonical capability bytes over TLS and closes the connection.
+No role, destination or pair ID is remotely selectable. Rotation
+invalidates the old channel and token, clears both packet queues,
+retains the opposite role and the current operation-rate window.
+Three renewals per role, minimum five-second interval; no extension
+of pair TTL. Ambiguous issuance consumes its slot; caller must never
+blindly retry. Existing detach/revoke destroys both grants. Shared
+HTTPS renewal client uses injected physical-network opener; Android
+lifecycle integration is the next stage. CLI remains loopback only.
