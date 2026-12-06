@@ -75,6 +75,20 @@ class PersonalVpnClientRuntimeTest {
         } finally { tun.close() }
     }
 
+    @Test fun skippedHealthCannotReportConnected() = runBlocking {
+        pair()
+        val prepared = assertNotNull(runtime.prepare(assignment.serverId).valueOrNull())
+        val provider = FakeTunnelProvider()
+        val tun = assertNotNull(provider.establish(prepared.tunnelSpec).valueOrNull())
+        try {
+            val result = runtime.connect(prepared, tun, HealthChecker { _, _ ->
+                com.dpsmpx.dppass.engine.xray.XrayHealth.skipped()
+            }, { true })
+            assertIs<ConnectionReport.Failed>(result.valueOrNull())
+            assertNull(core.activation.state.activeConfig)
+        } finally { tun.close() }
+    }
+
     @Test fun failedOrStaleHealthCannotReportConnected() = runBlocking {
         pair()
         for (loseNetwork in listOf(false, true)) {

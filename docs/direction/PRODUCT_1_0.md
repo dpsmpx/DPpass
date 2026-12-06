@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.23 (D-189, продолжение): mandatory session-bound DNS
+payload via Xray; reject skipped/no-byte evidence, native
+loopback server peer handshake timestamp and wrong-key/protect
+negative regression. Fix non-Unit JUnit discovery candidate
+and explicitly select Android client ticket/recovery tests.
+D-188 CI 6/7 PASS, Kotlin compile succeeded, JUnit discovery
+failure. Новый CI ожидается. Runtime client handshake
+timestamp, physical device acceptance and relay still open.
+
 B5.23 (D-188, продолжение): fix D-187 nullable Prepared
 compile error; opt-in RAM-only broker capability in explicit
 client start, guarded verified endpoint refresh after network

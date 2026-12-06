@@ -169,6 +169,10 @@ D-188: opt-in client broker capability is process-only and
 one-shot; verified endpoint refresh after stable physical
 reattach, before restarting the same TUN and peer.
 
+D-189: strict Xray session-bound payload probe; real Go
+WireGuard peer fixture reads server handshake timestamp,
+not an Android client runtime handshake API.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

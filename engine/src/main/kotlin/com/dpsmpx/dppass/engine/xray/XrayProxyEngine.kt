@@ -300,6 +300,27 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
      * сервер профиля к DNS-серверу [dns], идущему через туннель
      * ([XrayHealth]). Блокирует поток не дольше [timeoutMillis].
      */
+    /**
+     * D-189: mandatory payload evidence for the exact caller-owned session.
+     * Hold the engine ownership lock through the bounded native DNS probe:
+     * neither stop nor a replacement start can redirect it to another
+     * session. This is not a raw WireGuard handshake timestamp.
+     */
+    fun probeSessionHealth(session: EngineSession, dns: DnsPolicy, timeoutMillis: Int): Outcome<Unit> = synchronized(lock) {
+        if (current !== session || session.state() != EngineState.RUNNING || timeoutMillis !in 1..8_000) {
+            return@synchronized Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "сессия проверки не подтверждена")
+        }
+        val rt = (runtime as? Outcome.Success)?.value
+            ?: return@synchronized unavailable<Unit>()
+        val (server, target) = XrayHealth.target(dns)
+            ?: return@synchronized Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "нет DNS через туннель для обязательной пробы")
+        val evidence = rt.probeDns(target, timeoutMillis)
+        if (current !== session || session.state() != EngineState.RUNNING ||
+            (evidence.outcome == DnsProbeOutcome.OK && evidence.receivedBytes <= 0)
+        ) return@synchronized Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "ответ активной сессии не подтверждён")
+        XrayHealth.outcome(server, evidence)
+    }
+
     fun probeHealth(dns: DnsPolicy, timeoutMillis: Int): Outcome<Unit> {
         val rt = when (runtime) {
             is Outcome.Failure -> return unavailable()

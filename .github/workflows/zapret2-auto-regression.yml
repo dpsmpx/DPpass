@@ -235,7 +235,7 @@ jobs:
       - name: Build isolated personal VPN developer APK
         run: |
           python3 tools/hostcheck/check_manifest.py
-          bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests '*PersonalVpnRunOwnerTest' --tests '*StorageRecoveryGateTest' \
+          bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests '*PersonalVpnRunOwnerTest' --tests '*StorageRecoveryGateTest' --tests '*PersonalVpnClientStartTicketsTest' --tests '*PersonalVpnClientRecoveryWindowTest' \
             -Pdppass.nativeAbis=arm64-v8a -Pdppass.personalVpnCandidateDir="$RUNNER_TEMP/personal-vpn-android"
           bash tools/ci/gradle-resolution-retry.sh :app:assembleDebug \
             -Pdppass.nativeAbis=arm64-v8a -Pdppass.personalVpnCandidateDir="$RUNNER_TEMP/personal-vpn-android"

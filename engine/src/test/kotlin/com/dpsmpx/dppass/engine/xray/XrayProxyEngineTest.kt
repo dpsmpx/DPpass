@@ -686,3 +686,36 @@ class XrayProxyEngineTest {
         assertNull(none.connections(), "без моста учёта нет — null, а не пустой снимок")
     }
 }
+
+/** D-189: strict session-bound evidence, exercised by the existing PersonalVpn CI filter. */
+class PersonalVpnSessionHealthTest {
+    @Test fun exactSessionRequiresRealPayloadAndRetiredSessionCannotProbeReplacement() = runBlocking {
+        val client = PersonalVpnIdentity.generate().valueOrNull()!!
+        val server = PersonalVpnIdentity.generate().valueOrNull()!!
+        val assignment = PersonalVpnClientConfig.Assignment(
+            server.publicKey, client.publicKey, 2, "192.168.1.12", 51820, "1.1.1.1",
+        )
+        val ir = PersonalVpnClientConfig.runtimeConfig(client, assignment, assignment.serverId).valueOrNull()!!
+        val config = XrayCompiler().compile(ir, CompilePlan(ir.profiles.single().id, true)).valueOrNull()!!
+        val rt = FakeRuntime()
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        val first = engine.start(config, null).valueOrNull()!!
+        try {
+            assertFalse(engine.probeSessionHealth(first, ir.dns, 8_001).isSuccess)
+            assertFalse(engine.probeSessionHealth(first, ir.dns.copy(servers = emptyList()), 8_000).isSuccess)
+            assertTrue(rt.probes.isEmpty())
+            rt.probeAnswer = DnsProbeResult(DnsProbeOutcome.OK, 40, 0, "")
+            assertFalse(engine.probeSessionHealth(first, ir.dns, 8_000).isSuccess)
+            rt.probeAnswer = DnsProbeResult(DnsProbeOutcome.OK, 40, 512, "")
+            assertTrue(engine.probeSessionHealth(first, ir.dns, 8_000).isSuccess)
+            assertEquals(listOf("udp://1.1.1.1:53", "udp://1.1.1.1:53"), rt.probes)
+        } finally { first.stop() }
+        val next = engine.start(config, null).valueOrNull()!!
+        try {
+            assertFalse(engine.probeSessionHealth(first, ir.dns, 8_000).isSuccess)
+            assertEquals(2, rt.probes.size)
+            assertTrue(engine.probeSessionHealth(next, ir.dns, 8_000).isSuccess)
+            assertEquals(3, rt.probes.size)
+        } finally { next.stop() }
+    }
+}

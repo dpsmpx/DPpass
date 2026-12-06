@@ -79,7 +79,10 @@ class PersonalVpnClientRuntime(
             if (!current(prepared, physicalCurrent)) refused()
             else {
                 val result = checker.check(session, selected)
-                if (current(prepared, physicalCurrent)) result else refused()
+                if (!current(prepared, physicalCurrent)) refused()
+                else if (result.diagnostics.any { it.code == DiagCode.HEALTH_CHECK_SKIPPED }) {
+                    Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "полезная нагрузка личного VPN не проверена")
+                } else result
             }
         }
         val orchestrator = ConnectionOrchestrator(

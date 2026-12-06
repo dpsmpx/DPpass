@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -181,13 +182,27 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 		}
 		return nil
 	}
+	wrongKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongConfig := bytes.Replace(config,
+		[]byte(base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes())),
+		[]byte(base64.StdEncoding.EncodeToString(wrongKey.PublicKey().Bytes())), 1)
+	peerKey := fmt.Sprintf("%x", clientKey.PublicKey().Bytes())
+	lastHandshake := wireGuardFixtureHandshake(t, server, peerKey)
+	if !lastHandshake.IsZero() {
+		t.Fatal("unexpected initial peer handshake")
+	}
 	for _, tc := range []struct {
 		name  string
 		allow bool
+		keyOK bool
 	}{
-		{"protected", true},
-		{"refused", false},
-		{"restart", true},
+		{"wrong-peer", true, false},
+		{"protected", true, true},
+		{"refused", false, true},
+		{"restart", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.name == "restart" {
@@ -195,7 +210,11 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 				time.Sleep(2 * device.HandshakeInitationRate)
 			}
 			p := &recorder{allow: tc.allow, fds: make(chan int, 16)}
-			if err := Start(config, NoTun, p); err != nil {
+			payload := config
+			if !tc.keyOK {
+				payload = wrongConfig
+			}
+			if err := Start(payload, NoTun, p); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
@@ -203,15 +222,28 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			if tc.allow {
+			if tc.allow && tc.keyOK {
 				for _, target := range targets {
 					if err := exchange(target, 5*time.Second); err != nil {
 						t.Errorf("WireGuard %s: %v", target, err)
 					}
 				}
 			} else if err := exchange(targets[1], time.Second); err == nil {
-				t.Fatal("WireGuard returned a UDP response after protection was refused")
+				t.Fatal("WireGuard returned a UDP response with wrong peer or refused protection")
 			}
+			probe := ProbeDNS("udp://"+serverIPs[0].String()+":53", 3*time.Second)
+			handshake := wireGuardFixtureHandshake(t, server, peerKey)
+			if tc.allow && tc.keyOK {
+				if probe.Outcome != ProbeOK || probe.Received <= 0 {
+					t.Fatal("pinned WireGuard peer did not carry DNS payload")
+				}
+				if handshake.IsZero() || !handshake.After(lastHandshake) {
+					t.Fatal("server did not record a new authenticated peer handshake")
+				}
+			} else if probe.Outcome == ProbeOK || !handshake.Equal(lastHandshake) {
+				t.Fatal("wrong peer or refused socket produced authenticated evidence")
+			}
+			lastHandshake = handshake
 			select {
 			case <-p.fds:
 			default:
@@ -219,4 +251,50 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Read only the expected peer's handshake timestamp. Never print IPC output:
+// it contains the generated private key, even though this is a fixture.
+func wireGuardFixtureHandshake(t *testing.T, server *device.Device, expected string) time.Time {
+	t.Helper()
+	state, err := server.IpcGet()
+	if err != nil {
+		t.Fatal("cannot read WireGuard fixture state")
+	}
+	var peer string
+	var sec, nsec int64
+	var haveSec, haveNsec bool
+	for line := range strings.SplitSeq(state, "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "public_key":
+			if peer != "" || value != expected {
+				t.Fatal("unexpected fixture peer")
+			}
+			peer = value
+		case "last_handshake_time_sec", "last_handshake_time_nsec":
+			if peer != expected {
+				t.Fatal("handshake has no expected peer")
+			}
+			n, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || n < 0 {
+				t.Fatal("invalid fixture handshake timestamp")
+			}
+			if key == "last_handshake_time_sec" {
+				sec, haveSec = n, true
+			} else {
+				nsec, haveNsec = n, true
+			}
+		}
+	}
+	if peer != expected || !haveSec || !haveNsec || nsec >= 1_000_000_000 {
+		t.Fatal("missing or invalid peer handshake evidence")
+	}
+	if sec == 0 && nsec == 0 {
+		return time.Time{}
+	}
+	return time.Unix(sec, nsec)
 }

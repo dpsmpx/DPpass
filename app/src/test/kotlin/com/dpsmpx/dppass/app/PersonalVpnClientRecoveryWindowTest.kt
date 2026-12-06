@@ -30,7 +30,7 @@ class PersonalVpnClientRecoveryWindowTest {
         assertEquals("wifi", window.await({ "wifi" }, { true }, { true }))
     }
 
-    @Test fun stopCancellationAndFrozenClockAreBounded() = runBlocking {
+    @Test fun stopCancellationAndFrozenClockAreBounded(): Unit = runBlocking {
         val clock = ManualClock()
         var samples = 0
         val frozen = PersonalVpnClientRecoveryWindow(clock) {}
@@ -39,5 +39,6 @@ class PersonalVpnClientRecoveryWindowTest {
         assertNull(frozen.await({ error("stopped") }, { true }, { false }))
         val cancelled = PersonalVpnClientRecoveryWindow(clock) { throw CancellationException("fixture") }
         assertFailsWith<CancellationException> { cancelled.await({ "wifi" }, { true }, { true }) }
+        Unit
     }
 }

@@ -514,13 +514,8 @@ class DPpassVpnService : VpnService() {
                 override fun protect(socketFd: Int): Boolean =
                     current(physical) && handle.protect(socketFd) && RelayNetworks.bind(physical, socketFd) && current(physical)
             }
-            val result = runtime.connect(candidate, bound, HealthChecker { _, _ ->
-                withContext(Dispatchers.IO) {
-                    val probe = graph.engine.probeHealth(candidate.dnsPolicy, 8_000)
-                    if (probe.diagnostics.any { it.code == DiagCode.HEALTH_CHECK_SKIPPED }) {
-                        Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "полезная нагрузка личного VPN не проверена")
-                    } else probe
-                }
+            val result = runtime.connect(candidate, bound, HealthChecker { owned, _ ->
+                withContext(Dispatchers.IO) { graph.engine.probeSessionHealth(owned, candidate.dnsPolicy, 8_000) }
             }, { current(physical) }).valueOrNull()
             val connected = when (result) {
                 is ConnectionReport.Connected -> result

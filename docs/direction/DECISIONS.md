@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **189**); шапку с журналом сверяет
+  свободный номер (сейчас — **190**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7383,6 +7383,34 @@ no cross-run reuse. Existing rendezvous crypto/generation and
 recovery window fixtures retained. D-187 CI 5/7 PASS:
 DPTS и Android APK compileDebugKotlin nullable Prepared.
 Новый CI ожидается; device acceptance остаётся открытой.
+
+### D-189 — session-bound mandatory payload и native peer handshake fixture
+
+**Решение (06.12.2026).** После D-188 CI 6/7 PASS, compile
+и APK assembly прошли; JUnit Jupiter DiscoveryIssueException.
+Вероятная причина — expression-body test returns exception,
+исправить explicit Unit. Existing Android candidate workflow
+добавляет exact filters для client start tickets/recovery window,
+без нового workflow или отключения проверок.
+XrayProxyEngine.probeSessionHealth проверяет exact current
+EngineSession, RUNNING, bounded timeout <=8 s, tunnel DNS,
+ненулевой ответ; lock удерживается на время bounded probe,
+чтобы stop/restart не перенаправили пробу в другую сессию.
+PersonalVpnClientRuntime rejects HEALTH_CHECK_SKIPPED even
+for alternate caller. Android calls the strict method.
+Go WireGuard loopback fixture observes actual server IPC
+handshake for the expected peer, checks a new handshake on
+restart, wrong key and refused protection cannot produce
+payload or change timestamp. No IPC output in test logs.
+Это native handshake evidence на стенде, не runtime API
+timestamp на Android; Xray client device not exported.
+Не использовать counters/engine RUNNING as handshake.
+Device acceptance, native client handshake API and relay
+remain open.
+
+**Проверка.** PersonalVpnSessionHealthTest, runtime skipped-health
+regression, expanded real WG fixture, targeted Android tests.
+Новый CI ожидается.
 
 ## Отложено
 
