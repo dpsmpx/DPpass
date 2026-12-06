@@ -36,6 +36,7 @@ internal class RelayTlsServer private constructor(
     private val context: SSLContext,
     private val api: PersonalVpnRelayApi,
     private val deadlineMillis: Long,
+    private val lowLatency: Boolean,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val slots = Semaphore(MAX_CONNECTIONS)
@@ -91,6 +92,7 @@ internal class RelayTlsServer private constructor(
 
     private fun handle(raw: Socket) {
         try {
+            raw.tcpNoDelay = lowLatency
             val ssl = context.socketFactory.createSocket(raw, "127.0.0.1", raw.port, true) as SSLSocket
             // The raw socket is always closed by the outer owner.
             ssl.useClientMode = false
@@ -142,8 +144,11 @@ internal class RelayTlsServer private constructor(
         val header = "HTTP/1.1 $status $phrase\r\nConnection: $connection\r\nCache-Control: no-store\r\n" +
             "Content-Type: ${PersonalVpnRendezvousHttps.MEDIA_TYPE}\r\nContent-Length: ${body.size}\r\n\r\n"
         socket.outputStream.apply {
-            write(header.encodeToByteArray())
-            write(body)
+            if (lowLatency) write(header.encodeToByteArray() + body)
+            else {
+                write(header.encodeToByteArray())
+                write(body)
+            }
             flush()
         }
     }
@@ -162,12 +167,14 @@ internal class RelayTlsServer private constructor(
         const val MAX_HEADER_LINES = 32
         const val MAX_REQUESTS = 32
         const val REUSE_HEADER = "X-DPpass-Relay-Reuse"
-        fun start(port: Int, context: SSLContext, api: PersonalVpnRelayApi, deadlineMillis: Long = 10_000): RelayTlsServer {
+        fun start(port: Int, context: SSLContext, api: PersonalVpnRelayApi, deadlineMillis: Long = 10_000,
+            lowLatency: Boolean = true,
+        ): RelayTlsServer {
             require(port in 0..65535 && deadlineMillis in 250..15_000)
             val listener = ServerSocket()
             try {
                 listener.bind(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port), MAX_CONNECTIONS)
-                return RelayTlsServer(listener, context, api, deadlineMillis).also { it.acceptor.start() }
+                return RelayTlsServer(listener, context, api, deadlineMillis, lowLatency).also { it.acceptor.start() }
             } catch (e: Exception) {
                 listener.close()
                 throw e

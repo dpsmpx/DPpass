@@ -325,3 +325,16 @@ uses fixed loopback, and opens a new connection only before the next
 operation following a confirmed close. Tests report handshake counts
 and timing for the same three-request duplex baseline. Android network
 binding and cancellable persistent transport integration are still open.
+
+### B5.25: persistent transport latency regression experiment
+
+CI 822b363 was green, but persistent medians were 163.968, 164.094,
+164.034 and 164.022 ms at 64/512/1420/2048 bytes. The fixed delay
+suggests TCP delayed ACK/Nagle, not TLS handshake cost. Enable
+TCP_NODELAY at each endpoint and write the bounded HTTP header and
+body together. The old split-write/Nagle path remains an explicit
+benchmark control, not a CLI option. Run both in the same CI job
+and report median, max and new handshake counts. Also run the native
+WireGuard fixture over persistent CLI transport with unchanged
+handshake and payload assertions. No numeric speedup claimed before
+CI evidence. Android continues its proven HTTPS path.

@@ -105,7 +105,11 @@ class RelayTlsServerTest {
         }
     }
 
-    @Test fun nativeWireGuardPayloadThroughActualCliListener() {
+    @Test fun nativeWireGuardPayloadThroughActualCliListener() = nativeFixture(false)
+
+    @Test fun nativeWireGuardPayloadThroughPersistentCliListener() = nativeFixture(true)
+
+    private fun nativeFixture(persistent: Boolean) {
         val binary = System.getenv("DPPASS_RELAY_FIXTURE_BINARY")
         assumeTrue(binary != null, "native fixture built explicitly by Linux CI")
         tls { serverContext, clientContext ->
@@ -113,9 +117,18 @@ class RelayTlsServerTest {
             RelayOperator(relay).use { operator ->
                 RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay)).use { listener ->
                     val origin = "https://127.0.0.1:${listener.port}"
-                    fun transport(secret: Secret) = assertNotNull(PersonalVpnRelayHttps.createBound(origin, secret) {
-                        (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
-                    })
+                    val persistentOwners = ArrayList<RelayPersistentTransport>()
+                    fun transport(secret: Secret): PersonalVpnRelaySession.Transport {
+                        if (persistent) return RelayPersistentTransport(listener.port, secret, clientContext).also { persistentOwners.add(it) }
+                        val https = assertNotNull(PersonalVpnRelayHttps.createBound(origin, secret) {
+                            (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
+                        })
+                        return object : PersonalVpnRelaySession.Transport {
+                            override val duplex = true
+                            override fun attach() = https.attach()
+                            override fun exchange(kind: Kind, payload: ByteArray) = https.exchange(kind, payload)
+                        }
+                    }
                     val child = ProcessBuilder(checkNotNull(binary), "-test.run=^TestPersonalVpnRelayExternalFixture$", "-test.timeout=50s")
                         .apply {
                             environment()["DPPASS_RELAY_FIXTURE_CHILD"] = "1"
@@ -159,9 +172,10 @@ class RelayTlsServerTest {
                                     assertTrue(lines.contains("PAYLOAD_OK"))
                                     assertTrue(forwarded >= 4)
                                     val metrics = assertNotNull(lines.singleOrNull { it.matches(Regex("RELAY_METRICS tcp_connect_echo_ms=[0-9]+ udp_echo_ms=[0-9]+ dns_ms=[0-9]+")) })
-                                    println("CLI_WIREGUARD $metrics forwarded=$forwarded")
+                                    val label = if (persistent) "CLI_WIREGUARD_PERSISTENT" else "CLI_WIREGUARD"
+                                    println("$label $metrics forwarded=$forwarded handshakes=${listener.completedHandshakes}")
                                     assertTrue(operator.revoke(id))
-                                    assertNull(transport(pair.clientCapability).exchange(Kind.RECEIVE))
+                                    assertEquals(PersonalVpnRelaySession.State.FAILED, client.step().state)
                                 }
                             }
                         }
@@ -170,6 +184,7 @@ class RelayTlsServerTest {
                             child.destroyForcibly()
                             child.waitFor(5, TimeUnit.SECONDS)
                         }
+                        persistentOwners.forEach { it.close() }
                         output.close()
                         reader.shutdownNow()
                     }
@@ -227,11 +242,16 @@ class RelayTlsServerTest {
     }
 
     @Test fun explicitPersistentTransportReusesTlsAndRotatesOnlyAfterConfirmedClose() = tls { serverContext, clientContext ->
+        comparePersistent(serverContext, clientContext, false)
+        comparePersistent(serverContext, clientContext, true)
+    }
+
+    private fun comparePersistent(serverContext: SSLContext, clientContext: SSLContext, lowLatency: Boolean) {
         PersonalVpnRelay().use { relay ->
             val pair = assertNotNull(relay.provision(key(5), key(6)))
-            RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay)).use { listener ->
-                RelayPersistentTransport(listener.port, pair.clientCapability, clientContext).use { a ->
-                    RelayPersistentTransport(listener.port, pair.serverCapability, clientContext).use { b ->
+            RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay), lowLatency = lowLatency).use { listener ->
+                RelayPersistentTransport(listener.port, pair.clientCapability, clientContext, lowLatency).use { a ->
+                    RelayPersistentTransport(listener.port, pair.serverCapability, clientContext, lowLatency).use { b ->
                         assertTrue(a.attach())
                         assertTrue(b.attach())
                         for (size in listOf(64, 512, 1420, 2048)) {
@@ -248,7 +268,8 @@ class RelayTlsServerTest {
                                 samples.add(TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - start))
                             }
                             samples.sort()
-                            println("CLI_RELAY_PERSISTENT bytes=$size samples=8 median_us=${(samples[3] + samples[4]) / 2} max_us=${samples.last()} new_handshakes=${listener.completedHandshakes - before}")
+                            val label = if (lowLatency) "CLI_RELAY_PERSISTENT_NODELAY" else "CLI_RELAY_PERSISTENT_CONTROL"
+                            println("$label bytes=$size samples=8 median_us=${(samples[3] + samples[4]) / 2} max_us=${samples.last()} new_handshakes=${listener.completedHandshakes - before}")
                         }
                         // 2 initial handshakes plus at least one bounded rotation.
                         assertTrue(listener.completedHandshakes in 3..6)

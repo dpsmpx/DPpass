@@ -26,6 +26,7 @@ internal class RelayPersistentTransport(
     private val port: Int,
     private val credential: Secret,
     private val context: SSLContext,
+    private val lowLatency: Boolean = true,
 ) : PersonalVpnRelaySession.Transport, AutoCloseable {
     override val duplex = true
     private var raw: Socket? = null
@@ -67,6 +68,7 @@ internal class RelayPersistentTransport(
         val socket = Socket()
         raw = socket
         socket.connect(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port), 3_000)
+        socket.tcpNoDelay = lowLatency
         socket.soTimeout = 12_000
         val ssl = context.socketFactory.createSocket(socket, "127.0.0.1", port, true) as SSLSocket
         ssl.sslParameters = ssl.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
@@ -85,8 +87,11 @@ internal class RelayPersistentTransport(
                 "Authorization: Bearer ${credential.reveal()}\r\nContent-Type: application/octet-stream\r\n" +
                 "Content-Length: ${body.size}\r\nConnection: keep-alive\r\n${RelayTlsServer.REUSE_HEADER}: 1\r\n\r\n"
             ssl.outputStream.apply {
-                write(header.encodeToByteArray())
-                write(body)
+                if (lowLatency) write(header.encodeToByteArray() + body)
+                else {
+                    write(header.encodeToByteArray())
+                    write(body)
+                }
                 flush()
             }
             val reply = readPersistentReply(checkNotNull(input)) ?: throw IOException("invalid relay reply")

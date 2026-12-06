@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, low-latency persistent TLS): CI 822b363 7/7 PASS,
+but persistent median ~164 ms at all sizes vs duplex 28.979–110.495
+ms. Likely Nagle/delayed ACK interaction, not yet proven. Default
+TCP_NODELAY on both accepted TCP socket and CLI client, single
+bounded TLS write for HTTP header plus body; old behavior retained
+only as an explicit comparative fixture. Same-run A/B timing and
+native WG TCP/UDP/DNS over persistent CLI transport now tested.
+No Android switch until results are confirmed. New CI pending.
+
 B5.25 (D-190, explicit TLS reuse laboratory): CI b088365 7/7 PASS.
 Same-run duplex medians reduced 25.6/34.6/35.0/61.0% at
 64/512/1420/2048 bytes. Native TCP connect+echo 1030 ms, UDP echo
