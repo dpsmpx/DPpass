@@ -164,6 +164,12 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
         return retire(channel.pair)
     }
 
+    /** Local operator membership check; also retires expired entries. */
+    @Synchronized fun contains(pair: PairHandle): Boolean {
+        expire(clock.nowMillis())
+        return pairs.containsKey(pair)
+    }
+
     /** Trusted local administration only, not a remote operation. */
     @Synchronized fun revoke(pair: PairHandle): Boolean {
         expire(clock.nowMillis())

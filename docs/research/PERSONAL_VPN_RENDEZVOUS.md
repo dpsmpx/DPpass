@@ -253,3 +253,16 @@ the storage lease on uncertain native cleanup. Stale/failed or stopped
 sessions retire locally; operator revoke/TTL handles remote cleanup.
 Existing limited destination policy remains unchanged. No public relay
 operator deployment or physical acceptance yet.
+
+### B5.25: local relay operator
+
+Build the existing CLI with `./gradlew :cli:installDist`. From a trusted
+interactive terminal run `cli/build/install/dppass-cli/bin/dppass-cli relay serve <tls.p12> <port>`.
+The PKCS12 password is read without echo. The local commands are
+`issue <server-public-key> <client-public-key>`, `revoke <id>`, and `quit`.
+The operator sees role capabilities once and must transfer them separately
+through a trusted channel. Pair lifetime is ten minutes, with no disk
+persistence; exit revokes all pairs. No HTTP administration or keys in URLs.
+The listener binds only 127.0.0.1. JDK HttpServer has no portable strict
+connection read deadlines: do not expose it directly or via reverse proxy.
+This is a local executable test host, not a production remote relay.

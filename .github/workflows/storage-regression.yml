@@ -15,6 +15,7 @@ on:
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PersonalVpn*Test.kt'
       - 'tools/xray/bridge/personal_vpn_relay_fixture_test.go'
       - 'tools/xray/jni/jni.go'
+      - 'cli/**'
       - 'tests/integration/src/xrayJni/**'
       - '.github/workflows/storage-regression.yml'
 permissions:
@@ -41,6 +42,7 @@ jobs:
         env:
           DPPASS_RELAY_FIXTURE_BINARY: ${{ runner.temp }}/dppass-relay-fixture
       - run: bash tools/ci/gradle-resolution-retry.sh :engine:test --tests '*PersonalVpn*Test'
+      - run: bash tools/ci/gradle-resolution-retry.sh :cli:test
       - name: Build host JNI relay test library
         working-directory: tools/xray
         run: |

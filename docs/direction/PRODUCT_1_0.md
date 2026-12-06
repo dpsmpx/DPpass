@@ -392,6 +392,14 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, relay operator CLI): local interactive TLS listener,
+explicit pair issue/revoke, independent one-time role tokens, volatile
+registry and expired label pruning, strict HTTP data-path admission,
+bounded worker pool and targeted CLI tests in existing CI. CI 0b7a7a8
+6/7 PASS, Android APK blocked by Maven 429. New CI pending. Listener
+is loopback only; not a public deployment. Remote connection deadlines,
+operator deployment and real CGNAT remain open.
+
 B5.25 (D-190, Android server candidate): version-3 protected worker
 document requires one approved WG peer and exact loopback ingress
 in Kotlin and Go. Separate server relay ticket, bound physical HTTPS,

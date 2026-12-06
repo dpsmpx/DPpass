@@ -112,7 +112,7 @@ internal object BrokerCli {
         } finally { key.fill(0) }
     }
 
-    private fun tlsContext(file: File, password: CharArray): SSLContext {
+    internal fun tlsContext(file: File, password: CharArray): SSLContext {
         val keys = KeyStore.getInstance("PKCS12")
         file.inputStream().use { keys.load(it, password) }
         val manager = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
@@ -126,14 +126,20 @@ internal class BrokerHttpRequest(val path: String, val credential: Secret, val l
 
 internal fun brokerHttpRequest(method: String, uri: URI, headers: Headers): BrokerHttpRequest? {
     val a = PersonalVpnRendezvousBrokerApi
+    return boundedHttpRequest(method, uri, headers, setOf(a.SUBMIT, a.RECEIVE, a.CANCEL, a.POLL, a.RESPOND), a.MAX_BODY)
+}
+
+internal fun boundedHttpRequest(
+    method: String, uri: URI, headers: Headers, paths: Set<String>, maxBody: Int,
+): BrokerHttpRequest? {
     if (method != "POST" || uri.isAbsolute || uri.rawQuery != null || uri.rawFragment != null ||
-        uri.rawPath !in setOf(a.SUBMIT, a.RECEIVE, a.CANCEL, a.POLL, a.RESPOND) ||
+        uri.rawPath !in paths ||
         headers["Transfer-Encoding"] != null || headers["Content-Encoding"] != null
     ) return null
     val auth = headers["Authorization"]?.singleOrNull() ?: return null
     if (!auth.matches(Regex("Bearer [A-Za-z0-9_-]{43}"))) return null
     val length = headers["Content-Length"]?.singleOrNull()?.toIntOrNull() ?: return null
-    if (length !in 1..a.MAX_BODY || headers["Content-Type"]?.singleOrNull() != PersonalVpnRendezvousHttps.MEDIA_TYPE) return null
+    if (length !in 1..maxBody || headers["Content-Type"]?.singleOrNull() != PersonalVpnRendezvousHttps.MEDIA_TYPE) return null
     return BrokerHttpRequest(uri.rawPath, Secret(auth.removePrefix("Bearer ")), length)
 }
 
@@ -156,7 +162,14 @@ internal class BrokerLoopbackServer private constructor(
     }
 
     companion object {
-        fun start(port: Int, context: SSLContext, api: PersonalVpnRendezvousBrokerApi): BrokerLoopbackServer {
+        fun start(port: Int, context: SSLContext, api: PersonalVpnRendezvousBrokerApi): BrokerLoopbackServer =
+            start(port, context, ::brokerHttpRequest, api::post)
+
+        internal fun start(
+            port: Int, context: SSLContext,
+            parse: (String, URI, Headers) -> BrokerHttpRequest?,
+            post: (String, Secret, ByteArray) -> PersonalVpnRendezvousBrokerApi.Reply,
+        ): BrokerLoopbackServer {
             require(port in 0..65535)
             val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
             val listener = HttpsServer.create(InetSocketAddress(loop, port), 8)
@@ -169,7 +182,7 @@ internal class BrokerLoopbackServer private constructor(
                 listener.executor = workers
                 listener.createContext("/") { exchange ->
                     try {
-                        val request = brokerHttpRequest(exchange.requestMethod, exchange.requestURI, exchange.requestHeaders)
+                        val request = parse(exchange.requestMethod, exchange.requestURI, exchange.requestHeaders)
                         if (request == null) {
                             exchange.sendResponseHeaders(400, -1)
                         } else {
@@ -177,7 +190,7 @@ internal class BrokerLoopbackServer private constructor(
                             if (body.size != request.length) {
                                 exchange.sendResponseHeaders(400, -1)
                             } else {
-                                val result = api.post(request.path, request.credential, body)
+                                val result = post(request.path, request.credential, body)
                                 val response = result.body()
                                 exchange.responseHeaders.set("Cache-Control", "no-store")
                                 if (response.isEmpty()) exchange.sendResponseHeaders(result.status, -1)

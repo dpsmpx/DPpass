@@ -1,0 +1,91 @@
+package com.dpsmpx.dppass.cli
+
+import com.dpsmpx.dppass.connection.PersonalVpnRelay
+import com.dpsmpx.dppass.connection.PersonalVpnRelayApi
+import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
+import com.sun.net.httpserver.Headers
+import java.io.File
+import java.io.IOException
+import java.net.URI
+import java.security.GeneralSecurityException
+
+/** Local volatile registry, never exposed via HTTP. Labels are local only. */
+internal class RelayOperator(private val relay: PersonalVpnRelay) : AutoCloseable {
+    private val handles = LinkedHashMap<Int, PersonalVpnRelay.PairHandle>()
+    private var next = 1
+
+    @Synchronized fun issue(server: String, client: String): Pair<Int, PersonalVpnRelay.Provision>? {
+        handles.entries.removeAll { !relay.contains(it.value) }
+        if (next == Int.MAX_VALUE || handles.size >= PersonalVpnRelay.MAX_PAIRS) return null
+        val pair = relay.provision(server, client) ?: return null
+        val id = next++
+        handles[id] = pair.pair
+        return id to pair
+    }
+
+    @Synchronized fun revoke(id: Int): Boolean {
+        val handle = handles.remove(id) ?: return false
+        return relay.revoke(handle)
+    }
+
+    @Synchronized override fun close() {
+        handles.clear()
+        relay.close()
+    }
+}
+
+internal fun relayHttpRequest(method: String, uri: URI, headers: Headers): BrokerHttpRequest? =
+    boundedHttpRequest(method, uri, headers, setOf(PersonalVpnRelayApi.ATTACH, PersonalVpnRelayApi.EXCHANGE),
+        PersonalVpnRelayFrames.MAX_FRAME_BYTES)
+
+/** Trusted local laboratory only: no public exposure or remote administration. */
+internal object RelayCli {
+    fun run(args: List<String>): Int {
+        if (args.size != 3 || args[0] != "serve") throw UsageError("relay serve <tls.p12> <port>")
+        val port = args[2].toIntOrNull()?.takeIf { it in 1024..65535 }
+            ?: throw UsageError("порт relay: 1024..65535")
+        val console = System.console() ?: run {
+            System.err.println("relay требуется интерактивный терминал")
+            return 1
+        }
+        return try {
+            val password = console.readPassword("Пароль TLS PKCS12: ") ?: return 1
+            val tls = try { BrokerCli.tlsContext(File(args[1]), password) } finally { password.fill(' ') }
+            val relay = PersonalVpnRelay()
+            RelayOperator(relay).use { operator ->
+                BrokerLoopbackServer.start(port, tls, ::relayHttpRequest, PersonalVpnRelayApi(relay)::post).use { listener ->
+                    console.printf("Relay HTTPS: 127.0.0.1:%d (только loopback)%n", listener.port)
+                    console.printf("Команды: issue <server-public-key> <client-public-key>, revoke <id>, quit%n")
+                    while (true) {
+                        val line = console.readLine("relay> ") ?: break
+                        val fields = line.trim().split(Regex("\\s+"))
+                        when {
+                            fields == listOf("quit") -> break
+                            fields.size == 3 && fields[0] == "issue" -> {
+                                val issued = operator.issue(fields[1], fields[2])
+                                if (issued == null) console.printf("Пара не создана.%n")
+                                else {
+                                    val (id, pair) = issued
+                                    console.printf("Пара %d; срок 10 минут. Передайте токены отдельно защищённым способом.%n", id)
+                                    console.printf("CLIENT: %s%nSERVER: %s%n", pair.clientCapability.reveal(), pair.serverCapability.reveal())
+                                }
+                            }
+                            fields.size == 2 && fields[0] == "revoke" -> {
+                                val id = fields[1].toIntOrNull()
+                                console.printf(if (id != null && operator.revoke(id)) "Пара отозвана.%n" else "Пара не найдена.%n")
+                            }
+                            else -> console.printf("Неизвестная команда.%n")
+                        }
+                    }
+                }
+            }
+            0
+        } catch (_: IOException) {
+            System.err.println("операция relay не выполнена")
+            1
+        } catch (_: GeneralSecurityException) {
+            System.err.println("TLS-конфигурация не подтверждена")
+            1
+        }
+    }
+}
