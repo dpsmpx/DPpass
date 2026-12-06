@@ -29,7 +29,7 @@ import javax.net.ssl.SSLSocket
  * Bounded HTTP/1.1 requests per TLS connection; explicit role-bound reuse. Deadline starts at
  * accept, includes handshake/read/write, and closes the underlying TCP
  * socket (not an SSL close_notify that could itself wait on the peer).
- * No public bind, remote administration or proxy support.
+ * Default loopback; explicit owned IPv4 only. No remote administration.
  */
 internal class RelayTlsServer private constructor(
     private val listener: ServerSocket,
@@ -40,6 +40,7 @@ internal class RelayTlsServer private constructor(
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val slots = Semaphore(MAX_CONNECTIONS)
+    private val sourceSlots = RelaySourceSlots()
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val workers = Executors.newFixedThreadPool(MAX_CONNECTIONS) { task ->
         Thread(task, "dppass-relay-tls").apply { isDaemon = true }
@@ -56,6 +57,11 @@ internal class RelayTlsServer private constructor(
         while (!closed.get()) {
             val raw = try { listener.accept() } catch (_: IOException) { break }
             if (!slots.tryAcquire()) {
+                closeSocket(raw)
+                continue
+            }
+            if (!sourceSlots.acquire(raw.inetAddress)) {
+                slots.release()
                 closeSocket(raw)
                 continue
             }
@@ -87,13 +93,14 @@ internal class RelayTlsServer private constructor(
     private fun release(raw: Socket) {
         closeSocket(raw)
         sockets.remove(raw)
+        sourceSlots.release(raw.inetAddress)
         slots.release()
     }
 
     private fun handle(raw: Socket) {
         try {
             raw.tcpNoDelay = lowLatency
-            val ssl = context.socketFactory.createSocket(raw, "127.0.0.1", raw.port, true) as SSLSocket
+            val ssl = context.socketFactory.createSocket(raw, raw.inetAddress.hostAddress, raw.port, true) as SSLSocket
             // The raw socket is always closed by the outer owner.
             ssl.useClientMode = false
             ssl.enabledProtocols = ssl.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
@@ -163,17 +170,20 @@ internal class RelayTlsServer private constructor(
 
     companion object {
         const val MAX_CONNECTIONS = 8
+        const val MAX_SOURCE_CONNECTIONS = 4
         const val MAX_HEADER_BYTES = 8192
         const val MAX_HEADER_LINES = 32
         const val MAX_REQUESTS = 32
         const val REUSE_HEADER = "X-DPpass-Relay-Reuse"
         fun start(port: Int, context: SSLContext, api: PersonalVpnRelayApi, deadlineMillis: Long = 10_000,
-            lowLatency: Boolean = true,
+            lowLatency: Boolean = true, bindAddress: InetAddress = RelayListenAddress.loopback,
         ): RelayTlsServer {
             require(port in 0..65535 && deadlineMillis in 250..15_000)
+            require(bindAddress == RelayListenAddress.loopback ||
+                (RelayListenAddress.parse(bindAddress.hostAddress) == bindAddress && RelayListenAddress.owned(bindAddress)))
             val listener = ServerSocket()
             try {
-                listener.bind(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port), MAX_CONNECTIONS)
+                listener.bind(InetSocketAddress(bindAddress, port), MAX_CONNECTIONS)
                 return RelayTlsServer(listener, context, api, deadlineMillis, lowLatency).also { it.acceptor.start() }
             } catch (e: Exception) {
                 listener.close()
@@ -184,6 +194,25 @@ internal class RelayTlsServer private constructor(
         private fun closeSocket(socket: Socket) {
             try { socket.close() } catch (_: IOException) { }
         }
+    }
+}
+
+/** Only active admitted connections occupy entries, bounded by the
+ * listener-wide semaphore. No growing IP history or persistent logging.
+ */
+internal class RelaySourceSlots {
+    private val counts = HashMap<InetAddress, Int>()
+
+    @Synchronized fun acquire(address: InetAddress): Boolean {
+        val count = counts[address] ?: 0
+        if (count >= RelayTlsServer.MAX_SOURCE_CONNECTIONS || counts.values.sum() >= RelayTlsServer.MAX_CONNECTIONS) return false
+        counts[address] = count + 1
+        return true
+    }
+
+    @Synchronized fun release(address: InetAddress) {
+        val count = counts[address] ?: return
+        if (count <= 1) counts.remove(address) else counts[address] = count - 1
     }
 }
 

@@ -57,23 +57,31 @@ internal fun relayLifetime(minutes: String?): Long? =
     if (minutes == null) PersonalVpnRelay.PAIR_TTL_MS
     else minutes.toLongOrNull()?.takeIf { it in 10..480 && it.toString() == minutes }?.times(60_000L)
 
-/** Trusted local laboratory only: no public exposure or remote administration. */
+/** Explicit operator-owned candidate. No remote administration or autostart. */
 internal object RelayCli {
     fun run(args: List<String>): Int {
-        if (args.size != 3 || args[0] != "serve") throw UsageError("relay serve <tls.p12> <port>")
+        if (args.size !in setOf(3, 5) || args[0] != "serve" || (args.size == 5 && args[3] != "--bind"))
+            throw UsageError("relay serve <tls.p12> <port> [--bind <owned-ipv4>]")
         val port = args[2].toIntOrNull()?.takeIf { it in 1024..65535 }
             ?: throw UsageError("порт relay: 1024..65535")
+        val bindAddress = if (args.size == 3) RelayListenAddress.loopback else
+            RelayListenAddress.external(args[4]) ?: throw UsageError("relay: требуется точный IPv4 активного локального интерфейса")
         val console = System.console() ?: run {
             System.err.println("relay требуется интерактивный терминал")
             return 1
+        }
+        if (bindAddress != RelayListenAddress.loopback) {
+            console.printf("Внешний TLS listener на %s:%d. Убедитесь в настройке firewall и доверенного сертификата.%n", bindAddress.hostAddress, port)
+            if (console.readLine("Введите YES для запуска: ") != "YES") return 1
         }
         return try {
             val password = console.readPassword("Пароль TLS PKCS12: ") ?: return 1
             val tls = try { BrokerCli.tlsContext(File(args[1]), password) } finally { password.fill(' ') }
             val relay = PersonalVpnRelay()
             RelayOperator(relay).use { operator ->
-                RelayTlsServer.start(port, tls, PersonalVpnRelayApi(relay)).use { listener ->
-                    console.printf("Relay HTTPS: 127.0.0.1:%d (только loopback)%n", listener.port)
+                RelayTlsServer.start(port, tls, PersonalVpnRelayApi(relay), bindAddress = bindAddress).use { listener ->
+                    console.printf("Relay HTTPS: %s:%d (%s)%n", bindAddress.hostAddress, listener.port,
+                        if (bindAddress == RelayListenAddress.loopback) "loopback" else "явный внешний listener")
                     console.printf("Команды: issue|issue-recoverable <server-public-key> <client-public-key> [10..480 min], list, revoke <id>, quit%n")
                     while (true) {
                         val line = console.readLine("relay> ") ?: break
@@ -113,6 +121,9 @@ internal object RelayCli {
                 }
             }
             0
+        } catch (_: IllegalArgumentException) {
+            System.err.println("адрес или конфигурация relay больше не подтверждены")
+            1
         } catch (_: IOException) {
             System.err.println("операция relay не выполнена")
             1

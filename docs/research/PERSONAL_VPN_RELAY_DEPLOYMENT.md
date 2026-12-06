@@ -1,0 +1,44 @@
+# Personal VPN relay: remote-host candidate (B5.30)
+
+The relay is an opaque datagram mailbox for explicitly approved
+WireGuard pairs, not a VPN exit or a general HTTP proxy. Default
+listener remains 127.0.0.1. The experimental CLI can select an
+exact owned IPv4 on a remote host only with an interactive YES
+confirmation. No server has been deployed by this change.
+
+## Operator checklist
+
+- Use a dedicated unprivileged account and an isolated host.
+- Obtain a trusted TLS certificate for the exact HTTPS hostname
+  clients will use; keep the private key in a restricted PKCS12
+  file. Do not disable hostname or certificate validation.
+- Select an IPv4 actually assigned to an active interface. A host
+  behind NAT must separately configure its own inbound routing.
+  Do not bind a wildcard address. Restrict access at the host
+  firewall wherever practical.
+- Build the verified CLI distribution via the repository's existing
+  Gradle tooling. Run the existing CLI relay serve command with
+  the TLS file and port; optional --bind selects the exact address.
+  Use an interactive terminal, not a logfile or unattended service.
+- Create a recoverable pair locally using the two approved public
+  keys, a bounded lifetime, and separate confidential delivery of
+  CLIENT and SERVER tokens. Do not place secrets in shell history,
+  command-line arguments, logs, screenshots or URLs.
+- Check list and revoke locally. There are no HTTP issue/list/revoke
+  endpoints. Closing the process invalidates every pair.
+- Use matching trusted HTTPS origin in both Android developer
+  candidates. Start with relay-only mode; record payload results,
+  then test DIRECT/AUTO with the confirmed dual server if applicable.
+- Test revocation, expired tokens, incorrect TLS hostname,
+  connection capacity and network changes before considering release.
+
+## Admission and remaining work
+
+Eight active TLS connections globally, four from any one source IP,
+32 requests per connection, bounded headers/body/deadline. Per-source
+entries exist only while admitted sockets are open. This is not a
+distributed DDoS defense; shared NAT addresses can compete for slots.
+Use firewall/hosting controls. No remote management, certificate
+automation, persistence, system service, public endpoint, or real
+CGNAT acceptance is supplied by this commit. No production readiness
+claim; external interface tests are local-host tests.

@@ -21,6 +21,32 @@ class RelayCliTest {
     }
     private fun key(n: Int) = Base64.getEncoder().encodeToString(ByteArray(32) { n.toByte() })
 
+    @Test fun explicitExternalBindRejectsWildcardAndAmbiguousAddresses() {
+        for (invalid in listOf("0.0.0.0", "127.0.0.1", "127.0.0.2", "169.254.1.1",
+            "224.0.0.1", "255.255.255.255", "192.168.01.1", "localhost", "::1", "10.1.2", "+10.1.2.3")) {
+            assertNull(RelayListenAddress.parse(invalid))
+        }
+        assertEquals("192.168.1.12", RelayListenAddress.parse("192.168.1.12")?.hostAddress)
+        assertEquals("8.8.8.8", RelayListenAddress.parse("8.8.8.8")?.hostAddress)
+        assertNull(RelayListenAddress.external("0.0.0.0"))
+    }
+
+    @Test fun sourceAdmissionIsBoundedAndReleasesCapacity() {
+        val gate = RelaySourceSlots()
+        val a = assertNotNull(RelayListenAddress.parse("192.168.1.12"))
+        val b = assertNotNull(RelayListenAddress.parse("192.168.1.13"))
+        val c = assertNotNull(RelayListenAddress.parse("192.168.1.14"))
+        repeat(RelayTlsServer.MAX_SOURCE_CONNECTIONS) { assertTrue(gate.acquire(a)) }
+        assertFalse(gate.acquire(a))
+        repeat(RelayTlsServer.MAX_SOURCE_CONNECTIONS) { assertTrue(gate.acquire(b)) }
+        assertFalse(gate.acquire(c))
+        gate.release(a)
+        assertTrue(gate.acquire(c))
+        gate.release(c)
+        assertTrue(gate.acquire(a))
+        assertFalse(gate.acquire(a))
+    }
+
     @Test fun onlyRelayDataPathsAndBoundedBodies() {
         assertNotNull(relayHttpRequest("POST", URI("/v1/relay/attach"), headers()))
         assertNotNull(relayHttpRequest("POST", URI("/v1/relay/renew"), headers()))

@@ -392,6 +392,17 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.30 (remote relay host candidate): 4311762 CI 6/7 PASS,
+Subscription fetch blocked by Maven 429. Explicit owned IPv4
+listener option with interactive confirmation; loopback default
+unchanged. No wildcard, hostname resolution or remote admin.
+Bound active TLS connections per source (4) and globally (8),
+no retained address history. CLI help, tests and deployment
+checklist added. TLS hostname verification remains mandatory.
+No deployment performed; real remote/CGNAT acceptance and
+production abuse protection remain open. New CI pending.
+See [deployment checklist](../research/PERSONAL_VPN_RELAY_DEPLOYMENT.md).
+
 B5.29 (bounded client return to DIRECT): 9409a43 CI 7/7 PASS
 after retry of Maven 429 jobs. New explicit return checkbox
 requires recovery secret; one break-before-make trial per

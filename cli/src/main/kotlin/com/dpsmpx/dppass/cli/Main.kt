@@ -68,8 +68,8 @@ private const val USAGE = """dppass-cli <команда> [параметры]
         локальный диагностический отчёт
   rendezvous-broker <serve|register|issue|revoke|remove> ...
         локальный HTTPS-брокер (см. docs/research/PERSONAL_VPN_RENDEZVOUS.md)
-  relay serve <tls.p12> <port>
-        локальный HTTPS relay (эксперимент, интерактивный оператор)
+  relay serve <tls.p12> <port> [--bind <owned-ipv4>]
+        HTTPS relay (эксперимент, loopback по умолчанию, интерактивный оператор)
   bench [--rules N]
         замер разбора, проверки, компиляции и решений маршрутизации"""
 

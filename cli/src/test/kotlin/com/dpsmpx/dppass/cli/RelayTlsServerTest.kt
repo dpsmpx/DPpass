@@ -79,6 +79,27 @@ class RelayTlsServerTest {
         }
     }
 
+    @Test fun explicitOwnedInterfaceBindUsesSameTlsAuthorization() = tls { serverContext, clientContext ->
+        val address = java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp }.flatMap { it.inetAddresses.toList() }
+            .firstOrNull { RelayListenAddress.parse(it.hostAddress) == it }
+        assumeTrue(address != null, "requires an active non-loopback IPv4")
+        val bind = checkNotNull(address)
+        PersonalVpnRelay().use { relay ->
+            val pair = assertNotNull(relay.provision(key(1), key(2)))
+            RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay), bindAddress = bind).use { server ->
+                // The fixture certificate only covers 127.0.0.1; verify
+                // normal hostname checks reject the external address.
+                val origin = "https://${bind.hostAddress}:${server.port}"
+                val transport = assertNotNull(PersonalVpnRelayHttps.createBound(origin, pair.clientCapability) {
+                    (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
+                })
+                assertFalse(transport.attach())
+                assertEquals(PersonalVpnRelay.Admission.WAITING, relay.status(pair.pair)?.client)
+            }
+        }
+    }
+
     @Test fun stalledHandshakeAndBodyAreRetired() = tls { serverContext, clientContext ->
         PersonalVpnRelay().use { relay ->
             RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay), 2_000).use { server ->
