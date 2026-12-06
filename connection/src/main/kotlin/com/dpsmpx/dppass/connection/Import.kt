@@ -88,7 +88,7 @@ object ImportClassifier {
                 ),
             )
         }
-        val external = root?.let { it["outbounds"] != null || it["proxies"] != null || it["protocol"] != null || it["type"] != null } == true
+        val external = root?.let { it["outbounds"] != null || it["proxies"] != null || it["protocol"] != null || it["type"] != null || (it["version"] != null && it["servers"] != null) } == true
         if (!external && HappRouting.looksLike(t)) return ImportKind.HappRouting(t)
         if (RelayLink.looksLike(t)) {
             return when (val r = RelayLink.parse(t)) {

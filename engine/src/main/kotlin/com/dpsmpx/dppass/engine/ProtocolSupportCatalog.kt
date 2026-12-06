@@ -9,6 +9,7 @@ enum class ImportDialect(val label: String) {
     X_RAY("Xray JSON"),
     SING_BOX("sing-box JSON"),
     CLASH("Clash/Mihomo YAML/JSON"),
+    SIP008("Shadowsocks SIP008 JSON"),
     WG_CONF("WireGuard CONF"),
     DP_PASS("DPpass JSON"),
 }
@@ -40,7 +41,7 @@ object ProtocolSupportCatalog {
         ProtocolSupportRow("VLESS / REALITY / Vision", ProtocolKind.VLESS, standard, UdpSupport.CONDITIONAL),
         ProtocolSupportRow("VMess AEAD + TLS", ProtocolKind.VMESS, standard, UdpSupport.CAPABLE),
         ProtocolSupportRow("Trojan", ProtocolKind.TROJAN, standard, UdpSupport.CAPABLE),
-        ProtocolSupportRow("Shadowsocks AEAD / SS-2022", ProtocolKind.SHADOWSOCKS, standard, UdpSupport.CAPABLE),
+        ProtocolSupportRow("Shadowsocks AEAD / SS-2022", ProtocolKind.SHADOWSOCKS, standard + ImportDialect.SIP008, UdpSupport.CAPABLE),
         ProtocolSupportRow("Hysteria 2", ProtocolKind.HYSTERIA2, standard, UdpSupport.CAPABLE),
         ProtocolSupportRow("WireGuard", ProtocolKind.WIREGUARD, standard - ImportDialect.URI + ImportDialect.WG_CONF, UdpSupport.CAPABLE),
         ProtocolSupportRow("SOCKS5", ProtocolKind.SOCKS5, standard, UdpSupport.CONDITIONAL),

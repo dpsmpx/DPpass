@@ -7,11 +7,11 @@
 |---|---|---|
 | VLESS, REALITY, XTLS Vision | Xray, поддерживаемые комбинации транспорта и TLS | URI, документ DPpass |
 | Trojan | Xray | URI, документ DPpass |
-| Shadowsocks 2022 | Xray, три метода BLAKE3 | SIP002 URI, документ DPpass |
+| Shadowsocks 2022 | Xray, три метода BLAKE3 | SIP002/legacy URI, SIP008 JSON без плагинов, документ DPpass |
 | Hysteria 2 | Xray, либо клиент Hysteria 2 upstream с системным TLS и IP-адресом endpoint | URI и документ DPpass. Выбор upstream явный |
 | SOCKS5 | Xray, сопряжённый шлюз в локальной сети | Сопряжение, документ DPpass |
 | VMess AEAD с TLS | Xray | URI, Xray/sing-box JSON, Clash/Mihomo |
-| Классические AEAD Shadowsocks | Xray, AES-GCM и ChaCha20-Poly1305 | SIP002 URI, Xray/sing-box JSON, Clash/Mihomo |
+| Классические AEAD Shadowsocks | Xray, AES-GCM и ChaCha20-Poly1305 | SIP002/legacy URI, SIP008 JSON без плагинов, Xray/sing-box JSON, Clash/Mihomo |
 | TUIC, AnyTLS, NaiveProxy | B1 | B1 |
 | WireGuard | Xray с userspace WireGuard, ограничение на один peer | WireGuard CONF, Xray JSON, sing-box endpoint, Clash/Mihomo YAML/JSON (подмножества) |
 | AmneziaWG, OpenVPN | B1 | AmneziaWG CONF и OpenVPN OVPN в B1 |

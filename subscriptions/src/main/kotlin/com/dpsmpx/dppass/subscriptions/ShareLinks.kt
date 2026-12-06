@@ -110,6 +110,7 @@ object ShareLinkParser {
         if (scheme == "https-proxy") return httpsProxy(text, idPrefix)
         PLAIN_PROXIES[scheme]?.let { return plainProxy(text, idPrefix, it) }
         if (scheme == "vmess" && '@' !in text) return vmessJson(text, idPrefix)
+        if (scheme == "ss" && '@' !in text.substringBefore('#')) return legacyShadowsocks(text, idPrefix)
         val parts = split(text.substring(scheme.length + 3))
             ?: return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "ссылка $scheme:// без «секрет@хост:порт»")
         val host = Host.parse(parts.host) ?: return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "адрес сервера — не домен и не IP")
@@ -343,6 +344,24 @@ object ShareLinkParser {
      * %-кодированием (SIP002). Поддержаны методы SS-2022 и классические
      * AEAD (D-131). За пределами IR параметры вроде `plugin` отклоняются.
      */
+    private fun legacyShadowsocks(text: String, prefix: String): Outcome<ServerProfile> {
+        val rest = text.substringAfter("://")
+        val encoded = rest.substringBefore('#')
+        if ('?' in encoded) return unsupported("legacy SS: параметры")
+        val authority = decodeBase64(encoded) ?: return unsupported("legacy SS: base64")
+        val at = authority.lastIndexOf('@')
+        if (at <= 0) return unsupported("legacy SS: адрес")
+        val credentials = authority.substring(0, at)
+        val remote = authority.substring(at + 1)
+        if (':' !in credentials || remote.any { it in "/?#%" || it.isWhitespace() }) return unsupported("legacy SS: адрес или данные")
+        val user = Base64.getUrlEncoder().withoutPadding().encodeToString(credentials.toByteArray(Charsets.UTF_8))
+        val fragment = if ('#' in rest) "#" + rest.substringAfter('#') else ""
+        val parts = split("$user@$remote$fragment") ?: return unsupported("legacy SS: адрес")
+        val host = Host.parse(parts.host) ?: return unsupported("legacy SS: адрес")
+        val port = parts.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return unsupported("legacy SS: порт")
+        return shadowsocks(text, parts, Endpoint(host, port), prefix)
+    }
+
     private fun shadowsocks(text: String, parts: Parts, endpoint: Endpoint, idPrefix: String): Outcome<ServerProfile> {
         if (parts.query.isNotEmpty()) return unsupported(parts.query.keys.sorted().joinToString())
         val credentials = if (':' in parts.user) {
