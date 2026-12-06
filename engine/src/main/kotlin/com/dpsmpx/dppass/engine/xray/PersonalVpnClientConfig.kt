@@ -115,12 +115,26 @@ object PersonalVpnClientConfig {
      * subscription, imported user policy, share, split routes or key export.
      * The server assigns IPv4 only; IPv6 destinations are explicitly blocked.
      */
-    fun runtimeConfig(client: PersonalVpnIdentity, a: Assignment, expectedServerId: String): Outcome<ConfigIr> {
+    fun runtimeConfig(client: PersonalVpnIdentity, a: Assignment, expectedServerId: String): Outcome<ConfigIr> =
+        runtime(client, a, expectedServerId, null)
+
+    /** Local relay only, supplied by a trusted runtime owner. Never persist
+     * the loopback endpoint as the verified assignment or export it to QR.
+     * The caller must own the live relay and its native socket binding.
+     */
+    fun relayRuntimeConfig(
+        client: PersonalVpnIdentity, a: Assignment, expectedServerId: String, localPort: Int,
+    ): Outcome<ConfigIr> =
+        if (localPort in 1024..65535) runtime(client, a, expectedServerId, localPort) else refused()
+
+    private fun runtime(
+        client: PersonalVpnIdentity, a: Assignment, expectedServerId: String, relayPort: Int?,
+    ): Outcome<ConfigIr> {
         if (!valid(a) || client.publicKey != a.clientPublicKey || a.serverId != expectedServerId) return refused()
-        val remote = Host.parse(a.endpoint) ?: return refused()
+        val remote = Host.parse(if (relayPort == null) a.endpoint else "127.0.0.1") ?: return refused()
         val dnsHost = Host.parse(a.dnsIpv4) ?: return refused()
         val profile = ServerProfile(
-            ProfileId("personal-vpn"), "Personal VPN", Endpoint(remote, a.port),
+            ProfileId("personal-vpn"), "Personal VPN", Endpoint(remote, relayPort ?: a.port),
             ProtocolSpec.WireGuard(
                 privateKey = Secret(client.keyForCompiler()),
                 publicKey = Secret(a.serverPublicKey),

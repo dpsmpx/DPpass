@@ -182,3 +182,15 @@ local resources first and sends one DETACH only on a current generation;
 only ACCEPTED confirms retirement. Failed or stale sessions require
 local operator revoke or TTL. This owner is not yet attached to Android
 VPN Service; payload health remains separate from transport progress.
+
+### B5.25: explicit client runtime preparation
+
+Only the ephemeral WireGuard outbound endpoint becomes 127.0.0.1:port;
+verified assignment, pinned server key, client address, DNS and full
+routing policy remain unchanged. The loopback endpoint is not a valid
+assignment or QR export. Runtime preparation requires exact saved
+assignment and a single-use live relay session; existing pair/network
+checks also reject stale relay before engine start and health completion.
+The platform still must establish a trustworthy fixed native UDP source
+port and run the session pump; the normal Xray outbound currently picks
+its own source port. This is not an enabled Android relay route.

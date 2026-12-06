@@ -14,6 +14,9 @@ import com.dpsmpx.dppass.tunnel.FakeTunnelProvider
 import com.dpsmpx.dppass.tunnel.Ipv6Mode
 import com.dpsmpx.dppass.tunnel.PlatformTraits
 import kotlinx.coroutines.runBlocking
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -73,6 +76,42 @@ class PersonalVpnClientRuntimeTest {
             pair()
             assertFalse(runtime.connect(prepared, tun, noProbe, { true }).isSuccess)
         } finally { tun.close() }
+    }
+
+    @Test fun relayPreparationRequiresExactSavedPairAndOneLiveSession() = runBlocking {
+        pair()
+        val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        DatagramSocket(InetSocketAddress(loop, 0)).use { peer ->
+            DatagramSocket(InetSocketAddress(loop, 0)).use { socket ->
+                socket.connect(loop, peer.localPort)
+                val transport = object : PersonalVpnRelaySession.Transport {
+                    override fun attach() = true
+                    override fun exchange(kind: PersonalVpnRelayFrames.Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? =
+                        error("no network operations in preparation")
+                }
+                val session = assertNotNull(PersonalVpnRelaySession.start(socket, transport) { true })
+                session.use {
+                    assertFalse(runtime.prepareRelay(assignment.copy(port = 51821), session).isSuccess)
+                    val prepared = assertNotNull(runtime.prepareRelay(assignment, session).valueOrNull())
+                    assertEquals(assignment, prepared.assignment)
+                    assertEquals(assignment, pairs.load().valueOrNull()?.assignment)
+                    assertEquals(socket.localPort, prepared.ir.profiles.single().endpoint.port)
+                    assertFalse(runtime.prepareRelay(assignment, session).isSuccess)
+                    val direct = assertNotNull(runtime.prepare(assignment.serverId).valueOrNull())
+                    assertEquals(assignment.port, direct.ir.profiles.single().endpoint.port)
+                    val provider = FakeTunnelProvider()
+                    val tun = assertNotNull(provider.establish(prepared.tunnelSpec).valueOrNull())
+                    try {
+                        session.invalidate()
+                        assertFalse(runtime.connect(prepared, tun, HealthChecker { _, _ ->
+                            error("retired relay must not start")
+                        }, { true }).isSuccess)
+                        assertTrue(socket.isClosed)
+                        assertNull(core.activation.state.activeConfig)
+                    } finally { tun.close() }
+                }
+            }
+        }
     }
 
     @Test fun skippedHealthCannotReportConnected() = runBlocking {

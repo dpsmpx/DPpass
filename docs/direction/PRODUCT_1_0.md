@@ -392,6 +392,16 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, runtime preparation): explicit ephemeral loopback WG
+client IR for an exact saved assignment and one live relay session,
+single-use session claim, runtime currentness guard. No saved endpoint
+mutation, QR export or ordinary subscription activation. Tests compile
+the relay IR and reject invalid port, wrong identity/fingerprint,
+changed assignment, reused and stale relay. CI 04b2713 6/7 PASS,
+Android candidate blocked by Maven HTTP 429; new CI pending.
+Native Xray source socket ownership/binding, relay pumping, Android
+integration and physical CGNAT remain open.
+
 B5.25 (D-190, lifecycle): explicit single-worker relay session owner
 with attach/step/stop, generation guard before/after each exchange,
 callback invalidation and immediate local socket retirement, confirmed

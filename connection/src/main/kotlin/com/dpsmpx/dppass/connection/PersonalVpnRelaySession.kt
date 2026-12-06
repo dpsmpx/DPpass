@@ -19,6 +19,7 @@ class PersonalVpnRelaySession private constructor(
     private val transport: Transport,
     private val current: () -> Boolean,
     private val invalid: AtomicBoolean,
+    val localPort: Int,
 ) : AutoCloseable {
     interface Transport {
         fun attach(): Boolean
@@ -30,6 +31,7 @@ class PersonalVpnRelaySession private constructor(
     data class Step(val state: State, val upload: Result?, val download: Result?)
 
     private val status = AtomicReference(State.ACTIVE)
+    private val claimed = AtomicBoolean(false)
     val state: State get() = status.get()
 
     private fun live(): Boolean = !invalid.get() && current()
@@ -39,6 +41,12 @@ class PersonalVpnRelaySession private constructor(
         if (!live()) invalidate()
         return state == State.ACTIVE
     }
+
+    /** Single runtime preparation; an attached transport alone never
+     * proves an authenticated WireGuard connection. */
+    internal fun claimRuntime(): Boolean = checkCurrent() && claimed.compareAndSet(false, true) && checkCurrent()
+
+    internal fun runtimeCurrent(): Boolean = checkCurrent()
 
     private fun accept(result: Result): Boolean {
         if (!checkCurrent()) return false
@@ -93,6 +101,7 @@ class PersonalVpnRelaySession private constructor(
             val invalid = AtomicBoolean(false)
             fun live() = !invalid.get() && current()
             if (!live()) return null
+            val localPort = socket.localPort
             val adapter = PersonalVpnRelayDatagram.create(socket) { kind, payload ->
                 if (!live()) null
                 else transport.exchange(kind, payload).takeIf { live() }
@@ -100,7 +109,7 @@ class PersonalVpnRelaySession private constructor(
             var retained = false
             try {
                 if (!live() || !transport.attach() || !live()) return null
-                val session = PersonalVpnRelaySession(adapter, transport, current, invalid)
+                val session = PersonalVpnRelaySession(adapter, transport, current, invalid, localPort)
                 retained = true
                 return session
             } catch (_: IOException) {

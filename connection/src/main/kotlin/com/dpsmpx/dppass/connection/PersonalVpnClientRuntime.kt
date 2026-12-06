@@ -26,19 +26,35 @@ class PersonalVpnClientRuntime(
         internal val snapshot: PersonalVpnClientPairStore.Snapshot,
         internal val ir: ConfigIr,
         val tunnelSpec: TunnelSpec,
+        internal val relay: PersonalVpnRelaySession? = null,
     ) {
         internal var consumed = false
         val assignment: PersonalVpnClientConfig.Assignment get() = snapshot.pair.assignment
         val dnsPolicy: com.dpsmpx.dppass.routing.DnsPolicy get() = ir.dns
     }
 
-    fun prepare(expectedServerId: String): Outcome<Prepared> {
+    fun prepare(expectedServerId: String): Outcome<Prepared> = prepareInternal(expectedServerId, null, null)
+
+    /** Experimental entry for a trusted platform owner. Requires exact
+     * saved assignment and live one-shot relay. Native socket binding and
+     * session pumping remain the owner's responsibility. No auto-fallback. */
+    fun prepareRelay(
+        expected: PersonalVpnClientConfig.Assignment, relay: PersonalVpnRelaySession,
+    ): Outcome<Prepared> = prepareInternal(expected.serverId, expected, relay)
+
+    private fun prepareInternal(
+        expectedServerId: String, expected: PersonalVpnClientConfig.Assignment?, relay: PersonalVpnRelaySession?,
+    ): Outcome<Prepared> {
         val snapshot = when (val loaded = pairs.snapshot()) {
             is Outcome.Failure -> return loaded
             is Outcome.Success -> loaded.value ?: return refused()
         }
         val pair = snapshot.pair
-        val ir = when (val built = PersonalVpnClientConfig.runtimeConfig(pair.identity, pair.assignment, expectedServerId)) {
+        if (expected != null && pair.assignment != expected) return refused()
+        if (relay != null && !relay.runtimeCurrent()) return refused()
+        val config = if (relay == null) PersonalVpnClientConfig.runtimeConfig(pair.identity, pair.assignment, expectedServerId)
+        else PersonalVpnClientConfig.relayRuntimeConfig(pair.identity, pair.assignment, expectedServerId, relay.localPort)
+        val ir = when (val built = config) {
             is Outcome.Failure -> return built
             is Outcome.Success -> built.value
         }
@@ -47,11 +63,13 @@ class PersonalVpnClientRuntime(
             is Outcome.Success -> built.value.copy(mtu = 1420, ipv6Mode = Ipv6Mode.BLOCKED)
         }
         if (snapshot.generation !== pairs.generationToken()) return refused()
-        return Outcome.Success(Prepared(this, snapshot, ir, spec))
+        if (relay != null && !relay.claimRuntime()) return refused()
+        return Outcome.Success(Prepared(this, snapshot, ir, spec, relay))
     }
 
     private fun current(prepared: Prepared, physicalCurrent: () -> Boolean): Boolean =
-        prepared.owner === this && prepared.snapshot.generation === pairs.generationToken() && physicalCurrent()
+        prepared.owner === this && prepared.snapshot.generation === pairs.generationToken() && physicalCurrent() &&
+            (prepared.relay?.runtimeCurrent() ?: true)
 
     @Synchronized private fun claim(prepared: Prepared, handle: TunnelHandle, physicalCurrent: () -> Boolean): Boolean {
         if (prepared.consumed || !current(prepared, physicalCurrent) || handle.spec != prepared.tunnelSpec || handle.fd < 0) return false
@@ -74,7 +92,7 @@ class PersonalVpnClientRuntime(
     ): Outcome<ConnectionReport> {
         if (!claim(prepared, handle, physicalCurrent)) return refused()
         val profile = prepared.ir.profiles.single()
-        val plan = ConnectionPlan(listOf(PlannedAttempt(profile, listOf("явная сохранённая пара личного VPN"))), emptyList(), null, null)
+        val plan = ConnectionPlan(listOf(PlannedAttempt(profile, listOf(if (prepared.relay == null) "явная сохранённая пара личного VPN" else "явный локальный relay личного VPN"))), emptyList(), null, null)
         val checked = HealthChecker { session, selected ->
             if (!current(prepared, physicalCurrent)) refused()
             else {

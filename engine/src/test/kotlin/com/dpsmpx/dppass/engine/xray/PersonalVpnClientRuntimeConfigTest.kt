@@ -53,6 +53,29 @@ class PersonalVpnClientRuntimeConfigTest {
         assertEquals(JsonString(client.keyForCompiler()), settings["secretKey"])
     }
 
+    @Test fun relayOnlyChangesEphemeralEndpointAndDoesNotBroadenAssignment() {
+        val direct = assertNotNull(PersonalVpnClientConfig.runtimeConfig(client, a, a.serverId).valueOrNull())
+        val relay = assertNotNull(PersonalVpnClientConfig.relayRuntimeConfig(client, a, a.serverId, 43123).valueOrNull())
+        val p = relay.profiles.single()
+        assertEquals(direct.profiles.single().protocol, p.protocol)
+        assertEquals(direct.routing, relay.routing)
+        assertEquals(direct.dns, relay.dns)
+        val artifact = assertNotNull(XrayCompiler().compile(relay, CompilePlan(p.id, true)).valueOrNull())
+        val payload = Json.parse(artifact.payloadForEngine()) as JsonObject
+        val outbound = (payload["outbounds"] as JsonArray).items.first() as JsonObject
+        val settings = outbound["settings"] as JsonObject
+        val peer = (settings["peers"] as JsonArray).items.single() as JsonObject
+        assertEquals(JsonString("127.0.0.1:43123"), peer["endpoint"])
+        assertEquals(JsonString(a.serverPublicKey), peer["publicKey"])
+        assertFalse(PersonalVpnClientConfig.encode(a.copy(endpoint = "127.0.0.1")).isSuccess)
+        assertFalse(PersonalVpnClientConfig.runtimeConfig(client, a.copy(endpoint = "127.0.0.1"), a.serverId).isSuccess)
+        for (port in listOf(-1, 0, 1023, 65536)) {
+            assertFalse(PersonalVpnClientConfig.relayRuntimeConfig(client, a, a.serverId, port).isSuccess)
+        }
+        assertFalse(PersonalVpnClientConfig.relayRuntimeConfig(server, a, a.serverId, 43123).isSuccess)
+        assertFalse(PersonalVpnClientConfig.relayRuntimeConfig(client, a, "wrong", 43123).isSuccess)
+    }
+
     @Test fun refusesIdentityMismatchFingerprintMismatchAndInvalidEndpoint() {
         assertFalse(PersonalVpnClientConfig.runtimeConfig(server, a, a.serverId).isSuccess)
         assertFalse(PersonalVpnClientConfig.runtimeConfig(client, a, "wrong").isSuccess)
