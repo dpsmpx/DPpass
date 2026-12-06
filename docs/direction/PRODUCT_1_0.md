@@ -392,6 +392,19 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.27 (bounded long sessions): 6cd0cbf CI 6/7 PASS, Android
+candidate still running at development start. Local operator can
+explicitly choose 10–480 minutes of pair lifetime; default 10 minutes
+unchanged. Unused initial or renewed role tokens must attach within
+10 minutes, attached role persists until fixed pair expiry, revoke
+or rotation. No remote extension, same queues, rate and renewal
+limits. Local list shows remaining time and role admission without
+keys or secrets. Tests use virtual clock, including expiry and
+role recovery beyond the old lifetime. New CI pending.
+Return to DIRECT requires a separately approved dual-ingress server
+contract; current relay-only worker has no direct listener, so
+re-probing it as if DIRECT were available would be misleading.
+
 B5.26 (Android server relay recovery): d12ea77 CI 7/7 PASS.
 Server optional separate recovery credential, immutable relay admission,
 confirmed native stop and local pump retirement before new physical

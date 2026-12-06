@@ -445,3 +445,18 @@ Three recovery attempts per run; no retry on ambiguous issuance or
 live-network worker failure. Reset traffic counters on worker
 replacement, never imply that the old native session survives.
 LAN mode unchanged. No public deployment or device acceptance claim.
+
+### B5.27: explicit longer pair lifetime
+
+Local issue and issue-recoverable accept an optional canonical
+integer duration in minutes (10–480; default 10). Expiry is fixed
+at creation and enforced on every operation. An unclaimed role
+capability has an independent 10-minute attach window, including
+after renewal. Attached roles are not retired by that window;
+renewal never extends the pair or resets rate limits. Local list
+reports label, remaining seconds, role admission and renewal counts,
+not keys, secrets or addresses. Tests advance a synthetic clock to
+the exact expiry boundary; this is not an eight-hour physical soak.
+DIRECT return remains gated: relay-only native worker binds only
+loopback; a dual-ingress single-peer contract and network-bound
+handoff fixture are needed before enabling automatic DIRECT return.

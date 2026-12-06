@@ -14,13 +14,21 @@ internal class RelayOperator(private val relay: PersonalVpnRelay) : AutoCloseabl
     private val handles = LinkedHashMap<Int, PersonalVpnRelay.PairHandle>()
     private var next = 1
 
-    @Synchronized fun issue(server: String, client: String, recoverable: Boolean = false): Pair<Int, PersonalVpnRelay.Provision>? {
+    @Synchronized fun issue(server: String, client: String, recoverable: Boolean = false,
+        lifetimeMillis: Long = PersonalVpnRelay.PAIR_TTL_MS,
+    ): Pair<Int, PersonalVpnRelay.Provision>? {
         handles.entries.removeAll { !relay.contains(it.value) }
         if (next == Int.MAX_VALUE || handles.size >= PersonalVpnRelay.MAX_PAIRS) return null
-        val pair = relay.provision(server, client, recoverable) ?: return null
+        val pair = relay.provision(server, client, recoverable, lifetimeMillis) ?: return null
         val id = next++
         handles[id] = pair.pair
         return id to pair
+    }
+
+    @Synchronized fun statuses(): List<Pair<Int, PersonalVpnRelay.PairStatus>> {
+        val rows = handles.mapNotNull { (id, handle) -> relay.status(handle)?.let { id to it } }
+        handles.keys.retainAll(rows.map { it.first }.toSet())
+        return rows
     }
 
     @Synchronized fun revoke(id: Int): Boolean {
@@ -44,6 +52,11 @@ internal fun relayHttpRequest(method: String, uri: URI, headers: Headers): Broke
             PersonalVpnRelayFrames.MAX_FRAME_BYTES)
     }
 
+/** Strict local CLI duration; default 10 minutes, maximum 8 hours. */
+internal fun relayLifetime(minutes: String?): Long? =
+    if (minutes == null) PersonalVpnRelay.PAIR_TTL_MS
+    else minutes.toLongOrNull()?.takeIf { it in 10..480 && it.toString() == minutes }?.times(60_000L)
+
 /** Trusted local laboratory only: no public exposure or remote administration. */
 internal object RelayCli {
     fun run(args: List<String>): Int {
@@ -61,23 +74,33 @@ internal object RelayCli {
             RelayOperator(relay).use { operator ->
                 RelayTlsServer.start(port, tls, PersonalVpnRelayApi(relay)).use { listener ->
                     console.printf("Relay HTTPS: 127.0.0.1:%d (только loopback)%n", listener.port)
-                    console.printf("Команды: issue|issue-recoverable <server-public-key> <client-public-key>, revoke <id>, quit%n")
+                    console.printf("Команды: issue|issue-recoverable <server-public-key> <client-public-key> [10..480 min], list, revoke <id>, quit%n")
                     while (true) {
                         val line = console.readLine("relay> ") ?: break
                         val fields = line.trim().split(Regex("\\s+"))
                         when {
                             fields == listOf("quit") -> break
-                            fields.size == 3 && fields[0] in setOf("issue", "issue-recoverable") -> {
-                                val issued = operator.issue(fields[1], fields[2], fields[0] == "issue-recoverable")
+                            fields.size in 3..4 && fields[0] in setOf("issue", "issue-recoverable") -> {
+                                val lifetime = relayLifetime(fields.getOrNull(3))
+                                val issued = lifetime?.let { operator.issue(fields[1], fields[2], fields[0] == "issue-recoverable", it) }
                                 if (issued == null) console.printf("Пара не создана.%n")
                                 else {
                                     val (id, pair) = issued
-                                    console.printf("Пара %d; срок 10 минут. Передайте токены отдельно защищённым способом.%n", id)
+                                    console.printf("Пара %d; срок %d мин. Подключение токена в течение 10 мин. Передайте токены отдельно защищённым способом.%n", id, pair.lifetimeMillis / 60_000L)
                                     console.printf("CLIENT: %s%nSERVER: %s%n", pair.clientCapability.reveal(), pair.serverCapability.reveal())
                                     if (pair.clientRecovery != null && pair.serverRecovery != null) {
                                         console.printf("RECOVERY CLIENT: %s%nRECOVERY SERVER: %s%n",
                                             checkNotNull(pair.clientRecovery).reveal(), checkNotNull(pair.serverRecovery).reveal())
                                     }
+                                }
+                            }
+                            fields == listOf("list") -> {
+                                val rows = operator.statuses()
+                                if (rows.isEmpty()) console.printf("Нет активных пар.%n")
+                                for ((id, status) in rows) {
+                                    console.printf("Пара %d: осталось %d сек.; CLIENT=%s (%d), SERVER=%s (%d)%n",
+                                        id, (status.remainingMillis + 999) / 1000, status.client, status.clientRenewals,
+                                        status.server, status.serverRenewals)
                                 }
                             }
                             fields.size == 2 && fields[0] == "revoke" -> {

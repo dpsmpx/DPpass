@@ -7,6 +7,7 @@ import com.sun.net.httpserver.Headers
 import java.net.URI
 import java.util.Base64
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -32,6 +33,32 @@ class RelayCliTest {
         assertNull(relayHttpRequest("POST", URI("/v1/relay/exchange"), headers(PersonalVpnRelayFrames.MAX_FRAME_BYTES + 1)))
         assertNull(relayHttpRequest("POST", URI("/v1/relay/attach"), headers().apply { add("Authorization", "Bearer invalid") }))
         assertNull(relayHttpRequest("POST", URI("/v1/relay/attach"), headers().apply { set("Transfer-Encoding", "chunked") }))
+    }
+
+    @Test fun explicitDurationAndSecretFreeStatusListing() {
+        assertEquals(PersonalVpnRelay.PAIR_TTL_MS, relayLifetime(null))
+        assertEquals(3_600_000L, relayLifetime("60"))
+        assertEquals(PersonalVpnRelay.MAX_PAIR_TTL_MS, relayLifetime("480"))
+        for (invalid in listOf("9", "481", "0", "060", "+60", "1.5", "999999999999999999999")) {
+            assertNull(relayLifetime(invalid))
+        }
+        val clock = ManualClock()
+        val relay = PersonalVpnRelay(clock)
+        RelayOperator(relay).use { operator ->
+            val (short, _) = assertNotNull(operator.issue(key(1), key(2)))
+            val (long, pair) = assertNotNull(operator.issue(key(3), key(4), true, 3_600_000L))
+            assertEquals(listOf(short, long), operator.statuses().map { it.first })
+            assertNotNull(relay.attach(pair.pair, PersonalVpnRelay.Role.CLIENT, pair.clientCapability))
+            clock.advance(PersonalVpnRelay.PAIR_TTL_MS)
+            val (id, status) = operator.statuses().single()
+            assertEquals(long, id)
+            assertEquals(3_000_000L, status.remainingMillis)
+            assertEquals(PersonalVpnRelay.Admission.ATTACHED, status.client)
+            assertEquals(PersonalVpnRelay.Admission.EXPIRED, status.server)
+            assertFalse(operator.revoke(short))
+            assertTrue(operator.revoke(long))
+            assertTrue(operator.statuses().isEmpty())
+        }
     }
 
     @Test fun localIssueRevokeAndExpiryDoNotReuseLabels() {

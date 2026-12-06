@@ -170,6 +170,50 @@ class PersonalVpnRelayTest {
         assertNull(relay.renew(assertNotNull(p.serverRecovery)))
     }
 
+    @Test fun explicitLongLifetimeDoesNotExtendUnusedAttachOrDefaultPairs() {
+        val ordinary = provision()
+        val p = assertNotNull(relay.provision(key(), key(), recoverable = true,
+            lifetimeMillis = PersonalVpnRelay.MAX_PAIR_TTL_MS))
+        assertEquals(PersonalVpnRelay.MAX_PAIR_TTL_MS, p.lifetimeMillis)
+        val c = client(p)
+        assertEquals(PersonalVpnRelay.Admission.ATTACHED, relay.status(p.pair)?.client)
+        assertEquals(PersonalVpnRelay.Admission.WAITING, relay.status(p.pair)?.server)
+        clock.advance(PersonalVpnRelay.ATTACH_TTL_MS)
+        assertNull(relay.status(ordinary.pair))
+        assertNull(relay.attach(p.pair, PersonalVpnRelay.Role.SERVER, p.serverCapability))
+        assertEquals(PersonalVpnRelay.Admission.EXPIRED, relay.status(p.pair)?.server)
+        val fresh = assertNotNull(relay.renew(assertNotNull(p.serverRecovery)))
+        val s = assertNotNull(relay.attach(p.pair, PersonalVpnRelay.Role.SERVER, fresh))
+        assertTrue(relay.send(c, packet()))
+        assertContentEquals(packet(), relay.receive(s))
+        assertEquals(1, relay.status(p.pair)?.serverRenewals)
+        clock.advance(PersonalVpnRelay.MAX_PAIR_TTL_MS - PersonalVpnRelay.ATTACH_TTL_MS - 1)
+        assertTrue(relay.send(s, packet(2)))
+        assertContentEquals(packet(2), relay.receive(c))
+        assertEquals(1L, relay.status(p.pair)?.remainingMillis)
+        clock.advance(1)
+        assertNull(relay.status(p.pair))
+        assertNull(relay.renew(assertNotNull(p.serverRecovery)))
+        assertFalse(relay.send(c, packet()))
+    }
+
+    @Test fun lifetimeBoundsAndRemoteAdmissionAreStrict() {
+        assertNull(relay.provision(key(), key(), lifetimeMillis = 0))
+        assertNull(relay.provision(key(), key(), lifetimeMillis = PersonalVpnRelay.MAX_PAIR_TTL_MS + 1))
+        val p = assertNotNull(relay.provision(key(), key(), recoverable = true,
+            lifetimeMillis = PersonalVpnRelay.MAX_PAIR_TTL_MS))
+        val api = PersonalVpnRelayApi(relay)
+        assertEquals(200, api.post(PersonalVpnRelayApi.ATTACH, p.clientCapability, byteArrayOf(1)).status)
+        clock.advance(PersonalVpnRelay.ATTACH_TTL_MS)
+        assertEquals(403, api.post(PersonalVpnRelayApi.ATTACH, p.serverCapability, byteArrayOf(1)).status)
+        val fresh = assertNotNull(relay.renew(assertNotNull(p.serverRecovery)))
+        clock.advance(PersonalVpnRelay.ATTACH_TTL_MS)
+        assertEquals(403, api.post(PersonalVpnRelayApi.ATTACH, fresh, byteArrayOf(1)).status)
+        assertEquals(PersonalVpnRelay.Admission.ATTACHED, relay.status(p.pair)?.client)
+        assertTrue(relay.revoke(p.pair))
+        assertNull(relay.status(p.pair))
+    }
+
     @Test fun registrationIsBoundedAndForeignRelayHandlesDoNotWork() {
         val same = key()
         assertNull(relay.provision(same, same))
