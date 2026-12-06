@@ -3,6 +3,8 @@ package com.dpsmpx.dppass.cli
 import com.dpsmpx.dppass.connection.PersonalVpnRelay
 import com.dpsmpx.dppass.connection.PersonalVpnRelayApi
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
+import com.dpsmpx.dppass.connection.PersonalVpnRelayProbe
+import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.connection.PersonalVpnClientBundle
 import com.dpsmpx.dppass.connection.PersonalVpnServerBundle
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
@@ -48,6 +50,8 @@ internal class RelayOperator(private val relay: PersonalVpnRelay) : AutoCloseabl
 internal fun relayHttpRequest(method: String, uri: URI, headers: Headers): BrokerHttpRequest? =
     if (uri.rawPath == PersonalVpnRelayApi.BATCH) {
         boundedHttpRequest(method, uri, headers, setOf(PersonalVpnRelayApi.BATCH), PersonalVpnRelayFrames.MAX_BATCH_FRAME_BYTES)
+    } else if (uri.rawPath == PersonalVpnRelayApi.PROBE) {
+        boundedHttpRequest(method, uri, headers, setOf(PersonalVpnRelayApi.PROBE), PersonalVpnRelayProbe.REQUEST_BYTES)
     } else if (uri.rawPath == PersonalVpnRelayApi.RENEW) {
         boundedHttpRequest(method, uri, headers, setOf(PersonalVpnRelayApi.RENEW), 1)
     } else {
@@ -75,7 +79,25 @@ internal object RelayCli {
         return 0
     }
 
+    private fun probe(args: List<String>): Int {
+        if (args.size != 2) throw UsageError("relay probe <https-origin>")
+        val console = System.console() ?: return 1
+        val chars = console.readPassword("Токен подключения (не recovery): ") ?: return 1
+        val result = try {
+            PersonalVpnRelayProbe.create(args[1], Secret(String(chars)))?.check()
+        } finally { chars.fill(' ') }
+        if (result == null) {
+            console.printf("RELAY не подтверждён: TLS, сеть, токен, версия или лимит запросов.%n")
+            return 1
+        }
+        console.printf("HTTPS %d мс; токен=%s; второй участник=%s. Передача VPN-данных не проверялась.%n",
+            result.elapsedMillis, if (result.attached) "ATTACHED" else "WAITING",
+            if (result.peerAttached) "ATTACHED" else "NOT ATTACHED")
+        return 0
+    }
+
     fun run(args: List<String>): Int {
+        if (args.firstOrNull() == "probe") return probe(args)
         if (args.firstOrNull() == "qr") return exportQr(args)
         if (args.size !in setOf(3, 5) || args[0] != "serve" || (args.size == 5 && args[3] != "--bind"))
             throw UsageError("relay serve <tls.p12> <port> [--bind <owned-ipv4>]")

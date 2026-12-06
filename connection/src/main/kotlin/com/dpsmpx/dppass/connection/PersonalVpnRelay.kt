@@ -33,6 +33,7 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
         var renewals = 0
         var lastRenewal: Long? = null
         var channel: Channel? = null
+        var lastProbe: Long? = null
         val queue = ArrayDeque<Packet>()
         var window: Long? = null
         var packets = 0
@@ -195,6 +196,31 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
         }
     }
 
+    internal class ProbeStatus(val attached: Boolean, val peerAttached: Boolean)
+
+    /** Read-only admission snapshot, separate bounded diagnostic pacing.
+     * Recovery grants, expired unused tokens and revoked pairs are refused.
+     * No channel is created and neither datagram queue is consumed.
+     */
+    @Synchronized internal fun probe(credential: Secret): ProbeStatus? {
+        val now = clock.nowMillis()
+        expire(now)
+        val digest = tokenDigest(credential) ?: return null
+        try {
+            for (pair in pairs.values) {
+                for (role in Role.entries) {
+                    val side = pair.side(role)
+                    if (!MessageDigest.isEqual(side.digest, digest)) continue
+                    if (side.channel == null && !attachFresh(side, now)) return null
+                    if (side.lastProbe?.let { now - it < PROBE_INTERVAL_MS } == true) return null
+                    side.lastProbe = now
+                    return ProbeStatus(side.channel != null, pair.other(role).channel != null)
+                }
+            }
+            return null
+        } finally { digest.fill(0) }
+    }
+
     /** Copies exactly one datagram. Full queue rejects newest; no retry or blocking. */
     @Synchronized fun send(channel: Channel, wire: ByteArray): Boolean {
         val now = clock.nowMillis()
@@ -339,5 +365,6 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
         const val ATTACH_TTL_MS = 600_000L
         const val MAX_RENEWALS = 3
         const val RENEW_INTERVAL_MS = 5_000L
+        const val PROBE_INTERVAL_MS = 1_000L
     }
 }

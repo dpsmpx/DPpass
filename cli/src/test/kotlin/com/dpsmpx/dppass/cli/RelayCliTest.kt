@@ -49,6 +49,8 @@ class RelayCliTest {
 
     @Test fun onlyRelayDataPathsAndBoundedBodies() {
         assertNotNull(relayHttpRequest("POST", URI("/v1/relay/attach"), headers()))
+        assertNotNull(relayHttpRequest("POST", URI("/v1/relay/probe"), headers(17)))
+        assertNull(relayHttpRequest("POST", URI("/v1/relay/probe"), headers(18)))
         assertNotNull(relayHttpRequest("POST", URI("/v1/relay/renew"), headers()))
         assertNull(relayHttpRequest("POST", URI("/v1/relay/renew"), headers(2)))
         assertNotNull(relayHttpRequest("POST", URI("/v1/relay/exchange"), headers(PersonalVpnRelayFrames.MAX_FRAME_BYTES)))

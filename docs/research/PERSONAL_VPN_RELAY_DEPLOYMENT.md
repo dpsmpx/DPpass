@@ -73,3 +73,16 @@ loading the existing local pairing or single-peer roster. Unknown
 versions are refused rather than imported as subscriptions.
 QR is ciphertext, not proof of sender identity; keep it private
 and send the password separately. No camera device acceptance yet.
+
+## Non-consuming preflight
+
+Before attaching either role, use Check RELAY in its Android
+connection/start dialog, or the interactive relay probe CLI command
+with the trusted HTTPS origin and that role's connection token.
+Never enter a recovery credential. The TLS-protected nonce-bound
+response reports whether that role and its paired role have attached.
+One diagnostic per role per second, no activation, no token rotation,
+no dequeue, no retry. A failure is deliberately ambiguous (including
+old server, rate limit, network, TLS, expiry or revoked token).
+The elapsed time is one HTTPS request; attachment is registration,
+not proof of a currently live worker, WireGuard handshake, or payload.

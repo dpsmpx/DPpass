@@ -1425,4 +1425,11 @@
     <string name="personal_vpn_bundle_failed">Пакет не соответствует подтверждённому назначению или паролю</string>
     <string name="personal_vpn_server_bundle_import">Импорт зашифрованного пакета сервера</string>
     <string name="personal_vpn_server_bundle_note">Локальный ключ сервера и единственный разрешённый клиент должны совпадать. Импорт только заполняет диалог запуска. Исходящие назначения и доступ по LAN подтверждаются локально.</string>
+    <string name="personal_vpn_relay_probe">Проверить RELAY</string>
+    <string name="personal_vpn_relay_probe_note">Проверяет HTTPS и авторизацию роли, но не VPN-трафик.</string>
+    <string name="personal_vpn_relay_probe_running">Проверка RELAY…</string>
+    <string name="personal_vpn_relay_probe_failed">RELAY не подтверждён: сеть, TLS, токен, версия сервера или лимит запросов.</string>
+    <string name="personal_vpn_relay_probe_result">HTTPS %1$d мс · своя роль: %2$s · вторая сторона: %3$s</string>
+    <string name="personal_vpn_relay_probe_attached">подключена</string>
+    <string name="personal_vpn_relay_probe_waiting">не подключена</string>
 </resources>

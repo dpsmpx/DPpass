@@ -14,6 +14,14 @@ import javax.net.ssl.HttpsURLConnection
  */
 class PersonalVpnRelayApi(private val relay: PersonalVpnRelay) {
     fun post(path: String, credential: Secret, body: ByteArray): PersonalVpnRendezvousBrokerApi.Reply {
+        if (path == PROBE) {
+            if (body.size != PersonalVpnRelayProbe.REQUEST_BYTES || body[0] != 1.toByte())
+                return PersonalVpnRendezvousBrokerApi.Reply(400)
+            val snapshot = relay.probe(credential) ?: return PersonalVpnRendezvousBrokerApi.Reply(403)
+            return PersonalVpnRendezvousBrokerApi.Reply(200, body + byteArrayOf(
+                if (snapshot.attached) 1 else 0, if (snapshot.peerAttached) 1 else 0,
+            ))
+        }
         if (path == RENEW) {
             if (!body.contentEquals(byteArrayOf(1))) return PersonalVpnRendezvousBrokerApi.Reply(400)
             val next = relay.renew(credential) ?: return PersonalVpnRendezvousBrokerApi.Reply(403)
@@ -36,6 +44,7 @@ class PersonalVpnRelayApi(private val relay: PersonalVpnRelay) {
     }
 
     companion object {
+        const val PROBE = "/v1/relay/probe"
         const val RENEW = "/v1/relay/renew"
         const val ATTACH = "/v1/relay/attach"
         const val EXCHANGE = "/v1/relay/exchange"

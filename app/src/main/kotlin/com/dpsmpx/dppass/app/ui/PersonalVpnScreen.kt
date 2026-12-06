@@ -395,6 +395,9 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
             addView(brokerOrigin, Ui.matchWidth())
             addView(brokerToken, Ui.matchWidth())
             addView(recovery, Ui.matchWidth())
+            addView(PersonalVpnRelayDiagnostic.controls(context, host.scope,
+                { brokerOrigin.text.toString().trim() }, { brokerToken.text.toString() },
+                { shown && !working && relay.isChecked && !advertise.isChecked && PersonalVpnProcessHost.state.value.id == null }), Ui.matchWidth())
         }
         bundleDialog?.dismiss()
         bundleDialog = Ui.secure(AlertDialog.Builder(context)

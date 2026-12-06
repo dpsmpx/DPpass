@@ -1396,4 +1396,11 @@
     <string name="personal_vpn_bundle_failed">Bundle does not match the confirmed assignment or password</string>
     <string name="personal_vpn_server_bundle_import">Import encrypted server bundle</string>
     <string name="personal_vpn_server_bundle_note">The local server identity and its single approved client must match. Import fills the start dialog only. Egress targets and LAN exposure still require local approval.</string>
+    <string name="personal_vpn_relay_probe">Check RELAY</string>
+    <string name="personal_vpn_relay_probe_note">Checks HTTPS and role authorization only; no VPN data test.</string>
+    <string name="personal_vpn_relay_probe_running">Checking RELAY…</string>
+    <string name="personal_vpn_relay_probe_failed">RELAY not confirmed: network, TLS, token, server version or request limit.</string>
+    <string name="personal_vpn_relay_probe_result">HTTPS %1$d ms · own role: %2$s · peer: %3$s</string>
+    <string name="personal_vpn_relay_probe_attached">attached</string>
+    <string name="personal_vpn_relay_probe_waiting">not attached</string>
 </resources>

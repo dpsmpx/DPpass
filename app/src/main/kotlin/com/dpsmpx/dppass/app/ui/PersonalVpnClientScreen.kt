@@ -265,7 +265,12 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
         fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(if (relayOnly) R.string.personal_vpn_relay_note else R.string.personal_vpn_client_auto_refresh_note)))
         fields.addView(origin, Ui.matchWidth())
         fields.addView(token, Ui.matchWidth())
-        if (relayOnly) fields.addView(recovery, Ui.matchWidth())
+        if (relayOnly) {
+            fields.addView(recovery, Ui.matchWidth())
+            fields.addView(PersonalVpnRelayDiagnostic.controls(context, host.scope,
+                { origin.text.toString().trim() }, { token.text.toString() },
+                { visible && epoch == before && identity === client }), Ui.matchWidth())
+        }
         refreshDialog?.dismiss()
         refreshDialog = Ui.secure(AlertDialog.Builder(context)
             .setTitle(if (relayOnly) R.string.personal_vpn_relay_connect else R.string.personal_vpn_client_connect)

@@ -100,6 +100,33 @@ class RelayTlsServerTest {
         }
     }
 
+    @Test fun remoteProbeAuthenticatesWithoutConsumingInitialAttach() = tls { serverContext, clientContext ->
+        val clock = ManualClock()
+        PersonalVpnRelay(clock).use { relay ->
+            val p = assertNotNull(relay.provision(key(1), key(2), recoverable = true))
+            RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay)).use { server ->
+                val origin = "https://127.0.0.1:${server.port}"
+                fun open(url: java.net.URL) = (url.openConnection() as HttpsURLConnection).apply {
+                    sslSocketFactory = clientContext.socketFactory
+                }
+                val probe = assertNotNull(com.dpsmpx.dppass.connection.PersonalVpnRelayProbe.createBound(origin, p.clientCapability, ::open))
+                val waiting = assertNotNull(probe.check())
+                assertFalse(waiting.attached)
+                assertFalse(waiting.peerAttached)
+                assertTrue(waiting.elapsedMillis >= 0)
+                assertNull(probe.check())
+                assertTrue(assertNotNull(PersonalVpnRelayHttps.createBound(origin, p.clientCapability, ::open)).attach())
+                assertTrue(assertNotNull(PersonalVpnRelayHttps.createBound(origin, p.serverCapability, ::open)).attach())
+                clock.advance(PersonalVpnRelay.PROBE_INTERVAL_MS)
+                val attached = assertNotNull(probe.check())
+                assertTrue(attached.attached && attached.peerAttached)
+                assertNull(probe.check { false })
+                assertTrue(relay.revoke(p.pair))
+                assertNull(probe.check())
+            }
+        }
+    }
+
     @Test fun stalledHandshakeAndBodyAreRetired() = tls { serverContext, clientContext ->
         PersonalVpnRelay().use { relay ->
             RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay), 2_000).use { server ->

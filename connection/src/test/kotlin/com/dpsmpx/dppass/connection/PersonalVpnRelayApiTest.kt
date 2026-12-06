@@ -44,6 +44,38 @@ class PersonalVpnRelayApiTest {
         assertEquals(403, post(b.serverCapability, Kind.RECEIVE).status)
     }
 
+    @Test fun diagnosticNeverConsumesAttachOrDatagramAndRespectsRolePacing() {
+        val p = assertNotNull(relay.provision(key(), key(), recoverable = true))
+        val other = grant()
+        val nonce = ByteArray(PersonalVpnRelayProbe.REQUEST_BYTES) { 7 }.apply { this[0] = 1 }
+        fun probe(secret: Secret) = api.post(PersonalVpnRelayApi.PROBE, secret, nonce)
+        assertEquals(400, api.post(PersonalVpnRelayApi.PROBE, p.clientCapability, byteArrayOf(1)).status)
+        assertEquals(403, probe(assertNotNull(p.clientRecovery)).status)
+        val before = probe(p.clientCapability)
+        assertEquals(200, before.status)
+        kotlin.test.assertContentEquals(nonce + byteArrayOf(0, 0), before.body())
+        assertEquals(403, probe(p.clientCapability).status)
+        assertEquals(200, attach(p.clientCapability).status)
+        assertEquals(200, attach(p.serverCapability).status)
+        assertEquals(Kind.ACCEPTED, kind(post(p.clientCapability, Kind.SEND, ByteArray(64))))
+        val server = probe(p.serverCapability)
+        kotlin.test.assertContentEquals(nonce + byteArrayOf(1, 1), server.body())
+        assertEquals(Kind.DATAGRAM, kind(post(p.serverCapability, Kind.RECEIVE)))
+        assertEquals(Kind.UNAVAILABLE, kind(post(p.serverCapability, Kind.RECEIVE)))
+        clock.advance(PersonalVpnRelay.PROBE_INTERVAL_MS)
+        kotlin.test.assertContentEquals(nonce + byteArrayOf(1, 1), probe(p.clientCapability).body())
+        kotlin.test.assertContentEquals(nonce + byteArrayOf(0, 0), probe(other.clientCapability).body())
+        val fresh = assertNotNull(relay.renew(assertNotNull(p.clientRecovery)))
+        assertEquals(403, probe(p.clientCapability).status)
+        clock.advance(PersonalVpnRelay.PROBE_INTERVAL_MS)
+        kotlin.test.assertContentEquals(nonce + byteArrayOf(0, 1), probe(fresh).body())
+        assertEquals(200, attach(fresh).status)
+        kotlin.test.assertTrue(relay.revoke(p.pair))
+        assertEquals(403, probe(fresh).status)
+        clock.advance(PersonalVpnRelay.PAIR_TTL_MS)
+        assertEquals(403, probe(other.clientCapability).status)
+    }
+
     @Test fun invalidRequestsAreRefusedBeforeDispatch() {
         val p = grant()
         assertEquals(404, api.post("/v1/other", p.clientCapability, byteArrayOf(1)).status)

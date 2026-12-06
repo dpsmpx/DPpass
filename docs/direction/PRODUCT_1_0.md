@@ -392,6 +392,17 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.33 (non-consuming relay preflight): e343a7a CI 6/7 PASS,
+Storage recovery blocked resolving Gradle Kotlin DSL plugin 6.7.6
+before tests. New authenticated nonce-bound probe gives own
+attachment and peer attachment flags, separate one-second role
+pacing, no attach/renew/queue consumption. Expired and revoked
+tokens refused, recovery grants not accepted. Android both role
+dialogs and CLI explicit one-shot checks; physical-bound HTTPS
+and normal certificate validation. Reports elapsed HTTPS request,
+not WG RTT/handshake or VPN payload. Tests cover API and real TLS.
+New CI pending; full remote/device acceptance remains open.
+
 B5.32 (encrypted bundle QR): f79b1f9 CI 7/7 PASS.
 Reserve client/server envelope namespace before generic Android
 import. Existing camera, image, clipboard and share route to
