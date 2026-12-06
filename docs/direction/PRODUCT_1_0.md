@@ -392,6 +392,20 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.29 (bounded client return to DIRECT): 9409a43 CI 7/7 PASS
+after retry of Maven 429 jobs. New explicit return checkbox
+requires recovery secret; one break-before-make trial per
+run after 120 seconds connected through relay or a stable
+replacement physical network. Preserve TUN, exact pairing
+generation and assignment, stop old engine and join relay pump
+before new DIRECT engine, require real payload. Failed permitted
+probe with confirmed stop may obtain one fresh relay capability.
+No blind retry, parallel engines, repeated oscillation or
+fallback on auth/config failure. Current route in notification.
+If returned DIRECT later loses network, bounded recovery can
+resume relay, not another DIRECT trial. UI/test/docs updated.
+New CI pending; actual Android handoff and WAN acceptance open.
+
 B5.28 (Android dual ingress): 5fbc9a7 six workflows passed;
 Go job inside Zapret2 AUTO failed TestDualIngressContract and
 TestDualIngressRoaming because v4 validation did not propagate

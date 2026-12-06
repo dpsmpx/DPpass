@@ -1415,4 +1415,8 @@
     <string name="personal_vpn_server_dual_enable">Включить DIRECT + RELAY на этом адресе Wi-Fi</string>
     <string name="personal_vpn_server_dual_note">Двухрежимный запуск требует LAN и RELAY, одного разрешённого клиента и подтверждённого адреса Wi-Fi. Публичный адрес и wildcard запрещены. При смене адреса требуется подтвердить новый запуск.</string>
     <string name="personal_vpn_server_dual_ready">DIRECT + RELAY: единый worker WireGuard</string>
+    <string name="personal_vpn_relay_return_direct">Проверить возврат на DIRECT</string>
+    <string name="personal_vpn_relay_return_note">Нужны токен восстановления и двухрежимный сервер. Одна попытка после двух минут RELAY или смены сети; обмен кратковременно прерывается. При неудачной проверке DIRECT нужен новый токен relay.</string>
+    <string name="personal_vpn_client_direct_active">Личный VPN · DIRECT</string>
+    <string name="personal_vpn_client_relay_active">Личный VPN · RELAY</string>
 </resources>

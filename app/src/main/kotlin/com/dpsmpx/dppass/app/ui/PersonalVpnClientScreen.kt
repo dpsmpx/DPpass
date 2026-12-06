@@ -171,16 +171,22 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
         val fields = Ui.column(context, 8)
-        if (!relayOnly) fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_connect_note, expected.endpoint, expected.port)))
+        fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_connect_note, expected.endpoint, expected.port)))
         val persistent = android.widget.CheckBox(context).apply {
             text = context.getString(R.string.personal_vpn_relay_persistent)
         }
         val directFirst = android.widget.CheckBox(context).apply {
             text = context.getString(R.string.personal_vpn_relay_direct_first)
         }
+        val returnDirect = android.widget.CheckBox(context).apply {
+            text = context.getString(R.string.personal_vpn_relay_return_direct)
+        }
         if (relayOnly) {
             fields.addView(directFirst, Ui.matchWidth())
             fields.addView(persistent, Ui.matchWidth())
+            fields.addView(returnDirect, Ui.matchWidth())
+            fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary,
+                context.getString(R.string.personal_vpn_relay_return_note)))
             fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary,
                 context.getString(R.string.personal_vpn_relay_auto_note)))
         }
@@ -191,7 +197,7 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
         refreshDialog?.dismiss()
         refreshDialog = Ui.secure(AlertDialog.Builder(context)
             .setTitle(if (relayOnly) R.string.personal_vpn_relay_connect else R.string.personal_vpn_client_connect)
-            .setView(fields)
+            .setView(android.widget.ScrollView(context).apply { addView(fields) })
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val address = origin.text.toString().trim()
@@ -202,7 +208,7 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
                 if (!visible || generating || epoch != before || identity !== client) return@setPositiveButton
                 if (relayOnly) {
                     val options = PersonalVpnClientStartTickets.RelayOptions.create(address, Secret(raw), persistent.isChecked, directFirst.isChecked,
-                        recoveryRaw.takeIf { it.isNotEmpty() }?.let(::Secret))
+                        recoveryRaw.takeIf { it.isNotEmpty() }?.let(::Secret), returnDirect = returnDirect.isChecked)
                     if (options == null) {
                         host.toast(context.getString(R.string.personal_vpn_relay_failed))
                         return@setPositiveButton

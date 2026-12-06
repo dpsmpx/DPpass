@@ -100,6 +100,37 @@ class PersonalVpnClientStartTicketsTest {
         assertNull(tickets.take(next)?.relay?.recovery)
     }
 
+    @Test fun directReturnRequiresRecoveryAndIsOneShot() {
+        val token = Secret("A".repeat(42) + "E")
+        val recovery = Secret("B".repeat(42) + "E")
+        val origin = "https://relay.example.test"
+        assertNull(PersonalVpnClientStartTickets.RelayOptions.create(origin, token, returnDirect = true))
+        val options = assertNotNull(PersonalVpnClientStartTickets.RelayOptions.create(origin, token,
+            recovery = recovery, returnDirect = true))
+        assertEquals(true, options.returnDirect)
+        val clock = com.dpsmpx.dppass.core.ManualClock()
+        val policy = PersonalVpnDirectReturn(true, clock)
+        assertEquals(false, policy.due(0))
+        clock.advance(PersonalVpnDirectReturn.MIN_RELAY_MS - 1)
+        assertEquals(false, policy.due(0))
+        clock.advance(1)
+        assertEquals(true, policy.due(0))
+        assertEquals(false, policy.take(false, true, false, true))
+        assertEquals(false, policy.take(false, true, true, false))
+        assertEquals(true, policy.take(false, true, true, true))
+        assertEquals(false, policy.due(0))
+        assertEquals(false, policy.take(true, false, true, true))
+        assertEquals(true, PersonalVpnDirectReturn(true, clock).take(true, false, true, true))
+        assertEquals(false, PersonalVpnDirectReturn(false, clock).take(true, true, true, true))
+        val stalled = com.dpsmpx.dppass.diagnostics.DiagCode.PAYLOAD_STALLED
+        val stopped = com.dpsmpx.dppass.engine.EngineState.STOPPED
+        assertEquals(true, PersonalVpnDirectReturn.fallbackAllowed(stalled, stopped, true))
+        assertEquals(false, PersonalVpnDirectReturn.fallbackAllowed(stalled, null, true))
+        assertEquals(false, PersonalVpnDirectReturn.fallbackAllowed(stalled, stopped, false))
+        assertEquals(false, PersonalVpnDirectReturn.fallbackAllowed(
+            com.dpsmpx.dppass.diagnostics.DiagCode.AUTHENTICATION_FAILED, stopped, true))
+    }
+
     @Test fun expiryClockRollbackAndStopRetirePendingTicket() {
         var time = 10L
         val tickets = PersonalVpnClientStartTickets { time }

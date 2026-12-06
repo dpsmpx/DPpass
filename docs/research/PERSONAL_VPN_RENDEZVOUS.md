@@ -492,3 +492,20 @@ same address and mode; mobile-only or changed LAN address cannot
 silently widen or downgrade ingress. Status exposes mode only.
 New CI and physical tests pending; automatic client return to
 DIRECT remains separate.
+
+### B5.29: opt-in client return to DIRECT
+
+A separate return option requires a valid distinct recovery secret.
+One trial per explicit run after 120 seconds of an active relay
+session or after observed network loss and selection of a stable
+replacement. This is break-before-make, not seamless multipath.
+Stop exact engine, retain TUN, retire pump and close transport;
+prepare DIRECT from unchanged saved assignment and generation.
+A real session-bound payload probe must succeed before publishing
+DIRECT. Only eligible probe failure with confirmed stop permits
+fresh role issuance; no old token or ambiguous-operation retry.
+After DIRECT success, subsequent network loss may restore relay
+under the original bounded network window. No repeated route
+oscillation. Android notifications distinguish route. This is
+not a non-disruptive reachability measurement; physical acceptance
+and public relay deployment remain open.

@@ -1386,4 +1386,8 @@
     <string name="personal_vpn_server_dual_enable">Enable DIRECT + RELAY on this Wi-Fi address</string>
     <string name="personal_vpn_server_dual_note">Explicit dual mode requires LAN and RELAY, one approved peer, and the same confirmed Wi-Fi address. No public or wildcard listener. If that address changes, stop and confirm a new start.</string>
     <string name="personal_vpn_server_dual_ready">DIRECT + RELAY: one WireGuard worker</string>
+    <string name="personal_vpn_relay_return_direct">Try returning to DIRECT</string>
+    <string name="personal_vpn_relay_return_note">Requires a recovery token and a dual-mode server. One trial after two minutes on RELAY or a network change; traffic briefly pauses. If DIRECT payload fails, a fresh relay token is required.</string>
+    <string name="personal_vpn_client_direct_active">Personal VPN · DIRECT</string>
+    <string name="personal_vpn_client_relay_active">Personal VPN · RELAY</string>
 </resources>

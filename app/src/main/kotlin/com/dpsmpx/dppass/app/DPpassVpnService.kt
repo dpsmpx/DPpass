@@ -547,7 +547,7 @@ class DPpassVpnService : VpnService() {
                     val exactFailure = result.attempts.singleOrNull()?.failure?.code
                     val fresh = runtime.prepare(expected.serverId).valueOrNull()
                     val fallback = auto.take(exactFailure, stopped,
-                        current(physical) && TunnelState.snapshot() == before &&
+                        current(physical) && runtime.pairCurrent(candidate) && TunnelState.snapshot() == before &&
                             session == null && fresh != null && fresh.assignment == expected && fresh.tunnelSpec == handle.spec)
                     if (tested != null && stopped != EngineState.STOPPED) {
                         // Retain uncertain cleanup for explicit Stop; never
@@ -688,8 +688,12 @@ class DPpassVpnService : VpnService() {
         }
     }
 
-    /** Recover only after a connected session loses its physical network.
-     * Each new generation gets a fresh one-shot capability. */
+    private enum class PersonalRouteExit { TERMINAL, NETWORK_LOST, RECHECK, NEED_RELAY }
+
+    /** Retain the same TUN and pair across bounded break-before-make
+     * route trials. Fresh recovery authorization is mandatory for each
+     * subsequent relay attempt. No parallel engines or blind retry.
+     */
     private suspend fun connectPersonalRelay(
         runtime: PersonalVpnClientRuntime,
         pinned: PersonalVpnClientRuntime.Prepared,
@@ -703,32 +707,52 @@ class DPpassVpnService : VpnService() {
             DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed),
         ))
         val window = PersonalVpnClientRecoveryWindow()
+        val returnPolicy = PersonalVpnDirectReturn(options.returnDirect)
         var network = physical
         var selected = options
         while (active() && runtime.pairCurrent(pinned)) {
-            val recover = connectPersonalRelayAttempt(runtime, pinned.assignment, selected, handle, network,
-                { n -> current(n) && runtime.pairCurrent(pinned) }, active)
-            if (!recover || !active()) return
+            var exit = connectPersonalRelayAttempt(runtime, pinned.assignment, selected, handle, network,
+                { n -> current(n) && runtime.pairCurrent(pinned) }, active, returnPolicy)
+            if (exit == PersonalRouteExit.TERMINAL || !active()) return
             val grant = options.recovery
             if (grant == null || !runtime.pairCurrent(pinned)) {
                 refused()
                 return
+            }
+            if (exit == PersonalRouteExit.NETWORK_LOST) {
+                val next = window.await({ NetworkCheck.underlying(this).network },
+                    { n -> current(n) && runtime.pairCurrent(pinned) }, active)
+                if (!active()) return
+                if (next == null || !current(next) || !setUnderlyingNetworks(arrayOf(next))) {
+                    refused()
+                    return
+                }
+                network = next
+            }
+            if (returnPolicy.take(exit == PersonalRouteExit.NETWORK_LOST, exit == PersonalRouteExit.RECHECK,
+                    session == null, active() && current(network) && runtime.pairCurrent(pinned) &&
+                        TunnelState.status.value is TunnelStatus.Connecting)) {
+                exit = connectPersonalDirectReturn(runtime, pinned, handle, network, current, active)
+                if (exit == PersonalRouteExit.TERMINAL || !active()) return
+                if (exit == PersonalRouteExit.NETWORK_LOST) {
+                    val next = window.await({ NetworkCheck.underlying(this).network },
+                        { n -> current(n) && runtime.pairCurrent(pinned) }, active)
+                    if (!active()) return
+                    if (next == null || !current(next) || !setUnderlyingNetworks(arrayOf(next))) {
+                        refused()
+                        return
+                    }
+                    network = next
+                }
             }
             val before = TunnelState.snapshot()
             if (before.status !is TunnelStatus.Connecting || session != null) {
                 refused()
                 return
             }
-            val next = window.await({ NetworkCheck.underlying(this).network },
-                { n -> current(n) && runtime.pairCurrent(pinned) }, active)
-            if (!active()) return
-            if (next == null || !current(next) || !setUnderlyingNetworks(arrayOf(next))) {
-                refused()
-                return
-            }
+            val next = network
             fun live() = active() && current(next) && runtime.pairCurrent(pinned) &&
                 session == null && TunnelState.snapshot() == before
-            // Do not race the operator's per-role renewal cooldown.
             delay(PersonalVpnRelay.RENEW_INTERVAL_MS)
             if (!live()) {
                 refused()
@@ -747,16 +771,127 @@ class DPpassVpnService : VpnService() {
             if (!active()) return
             val replacement = fresh?.let {
                 PersonalVpnClientStartTickets.RelayOptions.create(options.origin, it,
-                    options.persistent, recovery = grant)
+                    options.persistent, recovery = grant, returnDirect = options.returnDirect)
             }
             if (!live() || replacement == null) {
                 refused()
                 return
             }
             selected = replacement
-            network = next
         }
         if (active()) refused()
+    }
+
+    /** A single DIRECT trial uses the original saved endpoint, exact pair
+     * generation and a fresh engine claim, on the already owned TUN.
+     */
+    private suspend fun connectPersonalDirectReturn(
+        runtime: PersonalVpnClientRuntime,
+        pinned: PersonalVpnClientRuntime.Prepared,
+        handle: TunnelHandle,
+        physical: Network,
+        current: (Network) -> Boolean,
+        active: () -> Boolean,
+    ): PersonalRouteExit {
+        fun live() = active() && current(physical) && runtime.pairCurrent(pinned)
+        fun refused() = personalClientFailure(Diagnostic.error(
+            DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed),
+        ))
+        val before = TunnelState.snapshot()
+        val prepared = runtime.prepare(pinned.assignment.serverId).valueOrNull()
+        if (!live() || prepared == null || prepared.assignment != pinned.assignment ||
+            prepared.tunnelSpec != handle.spec || before.status !is TunnelStatus.Connecting || session != null) {
+            refused()
+            return PersonalRouteExit.TERMINAL
+        }
+        val graph = AppGraph.graph(this)
+        val bound = object : TunnelHandle by handle {
+            override fun protect(socketFd: Int): Boolean =
+                live() && handle.protect(socketFd) && RelayNetworks.bind(physical, socketFd) && live()
+        }
+        var probed: EngineSession? = null
+        val result = runtime.connect(prepared, bound, HealthChecker { owned, _ ->
+            probed = owned
+            withContext(Dispatchers.IO) { graph.engine.probeSessionHealth(owned, prepared.dnsPolicy, 8_000) }
+        }, ::live).valueOrNull()
+        val connected = result as? ConnectionReport.Connected
+        if (connected == null) {
+            val tested = probed
+            val stopped = tested?.state()
+            if (tested != null && stopped != EngineState.STOPPED) {
+                withContext(NonCancellable) {
+                    state.withLock { if (session == null) session = tested }
+                }
+            }
+            if (result is ConnectionReport.Failed &&
+                PersonalVpnDirectReturn.fallbackAllowed(result.attempts.singleOrNull()?.failure?.code, stopped,
+                    live() && session == null && TunnelState.snapshot() == before)) return PersonalRouteExit.NEED_RELAY
+            if (result is ConnectionReport.Failed) personalClientFailure(result.reason) else refused()
+            return PersonalRouteExit.TERMINAL
+        }
+        val owned = connected.session
+        val accepted = withContext(NonCancellable) {
+            state.withLock {
+                if (!live() || session != null) false
+                else {
+                    session = owned
+                    TunnelState.setIfCurrent(before, TunnelStatus.Connected(
+                        connected.profileId, getString(R.string.personal_vpn_client_direct_active),
+                        graph.core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
+                    ))
+                }
+            }
+        }
+        if (!accepted) {
+            withContext(NonCancellable) {
+                state.withLock {
+                    if (session == null) session = owned
+                    owned.stop()
+                    if (session === owned && owned.state() == EngineState.STOPPED) session = null
+                }
+            }
+            if (active()) refused()
+            return PersonalRouteExit.TERMINAL
+        }
+        announce()
+        startInForeground(TunnelState.status.value)
+        val meter = TrafficMeter(averageMillis = 5_000)
+        val pace = NotificationPace()
+        while (live() && session === owned && owned.state() == EngineState.RUNNING) {
+            val traffic = meter.sample(owned.stats(), Clock.MONOTONIC.nowMillis())
+            TunnelState.traffic(traffic)
+            if (pace.tick(getSystemService(PowerManager::class.java).isInteractive)) {
+                (TunnelState.status.value as? TunnelStatus.Connected)?.let { startInForeground(it, traffic) }
+            }
+            delay(1_000)
+        }
+        if (!active()) return PersonalRouteExit.TERMINAL
+        val oldStatus = TunnelState.snapshot()
+        if (oldStatus.status !is TunnelStatus.Connected || session !== owned) return PersonalRouteExit.TERMINAL
+        val networkLost = !current(physical)
+        val stopped = withContext(NonCancellable) {
+            state.withLock {
+                if (session !== owned) false
+                else {
+                    owned.stop()
+                    if (owned.state() == EngineState.STOPPED) {
+                        session = null
+                        true
+                    } else false
+                }
+            }
+        }
+        if (!active()) return PersonalRouteExit.TERMINAL
+        if (!networkLost || !stopped || !runtime.pairCurrent(pinned)) {
+            refused()
+            return PersonalRouteExit.TERMINAL
+        }
+        if (!TunnelState.setIfCurrent(oldStatus, TunnelStatus.Connecting(getString(R.string.personal_vpn_client_recovering))))
+            return PersonalRouteExit.TERMINAL
+        TunnelState.traffic(Traffic.ZERO)
+        announce()
+        startInForeground(TunnelState.status.value)
+        return PersonalRouteExit.NETWORK_LOST
     }
 
     private suspend fun connectPersonalRelayAttempt(
@@ -767,7 +902,8 @@ class DPpassVpnService : VpnService() {
         physical: Network,
         current: (Network) -> Boolean,
         active: () -> Boolean,
-    ): Boolean = coroutineScope {
+        returnPolicy: PersonalVpnDirectReturn,
+    ): PersonalRouteExit = coroutineScope {
         fun live() = current(physical) && active()
         fun refused() = personalClientFailure(Diagnostic.error(
             DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed),
@@ -803,7 +939,7 @@ class DPpassVpnService : VpnService() {
         if (https == null || !live() || (options.persistent && persistent == null)) {
             persistent?.close()
             refused()
-            return@coroutineScope false
+            return@coroutineScope PersonalRouteExit.TERMINAL
         }
         val transport = persistent ?: object : PersonalVpnRelaySession.Transport {
             override val duplex = true
@@ -823,13 +959,13 @@ class DPpassVpnService : VpnService() {
             val relay = owner
             if (relay == null || !live()) {
                 refused()
-                return@coroutineScope false
+                return@coroutineScope PersonalRouteExit.TERMINAL
             }
             val prepared = runtime.prepareRelay(expected, relay).valueOrNull()
             val before = TunnelState.snapshot()
             if (prepared == null || prepared.tunnelSpec != handle.spec || before.status !is TunnelStatus.Connecting) {
                 refused()
-                return@coroutineScope false
+                return@coroutineScope PersonalRouteExit.TERMINAL
             }
             pump = launch(Dispatchers.IO) { relay.pump() }
             val bound = object : TunnelHandle by handle {
@@ -852,7 +988,7 @@ class DPpassVpnService : VpnService() {
                     }
                 }
                 if (result is ConnectionReport.Failed) personalClientFailure(result.reason) else refused()
-                return@coroutineScope false
+                return@coroutineScope PersonalRouteExit.TERMINAL
             }
             val owned = connected.session
             val accepted = withContext(NonCancellable) {
@@ -861,7 +997,7 @@ class DPpassVpnService : VpnService() {
                     else {
                         session = owned
                         TunnelState.setIfCurrent(before, TunnelStatus.Connected(
-                            connected.profileId, getString(R.string.personal_vpn_client_title),
+                            connected.profileId, getString(R.string.personal_vpn_client_relay_active),
                             graph.core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
                         ))
                     }
@@ -878,13 +1014,14 @@ class DPpassVpnService : VpnService() {
                     }
                 }
                 if (active()) refused()
-                return@coroutineScope false
+                return@coroutineScope PersonalRouteExit.TERMINAL
             }
             announce()
             startInForeground(TunnelState.status.value)
+            val connectedAt = Clock.MONOTONIC.nowMillis()
             val meter = TrafficMeter(averageMillis = 5_000)
             val pace = NotificationPace()
-            while (live() && relay.isReady() && session === owned && owned.state() == EngineState.RUNNING) {
+            while (live() && relay.isReady() && session === owned && owned.state() == EngineState.RUNNING && !returnPolicy.due(connectedAt)) {
                 val traffic = meter.sample(owned.stats(), Clock.MONOTONIC.nowMillis())
                 TunnelState.traffic(traffic)
                 if (pace.tick(getSystemService(PowerManager::class.java).isInteractive)) {
@@ -892,10 +1029,11 @@ class DPpassVpnService : VpnService() {
                 }
                 delay(1_000)
             }
-            if (!active()) return@coroutineScope false
+            if (!active()) return@coroutineScope PersonalRouteExit.TERMINAL
             val oldStatus = TunnelState.snapshot()
-            if (oldStatus.status !is TunnelStatus.Connected || session !== owned) return@coroutineScope false
+            if (oldStatus.status !is TunnelStatus.Connected || session !== owned) return@coroutineScope PersonalRouteExit.TERMINAL
             val networkLost = !current(physical)
+            val timed = !networkLost && relay.isReady() && owned.state() == EngineState.RUNNING && returnPolicy.due(connectedAt)
             val stopped = withContext(NonCancellable) {
                 state.withLock {
                     if (session !== owned) false
@@ -908,17 +1046,17 @@ class DPpassVpnService : VpnService() {
                     }
                 }
             }
-            if (!active()) return@coroutineScope false
-            if (!networkLost || !stopped || options.recovery == null) {
+            if (!active()) return@coroutineScope PersonalRouteExit.TERMINAL
+            if ((!networkLost && !timed) || !stopped || options.recovery == null) {
                 refused()
-                return@coroutineScope false
+                return@coroutineScope PersonalRouteExit.TERMINAL
             }
             if (!TunnelState.setIfCurrent(oldStatus, TunnelStatus.Connecting(getString(R.string.personal_vpn_client_recovering))))
-                return@coroutineScope false
+                return@coroutineScope PersonalRouteExit.TERMINAL
             TunnelState.traffic(Traffic.ZERO)
             announce()
             startInForeground(TunnelState.status.value)
-            true
+            if (timed) PersonalRouteExit.RECHECK else PersonalRouteExit.NETWORK_LOST
         } finally {
             owner?.close()
             persistent?.close()
