@@ -61,6 +61,32 @@ class PersonalVpnRelayExchangeTest {
         assertContentEquals(packet, call(otherServer, Kind.RECEIVE).payload)
     }
 
+    @Test fun duplexPreservesIndependentDirectionsAndLogicalRateBudget() {
+        val (client, server) = pair()
+        val (other, _) = pair()
+        val first = ByteArray(64) { 1 }
+        val second = ByteArray(2048) { 2 }
+        assertEquals(Kind.ACCEPTED, call(client, Kind.SEND_RECEIVE, first).kind)
+        val both = call(server, Kind.SEND_RECEIVE, second)
+        assertEquals(Kind.ACCEPTED_DATAGRAM, both.kind)
+        assertContentEquals(first, both.payload)
+        assertContentEquals(second, call(client, Kind.RECEIVE).payload)
+        assertEquals(Kind.UNAVAILABLE, call(other, Kind.RECEIVE).kind)
+        repeat(PersonalVpnRelay.MAX_QUEUE) { assertEquals(Kind.ACCEPTED, call(client, Kind.SEND, first).kind) }
+        assertEquals(Kind.ACCEPTED, call(server, Kind.SEND, second).kind)
+        val rejected = call(client, Kind.SEND_RECEIVE, first)
+        assertEquals(Kind.DROPPED_DATAGRAM, rejected.kind)
+        assertContentEquals(second, rejected.payload)
+        assertEquals(Kind.UNAVAILABLE, call(client, Kind.RECEIVE).kind)
+        assertEquals(Kind.MALFORMED, call(server, Kind.ACCEPTED_DATAGRAM, second).kind)
+        clock.advance(PersonalVpnRelay.DATAGRAM_TTL_MS)
+        repeat(PersonalVpnRelay.MAX_OPERATIONS_PER_WINDOW / 2) {
+            call(client, Kind.SEND_RECEIVE, first)
+        }
+        assertEquals(Kind.UNAVAILABLE, call(client, Kind.SEND_RECEIVE, first).kind)
+        assertEquals(Kind.UNAVAILABLE, call(client, Kind.RECEIVE).kind)
+    }
+
     @Test fun malformedResponsesCannotMutateQueueAndExpiredPacketsAreUnavailable() {
         val (client, server) = pair()
         val packet = ByteArray(64)

@@ -157,6 +157,17 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
         return side.queue.removeFirstOrNull()?.wire
     }
 
+    internal class DuplexResult(val sent: Boolean, val incoming: ByteArray?)
+
+    /** Two logical operations under one monitor and one transport exchange.
+     * Each direction still consumes its original operation budget.
+     * Rejected upload must not hide an independently available download.
+     */
+    @Synchronized internal fun duplex(channel: Channel, wire: ByteArray): DuplexResult {
+        if (wire.size !in MIN_DATAGRAM_BYTES..MAX_DATAGRAM_BYTES) return DuplexResult(false, null)
+        return DuplexResult(send(channel, wire), receive(channel))
+    }
+
     /** Either participant may retire its own live pair, never another pair. */
     @Synchronized fun detach(channel: Channel): Boolean {
         expire(clock.nowMillis())

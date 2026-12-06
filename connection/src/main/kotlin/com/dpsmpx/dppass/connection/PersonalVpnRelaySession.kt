@@ -22,6 +22,8 @@ class PersonalVpnRelaySession private constructor(
     val localPort: Int,
 ) : AutoCloseable {
     interface Transport {
+        /** Explicit protocol support; legacy/test transports keep separate operations. */
+        val duplex: Boolean get() = false
         fun attach(): Boolean
         fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame?
     }
@@ -60,6 +62,11 @@ class PersonalVpnRelaySession private constructor(
     /** At most one upload and one download; no retry on ambiguous failure. */
     fun step(): Step {
         if (!checkCurrent()) return Step(state, null, null)
+        if (transport.duplex) {
+            val (up, down) = adapter.duplexStep()
+            if (accept(up) && down != null) accept(down)
+            return Step(state, up, down)
+        }
         val up = adapter.upload()
         if (!accept(up)) return Step(state, up, null)
         val down = adapter.download()
@@ -127,6 +134,7 @@ class PersonalVpnRelaySession private constructor(
 
         fun start(socket: DatagramSocket, transport: PersonalVpnRelayHttps, current: () -> Boolean): PersonalVpnRelaySession? =
             start(socket, object : Transport {
+                override val duplex = true
                 override fun attach() = transport.attach()
                 override fun exchange(kind: Kind, payload: ByteArray) = transport.exchange(kind, payload)
             }, current)

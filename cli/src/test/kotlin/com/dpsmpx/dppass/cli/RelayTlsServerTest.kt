@@ -206,6 +206,19 @@ class RelayTlsServerTest {
                     }
                     samples.sort()
                     println("CLI_RELAY_BASELINE bytes=$size samples=${samples.size} median_us=${(samples[3] + samples[4]) / 2} max_us=${samples.last()}")
+                    val duplex = ArrayList<Long>()
+                    repeat(8) { n ->
+                        val bytes = ByteArray(size) { (it + n).toByte() }
+                        val start = System.nanoTime()
+                        assertEquals(Kind.ACCEPTED, a.exchange(Kind.SEND_RECEIVE, bytes)?.kind)
+                        val response = assertNotNull(b.exchange(Kind.SEND_RECEIVE, bytes))
+                        assertEquals(Kind.ACCEPTED_DATAGRAM, response.kind)
+                        assertContentEquals(bytes, response.payload)
+                        assertContentEquals(bytes, a.exchange(Kind.RECEIVE)?.payload)
+                        duplex.add(TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - start))
+                    }
+                    duplex.sort()
+                    println("CLI_RELAY_DUPLEX bytes=$size samples=${duplex.size} median_us=${(duplex[3] + duplex[4]) / 2} max_us=${duplex.last()}")
                 }
                 assertEquals(Kind.ACCEPTED, a.exchange(Kind.DETACH)?.kind)
                 assertNull(b.exchange(Kind.RECEIVE))

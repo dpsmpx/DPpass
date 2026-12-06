@@ -24,19 +24,27 @@ class PersonalVpnRelayDatagram private constructor(
 
     private val closed = AtomicBoolean(false)
 
-    @Synchronized fun upload(): Result {
-        if (closed.get()) return Result.CLOSED
-        val packet = DatagramPacket(ByteArray(PersonalVpnRelay.MAX_DATAGRAM_BYTES + 1), PersonalVpnRelay.MAX_DATAGRAM_BYTES + 1)
+    private val packet = DatagramPacket(ByteArray(PersonalVpnRelay.MAX_DATAGRAM_BYTES + 1), PersonalVpnRelay.MAX_DATAGRAM_BYTES + 1)
+
+    private fun readLocal(): Pair<Result, ByteArray?> {
+        if (closed.get()) return Result.CLOSED to null
+        packet.length = packet.data.size
         try {
             socket.receive(packet)
         } catch (_: SocketTimeoutException) {
-            return Result.IDLE
+            return Result.IDLE to null
         } catch (_: IOException) {
-            return failed()
+            return failed() to null
         }
-        if (closed.get()) return Result.CLOSED
-        if (packet.length !in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES) return Result.DROPPED
-        val reply = request(Kind.SEND, packet.data.copyOfRange(packet.offset, packet.offset + packet.length))
+        if (closed.get()) return Result.CLOSED to null
+        if (packet.length !in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES) return Result.DROPPED to null
+        return Result.FORWARDED to packet.data.copyOfRange(packet.offset, packet.offset + packet.length)
+    }
+
+    @Synchronized fun upload(): Result {
+        val (result, wire) = readLocal()
+        if (wire == null) return result
+        val reply = request(Kind.SEND, wire)
         if (closed.get()) return Result.CLOSED
         return when (reply?.kind) {
             Kind.ACCEPTED -> Result.FORWARDED
@@ -54,8 +62,32 @@ class PersonalVpnRelayDatagram private constructor(
         if (frame.kind != Kind.DATAGRAM ||
             frame.payload.size !in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
         ) return failed()
+        return deliver(frame.payload)
+    }
+
+    /** One HTTP exchange when there is a local datagram, otherwise RECEIVE.
+     * Failure is terminal: do not retry the upload with the old command.
+     */
+    @Synchronized internal fun duplexStep(): Pair<Result, Result?> {
+        val (local, wire) = readLocal()
+        if (local == Result.CLOSED || local == Result.FAILED) return local to null
+        if (wire == null) return local to download()
+        val frame = request(Kind.SEND_RECEIVE, wire)
+        if (closed.get()) return Result.CLOSED to null
+        return when (frame?.kind) {
+            Kind.ACCEPTED -> Result.FORWARDED to Result.IDLE
+            Kind.UNAVAILABLE -> Result.DROPPED to Result.IDLE
+            Kind.ACCEPTED_DATAGRAM -> Result.FORWARDED to deliver(frame.payload)
+            Kind.DROPPED_DATAGRAM -> Result.DROPPED to deliver(frame.payload)
+            else -> failed() to null
+        }
+    }
+
+    private fun deliver(payload: ByteArray): Result {
+        if (closed.get()) return Result.CLOSED
+        if (payload.size !in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES) return failed()
         return try {
-            socket.send(DatagramPacket(frame.payload, frame.payload.size, socket.remoteSocketAddress))
+            socket.send(DatagramPacket(payload, payload.size, socket.remoteSocketAddress))
             Result.FORWARDED
         } catch (_: IOException) {
             failed()

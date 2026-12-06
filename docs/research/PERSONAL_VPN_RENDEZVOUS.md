@@ -294,3 +294,19 @@ are loopback measurements including four HTTPS transactions per sample,
 not network RTT, application bandwidth or physical CGNAT evidence. Logs
 contain synthetic timings and counts only. No timing gates beyond the
 existing bounded fixture deadlines. Android device acceptance remains open.
+
+### B5.25: duplex operation and baseline comparison
+
+SEND_RECEIVE (4) carries one bounded outbound datagram. Under the
+relay monitor it performs the existing SEND and RECEIVE, charging
+both operations as before. ACCEPTED/UNAVAILABLE indicate no incoming
+packet; ACCEPTED_DATAGRAM (20) and DROPPED_DATAGRAM (21) independently
+report the upload result and one incoming datagram. An unavailable
+upload never discards an independently queued incoming packet. The
+maximum frame stays 2052 bytes; legacy commands remain available.
+New HTTPS sessions explicitly use the new operation when a local
+packet exists, RECEIVE otherwise. A malformed or ambiguous reply
+retires the session; no replay or downgrade. The actual CLI fixture
+compares the old four-request and new three-request round-trip at
+each size, without claiming physical network throughput. No batching
+of multiple datagrams or persistent TLS yet.

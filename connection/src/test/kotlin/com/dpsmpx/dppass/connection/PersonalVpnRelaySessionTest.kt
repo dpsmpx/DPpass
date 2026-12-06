@@ -121,6 +121,43 @@ class PersonalVpnRelaySessionTest {
         }
     }
 
+    @Test fun duplexUsesOneRequestAndNeverRetriesAnAmbiguousUpload() {
+        udp().use { peer ->
+            udp().use { socket ->
+                connect(peer, socket)
+                val operations = mutableListOf<Kind>()
+                val transport = object : PersonalVpnRelaySession.Transport {
+                    override val duplex = true
+                    override fun attach() = true
+                    override fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? {
+                        operations.add(kind)
+                        assertEquals(Kind.SEND_RECEIVE, kind)
+                        assertEquals(64, payload.size)
+                        return if (operations.size == 1) frame(Kind.DROPPED_DATAGRAM, ByteArray(64) { 7 }) else null
+                    }
+                }
+                val session = assertNotNull(PersonalVpnRelaySession.start(socket, transport) { true })
+                session.use {
+                    val packet = ByteArray(64)
+                    peer.send(DatagramPacket(packet, packet.size, loop, socket.localPort))
+                    val step = session.step()
+                    assertEquals(State.ACTIVE, step.state)
+                    assertEquals(Result.DROPPED, step.upload)
+                    assertEquals(Result.FORWARDED, step.download)
+                    peer.soTimeout = 2_000
+                    val received = DatagramPacket(ByteArray(64), 64)
+                    peer.receive(received)
+                    assertTrue(received.data.all { it == 7.toByte() })
+                    peer.send(DatagramPacket(packet, packet.size, loop, socket.localPort))
+                    assertEquals(State.FAILED, session.step().state)
+                    assertTrue(socket.isClosed)
+                    assertEquals(listOf(Kind.SEND_RECEIVE, Kind.SEND_RECEIVE), operations)
+                    assertEquals(Cleanup.ALREADY_CLOSED, session.stop())
+                }
+            }
+        }
+    }
+
     @Test fun ambiguousExchangeAndDetachAreNotRetried() {
         udp().use { peer ->
             udp().use { socket ->

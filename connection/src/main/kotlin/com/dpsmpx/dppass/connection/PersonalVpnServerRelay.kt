@@ -14,6 +14,7 @@ object PersonalVpnServerRelay {
     fun open(
         workerPort: Int, transport: PersonalVpnRelayHttps, current: () -> Boolean,
     ): PersonalVpnRelaySession? = open(workerPort, object : PersonalVpnRelaySession.Transport {
+        override val duplex = true
         override fun attach() = transport.attach()
         override fun exchange(kind: Kind, payload: ByteArray) = transport.exchange(kind, payload)
     }, current)

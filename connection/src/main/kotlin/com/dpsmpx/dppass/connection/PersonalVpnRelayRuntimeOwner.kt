@@ -120,6 +120,7 @@ class PersonalVpnRelayRuntimeOwner private constructor(
 
         fun create(transport: PersonalVpnRelayHttps, protection: SocketProtector, physicalCurrent: () -> Boolean): PersonalVpnRelayRuntimeOwner? =
             create(object : PersonalVpnRelaySession.Transport {
+                override val duplex = true
                 override fun attach() = transport.attach()
                 override fun exchange(kind: Kind, payload: ByteArray) = transport.exchange(kind, payload)
             }, protection, physicalCurrent)

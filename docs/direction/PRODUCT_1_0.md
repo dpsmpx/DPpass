@@ -392,6 +392,19 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, duplex exchange): CI 2c0e8a9 7/7 PASS, actual CLI
+native WireGuard TCP connect+echo 1447 ms, UDP echo 506 ms, DNS
+289 ms (loopback only). Baseline median 20.831/61.819/32.661/34.303
+ms at 64/512/1420/2048 bytes. New SEND_RECEIVE combines one upload
+and one receive into one request with distinct accepted/dropped
+datagram replies, preserving both operation charges, queue limits,
+and no retry on ambiguity. HTTPS runtime uses duplex, legacy operations
+remain accepted; new clients require updated relay. Reuse local UDP
+receive buffer. CLI compares three vs four HTTPS transactions per
+bidirectional sample and native test exercises the new session path.
+New CI pending; no public deployment, physical acceptance or claim
+of gaming performance.
+
 B5.25 (D-190, CLI end-to-end baseline): real native WireGuard
 handshake, TCP echo, UDP echo and DNS through actual CLI TLS
 listener, local operator and server UDP session. CI emits native

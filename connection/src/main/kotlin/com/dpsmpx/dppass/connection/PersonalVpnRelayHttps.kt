@@ -47,16 +47,24 @@ class PersonalVpnRelayHttps internal constructor(
 
     fun exchange(kind: PersonalVpnRelayFrames.Kind, payload: ByteArray = ByteArray(0)): PersonalVpnRelayFrames.Frame? {
         val permitted = when (kind) {
-            PersonalVpnRelayFrames.Kind.SEND -> payload.size in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
+            PersonalVpnRelayFrames.Kind.SEND, PersonalVpnRelayFrames.Kind.SEND_RECEIVE -> payload.size in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
             PersonalVpnRelayFrames.Kind.RECEIVE, PersonalVpnRelayFrames.Kind.DETACH -> payload.isEmpty()
             else -> false
         }
         if (!permitted) return null
         val reply = post(PersonalVpnRelayApi.EXCHANGE, PersonalVpnRelayFrames.encode(kind, payload)) ?: return null
         return reply.takeIf {
-            it.kind == PersonalVpnRelayFrames.Kind.UNAVAILABLE ||
-                (kind == PersonalVpnRelayFrames.Kind.RECEIVE && it.kind == PersonalVpnRelayFrames.Kind.DATAGRAM) ||
-                (kind != PersonalVpnRelayFrames.Kind.RECEIVE && it.kind == PersonalVpnRelayFrames.Kind.ACCEPTED)
+            when (kind) {
+                PersonalVpnRelayFrames.Kind.SEND_RECEIVE -> it.kind in setOf(
+                    PersonalVpnRelayFrames.Kind.ACCEPTED, PersonalVpnRelayFrames.Kind.UNAVAILABLE,
+                    PersonalVpnRelayFrames.Kind.ACCEPTED_DATAGRAM, PersonalVpnRelayFrames.Kind.DROPPED_DATAGRAM,
+                )
+                PersonalVpnRelayFrames.Kind.RECEIVE -> it.kind == PersonalVpnRelayFrames.Kind.UNAVAILABLE ||
+                    it.kind == PersonalVpnRelayFrames.Kind.DATAGRAM
+                PersonalVpnRelayFrames.Kind.SEND, PersonalVpnRelayFrames.Kind.DETACH ->
+                    it.kind == PersonalVpnRelayFrames.Kind.ACCEPTED || it.kind == PersonalVpnRelayFrames.Kind.UNAVAILABLE
+                else -> false
+            }
         }
     }
 

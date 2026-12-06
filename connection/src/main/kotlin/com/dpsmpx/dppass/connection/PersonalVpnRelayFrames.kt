@@ -11,8 +11,9 @@ object PersonalVpnRelayFrames {
     private const val VERSION = 1
 
     enum class Kind(val code: Int) {
-        SEND(1), RECEIVE(2), DETACH(3),
+        SEND(1), RECEIVE(2), DETACH(3), SEND_RECEIVE(4),
         ACCEPTED(16), UNAVAILABLE(17), DATAGRAM(18), MALFORMED(19),
+        ACCEPTED_DATAGRAM(20), DROPPED_DATAGRAM(21),
     }
 
     class Frame internal constructor(val kind: Kind, val payload: ByteArray)
@@ -37,7 +38,7 @@ object PersonalVpnRelayFrames {
     }
 
     private fun validSize(kind: Kind, size: Int): Boolean = when (kind) {
-        Kind.SEND, Kind.DATAGRAM -> size in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
+        Kind.SEND, Kind.DATAGRAM, Kind.SEND_RECEIVE, Kind.ACCEPTED_DATAGRAM, Kind.DROPPED_DATAGRAM -> size in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
         else -> size == 0
     }
 }
@@ -60,6 +61,15 @@ class PersonalVpnRelayExchange(
                 val packet = relay.receive(channel)
                 if (packet == null) status(false)
                 else PersonalVpnRelayFrames.encode(PersonalVpnRelayFrames.Kind.DATAGRAM, packet)
+            }
+            PersonalVpnRelayFrames.Kind.SEND_RECEIVE -> {
+                val result = relay.duplex(channel, frame.payload)
+                val incoming = result.incoming
+                if (incoming == null) status(result.sent)
+                else PersonalVpnRelayFrames.encode(
+                    if (result.sent) PersonalVpnRelayFrames.Kind.ACCEPTED_DATAGRAM
+                    else PersonalVpnRelayFrames.Kind.DROPPED_DATAGRAM, incoming,
+                )
             }
             PersonalVpnRelayFrames.Kind.DETACH -> status(relay.detach(channel))
             else -> PersonalVpnRelayFrames.encode(PersonalVpnRelayFrames.Kind.MALFORMED)
