@@ -429,3 +429,19 @@ attach a fresh capability and check actual payload. Lost issuance
 or stale network is terminal, no blind replay. This is client-side
 recovery only; server-side Android recovery and return to DIRECT
 remain subsequent stages. No physical network acceptance claim.
+
+### B5.26: Android server recovery under one exclusive lease
+
+Server optional distinct recovery secret is process-only. Immutable
+relay admission prevents cancellation from changing the ingress mode.
+On network loss after READY, invalidate adapter, close persistent
+transport, join pump and confirm native stop before transitioning
+the same owner to STARTING. The original verified artifact, protected
+plan, approved roster and storage lease are retained. The stable
+physical network window compares Android Network identity (not wrapper
+identity); refresh role capability over bound HTTPS once after five
+seconds, recheck roster and currentness and start isolated worker.
+Three recovery attempts per run; no retry on ambiguous issuance or
+live-network worker failure. Reset traffic counters on worker
+replacement, never imply that the old native session survives.
+LAN mode unchanged. No public deployment or device acceptance claim.

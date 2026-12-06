@@ -279,6 +279,20 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
             filters = arrayOf(InputFilter.LengthFilter(43))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
+        val recovery = Ui.field(context, R.string.personal_vpn_relay_recovery_token, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+            filters = arrayOf(InputFilter.LengthFilter(43))
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            isEnabled = false
+        }
+        persistent.isEnabled = false
+        relay.setOnCheckedChangeListener { _, checked ->
+            recovery.isEnabled = checked
+            persistent.isEnabled = checked
+            if (!checked) {
+                recovery.text.clear()
+                persistent.isChecked = false
+            }
+        }
         val body = Ui.column(context, 12).apply {
             addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_lab_confirm)))
             addView(lan, Ui.matchWidth())
@@ -292,25 +306,31 @@ internal class PersonalVpnScreen(host: Host) : SubScreen(host, R.string.personal
             addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_owner_note)))
             addView(brokerOrigin, Ui.matchWidth())
             addView(brokerToken, Ui.matchWidth())
+            addView(recovery, Ui.matchWidth())
         }
         Ui.secure(AlertDialog.Builder(context)
             .setTitle(R.string.personal_vpn_lab_start)
-            .setView(body)
+            .setView(android.widget.ScrollView(context).apply { addView(body) })
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                if (!shown || working) return@setPositiveButton
+                val recoveryRaw = recovery.text.toString()
+                recovery.text.clear()
+                if (!shown || working) { brokerToken.text.clear(); return@setPositiveButton }
                 val p = port.text.toString().toIntOrNull()
                 val broker = if (advertise.isChecked) PersonalVpnRunOwner.BrokerOptions(
                     brokerOrigin.text.toString().trim(), Secret(brokerToken.text.toString()),
                 ) else null
                 val relayOptions = if (relay.isChecked) PersonalVpnRunOwner.RelayOptions(
                     brokerOrigin.text.toString().trim(), Secret(brokerToken.text.toString()), persistent.isChecked,
+                    recoveryRaw.takeIf { it.isNotEmpty() }?.let(::Secret),
                 ) else null
                 brokerToken.text.clear()
                 if ((relay.isChecked && (advertise.isChecked || lan.isChecked)) || p == null || !PersonalVpnAndroidService.launch(context, p, dns.text.toString().trim(), if (lan.isChecked) wifi else null, targets.text.toString(), broker, relayOptions)) {
                     host.toast(context.getString(R.string.personal_vpn_lab_failed))
                 }
-            }.show())
+            }.show().apply {
+                setOnDismissListener { brokerToken.text.clear(); recovery.text.clear() }
+            })
     }
 
     private fun confirmAction(title: Int, message: String, action: () -> Unit) {

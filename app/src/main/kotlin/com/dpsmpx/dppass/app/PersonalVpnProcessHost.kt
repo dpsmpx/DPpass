@@ -7,6 +7,8 @@ import com.dpsmpx.dppass.engine.xray.PersonalVpnNative
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
 import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelayRecoveryHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelay
 import com.dpsmpx.dppass.connection.PersonalVpnRelayPersistent
 import com.dpsmpx.dppass.connection.PersonalVpnServerRelay
 import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
@@ -55,102 +57,162 @@ internal object PersonalVpnProcessHost {
                 val targets = PersonalVpnProtectedEgressCompiler.Transport.entries.map {
                     PersonalVpnProtectedEgressCompiler.Target(r.dns, 53, it, dns = true)
                 } + r.additionalTargets
-                val network = PersonalVpnPhysicalNetwork.select(
-                    app.getSystemService(ConnectivityManager::class.java), r.listenIpv4, targets,
-                )
-                val relayRequested = r.relay != null
+                val manager = app.getSystemService(ConnectivityManager::class.java)
+                fun selectNetwork() = PersonalVpnPhysicalNetwork.select(manager, r.listenIpv4, targets)
+                val network = selectNetwork()
+                val relayRequested = r.relayRequested
                 val relayOptions = owner.takeRelay(r)
                 if (relayRequested && relayOptions == null) {
                     failed = true
                     return@launch
                 }
                 val plan = graph.personalVpn.protectedPlan(r.port, targets, r.listenIpv4, relayOnly = relayRequested).valueOrNull()
-                val expectedSlots = graph.personalVpn.inspect().valueOrNull()?.peers?.map { it.slot }?.sorted()
+                val roster = graph.personalVpn.inspect().valueOrNull()
+                val expectedSlots = roster?.peers?.map { it.slot }?.sorted()
                 if (artifact == null || network == null || plan == null || expectedSlots.isNullOrEmpty()) {
                     failed = true
                     return@launch
                 }
-                if (r.cancelled.get()) return@launch
-                if (!network.current() || TunnelState.status.value != TunnelStatus.Idle) {
-                    failed = true
-                    return@launch
-                }
-                attempted = true
-                if (!PersonalVpnNative.start(artifact, plan, network.protector())) {
-                    failed = true
-                    return@launch
-                }
-                if (relayOptions != null) {
-                    fun relayCurrent() = !r.cancelled.get() && network.current() &&
-                        owner.state.value.id == r.id && TunnelState.status.value == TunnelStatus.Idle &&
-                        PersonalVpnNative.running()
-                    val attached = if (relayOptions.persistent) {
-                        val transport = PersonalVpnRelayPersistent.createBound(
-                            relayOptions.origin, relayOptions.capability, network::resolveRelay, network::relaySocket, ::relayCurrent,
-                        )
-                        persistent = transport
-                        transport?.let { PersonalVpnServerRelay.open(r.port, it, ::relayCurrent) }
-                    } else {
-                        val transport = PersonalVpnRelayHttps.createBound(relayOptions.origin, relayOptions.capability, network::openHttps)
-                        transport?.let { PersonalVpnServerRelay.open(r.port, it, ::relayCurrent) }
-                    }
-                    if (attached == null) {
+                var selectedNetwork: PersonalVpnPhysicalNetwork = network
+                var selectedOptions = relayOptions
+                val recoveryWindow = PersonalVpnClientRecoveryWindow()
+                fun owned() = !r.cancelled.get() && owner.state.value.id == r.id &&
+                    TunnelState.status.value == TunnelStatus.Idle
+                while (owned()) {
+                    val physical = selectedNetwork
+                    val activeRelay = selectedOptions
+                    if (r.cancelled.get()) return@launch
+                    if (!physical.current() || TunnelState.status.value != TunnelStatus.Idle) {
                         failed = true
                         return@launch
                     }
-                    relaySession = attached
-                    relayJob = launch {
-                        try {
-                            while (relayCurrent() && attached.step().state == PersonalVpnRelaySession.State.ACTIVE) {
-                                // UDP receive is bounded; yield to cancellation between exchanges.
-                                delay(1)
-                            }
-                        } finally { attached.invalidate() }
+                    attempted = true
+                    if (!PersonalVpnNative.start(artifact, plan, physical.protector())) {
+                        failed = true
+                        return@launch
                     }
-                }
-                if (!owner.ready(r)) return@launch
-                val options = owner.brokerOptions(r)
-                val endpoint = r.listenIpv4
-                if (options != null && endpoint != null) {
-                    val session = PersonalVpnRendezvousBrokerHttps.createBound(
-                        options.origin, options.capability, network::openHttps,
-                    ).valueOrNull()?.session()
-                    if (session == null) owner.brokerStatus(r, PersonalVpnRunOwner.BrokerStatus.UNAVAILABLE)
-                    else {
-                        val step = PersonalVpnRendezvousOwnerStep(graph.personalVpn)
-                        fun current() = !r.cancelled.get() && network.current() &&
-                            owner.state.value.id == r.id && owner.state.value.phase == PersonalVpnRunOwner.Phase.READY &&
-                            TunnelState.status.value == TunnelStatus.Idle && PersonalVpnNative.running()
-                        brokerJob = launch {
-                            PersonalVpnRendezvousOwnerLoop().run(
-                                ::current,
-                                { step.step(session, endpoint, r.port, r.dns, ::current) },
-                                { result ->
-                                    val status = when (result) {
-                                        PersonalVpnRendezvousOwnerStep.Result.NO_REQUEST -> PersonalVpnRunOwner.BrokerStatus.WAITING
-                                        PersonalVpnRendezvousOwnerStep.Result.ANSWERED -> PersonalVpnRunOwner.BrokerStatus.ANSWERED
-                                        PersonalVpnRendezvousOwnerStep.Result.REFUSED -> PersonalVpnRunOwner.BrokerStatus.REFUSED
-                                        PersonalVpnRendezvousOwnerStep.Result.TRANSPORT_FAILED,
-                                        PersonalVpnRendezvousOwnerStep.Result.STALE -> PersonalVpnRunOwner.BrokerStatus.UNAVAILABLE
-                                    }
-                                    owner.brokerStatus(r, status)
-                                },
+                    if (activeRelay != null) {
+                        fun relayCurrent() = !r.cancelled.get() && physical.current() &&
+                            owner.state.value.id == r.id && TunnelState.status.value == TunnelStatus.Idle &&
+                            PersonalVpnNative.running()
+                        val attached = if (activeRelay.persistent) {
+                            val transport = PersonalVpnRelayPersistent.createBound(
+                                activeRelay.origin, activeRelay.capability, physical::resolveRelay, physical::relaySocket, ::relayCurrent,
                             )
+                            persistent = transport
+                            transport?.let { PersonalVpnServerRelay.open(r.port, it, ::relayCurrent) }
+                        } else {
+                            val transport = PersonalVpnRelayHttps.createBound(activeRelay.origin, activeRelay.capability, physical::openHttps)
+                            transport?.let { PersonalVpnServerRelay.open(r.port, it, ::relayCurrent) }
+                        }
+                        if (attached == null) {
+                            failed = true
+                            return@launch
+                        }
+                        relaySession = attached
+                        relayJob = launch {
+                            try {
+                                while (relayCurrent() && attached.step().state == PersonalVpnRelaySession.State.ACTIVE) {
+                                    // UDP receive is bounded; yield to cancellation between exchanges.
+                                    delay(1)
+                                }
+                            } finally { attached.invalidate() }
                         }
                     }
-                }
-                while (!r.cancelled.get()) {
-                    if (!network.current() || !PersonalVpnNative.running() || TunnelState.status.value != TunnelStatus.Idle ||
-                        (relayRequested && (relayJob?.isActive != true || relaySession?.state != PersonalVpnRelaySession.State.ACTIVE))) {
-                        failed = true
+                    if (!owner.ready(r)) return@launch
+                    val options = owner.brokerOptions(r)
+                    val endpoint = r.listenIpv4
+                    if (options != null && endpoint != null) {
+                        val session = PersonalVpnRendezvousBrokerHttps.createBound(
+                            options.origin, options.capability, physical::openHttps,
+                        ).valueOrNull()?.session()
+                        if (session == null) owner.brokerStatus(r, PersonalVpnRunOwner.BrokerStatus.UNAVAILABLE)
+                        else {
+                            val step = PersonalVpnRendezvousOwnerStep(graph.personalVpn)
+                            fun current() = !r.cancelled.get() && physical.current() &&
+                                owner.state.value.id == r.id && owner.state.value.phase == PersonalVpnRunOwner.Phase.READY &&
+                                TunnelState.status.value == TunnelStatus.Idle && PersonalVpnNative.running()
+                            brokerJob = launch {
+                                PersonalVpnRendezvousOwnerLoop().run(
+                                    ::current,
+                                    { step.step(session, endpoint, r.port, r.dns, ::current) },
+                                    { result ->
+                                        val status = when (result) {
+                                            PersonalVpnRendezvousOwnerStep.Result.NO_REQUEST -> PersonalVpnRunOwner.BrokerStatus.WAITING
+                                            PersonalVpnRendezvousOwnerStep.Result.ANSWERED -> PersonalVpnRunOwner.BrokerStatus.ANSWERED
+                                            PersonalVpnRendezvousOwnerStep.Result.REFUSED -> PersonalVpnRunOwner.BrokerStatus.REFUSED
+                                            PersonalVpnRendezvousOwnerStep.Result.TRANSPORT_FAILED,
+                                            PersonalVpnRendezvousOwnerStep.Result.STALE -> PersonalVpnRunOwner.BrokerStatus.UNAVAILABLE
+                                        }
+                                        owner.brokerStatus(r, status)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    var lostNetwork = false
+                    while (!r.cancelled.get()) {
+                        if (!physical.current()) {
+                            lostNetwork = true
+                            break
+                        }
+                        if (!PersonalVpnNative.running() || TunnelState.status.value != TunnelStatus.Idle ||
+                            (relayRequested && (relayJob?.isActive != true || relaySession?.state != PersonalVpnRelaySession.State.ACTIVE))) {
+                            failed = true
+                            break
+                        }
+                        val traffic = PersonalVpnNative.snapshot()
+                        if (traffic == null || traffic.map { it.slot } != expectedSlots || !owner.traffic(r, traffic)) {
+                            failed = !r.cancelled.get()
+                            break
+                        }
+                        delay(1_000)
+                    }
+                    if (!owned()) break
+                    val grant = activeRelay?.recovery
+                    if (!lostNetwork || failed || grant == null) {
+                        failed = failed || lostNetwork
                         break
                     }
-                    val traffic = PersonalVpnNative.snapshot()
-                    if (traffic == null || traffic.map { it.slot } != expectedSlots || !owner.traffic(r, traffic)) {
+                    // Never keep a worker using the retired physical protector.
+                    relaySession?.invalidate()
+                    persistent?.close()
+                    withContext(NonCancellable) { relayJob?.cancelAndJoin() }
+                    relaySession = null
+                    relayJob = null
+                    persistent = null
+                    val stopped = stopNative()
+                    if (stopped) attempted = false
+                    if (!owner.recovering(r, stopped)) {
                         failed = !r.cancelled.get()
                         break
                     }
-                    delay(1_000)
+                    val nextId = recoveryWindow.await({ selectNetwork()?.identity },
+                        { id -> selectNetwork()?.identity == id }, ::owned)
+                    val next = selectNetwork()
+                    if (!owned()) break
+                    if (nextId == null || next == null || next.identity != nextId) {
+                        failed = true
+                        break
+                    }
+                    fun live() = owned() && next.current() &&
+                        owner.state.value.phase == PersonalVpnRunOwner.Phase.STARTING &&
+                        graph.personalVpn.inspect().valueOrNull() == roster
+                    delay(PersonalVpnRelay.RENEW_INTERVAL_MS)
+                    if (!live()) {
+                        failed = true
+                        break
+                    }
+                    val issuer = PersonalVpnRelayRecoveryHttps.createBound(activeRelay.origin, grant, next::openHttps)
+                    val fresh = issuer?.renew(::live)
+                    if (fresh == null || !live()) {
+                        failed = true
+                        break
+                    }
+                    selectedOptions = PersonalVpnRunOwner.RelayOptions(activeRelay.origin, fresh, activeRelay.persistent, grant)
+                    selectedNetwork = next
+                    // The original artifact, roster, protected egress plan and
+                    // exclusive storage lease remain pinned for every generation.
                 }
             } catch (_: Exception) {
                 failed = true

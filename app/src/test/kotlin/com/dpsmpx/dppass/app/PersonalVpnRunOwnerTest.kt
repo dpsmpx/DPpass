@@ -47,6 +47,55 @@ class PersonalVpnRunOwnerTest {
         owner.finish(request, cleaned = true, failed = false)
     }
 
+    @Test fun relayRecoveryRetainsOwnerResetsCountersAndRequiresConfirmedStop() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val token = Secret("A".repeat(42) + "E")
+        val recovery = Secret("B".repeat(42) + "E")
+        val origin = "https://relay.example.test"
+        assertNull(owner.offer(51820, "1.1.1.1", relay = PersonalVpnRunOwner.RelayOptions(origin, token, recovery = token)))
+        assertNull(owner.offer(51820, "1.1.1.1", relay = PersonalVpnRunOwner.RelayOptions(origin, token, recovery = Secret("invalid"))))
+        val r = assertNotNull(owner.offer(51820, "1.1.1.1", relay = PersonalVpnRunOwner.RelayOptions(origin, token, true, recovery)))
+        owner.take(r.id)
+        assertTrue(r.relayRequested)
+        assertEquals(recovery, owner.takeRelay(r)?.recovery)
+        assertNull(owner.takeRelay(r))
+        assertTrue(owner.ready(r))
+        val traffic = com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic(2, 100, 200)
+        assertTrue(owner.traffic(r, listOf(traffic)))
+        assertFalse(owner.recovering(r, stopped = false))
+        repeat(3) {
+            assertTrue(owner.recovering(r, stopped = true))
+            assertEquals(r.id, owner.state.value.id)
+            assertEquals(PersonalVpnRunOwner.Phase.STARTING, owner.state.value.phase)
+            assertEquals(emptyList(), owner.state.value.traffic)
+            assertNull(owner.offer(51820, "1.1.1.1"))
+            assertNull(owner.takeRelay(r))
+            assertTrue(owner.ready(r))
+            assertTrue(owner.traffic(r, listOf(traffic.copy(uplink = 1, downlink = 1))))
+        }
+        assertFalse(owner.recovering(r, stopped = true))
+        owner.stop(r.id)
+        assertFalse(owner.recovering(r, stopped = true))
+        assertFalse(owner.ready(r))
+        owner.finish(r, cleaned = false, failed = true)
+        assertEquals(PersonalVpnRunOwner.Phase.CLEANUP_PENDING, owner.state.value.phase)
+    }
+
+    @Test fun nonRecoverableRelayAndLanCannotRestartThroughRecovery() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val token = Secret("A".repeat(42) + "E")
+        val r = assertNotNull(owner.offer(51820, "1.1.1.1", relay = PersonalVpnRunOwner.RelayOptions("https://relay.example.test", token)))
+        owner.take(r.id)
+        owner.takeRelay(r)
+        assertTrue(owner.ready(r))
+        assertFalse(owner.recovering(r, stopped = true))
+        owner.finish(r, cleaned = true, failed = false)
+        val lan = assertNotNull(owner.offer(51820, "1.1.1.1", "192.168.1.12"))
+        owner.take(lan.id)
+        assertTrue(owner.ready(lan))
+        assertFalse(owner.recovering(lan, stopped = true))
+    }
+
     @Test fun exactGenerationActivityAndRevocation() {
         val o = PersonalVpnRunOwner { 0 }
         val r = assertNotNull(o.offer(51820, "1.1.1.1", "192.168.1.12"))

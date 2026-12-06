@@ -24,6 +24,8 @@ internal class PersonalVpnPhysicalNetwork private constructor(
     private val listener: String?,
     private val targets: List<InetAddress>,
 ) {
+    internal val identity: Network get() = network
+
     fun current(): Boolean = try {
         val caps = manager.getNetworkCapabilities(network)
         val links = manager.getLinkProperties(network)
