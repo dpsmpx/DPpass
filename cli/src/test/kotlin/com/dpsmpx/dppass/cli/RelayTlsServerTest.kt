@@ -4,15 +4,24 @@ import com.dpsmpx.dppass.connection.PersonalVpnRelay
 import com.dpsmpx.dppass.connection.PersonalVpnRelayApi
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
 import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
+import com.dpsmpx.dppass.connection.PersonalVpnRelayDatagram
+import com.dpsmpx.dppass.connection.PersonalVpnServerRelay
 import com.dpsmpx.dppass.diagnostics.Secret
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.Socket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.SocketException
 import java.nio.file.Files
 import java.security.KeyStore
 import java.util.Base64
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -92,6 +101,114 @@ class RelayTlsServerTest {
                     (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
                 })
                 assertTrue(transport.attach())
+            }
+        }
+    }
+
+    @Test fun nativeWireGuardPayloadThroughActualCliListener() {
+        val binary = System.getenv("DPPASS_RELAY_FIXTURE_BINARY")
+        assumeTrue(binary != null, "native fixture built explicitly by Linux CI")
+        tls { serverContext, clientContext ->
+            val relay = PersonalVpnRelay()
+            RelayOperator(relay).use { operator ->
+                RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay)).use { listener ->
+                    val origin = "https://127.0.0.1:${listener.port}"
+                    fun transport(secret: Secret) = assertNotNull(PersonalVpnRelayHttps.createBound(origin, secret) {
+                        (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
+                    })
+                    val child = ProcessBuilder(checkNotNull(binary), "-test.run=^TestPersonalVpnRelayExternalFixture$", "-test.timeout=50s")
+                        .apply {
+                            environment()["DPPASS_RELAY_FIXTURE_CHILD"] = "1"
+                            redirectError(ProcessBuilder.Redirect.INHERIT)
+                        }.start()
+                    val reader = Executors.newSingleThreadExecutor()
+                    val output = child.inputStream.bufferedReader()
+                    try {
+                        val ready = assertNotNull(reader.submit(Callable { output.readLine() }).get(15, TimeUnit.SECONDS)).split(" ")
+                        assertEquals(5, ready.size)
+                        assertEquals("READY", ready[0])
+                        val cp = ready[1].toInt()
+                        val sp = ready[2].toInt()
+                        assertTrue(cp in 1024..65535 && sp in 1024..65535 && cp != sp)
+                        val (id, pair) = assertNotNull(operator.issue(ready[4], ready[3]))
+                        val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+                        DatagramSocket(InetSocketAddress(loop, 0)).use { clientSocket ->
+                            clientSocket.connect(loop, cp)
+                            val client = assertNotNull(PersonalVpnRelaySession.start(clientSocket, transport(pair.clientCapability)) { true })
+                            client.use {
+                                val server = assertNotNull(PersonalVpnServerRelay.open(sp, transport(pair.serverCapability)) { true })
+                                server.use {
+                                    child.outputStream.bufferedWriter().use {
+                                        it.write("${client.localPort} ${server.localPort}\n")
+                                        it.flush()
+                                    }
+                                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(40)
+                                    var forwarded = 0
+                                    while (child.isAlive && System.nanoTime() < deadline) {
+                                        for (session in listOf(client, server)) {
+                                            val step = session.step()
+                                            forwarded += listOf(step.upload, step.download).count {
+                                                it == PersonalVpnRelayDatagram.Result.FORWARDED
+                                            }
+                                            if (child.isAlive) assertEquals(PersonalVpnRelaySession.State.ACTIVE, step.state)
+                                        }
+                                    }
+                                    assertTrue(child.waitFor(1, TimeUnit.SECONDS), "CLI native relay fixture timed out")
+                                    assertEquals(0, child.exitValue())
+                                    val lines = output.readLines()
+                                    assertTrue(lines.contains("PAYLOAD_OK"))
+                                    assertTrue(forwarded >= 4)
+                                    val metrics = assertNotNull(lines.singleOrNull { it.matches(Regex("RELAY_METRICS tcp_connect_echo_ms=[0-9]+ udp_echo_ms=[0-9]+ dns_ms=[0-9]+")) })
+                                    println("CLI_WIREGUARD $metrics forwarded=$forwarded")
+                                    assertTrue(operator.revoke(id))
+                                    assertNull(transport(pair.clientCapability).exchange(Kind.RECEIVE))
+                                }
+                            }
+                        }
+                    } finally {
+                        if (child.isAlive) {
+                            child.destroyForcibly()
+                            child.waitFor(5, TimeUnit.SECONDS)
+                        }
+                        output.close()
+                        reader.shutdownNow()
+                    }
+                }
+            }
+        }
+    }
+
+    /** Baseline for the actual TLS listener, not a bandwidth claim.
+     * Each sample is a complete send/receive of an opaque datagram.
+     */
+    @Test fun measuresBidirectionalTlsDatagramBaseline() = tls { serverContext, clientContext ->
+        PersonalVpnRelay().use { relay ->
+            val pair = assertNotNull(relay.provision(key(3), key(4)))
+            RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay)).use { listener ->
+                val origin = "https://127.0.0.1:${listener.port}"
+                fun transport(secret: Secret) = assertNotNull(PersonalVpnRelayHttps.createBound(origin, secret) {
+                    (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
+                })
+                val a = transport(pair.clientCapability)
+                val b = transport(pair.serverCapability)
+                assertTrue(a.attach())
+                assertTrue(b.attach())
+                for (size in listOf(64, 512, 1420, 2048)) {
+                    val samples = ArrayList<Long>()
+                    repeat(8) { n ->
+                        val bytes = ByteArray(size) { (it + n).toByte() }
+                        val start = System.nanoTime()
+                        assertEquals(Kind.ACCEPTED, a.exchange(Kind.SEND, bytes)?.kind)
+                        assertContentEquals(bytes, b.exchange(Kind.RECEIVE)?.payload)
+                        assertEquals(Kind.ACCEPTED, b.exchange(Kind.SEND, bytes)?.kind)
+                        assertContentEquals(bytes, a.exchange(Kind.RECEIVE)?.payload)
+                        samples.add(TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - start))
+                    }
+                    samples.sort()
+                    println("CLI_RELAY_BASELINE bytes=$size samples=${samples.size} median_us=${(samples[3] + samples[4]) / 2} max_us=${samples.last()}")
+                }
+                assertEquals(Kind.ACCEPTED, a.exchange(Kind.DETACH)?.kind)
+                assertNull(b.exchange(Kind.RECEIVE))
             }
         }
     }

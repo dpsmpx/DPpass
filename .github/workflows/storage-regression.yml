@@ -42,7 +42,10 @@ jobs:
         env:
           DPPASS_RELAY_FIXTURE_BINARY: ${{ runner.temp }}/dppass-relay-fixture
       - run: bash tools/ci/gradle-resolution-retry.sh :engine:test --tests '*PersonalVpn*Test'
-      - run: bash tools/ci/gradle-resolution-retry.sh :cli:test
+      - name: Verify actual CLI relay and measure local baseline
+        run: bash tools/ci/gradle-resolution-retry.sh :cli:test
+        env:
+          DPPASS_RELAY_FIXTURE_BINARY: ${{ runner.temp }}/dppass-relay-fixture
       - name: Build host JNI relay test library
         working-directory: tools/xray
         run: |

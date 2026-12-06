@@ -116,6 +116,7 @@ func TestPersonalVpnRelayExternalFixture(t *testing.T) {
     if err != nil { t.Fatal("fixture UDP address") }
     ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
     defer cancel()
+    tcpStarted := time.Now()
     stream, err := cn.DialContextTCPAddrPort(ctx, tcpAddr)
     if err != nil { t.Fatal("relay TCP dial") }
     defer stream.Close()
@@ -124,13 +125,17 @@ func TestPersonalVpnRelayExternalFixture(t *testing.T) {
     got := make([]byte, len(msg))
     if _, err := stream.Write(msg); err != nil { t.Fatal("relay TCP write") }
     if _, err := io.ReadFull(stream, got); err != nil || !bytes.Equal(msg, got) { t.Fatal("relay TCP payload") }
+    tcpElapsed := time.Since(tcpStarted)
     _ = stream.Close()
+    udpStarted := time.Now()
     u, err := cn.DialUDPAddrPort(netip.AddrPort{}, udpAddr)
     if err != nil { t.Fatal("relay UDP dial") }
     defer u.Close()
     _ = u.SetDeadline(time.Now().Add(5*time.Second))
     if _, err := u.Write(msg); err != nil { t.Fatal("relay UDP write") }
     if n, err := u.Read(got); err != nil || n != len(msg) || !bytes.Equal(msg, got) { t.Fatal("relay UDP payload") }
+    udpElapsed := time.Since(udpStarted)
+    dnsStarted := time.Now()
     d, err := cn.DialUDPAddrPort(netip.AddrPort{}, netip.AddrPortFrom(serverIP, 53))
     if err != nil { t.Fatal("relay DNS dial") }
     defer d.Close()
@@ -147,5 +152,6 @@ func TestPersonalVpnRelayExternalFixture(t *testing.T) {
     a, ok := reply.Answer[0].(*dns.A)
     if !ok || !bytes.Equal(a.A.To4(), serverIP.AsSlice()) { t.Fatal("relay DNS answer") }
     if wireGuardFixtureHandshake(t, s, peer).IsZero() { t.Fatal("no authenticated WireGuard handshake") }
+    fmt.Printf("RELAY_METRICS tcp_connect_echo_ms=%d udp_echo_ms=%d dns_ms=%d\n", tcpElapsed.Milliseconds(), udpElapsed.Milliseconds(), time.Since(dnsStarted).Milliseconds())
     fmt.Println("PAYLOAD_OK")
 }

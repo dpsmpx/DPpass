@@ -392,6 +392,14 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, CLI end-to-end baseline): real native WireGuard
+handshake, TCP echo, UDP echo and DNS through actual CLI TLS
+listener, local operator and server UDP session. CI emits native
+payload timing and 64/512/1420/2048-byte bidirectional exchange
+median/max microseconds; no environment-dependent performance
+threshold. CI ebfcdc3 7/7 PASS; new CI pending. No Android physical
+end-to-end, public deployment or CGNAT acceptance yet.
+
 B5.25 (D-190, bounded TLS listener): CLI relay uses a separate
 one-request TLS 1.2/1.3 listener, eight connection slots, absolute
 accept-to-close deadline, 8 KiB/32-line header limits, exact bounded

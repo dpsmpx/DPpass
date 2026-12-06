@@ -280,3 +280,17 @@ exercise this actual listener and the existing HTTPS client using a
 scoped trust context, maximum-size datagrams, revoke and stalled peers.
 A remote listener still needs explicit operator deployment approval,
 load testing, external admission limits and physical acceptance.
+
+### B5.25: actual CLI end-to-end and local baseline
+
+The existing native Go fixture now reports TCP connection plus echo,
+UDP echo and DNS elapsed milliseconds. Storage regression runs it also
+against the actual CLI TLS listener, provisioned by RelayOperator, with
+the fixed-peer client session and PersonalVpnServerRelay. The fixture
+still verifies an authenticated WG handshake and payload, not just
+transport readiness. CLI_RELAY_BASELINE reports median and maximum of
+eight complete two-way datagram exchanges at four payload sizes. These
+are loopback measurements including four HTTPS transactions per sample,
+not network RTT, application bandwidth or physical CGNAT evidence. Logs
+contain synthetic timings and counts only. No timing gates beyond the
+existing bounded fixture deadlines. Android device acceptance remains open.
