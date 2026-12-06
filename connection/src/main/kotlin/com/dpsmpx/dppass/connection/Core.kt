@@ -423,6 +423,9 @@ class DPpassCore(
 
     fun tunnelSpecFor(ir: ConfigIr): Outcome<TunnelSpec> = TunnelSpecBuilder.build(ir, selfPackage, platform)
 
+    /** Explicit personal VPN runtime, isolated from the active subscription. */
+    fun personalVpnClientRuntime(pairs: PersonalVpnClientPairStore): PersonalVpnClientRuntime = PersonalVpnClientRuntime(this, pairs)
+
     /**
      * Конфигурация подключения через устройство раздачи (D-55): единственный
      * сервер — само устройство по найденному адресу [at]; маршрутизация и DNS

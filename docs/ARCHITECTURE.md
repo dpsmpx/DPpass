@@ -151,6 +151,10 @@ D-184: `PersonalVpnRendezvousOwnerLoop` lives inside opted-in
 Android LAN server run; actual listener address, RAM-only
 capability, sequential polling/backoff and stop guard.
 
+D-185: `PersonalVpnClientRuntime` prepares an ephemeral
+single-peer Xray WG IR and guarded one-shot TUN execution.
+No ordinary subscription mutation, fallback or IPv6 forwarding.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

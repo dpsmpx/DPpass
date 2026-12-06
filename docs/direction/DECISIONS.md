@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **185**); шапку с журналом сверяет
+  свободный номер (сейчас — **186**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7277,6 +7277,34 @@ executor, auto-restart, dynamic public mapping или relay.
 backoff, stale poll without reply, authenticated LAN reply,
 empty vs refusal, RAM-only scope и stop invalidation.
 D-183 CI 7/7 PASS; новый CI ожидается.
+
+### D-185 — ephemeral WireGuard client runtime через штатный Xray
+
+**Решение (06.12.2026).** Сохранённая клиентская пара и независимо
+проверенный serverId преобразуются в одноразовый single-peer IR:
+только IPv4 address/allowedIPs, MTU 1420, keepalive 25, UDP DNS
+through tunnel, default PROXY, no LAN bypass/domestic split,
+явный BLOCK IPv6. Не импортировать ключ в обычную подписку,
+не менять active configuration, не выбирать fallback.
+PersonalVpnClientRuntime.prepare даёт generation-bound opaque
+prepared ticket и TUN spec; connect требует exact spec,
+однократный ticket, current network и pair generation,
+использует существующий ConnectionOrchestrator и локальный
+HealthBook, без persistence/learning. Guard на socket protect,
+health и публикацию результата. Health checker обязан
+проверять payload через выбранный WG; запуск движка или
+проверка DNS сами по себе не raw handshake telemetry.
+Caller владеет VPN permission, exclusive engine lease,
+TUN lifetime, stop и подтверждением cleanup. Android service
+entry point, network watcher/restart, native handshake evidence
+и public deployment ещё не подключены.
+
+**Проверка.** PersonalVpnClientRuntimeConfigTest (real Xray
+compiler, routing/DNS, peer binding); PersonalVpnClientRuntimeTest
+(mock runtime orchestration, stale/foreign/reused ticket,
+health failure). Существующий Go WireGuard fixture проверяет
+protected userspace TCP/UDP на loopback, не Android acceptance.
+D-184 CI 7/7 PASS; новый CI ожидается.
 
 ## Отложено
 

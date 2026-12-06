@@ -1,6 +1,26 @@
 package com.dpsmpx.dppass.engine.xray
 
 import com.dpsmpx.dppass.config.WireGuardKeys
+import com.dpsmpx.dppass.config.ConfigIr
+import com.dpsmpx.dppass.config.ConfigValidator
+import com.dpsmpx.dppass.config.ProtocolSpec
+import com.dpsmpx.dppass.config.SecuritySpec
+import com.dpsmpx.dppass.config.ServerProfile
+import com.dpsmpx.dppass.config.TransportSpec
+import com.dpsmpx.dppass.core.Cidr
+import com.dpsmpx.dppass.core.Endpoint
+import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.core.ProfileId
+import com.dpsmpx.dppass.core.RuleId
+import com.dpsmpx.dppass.routing.Conditions
+import com.dpsmpx.dppass.routing.DnsPolicy
+import com.dpsmpx.dppass.routing.DnsRoute
+import com.dpsmpx.dppass.routing.DnsServer
+import com.dpsmpx.dppass.routing.DnsStrategy
+import com.dpsmpx.dppass.routing.DnsTransport
+import com.dpsmpx.dppass.routing.RouteAction
+import com.dpsmpx.dppass.routing.RoutingPolicy
+import com.dpsmpx.dppass.routing.Rule
 import com.dpsmpx.dppass.core.Checksums
 import com.dpsmpx.dppass.core.Json
 import com.dpsmpx.dppass.core.JsonNumber
@@ -88,6 +108,40 @@ object PersonalVpnClientConfig {
             appendLine("PersistentKeepalive = 25")
         }
         return Outcome.Success(Document(Secret(text)))
+    }
+
+    /**
+     * D-185: ephemeral single-peer Xray-compatible client IR. No ordinary
+     * subscription, imported user policy, share, split routes or key export.
+     * The server assigns IPv4 only; IPv6 destinations are explicitly blocked.
+     */
+    fun runtimeConfig(client: PersonalVpnIdentity, a: Assignment, expectedServerId: String): Outcome<ConfigIr> {
+        if (!valid(a) || client.publicKey != a.clientPublicKey || a.serverId != expectedServerId) return refused()
+        val remote = Host.parse(a.endpoint) ?: return refused()
+        val dnsHost = Host.parse(a.dnsIpv4) ?: return refused()
+        val profile = ServerProfile(
+            ProfileId("personal-vpn"), "Personal VPN", Endpoint(remote, a.port),
+            ProtocolSpec.WireGuard(
+                privateKey = Secret(client.keyForCompiler()),
+                publicKey = Secret(a.serverPublicKey),
+                addresses = listOf(a.address),
+                allowedIps = listOf("0.0.0.0/0"),
+                mtu = 1420, keepalive = 25, remoteDns = listOf(a.dnsIpv4),
+            ),
+            TransportSpec.Native, SecuritySpec.None,
+        )
+        if (ConfigValidator.validateProfile(profile, "profile").any { it.isError }) return refused()
+        return Outcome.Success(ConfigIr(
+            "Personal VPN", listOf(profile),
+            RoutingPolicy(
+                rules = listOf(Rule(RuleId("block-ipv6"), Conditions(ipCidrs = listOf(Cidr.ALL_V6)), RouteAction.BLOCK)),
+                defaultAction = RouteAction.PROXY, bypassLan = false, automaticDomestic = false,
+            ),
+            DnsPolicy(
+                servers = listOf(DnsServer("personal", DnsTransport.Udp(Endpoint(dnsHost, 53)), DnsRoute.TUNNEL)),
+                defaultServerId = "personal", strategy = DnsStrategy.IPV4_ONLY, leakProtection = true,
+            ),
+        ))
     }
 
     private fun refused() = Outcome.failure(DiagCode.PAIRING_REFUSED, "назначение клиента личного VPN не подтверждено")
