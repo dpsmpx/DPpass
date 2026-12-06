@@ -1,0 +1,196 @@
+package com.dpsmpx.dppass.connection
+
+import com.dpsmpx.dppass.config.WireGuardKeys
+import com.dpsmpx.dppass.core.Clock
+import com.dpsmpx.dppass.diagnostics.Secret
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+
+/**
+ * D-190: bounded, volatile, pair-scoped opaque datagram relay core.
+ * Only a trusted local administrator may provision or revoke a pair.
+ * No arbitrary destination, socket, network listener or WireGuard private
+ * key is accepted. Authentication here is admission, not a WG handshake.
+ * Each role attaches once; retirement destroys both roles and all queues.
+ */
+class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseable {
+    enum class Role { CLIENT, SERVER }
+    class PairHandle internal constructor()
+    class Channel internal constructor(internal val pair: PairHandle, internal val role: Role)
+    class Provision internal constructor(
+        val pair: PairHandle,
+        val clientCapability: Secret,
+        val serverCapability: Secret,
+    )
+
+    private class Packet(val at: Long, val wire: ByteArray)
+
+    private class Side(val digest: ByteArray) {
+        var channel: Channel? = null
+        val queue = ArrayDeque<Packet>()
+        var window: Long? = null
+        var packets = 0
+
+        fun allow(now: Long): Boolean {
+            val start = window
+            if (start != null && now - start < 0L) return false
+            if (start == null || now - start >= WINDOW_MS) {
+                window = now
+                packets = 0
+            }
+            if (packets >= MAX_OPERATIONS_PER_WINDOW) return false
+            packets++
+            return true
+        }
+
+        fun expire(now: Long) {
+            queue.removeAll { now - it.at !in 0L until DATAGRAM_TTL_MS }
+        }
+
+        fun clear() {
+            digest.fill(0)
+            queue.clear()
+            channel = null
+        }
+    }
+
+    private class PairState(
+        val serverKey: String,
+        val clientKey: String,
+        val created: Long,
+        val client: Side,
+        val server: Side,
+    ) {
+        fun side(role: Role) = if (role == Role.CLIENT) client else server
+        fun other(role: Role) = if (role == Role.CLIENT) server else client
+        fun clear() {
+            client.clear()
+            server.clear()
+        }
+    }
+
+    private val random = SecureRandom()
+    private val pairs = LinkedHashMap<PairHandle, PairState>()
+    private var closed = false
+
+    @Synchronized fun provision(serverKey: String, clientKey: String): Provision? {
+        val now = clock.nowMillis()
+        expire(now)
+        if (closed || pairs.size >= MAX_PAIRS || serverKey == clientKey ||
+            WireGuardKeys.canonical(serverKey) != serverKey || WireGuardKeys.canonical(clientKey) != clientKey ||
+            pairs.values.any { it.serverKey == serverKey && it.clientKey == clientKey }
+        ) return null
+        val clientSecret = capability() ?: return null
+        val serverSecret = capability() ?: return null
+        val clientDigest = tokenDigest(clientSecret) ?: return null
+        val serverDigest = tokenDigest(serverSecret) ?: return null
+        if (MessageDigest.isEqual(clientDigest, serverDigest) || pairs.values.any {
+                MessageDigest.isEqual(it.client.digest, clientDigest) || MessageDigest.isEqual(it.server.digest, clientDigest) ||
+                    MessageDigest.isEqual(it.client.digest, serverDigest) || MessageDigest.isEqual(it.server.digest, serverDigest)
+            }
+        ) {
+            clientDigest.fill(0)
+            serverDigest.fill(0)
+            return null
+        }
+        val handle = PairHandle()
+        pairs[handle] = PairState(serverKey, clientKey, now, Side(clientDigest), Side(serverDigest))
+        return Provision(handle, clientSecret, serverSecret)
+    }
+
+    @Synchronized fun attach(pair: PairHandle, role: Role, credential: Secret): Channel? {
+        expire(clock.nowMillis())
+        val side = pairs[pair]?.side(role) ?: return null
+        if (side.channel != null) return null
+        val digest = tokenDigest(credential) ?: return null
+        val matches = try { MessageDigest.isEqual(side.digest, digest) } finally { digest.fill(0) }
+        if (!matches) return null
+        return Channel(pair, role).also { side.channel = it }
+    }
+
+    /** Copies exactly one datagram. Full queue rejects newest; no retry or blocking. */
+    @Synchronized fun send(channel: Channel, wire: ByteArray): Boolean {
+        val now = clock.nowMillis()
+        expire(now)
+        val pair = live(channel) ?: return false
+        val side = pair.side(channel.role)
+        val destination = pair.other(channel.role)
+        if (!side.allow(now) || destination.channel == null ||
+            wire.size !in MIN_DATAGRAM_BYTES..MAX_DATAGRAM_BYTES || destination.queue.size >= MAX_QUEUE
+        ) return false
+        destination.queue.addLast(Packet(now, wire.copyOf()))
+        return true
+    }
+
+    /** At-most-once receive; no datagram is retained after successful removal. */
+    @Synchronized fun receive(channel: Channel): ByteArray? {
+        val now = clock.nowMillis()
+        expire(now)
+        val pair = live(channel) ?: return null
+        val side = pair.side(channel.role)
+        if (!side.allow(now)) return null
+        return side.queue.removeFirstOrNull()?.wire
+    }
+
+    /** Either participant may retire its own live pair, never another pair. */
+    @Synchronized fun detach(channel: Channel): Boolean {
+        expire(clock.nowMillis())
+        if (live(channel) == null) return false
+        return retire(channel.pair)
+    }
+
+    /** Trusted local administration only, not a remote operation. */
+    @Synchronized fun revoke(pair: PairHandle): Boolean {
+        expire(clock.nowMillis())
+        return retire(pair)
+    }
+
+    @Synchronized override fun close() {
+        closed = true
+        pairs.values.forEach { it.clear() }
+        pairs.clear()
+    }
+
+    private fun live(channel: Channel): PairState? =
+        pairs[channel.pair]?.takeIf { it.side(channel.role).channel === channel }
+
+    private fun retire(pair: PairHandle): Boolean {
+        val removed = pairs.remove(pair) ?: return false
+        removed.clear()
+        return true
+    }
+
+    private fun expire(now: Long) {
+        val iterator = pairs.entries.iterator()
+        while (iterator.hasNext()) {
+            val state = iterator.next().value
+            if (now - state.created !in 0L until PAIR_TTL_MS) {
+                state.clear()
+                iterator.remove()
+            } else {
+                state.client.expire(now)
+                state.server.expire(now)
+            }
+        }
+    }
+
+    private fun capability(): Secret? {
+        val raw = ByteArray(32).also(random::nextBytes)
+        return try {
+            if (raw.all { it == 0.toByte() }) null
+            else Secret(Base64.getUrlEncoder().withoutPadding().encodeToString(raw))
+        } finally { raw.fill(0) }
+    }
+
+    companion object {
+        const val MAX_PAIRS = 16
+        const val MAX_QUEUE = 32
+        const val MIN_DATAGRAM_BYTES = 32
+        const val MAX_DATAGRAM_BYTES = 2048
+        const val MAX_OPERATIONS_PER_WINDOW = 256
+        const val WINDOW_MS = 1_000L
+        const val DATAGRAM_TTL_MS = 5_000L
+        const val PAIR_TTL_MS = 600_000L
+    }
+}

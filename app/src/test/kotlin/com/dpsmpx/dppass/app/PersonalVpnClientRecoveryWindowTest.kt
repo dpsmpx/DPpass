@@ -39,6 +39,5 @@ class PersonalVpnClientRecoveryWindowTest {
         assertNull(frozen.await({ error("stopped") }, { true }, { false }))
         val cancelled = PersonalVpnClientRecoveryWindow(clock) { throw CancellationException("fixture") }
         assertFailsWith<CancellationException> { cancelled.await({ "wifi" }, { true }, { true }) }
-        Unit
     }
 }

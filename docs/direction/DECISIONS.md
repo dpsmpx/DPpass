@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **190**); шапку с журналом сверяет
+  свободный номер (сейчас — **191**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7411,6 +7411,35 @@ remain open.
 **Проверка.** PersonalVpnSessionHealthTest, runtime skipped-health
 regression, expanded real WG fixture, targeted Android tests.
 Новый CI ожидается.
+
+### D-190 — bounded pair-scoped opaque datagram relay core
+
+**Решение (06.12.2026).** B5.24 starts with volatile data-plane
+contract, separate from Rendezvous control plane. Trusted local
+administrator provisions exact ordered WG public-key pair,
+two independent random capabilities (only digests retained);
+one attach per role; identity-based channel handles.
+Both sides must be attached. Only peer-to-peer opaque datagrams
+32..2048 B, never arbitrary host/port, no private keys or
+plaintext routing. FIFO per destination, 32 packets per queue,
+16 pairs (max 2 MiB queued payload), drop newest when full.
+256 send/receive operations per role per 1 s fixed window,
+5 s packet TTL, 10 min pair TTL (lazy expiration); detach,
+revoke, close invalidate both channels and discard queues.
+No persistence, reconnect on same capability, remote
+provisioning or listener. This is a conservative lab budget,
+not production throughput or DoS protection. Authorization
+does not authenticate WireGuard payload; WG peers must still
+verify packets independently. Transport framing, TLS,
+live registry linkage, NAT lab and operator/deployment
+agreement remain open. No external address or automatic fallback.
+
+**Проверка.** PersonalVpnRelayTest: role/pair isolation, foreign
+handles, one-shot attachment, copies, bidirectional FIFO,
+bounds, quotas, expiry, revoke and close. Existing storage
+regression workflow includes :connection:test.
+D-189 CI 5/7 PASS; remove unused Unit expression without
+changing explicit Unit return type or -Werror.
 
 ## Отложено
 

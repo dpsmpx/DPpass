@@ -173,6 +173,10 @@ D-189: strict Xray session-bound payload probe; real Go
 WireGuard peer fixture reads server handshake timestamp,
 not an Android client runtime handshake API.
 
+D-190: `PersonalVpnRelay` is a volatile pair-scoped opaque
+datagram queue contract with independent role capabilities,
+bounded operations/TTL and explicit retirement. No listener.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

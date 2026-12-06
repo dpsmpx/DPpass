@@ -392,6 +392,14 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.24 (D-190, начало): volatile pair-scoped opaque datagram
+relay core, independent capabilities per role, one-shot attach,
+FIFO bounded queues, quotas/TTL, revoke/close, no arbitrary
+destination or private keys. No network listener, remote
+provisioning, persistent registry linkage or auto fallback.
+D-189 CI 5/7 PASS: unused Unit expression under -Werror
+in Android test removed. Новый CI ожидается.
+
 B5.23 (D-189, продолжение): mandatory session-bound DNS
 payload via Xray; reject skipped/no-byte evidence, native
 loopback server peer handshake timestamp and wrong-key/protect

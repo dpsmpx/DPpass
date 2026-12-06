@@ -92,3 +92,19 @@ TLS password и owner token вводятся без echo. Новый capability
 клиентом; проверка TLS не отключается. Только local loopback,
 не проксировать наружу. JDK listener не имеет portable hard
 read deadline; production server и deployment остаются открыты.
+
+## D-190: локальный контракт data plane
+
+Ретранслятор принимает только opaque datagram и identity handle
+уже авторизованного участника. Назначение — другой участник
+той же пары, без адреса/порта от клиента. Два независимых
+capability не заменяют WireGuard Noise. Нет дешифрования и
+анализа содержимого пакета.
+
+Лабораторные пределы: 16 пар, 32 пакета в каждом направлении,
+32..2048 B, до 256 операций на роль за 1 s, TTL пакета 5 s,
+TTL пары 10 min. При заполнении очередь сохраняет FIFO и
+отклоняет новый пакет. Отсоединение любой стороны отзывает
+оба handle. Для реального транспорта нужны framing,
+отдельная authenticated session, backpressure, TLS,
+согласованный operator и physical CGNAT acceptance.
