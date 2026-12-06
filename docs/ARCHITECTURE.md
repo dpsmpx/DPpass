@@ -134,6 +134,10 @@ D-180: `PersonalVpnRendezvousBrokerHost` владеет exclusive
 file lease до остановки broker. Отдельный data/; lock advisory,
 не удаляется. Нет listener или production key provisioning.
 
+D-181: JVM-only `cli/rendezvous-broker` uses D-180 host and
+D-177 API; local interactive administration, HTTPS loopback
+only. Not part of APK or production public deployment.
+
 ## 2. Модули и границы
 
 Граница модуля — граница ответственности. Таблица ниже — единственный

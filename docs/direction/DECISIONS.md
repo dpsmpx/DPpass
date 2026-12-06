@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **181**); шапку с журналом сверяет
+  свободный номер (сейчас — **182**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -7184,6 +7184,29 @@ Close под broker monitor аннулирует все pending, очищает 
 **Проверка.** PersonalVpnRendezvousBrokerHostTest: concurrent JVM
 instances и отдельный Java process probe, close/reopen, stale
 references, неверный ключ/повреждённая запись и release on failure.
+
+### D-181 — запускаемый loopback HTTPS broker в CLI
+
+**Решение (06.12.2026).** JVM-only CLI rendezvous-broker:
+явные directory, отдельный 32-byte random key file, PKCS12 и
+порт; пароль TLS и owner capability вводятся через console
+без echo. Register/issue/revoke/remove — offline local operator
+commands под D-180 lease; выдаваемый token показывается только
+по явной операции в интерактивном терминале. Точный allowlist
+раскрытия Secret для этого CLI. Serve привязан только к
+127.0.0.1, штатный TLS, фиксированный пул 4 и очередь 16,
+backlog 8, ограничение body до чтения, reject duplicate headers,
+transfer/content encoding и unknown path. Нет remote admin.
+JDK HTTP server не обеспечивает portable hard read deadline:
+это local lab component, запрещён public bind/reverse proxy.
+Для deployment нужны отдельный hardened server, operator key
+provisioning, TLS lifecycle, abuse control и эксплуатационная
+приёмка. Отдельно CI 56b98e0: ROOT fixture bind 40529 failed;
+разнесены порты каждого netns case без ослабления проверок.
+
+**Проверка.** BrokerCliTest проверяет framing и reject malformed
+headers/path. D-178 TLS fixture сохраняется. Новый CLI
+listener ещё требует runtime smoke и production acceptance.
 
 ## Отложено
 

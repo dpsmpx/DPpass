@@ -69,3 +69,26 @@ origin задаётся явно, без секретов или query в URI. �
 binding проверяется в loopback TLS fixture, не развёрнут.
 Синхронный /v1/exchange сохраняется отдельным контрактом;
 автоматическая последовательность submit/receive пока отсутствует.
+
+## D-181: локальный запуск брокера (JVM)
+
+Использовать интерактивный терминал, отдельный приватный каталог
+и заранее созданный криптографически случайный 32-byte key file.
+Ключ и PKCS12 хранить с ограниченным доступом, не в репозитории.
+Все административные операции выполняются при остановленном
+serve, под единственной lease. Синтаксис:
+
+```text
+dppass-cli rendezvous-broker register <dir> <key-file> <server-public-key>
+dppass-cli rendezvous-broker issue <dir> <key-file> <server-public-key> <client-public-key>
+dppass-cli rendezvous-broker revoke <dir> <key-file> <server-public-key> <client-public-key>
+dppass-cli rendezvous-broker remove <dir> <key-file> <server-public-key>
+dppass-cli rendezvous-broker serve <dir> <key-file> <tls.p12> <port>
+```
+
+TLS password и owner token вводятся без echo. Новый capability
+выдаётся явно на терминал один раз; передать его защищённо.
+Сертификат должен быть действителен для 127.0.0.1 и доверен
+клиентом; проверка TLS не отключается. Только local loopback,
+не проксировать наружу. JDK listener не имеет portable hard
+read deadline; production server и deployment остаются открыты.

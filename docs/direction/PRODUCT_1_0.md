@@ -392,6 +392,15 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.22 (D-181, продолжение): executable JVM CLI loopback
+HTTPS broker, explicit PKCS12/key/port, offline local register,
+issue/revoke/remove, bounded request framing, worker pool,
+interactive credential input. D-180: CI 56b98e0 6/7 PASS,
+Android APK PASS; ROOT netns fixture bind 40529 failed.
+Fixture uses separate ports per case; новый CI ожидается.
+Не public listener, нет hard server I/O deadline, remote
+provisioning или автоматического endpoint recovery.
+
 B5.22 (D-180, продолжение): file-backed broker host, canonical
 directory JVM gate + OS file lock, exclusive lifecycle, stale
 API invalidation и release on failed open. Separate process

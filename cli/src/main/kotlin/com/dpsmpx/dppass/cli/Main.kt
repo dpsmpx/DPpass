@@ -66,6 +66,8 @@ private const val USAGE = """dppass-cli <команда> [параметры]
         экспорт с отредактированными секретами
   report <config.json>
         локальный диагностический отчёт
+  rendezvous-broker <serve|register|issue|revoke|remove> ...
+        локальный HTTPS-брокер (см. docs/research/PERSONAL_VPN_RENDEZVOUS.md)
   bench [--rules N]
         замер разбора, проверки, компиляции и решений маршрутизации"""
 
@@ -119,6 +121,7 @@ private class Args(list: List<String>) {
 
 fun run(argv: List<String>): Int {
     if (argv.isEmpty()) throw UsageError("не указана команда")
+    if (argv[0] == "rendezvous-broker") return BrokerCli.run(argv.drop(1))
     val a = Args(argv.drop(1))
     return when (argv[0]) {
         "check" -> check(a)
