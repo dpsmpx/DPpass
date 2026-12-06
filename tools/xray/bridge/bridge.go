@@ -408,6 +408,16 @@ func build(config []byte) (*core.Config, *tunInbound, error) {
 	if err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
 	}
+	socks4, err := prepareSocks4(jc)
+	if err != nil {
+		return nil, nil, &Error{Kind: KindConfig, Err: err}
+	}
+	if upstream != nil && socks4 != nil {
+		return nil, nil, fail(KindConfig, "мост: два дополнительных исходящих proxy")
+	}
+	if socks4 != nil {
+		upstream = socks4
+	}
 	cfg, err := jc.Build()
 	if err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
