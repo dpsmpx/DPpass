@@ -1,0 +1,215 @@
+package com.dpsmpx.dppass.connection
+
+import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
+import com.dpsmpx.dppass.diagnostics.Secret
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import javax.net.ssl.SSLSocketFactory
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLSocket
+
+/**
+ * Explicit physical socket and DNS selection; normal TLS hostname verification.
+ * One worker, no pipelining or automatic replay. close() may interrupt
+ * blocking I/O from another thread. Caller supplies a trusted TLS factory
+ * and generation-bound unconnected socket; no default-network fallback.
+ */
+class PersonalVpnRelayPersistent private constructor(
+    private val host: String,
+    private val port: Int,
+    private val credential: Secret,
+    private val factory: SSLSocketFactory,
+    private val resolve: (String) -> InetAddress,
+    private val newSocket: () -> Socket,
+    private val current: () -> Boolean,
+    private val lowLatency: Boolean,
+) : PersonalVpnRelaySession.Transport, AutoCloseable {
+    override val duplex = true
+    private val raw = AtomicReference<Socket?>(null)
+    private var tls: SSLSocket? = null
+    private var input: BufferedInputStream? = null
+    private val retired = AtomicBoolean(false)
+    private var openedAt = 0L
+    private fun live() = !retired.get() && current()
+    private var attached = false
+
+
+    override fun attach(): Boolean {
+        if (!live() || attached) return false
+        val accepted = post(PersonalVpnRelayApi.ATTACH, byteArrayOf(1))?.kind == Kind.ACCEPTED
+        if (!accepted) close() else attached = true
+        return accepted
+    }
+
+    override fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? {
+        if (!attached || !live()) return null
+        val allowed = when (kind) {
+            Kind.SEND, Kind.SEND_RECEIVE -> payload.size in 32..2048
+            Kind.RECEIVE, Kind.DETACH -> payload.isEmpty()
+            else -> false
+        }
+        if (!allowed) return null
+        val reply = post(PersonalVpnRelayApi.EXCHANGE, PersonalVpnRelayFrames.encode(kind, payload))
+        val valid = when (kind) {
+            Kind.SEND_RECEIVE -> reply?.kind in setOf(Kind.ACCEPTED, Kind.UNAVAILABLE, Kind.ACCEPTED_DATAGRAM, Kind.DROPPED_DATAGRAM)
+            Kind.RECEIVE -> reply?.kind in setOf(Kind.UNAVAILABLE, Kind.DATAGRAM)
+            Kind.SEND, Kind.DETACH -> reply?.kind in setOf(Kind.ACCEPTED, Kind.UNAVAILABLE)
+            else -> false
+        }
+        if (!valid || kind == Kind.DETACH) close()
+        return reply.takeIf { valid }
+    }
+
+    private fun connect(): SSLSocket {
+        tls?.let { return it }
+        if (!live()) throw IOException("stale relay")
+        val address = resolve(host)
+        if (!live()) throw IOException("stale relay")
+        val socket = newSocket()
+        if (!raw.compareAndSet(null, socket)) {
+            socket.close()
+            throw IOException("relay socket already owned")
+        }
+        if (!live() || socket.isConnected || socket.isClosed) throw IOException("invalid relay socket")
+        openedAt = System.nanoTime()
+        socket.connect(InetSocketAddress(address, port), 3_000)
+        socket.tcpNoDelay = lowLatency
+        socket.soTimeout = 12_000
+        val ssl = factory.createSocket(socket, host, port, true) as SSLSocket
+        ssl.sslParameters = ssl.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
+        ssl.enabledProtocols = ssl.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
+        ssl.startHandshake()
+        if (!live()) throw IOException("stale relay")
+        tls = ssl
+        input = BufferedInputStream(ssl.inputStream)
+        return ssl
+    }
+
+    private fun post(path: String, body: ByteArray): PersonalVpnRelayFrames.Frame? {
+        if (!live()) { close(); return null }
+        // Rotate at a confirmed operation boundary before the server's 10s
+        // hard connection lifetime, not after a failed in-flight operation.
+        if (tls != null && System.nanoTime() - openedAt >= TimeUnit.SECONDS.toNanos(6)) disconnect()
+        val expired = AtomicBoolean(false)
+        val timer = deadlines.schedule({
+            expired.set(true)
+            close()
+        }, 8, TimeUnit.SECONDS)
+        return try {
+            val ssl = connect()
+            if (!live() || expired.get()) throw IOException("stale relay")
+            val header = "POST $path HTTP/1.1\r\nHost: $host:$port\r\n" +
+                "Authorization: Bearer ${credential.reveal()}\r\nContent-Type: application/octet-stream\r\n" +
+                "Content-Length: ${body.size}\r\nConnection: keep-alive\r\nX-DPpass-Relay-Reuse: 1\r\n\r\n"
+            ssl.outputStream.apply {
+                if (lowLatency) write(header.encodeToByteArray() + body)
+                else {
+                    write(header.encodeToByteArray())
+                    write(body)
+                }
+                flush()
+            }
+            val reply = readPersistentReply(checkNotNull(input)) ?: throw IOException("invalid relay reply")
+            if (!live() || expired.get()) throw IOException("stale relay")
+            if (!reply.keep) disconnect()
+            reply.frame
+        } catch (_: IOException) {
+            close()
+            null
+        } finally {
+            timer.cancel(false)
+        }
+    }
+
+    private fun disconnect() {
+        try { raw.getAndSet(null)?.close() } catch (_: IOException) { }
+        tls = null
+        input = null
+    }
+
+    override fun close() {
+        retired.set(true)
+        // Do not touch worker-owned TLS/reader references from a callback.
+        try { raw.getAndSet(null)?.close() } catch (_: IOException) { }
+    }
+
+    companion object {
+        private val deadlines = ScheduledThreadPoolExecutor(1) { task ->
+            Thread(task, "dppass-relay-persistent-deadline").apply { isDaemon = true }
+        }.apply { removeOnCancelPolicy = true }
+
+        /** Socket must be new, unconnected and bound to the selected physical
+         * network. Resolver must use that same network; no alternate address
+         * retry. TLS factory must preserve normal trust verification.
+         */
+        fun createBound(
+            origin: String, credential: Secret, resolve: (String) -> InetAddress,
+            newSocket: () -> Socket, current: () -> Boolean,
+            factory: SSLSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory,
+            lowLatency: Boolean = true,
+        ): PersonalVpnRelayPersistent? {
+            val uri = PersonalVpnRendezvousBrokerHttps.originUri(origin) ?: return null
+            if (tokenDigest(credential) == null || uri.host.contains(':') || !current()) return null
+            return PersonalVpnRelayPersistent(uri.host, if (uri.port == -1) 443 else uri.port,
+                credential, factory, resolve, newSocket, current, lowLatency)
+        }
+    }
+}
+
+internal class PersistentReply(val frame: PersonalVpnRelayFrames.Frame, val keep: Boolean)
+
+/** Strict response parser for the dedicated CLI listener, not a generic HTTP client. */
+internal fun readPersistentReply(input: InputStream): PersistentReply? {
+    var remaining = 8192
+    fun line(): String? {
+        val bytes = ByteArrayOutputStream()
+        while (remaining > 0) {
+            val value = input.read()
+            remaining--
+            if (value == 13) {
+                if (remaining <= 0 || input.read() != 10) return null
+                remaining--
+                return bytes.toByteArray().decodeToString()
+            }
+            if (value !in 32..126) return null
+            bytes.write(value)
+        }
+        return null
+    }
+    if (line() != "HTTP/1.1 200 OK") return null
+    val headers = HashMap<String, String>()
+    repeat(32) {
+        val header = line() ?: return null
+        if (header.isEmpty()) {
+            val length = headers["content-length"]?.takeIf { it.matches(Regex("[1-9][0-9]{0,3}")) }?.toIntOrNull() ?: return null
+            if (length !in PersonalVpnRelayFrames.HEADER_BYTES..PersonalVpnRelayFrames.MAX_FRAME_BYTES ||
+                headers["content-type"] != "application/octet-stream" ||
+                headers["transfer-encoding"] != null || headers["content-encoding"] != null
+            ) return null
+            val connection = headers["connection"]
+            if (connection != "close" && connection != "keep-alive") return null
+            val wire = ByteArray(length)
+            var offset = 0
+            while (offset < length) {
+                val n = input.read(wire, offset, length - offset)
+                if (n <= 0) return null
+                offset += n
+            }
+            val frame = PersonalVpnRelayFrames.decode(wire) ?: return null
+            return PersistentReply(frame, connection == "keep-alive")
+        }
+        val colon = header.indexOf(':')
+        if (colon < 1) return null
+        val name = header.substring(0, colon).lowercase()
+        if (!name.matches(Regex("[a-z0-9-]+")) || headers.put(name, header.substring(colon + 1).trim(' ')) != null) return null
+    }
+    return null
+}

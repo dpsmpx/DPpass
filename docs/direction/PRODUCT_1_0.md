@@ -392,6 +392,16 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, Android persistent candidate): 26fa122 CI 7/7 PASS.
+Same-run persistent control ~164 ms vs NODELAY 0.655–0.737 ms;
+native persistent 659/255/202 ms TCP/UDP/DNS and 2 handshakes
+vs HTTPS 898/328/237 ms and 42. Shared transport with injected
+physical DNS/socket, hostname verification, raw socket retirement,
+8 s operation watchdog and proactive rotation at confirmed boundary.
+Both Android relay roles expose explicit opt-in; legacy HTTPS stays
+default and no automatic fallback. CLI regression uses shared class.
+New CI pending; physical Android and CGNAT remain open.
+
 B5.25 (D-190, low-latency persistent TLS): CI 822b363 7/7 PASS,
 but persistent median ~164 ms at all sizes vs duplex 28.979–110.495
 ms. Likely Nagle/delayed ACK interaction, not yet proven. Default

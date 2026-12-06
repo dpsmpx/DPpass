@@ -16,7 +16,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     enum class Phase { IDLE, PENDING, STARTING, READY, STOPPING, CLEANUP_PENDING, FAILED }
     enum class BrokerStatus { DISABLED, WAITING, ANSWERED, REFUSED, UNAVAILABLE }
     class BrokerOptions(val origin: String, val capability: Secret)
-    class RelayOptions(val origin: String, val capability: Secret)
+    class RelayOptions(val origin: String, val capability: Secret, val persistent: Boolean = false)
     data class Snapshot(
         val phase: Phase, val id: String? = null, val listener: String? = null,
         val traffic: List<PersonalVpnTraffic> = emptyList(),
@@ -119,7 +119,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         if (current === r) {
             r.cancelled.set(true)
             r.broker = null
-        r.relay = null
+            r.relay = null
             flow.value = Snapshot(Phase.STOPPING, r.id)
         }
     }
@@ -150,7 +150,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         if (time < r.issued || time - r.issued >= 30_000L) {
             r.cancelled.set(true)
             r.broker = null
-        r.relay = null
+            r.relay = null
             current = null
             flow.value = Snapshot(Phase.FAILED)
         }

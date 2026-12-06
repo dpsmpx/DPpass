@@ -12,6 +12,7 @@ import java.net.Inet4Address
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.URL
+import java.net.Socket
 import java.io.IOException
 import javax.net.ssl.HttpsURLConnection
 
@@ -46,6 +47,23 @@ internal class PersonalVpnPhysicalNetwork private constructor(
             throw IOException("physical network changed")
         }
         return connection
+    }
+
+    fun resolveRelay(host: String): InetAddress {
+        if (!current()) throw IOException("physical network changed")
+        val address = network.getAllByName(host).firstOrNull() ?: throw IOException("relay DNS unavailable")
+        if (!current()) throw IOException("physical network changed")
+        return address
+    }
+
+    fun relaySocket(): Socket {
+        if (!current()) throw IOException("physical network changed")
+        val socket = network.socketFactory.createSocket()
+        if (!current()) {
+            socket.close()
+            throw IOException("physical network changed")
+        }
+        return socket
     }
 
     fun protector(): SocketProtector = SocketProtector { fd ->

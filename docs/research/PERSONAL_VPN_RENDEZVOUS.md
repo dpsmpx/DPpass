@@ -338,3 +338,19 @@ and report median, max and new handshake counts. Also run the native
 WireGuard fixture over persistent CLI transport with unchanged
 handshake and payload assertions. No numeric speedup claimed before
 CI evidence. Android continues its proven HTTPS path.
+
+### B5.25: shared persistent TLS and Android candidate
+
+The optimized CLI implementation moves to connection. Android uses
+Network.getAllByName and Network.socketFactory on the exact selected
+physical network; no default resolver or socket fallback. Normal TLS
+trust and endpoint identification are retained. The transport closes
+the owned raw socket on retirement and uses an 8-second operation
+watchdog; a resolver that blocks may return late, but cannot open a
+socket after retirement. Proactive rotation after six seconds only
+occurs before a new operation at a confirmed boundary; no replay of
+ambiguous operations. Both experimental Android roles expose an
+unchecked persistent TLS option; ordinary relay HTTPS remains default.
+The shared parser uses bounded reads without Java 9 readNBytes on
+Android. Actual CLI end-to-end tests now exercise the shared transport.
+No physical device or public deployment claim.

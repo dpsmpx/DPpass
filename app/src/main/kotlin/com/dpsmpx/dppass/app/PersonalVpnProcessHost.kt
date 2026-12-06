@@ -7,6 +7,7 @@ import com.dpsmpx.dppass.engine.xray.PersonalVpnNative
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
 import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelayPersistent
 import com.dpsmpx.dppass.connection.PersonalVpnServerRelay
 import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
 import kotlinx.coroutines.cancelAndJoin
@@ -39,6 +40,7 @@ internal object PersonalVpnProcessHost {
             var brokerJob: Job? = null
             var relayJob: Job? = null
             var relaySession: PersonalVpnRelaySession? = null
+            var persistent: PersonalVpnRelayPersistent? = null
             try {
                 if (r.cancelled.get()) return@launch
                 if (TunnelState.status.value != TunnelStatus.Idle ||
@@ -82,8 +84,16 @@ internal object PersonalVpnProcessHost {
                     fun relayCurrent() = !r.cancelled.get() && network.current() &&
                         owner.state.value.id == r.id && TunnelState.status.value == TunnelStatus.Idle &&
                         PersonalVpnNative.running()
-                    val transport = PersonalVpnRelayHttps.createBound(relayOptions.origin, relayOptions.capability, network::openHttps)
-                    val attached = transport?.let { PersonalVpnServerRelay.open(r.port, it, ::relayCurrent) }
+                    val attached = if (relayOptions.persistent) {
+                        val transport = PersonalVpnRelayPersistent.createBound(
+                            relayOptions.origin, relayOptions.capability, network::resolveRelay, network::relaySocket, ::relayCurrent,
+                        )
+                        persistent = transport
+                        transport?.let { PersonalVpnServerRelay.open(r.port, it, ::relayCurrent) }
+                    } else {
+                        val transport = PersonalVpnRelayHttps.createBound(relayOptions.origin, relayOptions.capability, network::openHttps)
+                        transport?.let { PersonalVpnServerRelay.open(r.port, it, ::relayCurrent) }
+                    }
                     if (attached == null) {
                         failed = true
                         return@launch
@@ -148,6 +158,7 @@ internal object PersonalVpnProcessHost {
                 owner.stopping(r)
                 brokerJob?.cancel()
                 relaySession?.invalidate()
+                persistent?.close()
                 withContext(NonCancellable) { relayJob?.cancelAndJoin() }
                 val cleaned = !attempted || stopNative()
                 if (cleaned && lease) {

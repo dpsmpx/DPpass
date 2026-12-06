@@ -24,6 +24,9 @@ import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.connection.ConnectionReport
 import com.dpsmpx.dppass.connection.PersonalVpnClientRuntime
 import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelayPersistent
+import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
+import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
 import com.dpsmpx.dppass.connection.PersonalVpnRelayRuntimeOwner
 import com.dpsmpx.dppass.connection.PersonalVpnRecoveryCoordinator
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
@@ -682,9 +685,33 @@ class DPpassVpnService : VpnService() {
             }
             connection
         }
-        if (https == null || !live()) {
+        val persistent = if (options.persistent) PersonalVpnRelayPersistent.createBound(
+            options.origin, options.capability,
+            { host ->
+                if (!live()) throw IOException("physical network changed")
+                val address = physical.getAllByName(host).firstOrNull() ?: throw IOException("relay DNS unavailable")
+                if (!live()) throw IOException("physical network changed")
+                address
+            },
+            {
+                if (!live()) throw IOException("physical network changed")
+                val socket = physical.socketFactory.createSocket()
+                if (!live()) {
+                    socket.close()
+                    throw IOException("physical network changed")
+                }
+                socket
+            }, ::live,
+        ) else null
+        if (https == null || !live() || (options.persistent && persistent == null)) {
+            persistent?.close()
             refused()
             return@coroutineScope
+        }
+        val transport = persistent ?: object : PersonalVpnRelaySession.Transport {
+            override val duplex = true
+            override fun attach() = https.attach()
+            override fun exchange(kind: PersonalVpnRelayFrames.Kind, payload: ByteArray) = https.exchange(kind, payload)
         }
         var owner: PersonalVpnRelayRuntimeOwner? = null
         var pump: Job? = null
@@ -692,7 +719,7 @@ class DPpassVpnService : VpnService() {
             // Publish ownership inside the noncancellable block: cancellation
             // during dispatch back to the caller must not leak the reservation.
             withContext(NonCancellable + Dispatchers.IO) {
-                owner = PersonalVpnRelayRuntimeOwner.create(https, SocketProtector { fd ->
+                owner = PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { fd ->
                     live() && fd >= 0
                 }, ::live)
             }
@@ -773,6 +800,7 @@ class DPpassVpnService : VpnService() {
             }
         } finally {
             owner?.close()
+            persistent?.close()
             withContext(NonCancellable) { pump?.cancelAndJoin() }
         }
     }
