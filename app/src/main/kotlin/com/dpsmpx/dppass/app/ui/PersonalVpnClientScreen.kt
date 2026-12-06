@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.net.ConnectivityManager
 import com.dpsmpx.dppass.app.PersonalVpnPhysicalNetwork
 import com.dpsmpx.dppass.connection.PersonalVpnRecoveryCoordinator
+import com.dpsmpx.dppass.connection.PersonalVpnClientBundle
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
 import com.dpsmpx.dppass.diagnostics.Secret
 import kotlinx.coroutines.Job
@@ -111,6 +112,9 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
             panel.addView(Ui.button(context, R.string.personal_vpn_relay_connect, Ui.Style.OUTLINE).apply {
                 setOnClickListener { confirmConnect(relayOnly = true) }
             }, Ui.matchWidth())
+            panel.addView(Ui.button(context, R.string.personal_vpn_bundle_import, Ui.Style.OUTLINE).apply {
+                setOnClickListener { importBundle() }
+            }, Ui.matchWidth())
             panel.addView(Ui.button(context, R.string.action_disconnect, Ui.Style.OUTLINE).apply {
                 setOnClickListener {
                     if (TunnelState.status.value.busy || TunnelState.status.value is TunnelStatus.Failed) host.disconnect()
@@ -147,7 +151,63 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
         }, Ui.matchWidth())
     }
 
-    private fun confirmConnect(relayOnly: Boolean = false) {
+    private fun importBundle() {
+        val client = identity ?: return
+        if (!visible || generating || TunnelState.status.value != TunnelStatus.Idle) return
+        val expected = fingerprint.text.toString().trim().lowercase(java.util.Locale.ROOT)
+        if (!expected.matches(Regex("[a-f0-9]{64}"))) {
+            host.toast(context.getString(R.string.personal_vpn_assignment_mismatch))
+            return
+        }
+        val before = epoch
+        val wire = Ui.field(context, R.string.personal_vpn_bundle_import, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
+            filters = arrayOf(InputFilter.LengthFilter(PersonalVpnClientBundle.MAX_TEXT))
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val password = Ui.field(context, R.string.personal_vpn_bundle_password, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+            filters = arrayOf(InputFilter.LengthFilter(256))
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val fields = Ui.column(context, 8).apply {
+            addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_bundle_note)))
+            addView(wire, Ui.matchWidth())
+            addView(password, Ui.matchWidth())
+        }
+        refreshDialog?.dismiss()
+        refreshDialog = Ui.secure(AlertDialog.Builder(context)
+            .setTitle(R.string.personal_vpn_bundle_import)
+            .setView(fields)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                if (!visible || generating || epoch != before || identity !== client) return@setPositiveButton
+                val text = wire.text.toString().trim()
+                val chars = CharArray(password.text.length) { password.text[it] }
+                wire.text.clear()
+                password.text.clear()
+                generating = true
+                drawClient()
+                refreshJob = host.scope.launch {
+                    val result = try {
+                        withContext(Dispatchers.IO) { PersonalVpnClientBundle.open(text, chars, client.publicKey, expected) }
+                    } finally { chars.fill(' ') }
+                    if (!visible || epoch != before || identity !== client) return@launch
+                    generating = false
+                    drawClient()
+                    val bundle = result.valueOrNull()
+                    // Never replace a saved pairing or silently trust an
+                    // assignment imported with the token.
+                    val savedDraft = PersonalVpnClientConfig.decode(assignment.text.toString().trim()).valueOrNull()
+                    if (bundle == null || bundle.assignment != savedDraft ||
+                        fingerprint.text.toString().trim().lowercase(java.util.Locale.ROOT) != expected) {
+                        host.toast(context.getString(R.string.personal_vpn_bundle_failed))
+                    } else confirmConnect(relayOnly = true, imported = bundle)
+                }
+            }.show().apply {
+                setOnDismissListener { wire.text.clear(); password.text.clear() }
+            })
+    }
+
+    private fun confirmConnect(relayOnly: Boolean = false, imported: PersonalVpnClientBundle.Preview? = null) {
         val client = identity ?: return
         if (!visible || generating || TunnelState.status.value != TunnelStatus.Idle) return
         val expected = PersonalVpnClientConfig.decode(assignment.text.toString().trim()).valueOrNull()
@@ -169,6 +229,12 @@ internal class PersonalVpnClientScreen(host: Host) : SubScreen(host, R.string.pe
         val recovery = Ui.field(context, R.string.personal_vpn_relay_recovery_token, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
             filters = arrayOf(InputFilter.LengthFilter(43))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        if (imported != null) {
+            if (!relayOnly || imported.assignment != expected) return
+            origin.setText(imported.origin)
+            token.setText(imported.capability.reveal())
+            recovery.setText(imported.recovery?.reveal().orEmpty())
         }
         val fields = Ui.column(context, 8)
         fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_connect_note, expected.endpoint, expected.port)))

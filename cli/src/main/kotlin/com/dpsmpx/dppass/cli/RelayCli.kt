@@ -3,6 +3,8 @@ package com.dpsmpx.dppass.cli
 import com.dpsmpx.dppass.connection.PersonalVpnRelay
 import com.dpsmpx.dppass.connection.PersonalVpnRelayApi
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
+import com.dpsmpx.dppass.connection.PersonalVpnClientBundle
+import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import com.sun.net.httpserver.Headers
 import java.io.File
 import java.io.IOException
@@ -82,7 +84,7 @@ internal object RelayCli {
                 RelayTlsServer.start(port, tls, PersonalVpnRelayApi(relay), bindAddress = bindAddress).use { listener ->
                     console.printf("Relay HTTPS: %s:%d (%s)%n", bindAddress.hostAddress, listener.port,
                         if (bindAddress == RelayListenAddress.loopback) "loopback" else "явный внешний listener")
-                    console.printf("Команды: issue|issue-recoverable <server-public-key> <client-public-key> [10..480 min], list, revoke <id>, quit%n")
+                    console.printf("Команды: issue|issue-recoverable <server-public-key> <client-public-key> [10..480 min], issue-bundle [10..480 min], list, revoke <id>, quit%n")
                     while (true) {
                         val line = console.readLine("relay> ") ?: break
                         val fields = line.trim().split(Regex("\\s+"))
@@ -101,6 +103,34 @@ internal object RelayCli {
                                             checkNotNull(pair.clientRecovery).reveal(), checkNotNull(pair.serverRecovery).reveal())
                                     }
                                 }
+                            }
+                            fields.size in 1..2 && fields[0] == "issue-bundle" -> {
+                                val lifetime = relayLifetime(fields.getOrNull(1))
+                                val raw = console.readLine("Подтверждённое назначение клиента (JSON, одна строка): ")
+                                val assignment = raw?.let { PersonalVpnClientConfig.decode(it).valueOrNull() }
+                                val origin = console.readLine("HTTPS origin relay: ")
+                                if (lifetime == null || assignment == null || origin == null) {
+                                    console.printf("Пакет не создан.%n")
+                                    continue
+                                }
+                                val bundlePassword = console.readPassword("Пароль клиентского пакета (12–256 символов): ") ?: continue
+                                val issued = operator.issue(assignment.serverPublicKey, assignment.clientPublicKey, true, lifetime)
+                                try {
+                                    val encrypted = issued?.let { (_, pair) ->
+                                        PersonalVpnClientBundle.seal(assignment, origin, pair.clientCapability,
+                                            pair.clientRecovery, bundlePassword).valueOrNull()
+                                    }
+                                    if (issued == null || encrypted == null) {
+                                        issued?.let { operator.revoke(it.first) }
+                                        console.printf("Пакет не создан.%n")
+                                    } else {
+                                        val (id, pair) = issued
+                                        console.printf("Пара %d; передайте клиенту зашифрованный пакет и пароль отдельно.%n", id)
+                                        console.printf("CLIENT BUNDLE: %s%n", encrypted)
+                                        console.printf("SERVER: %s%nRECOVERY SERVER: %s%n",
+                                            pair.serverCapability.reveal(), checkNotNull(pair.serverRecovery).reveal())
+                                    }
+                                } finally { bundlePassword.fill(' ') }
                             }
                             fields == listOf("list") -> {
                                 val rows = operator.statuses()

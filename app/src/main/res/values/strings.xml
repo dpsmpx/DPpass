@@ -1390,4 +1390,8 @@
     <string name="personal_vpn_relay_return_note">Requires a recovery token and a dual-mode server. One trial after two minutes on RELAY or a network change; traffic briefly pauses. If DIRECT payload fails, a fresh relay token is required.</string>
     <string name="personal_vpn_client_direct_active">Personal VPN · DIRECT</string>
     <string name="personal_vpn_client_relay_active">Personal VPN · RELAY</string>
+    <string name="personal_vpn_bundle_import">Import encrypted client bundle</string>
+    <string name="personal_vpn_bundle_password">Bundle password</string>
+    <string name="personal_vpn_bundle_note">Enter the independently confirmed server fingerprint and the saved assignment first. Import only fills a connection dialog; it does not save credentials or connect automatically.</string>
+    <string name="personal_vpn_bundle_failed">Bundle does not match the confirmed assignment or password</string>
 </resources>

@@ -42,3 +42,17 @@ Use firewall/hosting controls. No remote management, certificate
 automation, persistence, system service, public endpoint, or real
 CGNAT acceptance is supplied by this commit. No production readiness
 claim; external interface tests are local-host tests.
+
+## Encrypted client transfer
+
+The interactive issue-bundle command takes an existing confirmed
+client assignment JSON, relay HTTPS origin and a strong password.
+It issues a recoverable pair and prints encrypted client text plus
+separate server credentials. Failed sealing revokes the new pair.
+Deliver the encrypted text and password through separate trusted
+channels. On Android load the confirmed saved pairing, independently
+verify its fingerprint, then import the bundle. Import requires the
+exact assignment and client key; it only prefills the relay connect
+dialog. Transport preferences remain an explicit client choice.
+The envelope authenticates ciphertext, not the identity of its sender.
+No QR scanner or automatic provisioning is included yet.

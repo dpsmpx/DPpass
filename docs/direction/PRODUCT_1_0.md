@@ -392,6 +392,17 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.31 (encrypted client transfer): da00b4c CI 7/7 PASS.
+Versioned client-only encrypted text bundle uses existing authenticated
+portable cipher (AES-256-GCM, PBKDF2-HMAC-SHA256 600k). Strict size,
+schema, exact client key and independently confirmed server fingerprint.
+CLI issue-bundle creates recoverable pair, encrypts only client tokens
+and assignment; revoke on failed seal. Server tokens separate.
+Android developer import decrypts off UI thread, compares exact existing
+assignment, fills explicit connection dialog only; no auto-connect,
+private key export or persistence. QR camera import and server bundle
+remain open. New CI pending.
+
 B5.30 (remote relay host candidate): 4311762 CI 6/7 PASS,
 Subscription fetch blocked by Maven 429. Explicit owned IPv4
 listener option with interactive confirmation; loopback default

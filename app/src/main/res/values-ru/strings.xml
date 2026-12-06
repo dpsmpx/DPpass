@@ -1419,4 +1419,8 @@
     <string name="personal_vpn_relay_return_note">Нужны токен восстановления и двухрежимный сервер. Одна попытка после двух минут RELAY или смены сети; обмен кратковременно прерывается. При неудачной проверке DIRECT нужен новый токен relay.</string>
     <string name="personal_vpn_client_direct_active">Личный VPN · DIRECT</string>
     <string name="personal_vpn_client_relay_active">Личный VPN · RELAY</string>
+    <string name="personal_vpn_bundle_import">Импорт зашифрованного пакета клиента</string>
+    <string name="personal_vpn_bundle_password">Пароль пакета</string>
+    <string name="personal_vpn_bundle_note">Сначала укажите независимо подтверждённый отпечаток сервера и сохранённое назначение. Импорт только заполняет диалог подключения, не сохраняет токены и не подключается автоматически.</string>
+    <string name="personal_vpn_bundle_failed">Пакет не соответствует подтверждённому назначению или паролю</string>
 </resources>
