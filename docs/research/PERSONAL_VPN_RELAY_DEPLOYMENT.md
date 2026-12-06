@@ -99,3 +99,31 @@ measurements are not equivalent WAN benchmarks. No raw logs,
 credentials or addresses in artifact. Host PASS is not a release
 gate override: physical Android, camera, WAN/CGNAT and soak remain
 unverified. Report intentionally leaves release_ready false.
+
+## Physical field acceptance journal (B5.35)
+
+Generate an offline template:
+
+    python3 tools/device/summarize_personal_vpn_field.py --template > b5-field.json
+
+Fill the SHA-256 of both actual APKs and the relay distribution, and
+the two Android SDK levels. Use only pass, fail or not_tested for each
+named observation. A missing test is not a success. Use a standard
+client where supported and DPpass, with separately approved test
+endpoints, and record actual TCP/UDP/DNS and expected egress, not only
+attachment or handshake. Test isolation, IPv6 leakage, wrong TLS
+hostname, expired/revoked access, both QR roles and cleanup separately.
+Do not place keys, addresses, tokens, logs or free-form notes in this
+journal. Test remote direct only on explicitly owned infrastructure.
+For each successful roaming case, record elapsed milliseconds from
+the observed interruption until verified payload recovery with the
+same keys; otherwise leave its timing null. Record actual completed
+soak minutes; the journal does not decide what duration is sufficient.
+
+    python3 tools/device/summarize_personal_vpn_field.py --journal b5-field.json
+
+Exit 0 means every named observation was reported PASS, 1 means a
+failure or incomplete matrix, 2 means invalid input. The report is
+self-reported, not cryptographic or independent network evidence.
+Neither an ALL_REPORTED_PASS result nor the host artifact authorizes
+release; full hostcheck and independent review remain required.

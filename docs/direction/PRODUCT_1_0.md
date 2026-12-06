@@ -392,6 +392,16 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.35: CI f456324 — 7/7 PASS, Storage regression publishes the
+synthetic host acceptance artifact (run 47674291224). Added a strict
+local operator field journal for two Android candidates and relay
+distribution identities, LAN/WAN direct, WAN/CGNAT/symmetric-NAT/UDP-filtered
+relay, recovery timing, QR/admission, isolation and lifecycle/soak.
+All observations default to not_tested; no raw endpoints or credentials,
+no automatic device or network actions. ALL_REPORTED_PASS is not a
+release decision. Device resource workflow covers the new regressions;
+new CI and physical acceptance remain open. See the deployment checklist.
+
 B5.34 (synthetic host acceptance): 80f8d12 CI 6/7 PASS,
 Android candidate running at development start. Existing native
 and TLS test results are assembled into one allowlisted JSON

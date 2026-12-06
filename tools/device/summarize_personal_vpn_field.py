@@ -1,0 +1,153 @@
+"""B5: строгая локальная сводка ручной приёмки персонального VPN.
+
+Не подключается к сети, не принимает адреса, ключи или произвольные заметки.
+"""
+import argparse
+import json
+import re
+from pathlib import Path
+
+SCHEMA = "dppass-personal-vpn-field-v1"
+LIMIT = 64 * 1024
+STATUSES = ("pass", "fail", "not_tested")
+PAYLOAD = ("authenticated_handshake", "tcp", "udp", "dns", "expected_egress",
+           "ipv6_no_direct_leak", "client_isolation")
+CASES = {
+    "lan_direct": PAYLOAD + ("exact_listener", "stop_cleanup"),
+    "wan_direct": PAYLOAD,
+    "wan_relay": PAYLOAD + ("trusted_tls", "role_isolation"),
+    "cgnat_relay": PAYLOAD + ("no_inbound_mapping",),
+    "symmetric_nat_relay": PAYLOAD,
+    "udp_filtered_relay": PAYLOAD,
+    "roaming": ("wifi_to_mobile", "mobile_to_wifi", "same_keys", "direct_to_relay",
+                "relay_to_direct", "tcp_recovery", "udp_recovery", "no_direct_leak"),
+    "admission": ("client_qr_camera", "server_qr_camera", "wrong_password_refused",
+                  "wrong_tls_hostname_refused", "invalid_code_refused",
+                  "expired_token_refused", "revoked_client_refused"),
+    "lifecycle": ("process_restart", "stop_cleanup", "reboot_cleanup", "soak",
+                  "battery_observed", "load_observed"),
+}
+RECOVERY = ("wifi_to_mobile", "mobile_to_wifi", "direct_to_relay", "relay_to_direct")
+
+
+def template():
+    return {
+        "schema": SCHEMA,
+        "client_apk_sha256": "",
+        "server_apk_sha256": "",
+        "relay_distribution_sha256": "",
+        "client_android_sdk": None,
+        "server_android_sdk": None,
+        "observations": {context: dict.fromkeys(cases, "not_tested")
+                         for context, cases in CASES.items()},
+        "recovery_ms": dict.fromkeys(RECOVERY),
+        "soak_minutes": None,
+    }
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON field")
+        result[key] = value
+    return result
+
+
+def exact_keys(value, keys):
+    if not isinstance(value, dict) or set(value) != set(keys):
+        raise ValueError("unexpected or missing fields")
+
+
+def bounded_int(value, low, high):
+    return type(value) is int and low <= value <= high
+
+
+def validate(value):
+    exact_keys(value, template())
+    if value["schema"] != SCHEMA:
+        raise ValueError("unsupported schema")
+    for key in ("client_apk_sha256", "server_apk_sha256", "relay_distribution_sha256"):
+        digest = value[key]
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("artifact SHA-256 required")
+    for key in ("client_android_sdk", "server_android_sdk"):
+        if not bounded_int(value[key], 26, 99):
+            raise ValueError("Android SDK required")
+    obs = value["observations"]
+    exact_keys(obs, CASES)
+    for context, cases in CASES.items():
+        exact_keys(obs[context], cases)
+        if any(status not in STATUSES for status in obs[context].values()):
+            raise ValueError("invalid status")
+    exact_keys(value["recovery_ms"], RECOVERY)
+    for case, elapsed in value["recovery_ms"].items():
+        if obs["roaming"][case] == "pass":
+            if not bounded_int(elapsed, 0, 3600000):
+                raise ValueError("successful recovery requires elapsed ms")
+        elif elapsed is not None:
+            raise ValueError("elapsed ms requires successful recovery")
+    soak = value["soak_minutes"]
+    if obs["lifecycle"]["soak"] == "pass":
+        if not bounded_int(soak, 1, 10080):
+            raise ValueError("successful soak requires measured minutes")
+    elif soak is not None:
+        raise ValueError("soak duration requires successful soak")
+    return value
+
+
+def load(path):
+    with Path(path).open("rb") as stream:
+        raw = stream.read(LIMIT + 1)
+    if len(raw) > LIMIT:
+        raise ValueError("journal exceeds size limit")
+    return validate(json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object))
+
+
+def summarize(value):
+    validate(value)
+    failed, missing = [], []
+    counts = dict.fromkeys(STATUSES, 0)
+    for context, cases in CASES.items():
+        for case in cases:
+            status = value["observations"][context][case]
+            counts[status] += 1
+            if status == "fail":
+                failed.append(context + "/" + case)
+            elif status == "not_tested":
+                missing.append(context + "/" + case)
+    return {
+        "schema": SCHEMA + "-summary",
+        "scope": "operator_reported_observations_only",
+        "artifacts": {key: value[key] for key in (
+            "client_apk_sha256", "server_apk_sha256", "relay_distribution_sha256",
+            "client_android_sdk", "server_android_sdk")},
+        "counts": counts,
+        "failed": failed,
+        "not_tested": missing,
+        "recovery_ms": value["recovery_ms"],
+        "soak_minutes": value["soak_minutes"],
+        "result": "FAIL" if failed else "INCOMPLETE" if missing else "ALL_REPORTED_PASS",
+        "release_ready": False,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--template", action="store_true")
+    modes.add_argument("--journal", type=Path)
+    args = parser.parse_args()
+    if args.template:
+        print(json.dumps(template(), indent=2))
+        return 0
+    try:
+        report = summarize(load(args.journal))
+    except (OSError, ValueError, RecursionError):
+        parser.exit(2, "invalid or unreadable B5 field journal\n")
+    print(json.dumps(report, indent=2))
+    return 0 if report["result"] == "ALL_REPORTED_PASS" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
