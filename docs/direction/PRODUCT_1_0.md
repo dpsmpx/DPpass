@@ -392,6 +392,16 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.25 (D-190, native socket admission): pinned Xray default UDP
+dialer returns the actual bound source port before WG can send.
+Explicit native PersonalRelayProtector contract, one loopback peer,
+fixed source publication, per-generation retirement, read/write peer
+filter, no other dial destinations in relay mode. Native fixtures
+check protection refusal, alternate peers, repeated binding and
+authenticated Xray WG payload from the published port. CI 007214b
+7/7 PASS; new CI pending. No JNI/Android caller yet; no live relay
+route, automatic fallback or CGNAT acceptance.
+
 B5.25 (D-190, runtime preparation): explicit ephemeral loopback WG
 client IR for an exact saved assignment and one live relay session,
 single-use session claim, runtime currentness guard. No saved endpoint

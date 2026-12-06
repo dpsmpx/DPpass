@@ -198,14 +198,16 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 		name  string
 		allow bool
 		keyOK bool
+		fixedSource bool
 	}{
-		{"wrong-peer", true, false},
-		{"protected", true, true},
-		{"refused", false, true},
-		{"restart", true, true},
+		{"wrong-peer", true, false, false},
+		{"protected", true, true, false},
+		{"refused", false, true, false},
+		{"restart", true, true, false},
+		{"fixed-source", true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "restart" {
+			if tc.name == "restart" || tc.fixedSource {
 				// The same peer rate-limits new handshakes and quantizes their timestamps.
 				time.Sleep(2 * device.HandshakeInitationRate)
 			}
@@ -214,7 +216,15 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 			if !tc.keyOK {
 				payload = wrongConfig
 			}
-			if err := Start(payload, NoTun, p); err != nil {
+			var protector Protector = p
+            var fixed *relayFixtureProtector
+            if tc.fixedSource {
+                number, err := strconv.Atoi(port)
+                if err != nil { t.Fatal("fixture port") }
+                fixed = &relayFixtureProtector{port:uint16(number),allow:true}
+                protector = fixed
+            }
+            if err := Start(payload, NoTun, protector); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
@@ -244,11 +254,19 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 				t.Fatal("wrong peer or refused socket produced authenticated evidence")
 			}
 			lastHandshake = handshake
-			select {
-			case <-p.fds:
-			default:
-				t.Fatal("WireGuard never asked to protect the outer socket")
-			}
+			if fixed != nil {
+                if fixed.source.Load() == 0 { t.Fatal("WireGuard source port was not published") }
+                state, err := server.IpcGet()
+                if err != nil || !strings.Contains(state,fmt.Sprintf("endpoint=127.0.0.1:%d\n",fixed.source.Load())) {
+                    t.Fatal("authenticated peer did not observe the published source port")
+                }
+            } else {
+                select {
+                case <-p.fds:
+                default:
+                    t.Fatal("WireGuard never asked to protect the outer socket")
+                }
+            }
 		})
 	}
 }

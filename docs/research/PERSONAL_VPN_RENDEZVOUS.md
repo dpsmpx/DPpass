@@ -194,3 +194,16 @@ checks also reject stale relay before engine start and health completion.
 The platform still must establish a trustworthy fixed native UDP source
 port and run the session pump; the normal Xray outbound currently picks
 its own source port. This is not an enabled Android relay route.
+
+### B5.25: native source-port admission
+
+Pinned Xray 676eaf66f8f0 proxy/wireguard/client.go calls DialSystem;
+transport/internet/system_dialer.go applies the protector before
+ListenPacket and returns PacketConnWrapper. The existing native dialer
+wrapper now recognizes an explicit PersonalRelayProtector, not a JSON
+field. It uses the stock protected UDP dialer with 127.0.0.1 source,
+reports the bound port before returning to WG, rejects other destinations
+and socket options, and filters receive/send peers. Guard epoch prevents
+use after retirement. Native tests exercise the actual Xray client
+against a fixed loopback WG peer, not the Kotlin HTTPS relay in this
+particular path. JNI callback and Android owner integration are open.
