@@ -310,6 +310,12 @@ class ServiceProfilesDialog(private val host: Host) {
             }
         }
         actions += label(R.string.service_add_group) to { nameDialog(R.string.service_add_group, "") { name -> save { editor.addGroup(state, name) } } }
+        if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }) {
+            actions += label(R.string.service_split_group) to { splitGroup(editor, state) }
+        }
+        if (active.groups.any { editor.mergeTargets(state, it.id).isNotEmpty() }) {
+            actions += label(R.string.service_merge_group) to { mergeGroups(editor, state) }
+        }
         active.groups.filter { it.kind != ServiceKind.UNKNOWN }.forEach { group ->
             val access = if (group.access == ServiceAccess.BLOCK) label(R.string.service_pending_block) else label(R.string.service_base)
             actions += ("• ${group.name} · ${group.priority} · $access") to { editGroup(editor, state, group) }
@@ -318,6 +324,37 @@ class ServiceProfilesDialog(private val host: Host) {
             .setTitle(label(R.string.service_title) + " · " + active.name)
             .setItems((listOf(firewallStatus(state, live) + "\n" + label(R.string.service_warning)) + actions.map { it.first }).toTypedArray()) { _, i ->
                 if (i == 0) show() else actions[i - 1].second()
+            }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun splitGroup(editor: ServiceProfileEditor, state: ServiceProfileState) {
+        val groups = editor.active(state)?.groups.orEmpty().filter { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }
+        if (groups.isEmpty()) return
+        dialog(AlertDialog.Builder(context).setTitle(R.string.service_split_group)
+            .setItems(groups.map { it.name }.toTypedArray()) { _, index ->
+                val group = groups[index]
+                dialog(AlertDialog.Builder(context).setTitle(R.string.service_split_selector)
+                    .setItems(group.selectors.map { ServiceSelectorText.format(listOf(it)) }.toTypedArray()) { _, rule ->
+                        nameDialog(R.string.service_split_group, "") { name ->
+                            confirm(R.string.service_reorganize_note) {
+                                save { editor.splitGroup(state, group.id, setOf(group.selectors[rule].id), name) }
+                            }
+                        }
+                    }.setNegativeButton(android.R.string.cancel, null))
+            }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun mergeGroups(editor: ServiceProfileEditor, state: ServiceProfileState) {
+        val sources = editor.active(state)?.groups.orEmpty().filter { editor.mergeTargets(state, it.id).isNotEmpty() }
+        if (sources.isEmpty()) return
+        dialog(AlertDialog.Builder(context).setTitle(R.string.service_merge_group)
+            .setItems(sources.map { it.name }.toTypedArray()) { _, index ->
+                val source = sources[index]
+                val targets = editor.mergeTargets(state, source.id)
+                dialog(AlertDialog.Builder(context).setTitle(R.string.service_merge_target)
+                    .setItems(targets.map { it.name }.toTypedArray()) { _, target ->
+                        confirm(R.string.service_reorganize_note) { save { editor.mergeGroups(state, source.id, targets[target].id) } }
+                    }.setNegativeButton(android.R.string.cancel, null))
             }.setNegativeButton(android.R.string.cancel, null))
     }
 

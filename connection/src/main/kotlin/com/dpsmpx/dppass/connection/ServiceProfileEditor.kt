@@ -64,6 +64,39 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
         return update(s) { p -> p.copy(groups = p.groups.map { if (it.id == groupId) changed else it }) }
     }
 
+    /** One atomic edit; selected rules retain IDs, access, strategy and priority. */
+    fun splitGroup(s: ServiceProfileState, groupId: String, selectorIds: Set<String>, name: String): Outcome<ServiceProfileState> {
+        val p = active(s) ?: return bad()
+        val group = p.groups.singleOrNull { it.id == groupId } ?: return bad()
+        if (group.kind == ServiceKind.UNKNOWN || p.groups.size >= ServicePolicy.MAX_GROUPS ||
+            selectorIds.isEmpty() || selectorIds.size >= group.selectors.size ||
+            !group.selectors.map { it.id }.containsAll(selectorIds)) return bad()
+        val moved = group.selectors.filter { it.id in selectorIds }
+        val remaining = group.copy(selectors = group.selectors.filterNot { it.id in selectorIds })
+        val child = group.copy(id = id("g"), name = name.trim(), kind = ServiceKind.CUSTOM, selectors = moved)
+        return update(s) { it.copy(groups = it.groups.map { g -> if (g.id == groupId) remaining else g } + child) }
+    }
+
+    /** Only custom groups may disappear; never implicitly change a selector's policy. */
+    fun mergeTargets(s: ServiceProfileState, sourceId: String): List<ServiceGroup> {
+        val p = active(s) ?: return emptyList()
+        val source = p.groups.singleOrNull { it.id == sourceId && it.kind == ServiceKind.CUSTOM } ?: return emptyList()
+        return p.groups.filter { target ->
+            target.id != source.id && target.kind != ServiceKind.UNKNOWN &&
+                target.access == source.access && target.strategy == source.strategy && target.priority == source.priority &&
+                target.selectors.none { t -> source.selectors.any { it.conditions == t.conditions } }
+        }
+    }
+
+    fun mergeGroups(s: ServiceProfileState, sourceId: String, targetId: String): Outcome<ServiceProfileState> {
+        val p = active(s) ?: return bad()
+        val source = p.groups.singleOrNull { it.id == sourceId } ?: return bad()
+        val target = mergeTargets(s, sourceId).singleOrNull { it.id == targetId } ?: return bad()
+        return update(s) { it.copy(groups = it.groups.filterNot { g -> g.id == sourceId }.map { g ->
+            if (g.id == targetId) target.copy(selectors = target.selectors + source.selectors) else g
+        }) }
+    }
+
     fun active(s: ServiceProfileState): AdaptiveConnectionProfile? = s.profiles.singleOrNull { it.id == s.activeId }
 
     private fun update(s: ServiceProfileState, change: (AdaptiveConnectionProfile) -> AdaptiveConnectionProfile): Outcome<ServiceProfileState> {

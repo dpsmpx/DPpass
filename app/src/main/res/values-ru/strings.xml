@@ -1295,6 +1295,11 @@
     <string name="service_learning_note">Разрешить локальные агрегаты метаданных? Эта модель не сохраняет адреса и содержимое. Журнал анализатора управляется отдельно.</string>
     <string name="service_reset">Очистить наблюдения обучения?</string>
     <string name="service_add_group">Добавить группу</string>
+    <string name="service_split_group">Разделить группу</string>
+    <string name="service_split_selector">Правило для новой группы</string>
+    <string name="service_merge_group">Объединить группы</string>
+    <string name="service_merge_target">Группа назначения</string>
+    <string name="service_reorganize_note">Сохранить новую структуру? Доступ, стратегия и приоритет правил не изменятся, но классификация пересечений может измениться. Локальные наблюдения будут сброшены.</string>
     <string name="service_remove_group">Удалить группу и её правила?</string>
     <string name="service_pending_block">Сохранённый запрет</string>
     <string name="service_base">Базовый доступ</string>

@@ -1266,6 +1266,11 @@
     <string name="service_learning_note">Allow local metadata aggregates? This model does not save addresses or contents. The analyzer journal is controlled separately.</string>
     <string name="service_reset">Clear learning observations?</string>
     <string name="service_add_group">Add custom group</string>
+    <string name="service_split_group">Split group</string>
+    <string name="service_split_selector">Rule for the new group</string>
+    <string name="service_merge_group">Merge groups</string>
+    <string name="service_merge_target">Destination group</string>
+    <string name="service_reorganize_note">Save the new structure? Rule access, strategy and priority remain unchanged, but overlapping classifications may change. Local observations will be reset.</string>
     <string name="service_remove_group">Delete group and its rules?</string>
     <string name="service_pending_block">Saved block rule</string>
     <string name="service_base">Base access</string>

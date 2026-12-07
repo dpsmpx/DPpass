@@ -347,6 +347,8 @@ class ServiceProfilesDialog(
             }
         }
         actions += "Добавить группу" to { name("Добавить группу", "")?.let { save { editor.addGroup(s, it) } } }
+        if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }) actions += "Разделить группу" to { splitGroup(s) }
+        if (active.groups.any { editor.mergeTargets(s, it.id).isNotEmpty() }) actions += "Объединить группы" to { mergeGroups(s) }
         active.groups.filter { it.kind != ServiceKind.UNKNOWN }.forEach { g ->
             actions += ("Группа: ${g.name} · ${g.priority} · " + if (g.access == ServiceAccess.BLOCK) "сохранённый запрет" else "базовый доступ") to { group(s, g) }
         }
@@ -357,6 +359,29 @@ class ServiceProfilesDialog(
     private fun choose(title: String, choices: List<String>, note: String = WARNING): Int {
         val selected = JOptionPane.showInputDialog(parent, note, title, JOptionPane.PLAIN_MESSAGE, null, choices.toTypedArray(), choices.firstOrNull())
         return choices.indexOf(selected)
+    }
+
+    private fun splitGroup(s: ServiceProfileState) {
+        val groups = editor.active(s)?.groups.orEmpty().filter { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }
+        val i = choose("Разделить группу", groups.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
+        if (i < 0) return
+        val group = groups[i]
+        val rule = choose("Правило в новую группу", group.selectors.mapIndexed { n, selector ->
+            "${n + 1}. ${ServiceSelectorText.format(listOf(selector))}"
+        })
+        if (rule < 0) return
+        val name = name("Название новой группы", "") ?: return
+        if (confirm(REORGANIZE)) save { editor.splitGroup(s, group.id, setOf(group.selectors[rule].id), name) }
+    }
+
+    private fun mergeGroups(s: ServiceProfileState) {
+        val sources = editor.active(s)?.groups.orEmpty().filter { editor.mergeTargets(s, it.id).isNotEmpty() }
+        val i = choose("Объединить группы", sources.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
+        if (i < 0) return
+        val source = sources[i]
+        val targets = editor.mergeTargets(s, source.id)
+        val target = choose("Группа назначения", targets.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
+        if (target >= 0 && confirm(REORGANIZE)) save { editor.mergeGroups(s, source.id, targets[target].id) }
     }
 
     private fun group(s: ServiceProfileState, g: ServiceGroup) {
@@ -402,6 +427,7 @@ class ServiceProfilesDialog(
         private const val PROBE_UNAVAILABLE = "Нужны обычное подключение Xray в режиме локального прокси, включённое обучение и точный разрешённый домен в активном профиле."
         private const val WARNING = "Эксперимент: обычный Xray, в TUN только IP, в локальном прокси IP и явное имя назначения. ROOT, relay, раздача, V2Fly и трафик вне области не охвачены. Автопереключение пока не реализовано. Обучение требует анализатора."
         private const val LEARNING = "Разрешить локальные агрегаты метаданных? Адреса и содержимое не сохраняются этой моделью. Журнал анализатора управляется отдельно."
+        private const val REORGANIZE = "Сохранить новую структуру? Доступ, стратегия и приоритет правил не изменятся, но классификация пересечений может измениться. Локальные наблюдения будут сброшены."
         private const val RULES = "Правило на строку. AND: ; OR: запятая. Например suffix=example.org; protocol=tcp; port=443. Поля: domain, suffix, ip, app, protocol, port."
     }
 }
