@@ -46,13 +46,53 @@ data class CandidateHints(
     val reachableUnderAllowlist: Boolean = false,
 )
 
-enum class ProtocolKind { VLESS, TROJAN, SHADOWSOCKS, HYSTERIA2, SOCKS }
+enum class ProtocolKind { VLESS, TROJAN, SHADOWSOCKS, HYSTERIA2, SOCKS, VMESS, HTTPS_PROXY, WIREGUARD, SOCKS5, HTTP_PROXY, SOCKS4, SOCKS4A }
+
+enum class PlainProxyKind(val wire: String, val protocol: ProtocolKind) {
+    SOCKS5("socks5", ProtocolKind.SOCKS5),
+    HTTP_CONNECT("http-proxy", ProtocolKind.HTTP_PROXY),
+    SOCKS4("socks4", ProtocolKind.SOCKS4),
+    SOCKS4A("socks4a", ProtocolKind.SOCKS4A);
+
+    val legacySocks: Boolean get() = this == SOCKS4 || this == SOCKS4A
+}
+
+/** VMess AEAD only; no legacy alterId or plaintext payload modes. */
+enum class VmessCipher(val wire: String) { AUTO("auto"), AES_128_GCM("aes-128-gcm"), CHACHA20_POLY1305("chacha20-poly1305") }
 
 sealed interface ProtocolSpec {
     val kind: ProtocolKind
 
     data class Vless(val id: Secret, val flow: VlessFlow = VlessFlow.NONE) : ProtocolSpec {
         override val kind: ProtocolKind get() = ProtocolKind.VLESS
+    }
+
+    data class Vmess(val id: Secret, val cipher: VmessCipher = VmessCipher.AUTO) : ProtocolSpec {
+        override val kind: ProtocolKind get() = ProtocolKind.VMESS
+    }
+
+    /** Authenticated HTTP CONNECT over verified TLS. TCP destinations only. */
+    data class HttpsProxy(val user: Secret, val password: Secret) : ProtocolSpec {
+        override val kind: ProtocolKind get() = ProtocolKind.HTTPS_PROXY
+    }
+
+    /** Внешний прокси поверх открытого TCP (D-137). */
+    data class PlainProxy(val variant: PlainProxyKind, val user: Secret? = null, val password: Secret? = null) : ProtocolSpec {
+        override val kind: ProtocolKind get() = variant.protocol
+    }
+
+    /** Single peer, full routes for the configured IP families; encryption is native. */
+    data class WireGuard(
+        val privateKey: Secret,
+        val publicKey: Secret,
+        val presharedKey: Secret? = null,
+        val addresses: List<String>,
+        val allowedIps: List<String>,
+        val mtu: Int = 1420,
+        val keepalive: Int = 0,
+        val remoteDns: List<String> = emptyList(),
+    ) : ProtocolSpec {
+        override val kind: ProtocolKind get() = ProtocolKind.WIREGUARD
     }
 
     data class Trojan(val password: Secret) : ProtocolSpec {
@@ -74,6 +114,7 @@ sealed interface ProtocolSpec {
         val congestion: Hysteria2Congestion? = null,
         val quic: Hysteria2Quic? = null,
         val hop: Hysteria2Hop? = null,
+        val backend: Hysteria2Backend = Hysteria2Backend.XRAY,
     ) : ProtocolSpec {
         override val kind: ProtocolKind get() = ProtocolKind.HYSTERIA2
     }
@@ -96,6 +137,8 @@ sealed interface ProtocolSpec {
  * `force-brutal` без скорости отдачи ядро не принимает — и IR тоже.
  */
 enum class Hysteria2Congestion(val wire: String) { BBR("bbr"), RENO("reno"), BRUTAL("brutal"), FORCE_BRUTAL("force-brutal") }
+
+enum class Hysteria2Backend(val wire: String) { XRAY("xray"), UPSTREAM("upstream") }
 
 /** Профиль BBR у Hysteria2 (формат 3, D-107); нет — `standard`, как у ядра. */
 enum class BbrProfile(val wire: String) { CONSERVATIVE("conservative"), STANDARD("standard"), AGGRESSIVE("aggressive") }
@@ -157,13 +200,20 @@ data class Hysteria2Hop(val modes: Set<HopMode>, val ports: List<PortRange>, val
     }
 }
 
-enum class VlessFlow(val wire: String) { NONE("none"), VISION("vision") }
+enum class VlessFlow(val wire: String) {
+    NONE("none"),
+    VISION("vision"),
+    VISION_UDP443("vision_udp443"),
+}
 
-/** Только методы Shadowsocks-2022 (D-16: старые AEAD — без защиты от повтора). */
-enum class ShadowsocksMethod(val wire: String) {
-    BLAKE3_AES_128_GCM("2022-blake3-aes-128-gcm"),
-    BLAKE3_AES_256_GCM("2022-blake3-aes-256-gcm"),
-    BLAKE3_CHACHA20_POLY1305("2022-blake3-chacha20-poly1305"),
+/** Длина ключа задаётся у SS-2022. Классические AEAD используют строковый пароль (D-131). */
+enum class ShadowsocksMethod(val wire: String, val keyBytes: Int? = null) {
+    BLAKE3_AES_128_GCM("2022-blake3-aes-128-gcm", 16),
+    BLAKE3_AES_256_GCM("2022-blake3-aes-256-gcm", 32),
+    BLAKE3_CHACHA20_POLY1305("2022-blake3-chacha20-poly1305", 32),
+    AES_128_GCM("aes-128-gcm"),
+    AES_256_GCM("aes-256-gcm"),
+    CHACHA20_IETF_POLY1305("chacha20-ietf-poly1305"),
 }
 
 enum class TransportKind { TCP, WEBSOCKET, GRPC, XHTTP, HTTPUPGRADE, NATIVE }
@@ -319,7 +369,8 @@ sealed interface SecuritySpec {
 val ServerProfile.transportClass: TransportClass
     get() = when {
         protocol.kind == ProtocolKind.SOCKS -> TransportClass.LOCAL_RELAY
-        protocol.kind == ProtocolKind.HYSTERIA2 -> TransportClass.UDP_QUIC
+        // Historical name: UDP reachability bucket, not an assertion that WireGuard uses QUIC.
+        protocol.kind in setOf(ProtocolKind.HYSTERIA2, ProtocolKind.WIREGUARD) -> TransportClass.UDP_QUIC
         transport.kind == TransportKind.TCP -> TransportClass.TCP_STREAM
         else -> TransportClass.HTTP_CDN
     }

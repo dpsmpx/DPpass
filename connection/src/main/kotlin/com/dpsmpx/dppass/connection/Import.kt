@@ -1,6 +1,10 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.config.ConfigFormat
+import com.dpsmpx.dppass.core.Json
+import com.dpsmpx.dppass.core.JsonObject
+import com.dpsmpx.dppass.core.JsonParseException
+import com.dpsmpx.dppass.core.JsonString
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
@@ -18,7 +22,7 @@ sealed interface ImportKind {
     data class SubscriptionUrl(val url: String) : ImportKind
 
     /**
-     * Ссылки на серверы (`vless://` и др.) или их список в base64.
+     * Ссылки, внешние JSON/YAML или их список в base64.
      * [usable] — сколько из [total] записей разобралось; [problems] —
      * почему остальные нет (без значений из ссылок).
      */
@@ -57,7 +61,16 @@ object ImportClassifier {
         if (t.toByteArray(Charsets.UTF_8).size > MAX_BYTES) {
             return ImportKind.Unrecognized(Diagnostic.error(DiagCode.DOCUMENT_TOO_LARGE, "больше $MAX_BYTES байт — столько DPpass не примет"))
         }
-        if (t.startsWith("{") && "\"${ConfigFormat.MARKER}\"" in t) return ImportKind.OwnDocument
+        val root = if (t.startsWith("{")) {
+            try {
+                Json.parse(t) as? JsonObject
+            } catch (_: JsonParseException) {
+                null
+            }
+        } else {
+            null
+        }
+        if (root?.get("format") == JsonString(ConfigFormat.MARKER)) return ImportKind.OwnDocument
         if (SubscriptionService.isSubscriptionUrl(t) && '\n' !in t) return ImportKind.SubscriptionUrl(t)
         if (t.startsWith("http://", ignoreCase = true) && '\n' !in t) {
             return ImportKind.Unrecognized(Diagnostic.error(DiagCode.SUBSCRIPTION_FETCH_FAILED, "подписка загружается только по https://"))
@@ -75,8 +88,8 @@ object ImportClassifier {
                 ),
             )
         }
-        if (HappRouting.looksLike(t)) return ImportKind.HappRouting(t)
-        if (t.startsWith("{")) return ImportKind.Unrecognized(null)
+        val external = root?.let { it["outbounds"] != null || it["endpoints"] != null || it["proxies"] != null || it["protocol"] != null || it["type"] != null || (it["version"] != null && it["servers"] != null) } == true
+        if (!external && HappRouting.looksLike(t)) return ImportKind.HappRouting(t)
         if (RelayLink.looksLike(t)) {
             return when (val r = RelayLink.parse(t)) {
                 is Outcome.Failure -> ImportKind.Unrecognized(r.errors.firstOrNull())
@@ -87,8 +100,13 @@ object ImportClassifier {
             is Outcome.Failure -> ImportKind.Unrecognized(d.errors.firstOrNull())
             is Outcome.Success -> {
                 val problems = d.diagnostics.filter { it.severity != com.dpsmpx.dppass.diagnostics.Severity.INFO }
-                val total = d.value.profiles.size + problems.count { it.path?.startsWith("entry[") == true }
-                if (d.value.profiles.isEmpty() && total == 0) ImportKind.Unrecognized(null) else ImportKind.Links(d.value.profiles.size, total, problems)
+                val skippedPaths = problems.filter { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED }.mapNotNull { it.path }.toSet()
+                val total = (d.value.paths.toSet() + skippedPaths).size
+                if (d.value.profiles.isEmpty() && total == 0) {
+                    ImportKind.Unrecognized(problems.firstOrNull())
+                } else {
+                    ImportKind.Links(d.value.profiles.size, total, problems)
+                }
             }
         }
     }

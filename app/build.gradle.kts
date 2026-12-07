@@ -1,8 +1,10 @@
 // Android-приложение DPpass: оболочка над DPpassCore (D-02, D-17).
 // Подключается, только если найден Android SDK (settings.gradle.kts).
+import com.android.build.api.variant.FilterConfiguration
 import com.dpsmpx.dppass.build.AppIdentity
 import com.dpsmpx.dppass.build.LegalNoticesTask
 import com.dpsmpx.dppass.build.RootHelperAssetsTask
+import com.dpsmpx.dppass.build.V2FlyCandidateTask
 import com.dpsmpx.dppass.build.XrayGeodataTask
 import com.dpsmpx.dppass.build.XrayNativeTask
 import java.net.URI
@@ -21,6 +23,13 @@ val alpineEnabled = providers.gradleProperty("dppass.alpine").map(String::toBool
 val requestedNativeAbis = providers.gradleProperty("dppass.nativeAbis")
     .map { value -> value.split(',').map(String::trim).filter(String::isNotEmpty) }
     .orElse(emptyList())
+// Local developer-only candidate: no release distribution or automatic download.
+val v2flyCandidate = providers.gradleProperty("dppass.v2flyCandidateDir")
+val v2flyEnabled = v2flyCandidate.isPresent
+val personalVpnCandidate = providers.gradleProperty("dppass.personalVpnCandidateDir")
+val personalVpnEnabled = personalVpnCandidate.isPresent
+require(!personalVpnEnabled || (!v2flyEnabled && !alpineEnabled)) { "Personal VPN candidate requires a separate debug build" }
+require(!v2flyEnabled || !alpineEnabled) { "V2Fly candidate requires a separate non-Alpine debug build" }
 // Debug-only, separate install identity. Never changes the official release.
 val localDpiNativeDebug = providers.gradleProperty("dppass.localDpiNativeDebug")
     .map { it.toBooleanStrict() }.getOrElse(false)
@@ -104,12 +113,24 @@ android {
         // (экран «О программе», уведомление на своём экране) — @string/app_name.
         manifestPlaceholders["appLabel"] = AppIdentity.STABLE.label
         manifestPlaceholders["rootAcceptanceCandidate"] = false
+        manifestPlaceholders["rootHotspotExperiment"] = false
+        manifestPlaceholders["personalVpnExperiment"] = false
         // Тесты на телефоне (D-75): свой Instrumentation без AndroidX Test (D-34).
         testInstrumentationRunner = "com.dpsmpx.dppass.app.device.DeviceTestRunner"
     }
 
     buildTypes {
         debug {
+            manifestPlaceholders["rootHotspotExperiment"] = !personalVpnEnabled
+            manifestPlaceholders["personalVpnExperiment"] = personalVpnEnabled
+            if (personalVpnEnabled) {
+                applicationIdSuffix = ".personalvpn"
+                manifestPlaceholders["appLabel"] = "DPpass Personal VPN (test)"
+            }
+            if (v2flyEnabled) {
+                applicationIdSuffix = ".v2fly"
+                manifestPlaceholders["appLabel"] = "DPpass V2Fly (test)"
+            }
             // The experimental Alpine / Zapret2 test APK installs alongside
             // the stable DPpass app rather than requiring an uninstall (and
             // loss of app-private user data) due to the debug certificate.
@@ -163,7 +184,9 @@ android {
             keepDebugSymbols += "**/libdppassxray.so"
             // PRoot is an ELF executable shipped as libproot.so; Android must
             // extract it to nativeLibraryDir so execve can run it (API 29+).
-            if (alpineEnabled) useLegacyPackaging = true
+            if (alpineEnabled || v2flyEnabled || personalVpnEnabled) useLegacyPackaging = true
+            keepDebugSymbols += "**/libdppasspersonalvpn.so"
+            keepDebugSymbols += "**/libdppassv2fly.so"
             keepDebugSymbols += "**/libciadpi.so"
         }
     }
@@ -197,10 +220,23 @@ kotlin {
 // tools/xray тем же go.mod, по которому шаг hostcheck «Xray» проверяет
 // компилятор. Без Go или NDK сборка APK падает с причиной.
 androidComponents {
+    beforeVariants(selector().withBuildType("release")) { builder ->
+        if (v2flyEnabled || personalVpnEnabled) builder.enable = false
+    }
     onVariants { variant ->
         // Случайный applicationId личной сборки (D-47) — через variant API:
         // на buildType его ставить нельзя. Отладочная сборка — стабильный id.
         if (variant.buildType == "release") variant.applicationId.set(releaseIdentity.applicationId)
+
+        // D-136: явный ABI ограничивает выходы сборки. Объявление ABI выше
+        // описывает платформы приложения для Android Lint и ChromeOS.
+        val selectedAbis = requestedNativeAbis.get()
+        if (selectedAbis.isNotEmpty()) {
+            for (output in variant.outputs) {
+                val abi = output.filters.firstOrNull { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
+                if (abi != null && abi !in selectedAbis) output.enabled.set(false)
+            }
+        }
 
         val nativeLocalDpi = !alpineEnabled || (localDpiNativeDebug && variant.buildType == "debug") ||
             (localDpiNativeCandidate && variant.buildType == "release")
@@ -209,11 +245,11 @@ androidComponents {
             description = "libdppassxray.so для ${variant.name}: tools/xray/native.py android"
             val xray = rootProject.layout.projectDirectory.dir("tools/xray")
             sources.from(
-                // Только то, из чего собирается библиотека: jni, bridge, zapret2, localdpi
+                // Только то, из чего собирается библиотека: jni, bridge, zapret2, localdpi, workerproc
                 // (другие локальные native.py не пускает), модули и сборщик. Тесты
                 // Go в неё не входят — их правка не пересобирает ядро трёх ABI.
                 xray.asFileTree.matching {
-                    include("jni/**/*.go", "bridge/**/*.go", "zapret2/**/*.go", "localdpi/*.go", "go.mod", "go.sum", "native.py", "goenv.py")
+                    include("jni/**/*.go", "bridge/**/*.go", "zapret2/**/*.go", "localdpi/*.go", "workerproc/*.go", "go.mod", "go.sum", "native.py", "goenv.py")
                     exclude("**/*_test.go")
                 },
                 rootProject.layout.projectDirectory.file("gradle/libs.versions.toml"),
@@ -242,6 +278,45 @@ androidComponents {
             sdkDirectory.set(androidComponents.sdkComponents.sdkDirectory)
         }
         variant.sources.jniLibs?.addGeneratedSourceDirectory(task, XrayNativeTask::outputDir)
+        if (personalVpnEnabled && variant.buildType == "debug") {
+            val worker = tasks.register<V2FlyCandidateTask>("personalVpnCandidate" + variant.name.replaceFirstChar { it.uppercase() }) {
+                val repo = rootProject.layout.projectDirectory
+                script.set(repo.file("tools/xray/personal_vpn_android_candidate.py"))
+                sources.from(
+                    repo.file("tools/xray/personal_vpn_android_candidate.py"),
+                    repo.file("tools/v2fly/android_candidate.py"),
+                    repo.file("tools/v2fly/license_inventory.py"),
+                    repo.file("tools/xray/native.py"),
+                    repo.file("tools/xray/goenv.py"),
+                    repo.file("gradle/libs.versions.toml"),
+                )
+                candidate.set(rootProject.file(personalVpnCandidate.get()))
+                abis.set(requestedNativeAbis)
+                jniDir.set(layout.buildDirectory.dir("generated/personal-vpn/${variant.name}/jni"))
+                assetsDir.set(layout.buildDirectory.dir("generated/personal-vpn/${variant.name}/assets"))
+            }
+            variant.sources.jniLibs?.addGeneratedSourceDirectory(worker, V2FlyCandidateTask::jniDir)
+            variant.sources.assets?.addGeneratedSourceDirectory(worker, V2FlyCandidateTask::assetsDir)
+        }
+        if (v2flyEnabled && variant.buildType == "debug") {
+            val worker = tasks.register<V2FlyCandidateTask>("v2flyCandidate" + variant.name.replaceFirstChar { it.uppercase() }) {
+                val repo = rootProject.layout.projectDirectory
+                script.set(repo.file("tools/v2fly/android_candidate.py"))
+                sources.from(
+                    repo.file("tools/v2fly/android_candidate.py"),
+                    repo.file("tools/v2fly/license_inventory.py"),
+                    repo.file("tools/xray/native.py"),
+                    repo.file("tools/xray/goenv.py"),
+                    repo.file("gradle/libs.versions.toml"),
+                )
+                candidate.set(rootProject.file(v2flyCandidate.get()))
+                abis.set(requestedNativeAbis)
+                jniDir.set(layout.buildDirectory.dir("generated/v2fly/${variant.name}/jni"))
+                assetsDir.set(layout.buildDirectory.dir("generated/v2fly/${variant.name}/assets"))
+            }
+            variant.sources.jniLibs?.addGeneratedSourceDirectory(worker, V2FlyCandidateTask::jniDir)
+            variant.sources.assets?.addGeneratedSourceDirectory(worker, V2FlyCandidateTask::assetsDir)
+        }
         if (nativeLocalDpi) {
             variant.sources.assets?.addStaticSourceDirectory(rootProject.file("tools/localdpi/notice-assets").path)
         }

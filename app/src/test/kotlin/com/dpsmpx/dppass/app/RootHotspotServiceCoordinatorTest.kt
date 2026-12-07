@@ -94,9 +94,24 @@ class RootHotspotServiceCoordinatorTest {
         assertEquals(RootHotspotServiceOwner.State.IDLE, f.host.snapshot().state)
         f.worker.next()
         assertEquals(1, f.runtime.starts)
+        assertEquals(RootHotspotServiceOwner.State.STARTING, f.statuses.first().state)
         assertEquals(1, f.worker.timers.size)
         assertEquals(RootHotspotServiceOwner.State.READY, f.statuses.last().state)
         assertFalse(f.start())
+    }
+
+    @Test fun completionRunsAfterRefusedStartWithoutPublishingReady() {
+        val f = Fixture()
+        var completed = false
+        assertTrue(f.host.start(RootHotspotAdmission.Mode.VPN, completed = {
+            assertEquals(RootHotspotServiceOwner.State.IDLE, f.host.snapshot().state)
+            completed = true
+        }) { RootHotspotUnstartedRuntime })
+        assertFalse(completed)
+        f.worker.next()
+        assertTrue(completed)
+        assertTrue(f.statuses.none { it.state == RootHotspotServiceOwner.State.READY })
+        assertTrue(f.worker.timers.isEmpty())
     }
 
     @Test fun schedulerFailureNeverPublishesReady() {
@@ -130,6 +145,7 @@ class RootHotspotServiceCoordinatorTest {
         assertEquals(1, f.worker.commands.size)
         f.worker.next()
         assertEquals(1, f.runtime.stops)
+        assertTrue(f.statuses.any { it.state == RootHotspotServiceOwner.State.STOPPING && it.request == request })
         assertTrue(f.worker.timers.single().isCancelled)
         f.worker.timers.single().task.run()
         assertEquals(RootHotspotServiceOwner.State.IDLE, f.host.snapshot().state)

@@ -66,6 +66,20 @@ class SubscriptionBook(private val blobs: BlobStore, private val quarantine: Qua
         }
     }
 
+    /** Import never quarantines or overwrites an unreadable book. */
+    internal fun loadForPortable(): Outcome<SubscriptionsState> {
+        val clear = SubscriptionCommitJournal(blobs).requireClear()
+        if (clear is Outcome.Failure) return clear
+        val read = blobs.read(KEY)
+        if (read is Outcome.Failure) return read
+        val bytes = read.valueOrNull() ?: return Outcome.Success(SubscriptionsState.EMPTY)
+        return try {
+            SubscriptionCodec.read(bytes.decodeToString(throwOnInvalidSequence = true))
+        } catch (_: Exception) {
+            Outcome.failure(DiagCode.STORAGE_CORRUPTED, "книга подписок не прошла проверку импорта")
+        }
+    }
+
     fun save(state: SubscriptionsState): Outcome<Unit> {
         val ready = SubscriptionCommitJournal(blobs).requireClear()
         if (ready is Outcome.Failure) return ready
@@ -171,6 +185,145 @@ class SubscriptionService(
     }
 
     /**
+     * Explicit encrypted export; snapshot selection is serialized with
+     * subscription mutations, expensive password derivation is outside the lock.
+     */
+    fun exportPortable(
+        password: CharArray,
+        includeRegistration: Boolean,
+        selected: ProfileId?,
+        sourceIds: Set<SubscriptionId>? = null,
+        includeAcceptedConfig: Boolean = true,
+        includeServiceProfiles: Boolean = false,
+        preferences: PortablePreferences? = null,
+        includeAdvisor: Boolean = false,
+    ): Outcome<ByteArray> {
+        val ids = sourceIds?.toSet()
+        val snapshot = mutate {
+            state().map { it to core.activation.state }
+        }
+        if (snapshot is Outcome.Failure) return snapshot
+        val (subscriptions, activation) = checkNotNull(snapshot.valueOrNull())
+        val serviceProfiles = if (includeServiceProfiles) {
+            val read = core.serviceProfiles.state()
+            if (read is Outcome.Failure) return read
+            checkNotNull(read.valueOrNull()).profiles
+        } else null
+        val advisor = if (includeAdvisor) {
+            core.stability.portableAdvisor(clock.nowMillis())
+                ?: return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "нет свежей совместимой модели для экспорта")
+        } else null
+        return PortableSubscriptionArchive.export(
+            subscriptions, activation, selected, includeRegistration, password, ids, includeAcceptedConfig, serviceProfiles, preferences, advisor,
+        )
+    }
+
+    /** Always inspect the persisted book again under the mutation lock. */
+    private fun portableCurrent(): Outcome<SubscriptionsState> {
+        val read = book.loadForPortable()
+        if (read is Outcome.Failure) return read
+        val current = checkNotNull(read.valueOrNull())
+        if (read.diagnostics.isNotEmpty() || (cached != null && cached != current)) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "книга подписок изменилась или недоступна")
+        }
+        return Outcome.Success(current)
+    }
+
+    /** Source-only import, no activation, no fetch, no replacement. */
+    fun restorePortableSources(
+        preview: PortableSubscriptionPreview,
+        mode: PortableRegistrationMode,
+        registrationIds: Set<SubscriptionId>? = null,
+    ): Outcome<SubscriptionsState> = mutate {
+        when (val current = portableCurrent()) {
+            is Outcome.Failure -> current
+            is Outcome.Success -> {
+                if (current.value != SubscriptionsState.EMPTY) {
+                    Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "восстановление требует пустой книги подписок")
+                } else {
+                    when (val restored = PortableSubscriptionArchive.restoredSources(preview, mode, registrationIds)) {
+                        is Outcome.Failure -> restored
+                        is Outcome.Success -> commit(restored.value)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Explicit append-only conflict policy. Existing records stay byte-for-byte equivalent. */
+    fun mergePortableSources(
+        preview: PortableSubscriptionPreview,
+        mode: PortableRegistrationMode,
+        registrationIds: Set<SubscriptionId>? = null,
+    ): Outcome<PortableMergeResult> = mutate {
+        val read = portableCurrent()
+        if (read is Outcome.Failure) return@mutate read
+        val current = checkNotNull(read.valueOrNull())
+        val restored = PortableSubscriptionArchive.restoredSources(preview, mode, registrationIds)
+        if (restored is Outcome.Failure) return@mutate restored
+        val incoming = checkNotNull(restored.valueOrNull())
+        val additions = mutableListOf<Subscription>()
+        var skippedCount = 0
+        for (sub in incoming.items) {
+            val sameId = current.find(sub.id)
+            if (sameId != null && sameId.source != sub.source) {
+                return@mutate Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "конфликт идентификаторов подписок; ничего не изменено")
+            }
+            if (current.items.any { it.source == sub.source }) {
+                skippedCount++
+                continue
+            }
+            if (sub.deviceId != null && (current.items + additions).any { it.deviceId == sub.deviceId }) {
+                return@mutate Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "конфликт регистрации подписки; ничего не изменено")
+            }
+            additions += sub
+        }
+        if (current.items.size + additions.size > MAX_SUBSCRIPTIONS) {
+            return@mutate Outcome.failure(DiagCode.LIMIT_EXCEEDED, "превышен предел подписок")
+        }
+        if (additions.isEmpty()) return@mutate Outcome.Success(PortableMergeResult(0, skippedCount))
+        commit(current.copy(items = current.items + additions)).map { PortableMergeResult(additions.size, skippedCount) }
+    }
+
+    /**
+     * Restore the accepted configuration only on a fresh installation.
+     * Explicit UI confirmation of routing/DNS policy is required by the
+     * caller. This does not start a VPN or perform a provider request.
+     */
+    suspend fun restorePortableWithConfig(
+        preview: PortableSubscriptionPreview,
+        mode: PortableRegistrationMode,
+        registrationIds: Set<SubscriptionId>? = null,
+    ): Outcome<PortableRestoreResult> = mutations.withLock {
+        val current = portableCurrent()
+        if (current is Outcome.Failure) return@withLock current
+        if (current.valueOrNull() != SubscriptionsState.EMPTY) {
+            return@withLock Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "восстановление профилей требует пустой книги подписок")
+        }
+        val ir = preview.accepted
+            ?: return@withLock Outcome.failure(DiagCode.PROFILES_EMPTY, "в архиве нет принятой конфигурации")
+        val id = preview.acceptedSubscription
+            ?: return@withLock Outcome.failure(DiagCode.PROFILES_EMPTY, "в архиве нет источника принятой конфигурации")
+        val restored = PortableSubscriptionArchive.restoredSources(preview, mode, registrationIds)
+        if (restored is Outcome.Failure) return@withLock restored
+        val next = checkNotNull(restored.valueOrNull()).copy(activeId = id)
+        val bytes = book.encode(next)
+        try {
+            val activated = core.activation.restorePortable(
+                ir, PortableSubscriptionArchive.restoredSource(id), preview.selectedProfile, bytes,
+            ) { book.saveRelated(bytes) }
+            if (activated is Outcome.Failure) return@withLock activated
+            cached = next
+            Outcome.Success(
+                PortableRestoreResult(next.items.size, ir.profiles.size, preview.selectedProfile),
+                activated.diagnostics,
+            )
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    /**
      * Новая подписка по адресу `https://…`. Ничего не загружает: это делает
      * [refresh]. Без имени — имя по хосту адреса.
      */
@@ -234,9 +387,35 @@ class SubscriptionService(
         return edit { st -> st.copy(items = st.items.map { if (it.id == id) it.copy(name = n, nameByUser = true) else it }) }
     }
 
+    /** An offline archive snapshot is not a successful provider response. */
+    fun isRestoredSnapshot(id: SubscriptionId): Boolean {
+        val activation = core.activation.state
+        return activation.activeConfig != null && activation.active?.source == PortableSubscriptionArchive.restoredSource(id)
+    }
+
+    /** Source-only imports and snapshots start in manual-only mode. */
+    private fun needsManualRefresh(sub: Subscription): Boolean =
+        sub.source is SubscriptionSource.Url && sub.lastSuccessful == null &&
+            (sub.updatePolicy.intervalMinutes == null || isRestoredSnapshot(sub.id))
+
+    fun requiresManualRefreshBeforeAutoUpdate(id: SubscriptionId): Boolean =
+        state().valueOrNull()?.find(id)?.let(::needsManualRefresh) == true
+
     /** Срок автообновления (D-39): null — только вручную. */
-    fun setUpdateInterval(id: SubscriptionId, minutes: Long?): Outcome<SubscriptionsState> = edit { st ->
-        st.copy(items = st.items.map { if (it.id == id) it.copy(updatePolicy = it.updatePolicy.copy(intervalMinutes = minutes)) else it })
+    fun setUpdateInterval(id: SubscriptionId, minutes: Long?): Outcome<SubscriptionsState> = mutate {
+        when (val current = state()) {
+            is Outcome.Failure -> current
+            is Outcome.Success -> {
+                val sub = current.value.find(id)
+                if (minutes != null && sub != null && needsManualRefresh(sub)) {
+                    Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "сначала успешно обновите и примените подписку вручную")
+                } else {
+                    commit(current.value.copy(items = current.value.items.map {
+                        if (it.id == id) it.copy(updatePolicy = it.updatePolicy.copy(intervalMinutes = minutes)) else it
+                    }))
+                }
+            }
+        }
     }
 
     fun remove(id: SubscriptionId): Outcome<SubscriptionsState> = edit { st ->

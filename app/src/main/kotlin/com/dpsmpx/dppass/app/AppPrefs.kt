@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.app
 import android.content.Context
 import android.content.SharedPreferences
 import com.dpsmpx.dppass.connection.ServerlessSettings
+import com.dpsmpx.dppass.connection.PortablePreferences
 import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.core.Ids
 import com.dpsmpx.dppass.core.ProfileId
@@ -211,6 +212,20 @@ class AppPrefs(context: Context) {
         set(value) {
             prefs.edit().putInt(TAB, value).apply()
         }
+
+    fun portablePreferences(): PortablePreferences =
+        PortablePreferences(checkOnNetworkChange, splitClientHello, desyncExperiment)
+
+    /** Explicit offline import. One preference editor; report disk commit failure. */
+    fun applyPortablePreferences(expected: PortablePreferences, next: PortablePreferences): Boolean {
+        if (portablePreferences() != expected) return false
+        if (next == expected) return true
+        return prefs.edit()
+            .putBoolean(CHECK_ON_CHANGE, next.checkOnNetworkChange)
+            .putBoolean(SPLIT_CLIENT_HELLO, next.splitClientHello)
+            .putBoolean(DESYNC_EXPERIMENT, next.desyncExperiment)
+            .commit()
+    }
 
     private companion object {
         const val FILE = "ui"

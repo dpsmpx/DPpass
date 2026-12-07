@@ -26,6 +26,12 @@ internal class RootHotspotServiceCoordinator(
     fun start(
         mode: RootHotspotAdmission.Mode,
         factory: (RootHotspotLifecycle.Request) -> RootHotspotServiceOwner.Runtime,
+    ): Boolean = start(mode, completed = {}, factory = factory)
+
+    fun start(
+        mode: RootHotspotAdmission.Mode,
+        completed: () -> Unit,
+        factory: (RootHotspotLifecycle.Request) -> RootHotspotServiceOwner.Runtime,
     ): Boolean {
         synchronized(monitor) {
             if (queuedStart || owner.snapshot().state != RootHotspotServiceOwner.State.IDLE) return false
@@ -34,7 +40,10 @@ internal class RootHotspotServiceCoordinator(
         return try {
             worker.execute {
                 try {
-                    val result = owner.start(mode, factory)
+                    val result = owner.start(mode) { request ->
+                        report() // STARTING, before runtime construction or AP dispatch
+                        factory(request)
+                    }
                     if (result == RootHotspotServiceOwner.Result.READY) {
                         val request = checkNotNull(owner.snapshot().request)
                         // arm() performs fail-closed stop if scheduling fails.
@@ -43,6 +52,7 @@ internal class RootHotspotServiceCoordinator(
                 } finally {
                     synchronized(monitor) { queuedStart = false }
                     report()
+                    try { completed() } catch (_: Exception) { }
                 }
             }
             true
@@ -66,7 +76,7 @@ internal class RootHotspotServiceCoordinator(
         return try {
             worker.execute {
                 try {
-                    scheduler.stop(request)
+                    scheduler.stop(request, ::report)
                 } finally {
                     synchronized(monitor) { queuedStops.remove(request) }
                     report()

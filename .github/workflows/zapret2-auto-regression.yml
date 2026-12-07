@@ -22,6 +22,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'tools/xray/bridge/**'
+      - 'tools/xray/workerproc/**'
+      - 'tools/v2fly/**'
       - 'tools/xray/zapret2/**'
       - 'tools/xray/localdpi/**'
       - 'tools/localdpi/**'
@@ -38,6 +40,8 @@ on:
       - 'tools/xray/cmd/zapret2-alpine/**'
       - 'tools/xray/cmd/dppass-root-socket/**'
       - 'tools/xray/cmd/dppass-root-packet/**'
+      - 'tools/xray/cmd/dppass-personal-vpn/**'
+      - 'tools/xray/personal_vpn_android_candidate.py'
       - 'tools/xray/go.mod'
       - 'tools/xray/go.sum'
       - 'tools/xray/native.py'
@@ -46,6 +50,10 @@ on:
       - 'tools/xray/check_native_inputs.py'
       - 'tools/xray/check_cgo_exports.py'
       - 'app/build.gradle.kts'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PortableArchive*.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/PortableArchiveDocumentTest.kt'
+      - 'app/src/androidTest/kotlin/com/dpsmpx/dppass/app/device/PortableArchiveDeviceTests.kt'
+      - 'app/src/androidTest/kotlin/com/dpsmpx/dppass/app/device/DeviceTests.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/RootDpiExecutor.kt'
       - 'desktop/build.gradle.kts'
       - '.github/workflows/zapret2-auto-regression.yml'
@@ -75,6 +83,10 @@ jobs:
         run: python3 tools/xray/check_cgo_exports.py && python3 tools/xray/check_native_inputs.py && python3 tools/xray/native.py check-packages
       - name: Test native candidate APK verification and manifest
         run: python3 tools/localdpi/tests/check_debug_apk_test.py
+      - name: Test V2Fly Android candidate manifest and ELF validation
+        run: |
+          python3 tools/v2fly/test_android_candidate.py
+          python3 tools/v2fly/test_license_inventory.py
       - name: Test ROOT Socket ELF and APK asset verification
         run: python3 tools/xray/test_root_socket_assets.py
       - name: Test offline local acceptance report verification
@@ -125,13 +137,23 @@ jobs:
         run: go test -run '^$' -fuzz '^FuzzPlanTCPWindow$' -fuzztime 10s -parallel 2 ./localdpi
       - name: Run protected TCP/QUIC AUTO, planner and Alpine tests
         working-directory: tools/xray
-        run: go test -count=1 ./localdpi ./localdpi/native ./bridge ./zapret2 ./cmd/zapret2-alpine
+        run: go test -count=1 ./localdpi ./localdpi/native ./bridge ./zapret2 ./cmd/zapret2-alpine ./workerproc
+      - name: Build and verify isolated personal VPN laboratory worker
+        working-directory: tools/xray
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/dppass-personal-vpn" ./cmd/dppass-personal-vpn
+          DPPASS_PERSONAL_VPN_BINARY="$RUNNER_TEMP/dppass-personal-vpn" go test -count=1 -timeout=120s ./cmd/dppass-personal-vpn
+      - name: Race-check worker socket protection and private IPC
+        working-directory: tools/xray
+        run: go test -race -count=2 ./workerproc
+      - name: Build and test separate pinned V2Fly candidate
+        run: bash tools/v2fly/check_candidate.sh
       - name: Race-check connection analyzer privacy and lifecycle
         working-directory: tools/xray
-        run: go test -race -count=3 -run '^(TestConnTracker|TestDispatchLinksEndTheConnection|TestDispatchFailureKeepsTheRoute)' ./bridge
+        run: go test -race -count=3 -run '^(TestConnTracker|TestDispatchLinksEndTheConnection|TestDispatchFailureKeepsTheRoute|TestServiceAdmission|TestServiceCandidate|TestServiceProbe|TestServiceRoute)' ./bridge
       - name: Race-check socket evidence ownership and TCP duplex lifecycle
         working-directory: tools/xray
-        run: CGO_ENABLED=1 go test -race -count=2 -run '^(TestSocketEvidenceGate|TestSocketLateReplyAfterTimeout|TestEstablishedTCPDuplex|TestInitialTCPReadiness|TestInitialTCPClose|TestTCPHalfClose|TestAdaptiveExecutor|TestDesyncDialGeneration|TestRootSocketModel)' ./bridge
+        run: CGO_ENABLED=1 go test -race -count=2 -run '^(TestSocketEvidenceGate|TestSocketLateReplyAfterTimeout|TestEstablishedTCPDuplex|TestInitialTCPReadiness|TestInitialTCPClose|TestTCPHalfClose|TestAdaptiveExecutor|TestDesyncDialGeneration|TestRootSocketModel|TestWorkerOutbound)' ./bridge
       - name: Race-check Alpine connection admission and cleanup
         working-directory: tools/xray
         run: CGO_ENABLED=1 go test -race -count=3 ./cmd/zapret2-alpine
@@ -160,6 +182,143 @@ jobs:
           binary="$RUNNER_TEMP/dppass-root-packet"
           CGO_ENABLED=0 go build -trimpath -o "$binary" ./cmd/dppass-root-packet
           sudo unshare --net -- python3 ../localdpi/tests/root_packet_netns_test.py "$binary"
+  v2fly-android-candidates:
+    # B1 candidate artifacts only; never publish or package into a release.
+    if: github.event_name == 'pull_request' && github.head_ref == 'feat/b1-json-subscriptions' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          # A shared immutable key can retain a partial cache from a JVM-only job.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            **/libs.versions.toml
+            .github/workflows/zapret2-auto-regression.yml
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/xray/go.mod
+          cache-dependency-path: tools/xray/go.sum
+      - name: Install pinned NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk="$(python3 -c 'import tomllib; print(tomllib.load(open("gradle/libs.versions.toml","rb"))["versions"]["android-ndk"])')"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" "ndk;$ndk" "platforms;android-36" "build-tools;36.0.0"
+          sed -i 's@services.gradle.org/distributions@downloads.gradle.org/distributions@' gradle/wrapper/gradle-wrapper.properties
+      - name: Cross-build and verify isolated Android worker candidates
+        run: |
+          python3 tools/v2fly/android_candidate.py build --out "$RUNNER_TEMP/v2fly-android" --audit-out "$RUNNER_TEMP/v2fly-license-audit"
+          python3 tools/v2fly/android_candidate.py verify --out "$RUNNER_TEMP/v2fly-android" --audit-out "$RUNNER_TEMP/v2fly-license-audit"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2fly-android-candidates
+          path: ${{ runner.temp }}/v2fly-android/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2fly-license-review-evidence
+          path: ${{ runner.temp }}/v2fly-license-audit/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build and verify standalone Android personal VPN worker
+        run: |
+          python3 tools/xray/personal_vpn_android_candidate.py build --out "$RUNNER_TEMP/personal-vpn-android" --abi arm64-v8a
+          python3 tools/xray/personal_vpn_android_candidate.py verify --out "$RUNNER_TEMP/personal-vpn-android" --abi arm64-v8a
+      - uses: actions/upload-artifact@v4
+        with:
+          name: personal-vpn-android-arm64-candidate
+          path: ${{ runner.temp }}/personal-vpn-android/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build isolated personal VPN developer APK
+        run: |
+          python3 tools/hostcheck/check_manifest.py
+          bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests '*PersonalVpnRunOwnerTest' --tests '*StorageRecoveryGateTest' --tests '*PersonalVpnClientStartTicketsTest' --tests '*PersonalVpnClientRecoveryWindowTest' \
+            -Pdppass.nativeAbis=arm64-v8a -Pdppass.personalVpnCandidateDir="$RUNNER_TEMP/personal-vpn-android"
+          bash tools/ci/gradle-resolution-retry.sh :app:assembleDebug \
+            -Pdppass.nativeAbis=arm64-v8a -Pdppass.personalVpnCandidateDir="$RUNNER_TEMP/personal-vpn-android"
+          set -euo pipefail
+          mapfile -d '' -t apks < <(find app/build/outputs/apk/debug -type f -name '*.apk' -print0)
+          [[ ${#apks[@]} -eq 1 ]]
+          apk="${apks[0]}"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" verify --verbose "$apk"
+          "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/personal-badging.txt"
+          grep -Fq "package: name='com.dpsmpx.dppass.personalvpn'" "$RUNNER_TEMP/personal-badging.txt"
+          grep -Fxq "native-code: 'arm64-v8a'" "$RUNNER_TEMP/personal-badging.txt"
+          "$bt/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/personal-manifest.txt"
+          grep -Eq 'android:extractNativeLibs.*0xffffffff' "$RUNNER_TEMP/personal-manifest.txt"
+          grep -Eq 'android:debuggable.*0xffffffff' "$RUNNER_TEMP/personal-manifest.txt"
+          python3 tools/xray/personal_vpn_android_candidate.py check-apk --out "$RUNNER_TEMP/personal-vpn-android" --abi arm64-v8a --apk "$apk"
+          mkdir "$RUNNER_TEMP/personal-vpn-debug-apk"
+          cp "$apk" "$RUNNER_TEMP/personal-vpn-debug-apk/DPpass-PersonalVPN-arm64-debug.apk"
+          (cd "$RUNNER_TEMP/personal-vpn-debug-apk" && sha256sum DPpass-PersonalVPN-arm64-debug.apk > SHA256SUMS)
+          # Separate build property and package: remove only the preceding APK
+          # outputs, not the native build caches or source files.
+          rm -rf app/build/outputs/apk/debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: personal-vpn-arm64-debug-apk
+          path: ${{ runner.temp }}/personal-vpn-debug-apk/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Select ARM64 from the verified full ABI set
+        run: |
+          python3 tools/v2fly/android_candidate.py select --source "$RUNNER_TEMP/v2fly-android" --out "$RUNNER_TEMP/v2fly-arm64" --abi arm64-v8a
+      - name: Compile Android service and run candidate owner tests
+        run: |
+          bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests '*V2FlyTunOwnerTest' --tests '*PortableArchiveDocumentTest' --tests '*StorageRecoveryGateTest' \
+            -Pdppass.nativeAbis=arm64-v8a -Pdppass.v2flyCandidateDir="$RUNNER_TEMP/v2fly-arm64"
+      - name: Compile synthetic Android instrumentation acceptance
+        run: |
+          python3 tools/hostcheck/check_device_tests.py
+          bash tools/ci/gradle-resolution-retry.sh :app:assembleDebugAndroidTest \
+            -Pdppass.nativeAbis=arm64-v8a -Pdppass.v2flyCandidateDir="$RUNNER_TEMP/v2fly-arm64"
+      - name: Assemble isolated developer APK
+        run: |
+          bash tools/ci/gradle-resolution-retry.sh :app:assembleDebug \
+            -Pdppass.nativeAbis=arm64-v8a -Pdppass.v2flyCandidateDir="$RUNNER_TEMP/v2fly-arm64"
+      - name: Verify installed package contract and exact native payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' -t apks < <(find app/build/outputs/apk/debug -type f -name '*.apk' -print0)
+          [[ ${#apks[@]} -eq 1 ]]
+          apk="${apks[0]}"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" verify --verbose "$apk"
+          "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/v2fly-badging.txt"
+          grep -Fq "package: name='com.dpsmpx.dppass.v2fly'" "$RUNNER_TEMP/v2fly-badging.txt"
+          grep -Fxq "native-code: 'arm64-v8a'" "$RUNNER_TEMP/v2fly-badging.txt"
+          "$bt/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/v2fly-manifest.txt"
+          grep -Eq 'android:extractNativeLibs.*0xffffffff' "$RUNNER_TEMP/v2fly-manifest.txt"
+          grep -Eq 'android:debuggable.*0xffffffff' "$RUNNER_TEMP/v2fly-manifest.txt"
+          python3 tools/v2fly/android_candidate.py check-apk --out "$RUNNER_TEMP/v2fly-arm64" --abi arm64-v8a --apk "$apk"
+          mkdir "$RUNNER_TEMP/v2fly-debug-apk"
+          cp "$apk" "$RUNNER_TEMP/v2fly-debug-apk/DPpass-V2Fly-arm64-debug.apk"
+          cp "$RUNNER_TEMP/v2fly-arm64/manifest.json" "$RUNNER_TEMP/v2fly-debug-apk/worker-manifest.json"
+          (cd "$RUNNER_TEMP/v2fly-debug-apk" && sha256sum DPpass-V2Fly-arm64-debug.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b2-arm64-instrumentation
+          path: app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2fly-arm64-debug-apk
+          path: ${{ runner.temp }}/v2fly-debug-apk/
+          if-no-files-found: error
+          retention-days: 7
+
   portable-windows:
     runs-on: windows-latest
     timeout-minutes: 15
@@ -173,7 +332,10 @@ jobs:
           cache-dependency-path: tools/xray/go.sum
       - name: Test shared library and unavailable native stub on Windows
         working-directory: tools/xray
-        run: go test -count=1 ./localdpi ./localdpi/native ./zapret2
+        run: go test -count=1 ./localdpi ./localdpi/native ./zapret2 ./workerproc
+      - name: Test WFP configuration and Shadowsocks UDP on native Windows
+        working-directory: tools/xray
+        run: go test -count=1 -run '^(TestWindowsPolicyAcceptsOnlyCompilerSystemTun|TestShadowsocksCarriesUDPClassicAnd2022)$' ./bridge
 
   full-hostcheck:
     # Validate integration merge candidates and allow an explicit branch run.

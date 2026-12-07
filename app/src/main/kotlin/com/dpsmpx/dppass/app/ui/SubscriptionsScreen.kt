@@ -59,6 +59,12 @@ class SubscriptionsScreen(host: Host) : Screen(host) {
             addView(error)
             addView(empty, Ui.matchWidth())
             addView(list, Ui.matchWidth())
+            addView(
+                Ui.button(context, R.string.portable_title, Ui.Style.OUTLINE, R.drawable.ic_key).apply {
+                    setOnClickListener { host.portableSubscriptions() }
+                },
+                Ui.matchWidth(),
+            )
             addView(history, Ui.matchWidth())
         },
         topDp = 4,
@@ -206,7 +212,9 @@ class SubscriptionsScreen(host: Host) : Screen(host) {
         r.profileCount?.let { n -> parts += context.resources.getQuantityString(R.plurals.servers_count, n, n) }
         parts += r.updatedAtMillis?.let { at ->
             context.getString(R.string.subs_updated, DateUtils.getRelativeTimeSpanString(at, Clock.SYSTEM.nowMillis(), DateUtils.MINUTE_IN_MILLIS))
-        } ?: context.getString(R.string.subs_never)
+        } ?: context.getString(
+            if (host.graph?.core?.subscriptions?.isRestoredSnapshot(r.id) == true) R.string.subs_restored_snapshot else R.string.subs_never,
+        )
         if (!r.inline) {
             parts += r.autoUpdateMinutes?.let { context.getString(R.string.subs_auto_every, it / 60) } ?: context.getString(R.string.subs_auto_off)
             // Срок следующего автообновления (D-39) — только у применённой: остальные сами не обновляются.
@@ -288,6 +296,12 @@ class SubscriptionsScreen(host: Host) : Screen(host) {
     }
 
     private fun interval(r: SubscriptionRow) {
+        if (host.graph?.core?.subscriptions?.requiresManualRefreshBeforeAutoUpdate(r.id) == true) {
+            AlertDialog.Builder(context).setTitle(R.string.subs_auto_title)
+                .setMessage(R.string.subs_auto_manual_first)
+                .setPositiveButton(android.R.string.ok, null).show()
+            return
+        }
         val items = Ui.listCard(context)
         lateinit var sheet: android.app.Dialog
         UpdatePolicy.CHOICES_MINUTES.forEachIndexed { i, minutes ->

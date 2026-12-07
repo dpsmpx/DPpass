@@ -1,0 +1,177 @@
+package com.dpsmpx.dppass.connection
+
+import com.dpsmpx.dppass.core.ManualClock
+import com.dpsmpx.dppass.routing.ServiceAccess
+import com.dpsmpx.dppass.routing.DomainEvidence
+import com.dpsmpx.dppass.routing.RouteQuery
+import com.dpsmpx.dppass.routing.ServiceObservation
+import com.dpsmpx.dppass.routing.ClassificationConfidence
+import com.dpsmpx.dppass.routing.ServiceStrategy
+import com.dpsmpx.dppass.storage.InMemoryBlobStore
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.assertFalse
+
+class ServiceProfileEditorTest {
+    @Test
+    fun roundTripAndAtomicEdits() {
+        val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+        val e = ServiceProfileEditor(service)
+        val original = assertNotNull(service.state().valueOrNull())
+        val created = assertNotNull(e.create(original, "Games").valueOrNull())
+        assertFalse(e.rename(original, "stale").isSuccess)
+        val group = assertNotNull(e.active(created)).groups.first { it.id == "games" }
+        val text = "suffix=example.org; protocol=tcp; port=443\napp=org.example.game; ip=203.0.113.0/24"
+        val edited = assertNotNull(e.editGroup(created, group.id, "Games", ServiceAccess.BLOCK, ServiceStrategy.LOW_LATENCY, 70, text).valueOrNull())
+        val rules = assertNotNull(e.active(edited)).groups.first { it.id == group.id }.selectors
+        assertEquals(rules, ServiceSelectorText.parse(ServiceSelectorText.format(rules), rules))
+        assertEquals(2, rules.size)
+        assertFalse(e.editGroup(edited, group.id, "Games", ServiceAccess.BLOCK, ServiceStrategy.OFF, 70, "port=443").isSuccess)
+        assertEquals(edited, service.state().valueOrNull())
+        val added = assertNotNull(e.addGroup(edited, "Custom").valueOrNull())
+        val custom = assertNotNull(e.active(added)).groups.last()
+        assertTrue(e.removeGroup(added, custom.id).isSuccess)
+    }
+
+    @Test
+    fun splitAndMergePreserveRulesAndPolicyWithAtomicRevision() {
+        val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val edited = assertNotNull(e.editGroup(start, "games", "Games", ServiceAccess.BLOCK,
+            ServiceStrategy.LOW_LATENCY, 70, "domain=a.example\ndomain=b.example").valueOrNull())
+        val group = assertNotNull(e.active(edited)).groups.single { it.id == "games" }
+        val first = group.selectors.first()
+        assertFalse(e.splitGroup(edited, group.id, emptySet(), "Split").isSuccess)
+        assertFalse(e.splitGroup(edited, group.id, group.selectors.map { it.id }.toSet(), "Split").isSuccess)
+        assertFalse(e.splitGroup(edited, group.id, setOf("missing"), "Split").isSuccess)
+        val split = assertNotNull(e.splitGroup(edited, group.id, setOf(first.id), "Split").valueOrNull())
+        assertEquals(edited.revision + 1, split.revision)
+        val child = assertNotNull(e.active(split)).groups.last()
+        assertEquals(listOf(first), child.selectors)
+        assertEquals(group.access, child.access)
+        assertEquals(group.strategy, child.strategy)
+        assertEquals(group.priority, child.priority)
+        assertFalse(e.splitGroup(edited, group.id, setOf(first.id), "Stale").isSuccess)
+        assertFalse(e.mergeGroups(split, child.id, "streaming").isSuccess)
+        assertFalse(e.mergeGroups(split, group.id, child.id).isSuccess)
+        assertEquals(split, service.state().valueOrNull())
+        val merged = assertNotNull(e.mergeGroups(split, child.id, group.id).valueOrNull())
+        assertEquals(split.revision + 1, merged.revision)
+        val restored = assertNotNull(e.active(merged)).groups.single { it.id == group.id }
+        assertEquals(group.selectors.toSet(), restored.selectors.toSet())
+        assertEquals(group.access, restored.access)
+        assertTrue(assertNotNull(e.active(merged)).groups.none { it.id == child.id })
+    }
+
+    @Test
+    fun moveAndRemoveSelectorsPreserveIdentityAndRejectConflicts() {
+        val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val source = assertNotNull(e.editGroup(start, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
+            ServiceStrategy.LOW_LATENCY, 70, "domain=a.example\ndomain=b.example").valueOrNull())
+        val target = assertNotNull(e.editGroup(source, "streaming", "Video", ServiceAccess.KEEP_BASE_POLICY,
+            ServiceStrategy.STABLE_TRANSFER, 50, "domain=b.example").valueOrNull())
+        val ready = assertNotNull(e.editGroup(target, "servers", "Servers", ServiceAccess.BLOCK,
+            ServiceStrategy.OFF, 0, "domain=c.example").valueOrNull())
+        val rules = assertNotNull(e.active(ready)).groups.single { it.id == "games" }.selectors
+        val a = rules.first()
+        val b = rules.last()
+        assertTrue(e.moveTargets(ready, "games", setOf(a.id)).any { it.id == "streaming" })
+        assertFalse(e.moveSelectors(ready, "games", "streaming", setOf(b.id)).isSuccess)
+        assertFalse(e.moveSelectors(ready, "games", "servers", setOf(a.id)).isSuccess)
+        assertFalse(e.moveSelectors(ready, "games", "unknown", setOf(a.id)).isSuccess)
+        assertFalse(e.moveSelectors(ready, "games", "games", setOf(a.id)).isSuccess)
+        assertFalse(e.moveSelectors(ready, "games", "streaming", setOf("missing")).isSuccess)
+        assertEquals(ready, service.state().valueOrNull())
+        val moved = assertNotNull(e.moveSelectors(ready, "games", "streaming", setOf(a.id)).valueOrNull())
+        assertEquals(ready.revision + 1, moved.revision)
+        val groups = assertNotNull(e.active(moved)).groups
+        assertEquals(listOf(b), groups.single { it.id == "games" }.selectors)
+        val video = groups.single { it.id == "streaming" }
+        assertEquals(a, video.selectors.last())
+        assertEquals(ServiceStrategy.STABLE_TRANSFER, video.strategy)
+        assertEquals(50, video.priority)
+        assertFalse(e.removeSelector(ready, "games", b.id).isSuccess)
+        val removed = assertNotNull(e.removeSelector(moved, "games", b.id).valueOrNull())
+        assertEquals(moved.revision + 1, removed.revision)
+        assertTrue(assertNotNull(e.active(removed)).groups.single { it.id == "games" }.selectors.isEmpty())
+        assertFalse(e.removeSelector(removed, "games", b.id).isSuccess)
+        assertEquals(removed, service.state().valueOrNull())
+    }
+
+    @Test
+    fun individualStrategyKeepsAccessAndStopsOnAmbiguousOrBlockedMatch() {
+        val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val first = assertNotNull(e.editGroup(start, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
+            ServiceStrategy.LOW_LATENCY, 70, "domain=a.example\nsuffix=example.org\ndomain=b.example,c.example").valueOrNull())
+        val group = assertNotNull(e.active(first)).groups.single { it.id == "games" }
+        val rule = group.selectors.first()
+        assertEquals(listOf(rule), e.individualRules(first, group.id))
+        assertFalse(e.individualStrategy(first, group.id, group.selectors[1].id, "Invalid", ServiceStrategy.OFF).isSuccess)
+        val pinned = assertNotNull(e.individualStrategy(first, group.id, rule.id, "Individual", ServiceStrategy.OFF).valueOrNull())
+        val child = assertNotNull(e.active(pinned)).groups.last()
+        assertEquals(listOf(rule), child.selectors)
+        assertEquals(100, child.priority)
+        assertEquals(ServiceAccess.KEEP_BASE_POLICY, child.access)
+        val observation = ServiceObservation(RouteQuery(domain = "a.example"), DomainEvidence.FLOW_NAME)
+        val disabled = assertNotNull(service.decide(observation).valueOrNull()).decision
+        assertEquals(child.id, disabled.selectedGroup)
+        assertEquals(ServiceStrategy.OFF, disabled.strategy)
+        assertFalse(e.individualStrategy(first, group.id, rule.id, "Stale", ServiceStrategy.BALANCED).isSuccess)
+        val enabled = assertNotNull(e.editGroup(pinned, child.id, child.name, child.access, ServiceStrategy.BALANCED,
+            child.priority, ServiceSelectorText.format(child.selectors)).valueOrNull())
+        assertEquals(ServiceStrategy.BALANCED, assertNotNull(service.decide(observation).valueOrNull()).decision.strategy)
+        val overlap = assertNotNull(e.editGroup(enabled, "streaming", "Video", ServiceAccess.KEEP_BASE_POLICY,
+            ServiceStrategy.STABLE_TRANSFER, 100, "domain=a.example").valueOrNull())
+        val ambiguous = assertNotNull(service.decide(observation).valueOrNull()).decision
+        assertEquals(ClassificationConfidence.AMBIGUOUS, ambiguous.confidence)
+        assertEquals(ServiceStrategy.OFF, ambiguous.strategy)
+        val blocked = assertNotNull(e.editGroup(overlap, "servers", "Blocked", ServiceAccess.BLOCK,
+            ServiceStrategy.OFF, 0, "domain=a.example").valueOrNull())
+        assertEquals(ServiceAccess.BLOCK, assertNotNull(service.decide(observation).valueOrNull()).decision.access)
+        assertTrue(e.individualRules(blocked, "servers").isEmpty())
+    }
+
+    @Test
+    fun classificationPreviewIsOfflineReadOnlyAndExplainsConflicts() {
+        val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val first = assertNotNull(e.editGroup(start, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
+            ServiceStrategy.LOW_LATENCY, 70, "domain=a.example; port=443").valueOrNull())
+        val tied = assertNotNull(e.editGroup(first, "streaming", "Video", ServiceAccess.KEEP_BASE_POLICY,
+            ServiceStrategy.STABLE_TRANSFER, 70, "domain=a.example").valueOrNull())
+        val text = "domain=a.example; port=443; protocol=tcp"
+        val preview = assertNotNull(e.preview(tied, text))
+        assertEquals(tied.revision, preview.revision)
+        assertEquals(ClassificationConfidence.AMBIGUOUS, preview.decision.confidence)
+        assertEquals(setOf("games", "streaming"), preview.groups.map { it.id }.toSet())
+        assertEquals(2, preview.groups.sumOf { it.selectors.size })
+        assertEquals("streaming", assertNotNull(e.preview(tied, "domain=a.example")).decision.selectedGroup)
+        val blocked = assertNotNull(e.editGroup(tied, "servers", "Block", ServiceAccess.BLOCK,
+            ServiceStrategy.OFF, 0, "domain=a.example").valueOrNull())
+        assertEquals(ServiceAccess.BLOCK, assertNotNull(e.preview(blocked, text)).decision.access)
+        assertEquals(ClassificationConfidence.UNKNOWN, assertNotNull(e.preview(blocked, "ip=192.0.2.1")).decision.confidence)
+        assertEquals(blocked, service.state().valueOrNull())
+        assertEquals(tied.revision, assertNotNull(e.preview(tied, text)).revision)
+        for (invalid in listOf("", "domain=Example.org", "domain=192.0.2.1", "port=0", "protocol=icmp",
+            "domain=a.example; domain=b.example", "ip=example.org", "suffix=a.example", "app=a/b")) {
+            assertNull(e.preview(blocked, invalid))
+        }
+    }
+
+    @Test
+    fun invalidSelectorsDoNotSilentlyNormalize() {
+        for (text in listOf("ip=203.0.113.4/24", "domain=Example.org", "port=0", "protocol=icmp", "domain=example.org; domain=other.org", "suffix=org", "domain=example.org\ndomain=example.org")) {
+            assertNull(ServiceSelectorText.parse(text, emptyList()))
+        }
+        assertNotNull(ServiceSelectorText.parse("domain=example.org,other.org; suffix=service.example; app=org.example.app; protocol=tcp,udp; port=1-443", emptyList()))
+    }
+}

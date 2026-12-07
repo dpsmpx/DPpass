@@ -28,7 +28,7 @@ def expect_line(proc, line):
     assert ready and proc.stdout.readline() == line, f"missing fixture handoff: {line!r}"
 
 
-def verify(binary, family, local, destination, table, env, pass_mask=None):
+def verify(binary, family, local, destination, table, env, relay_base, pass_mask=None):
     tcp_plan = pass_mask is not None
     with socket.socket(family, socket.SOCK_STREAM) as server, socket.socket(family, socket.SOCK_STREAM) as client:
         server.settimeout(4)
@@ -37,9 +37,11 @@ def verify(binary, family, local, destination, table, env, pass_mask=None):
         server.listen(1)
         client.bind((local, 0))
         source_port = str(client.getsockname()[1])
-        relay_port = "40529"
+        # Each case owns a distinct port pair; earlier connections may
+        # still be in TIME_WAIT even after the helper has exited.
+        relay_port = str(relay_base)
         if source_port == relay_port:
-            relay_port = "40530"
+            relay_port = str(relay_base + 1)
         listen = f"[{local}]:{relay_port}" if family == socket.AF_INET6 else f"{local}:{relay_port}"
         args = [binary, "serve", listen]
         if tcp_plan:
@@ -129,7 +131,7 @@ def verify_android_ipv4_rule(binary, env):
         peer.stdin.write(b"configure\n")
         peer.stdin.flush()
         expect_line(peer, b"listening\n")
-        relay = subprocess.Popen([binary, "serve", "127.0.0.1:40530"], stdout=subprocess.PIPE)
+        relay = subprocess.Popen([binary, "serve", "127.0.0.1:40539"], stdout=subprocess.PIPE)
         expect_line(relay, b"ready\n")
         # Same predicates as RootSocketRedirect. Verify UID exclusion and
         # the helper's outgoing dial both reach the intended server.
@@ -137,7 +139,7 @@ def verify_android_ipv4_rule(binary, env):
             "iptables-nft", "-t", "nat", "-I", "OUTPUT", "-p", "tcp",
             "-m", "owner", "!", "--uid-owner", "0", "-m", "addrtype", "--dst-type", "UNICAST",
             "!", "-d", "169.254.0.0/16", "-m", "multiport", "--dports", "80,443",
-            "-m", "comment", "--comment", "dppass-root-socket", "-j", "REDIRECT", "--to-ports", "40530",
+            "-m", "comment", "--comment", "dppass-root-socket", "-j", "REDIRECT", "--to-ports", "40539",
             env=env,
         )
 
@@ -186,10 +188,10 @@ def main():
         command("ip", "link", "set", "lo", "up", env=env)
         command("ip", "addr", "add", "192.0.2.20/32", "dev", "lo", env=env)
         command("ip", "-6", "addr", "add", "2001:db8::20/128", "dev", "lo", "nodad", env=env)
-        verify(binary, socket.AF_INET, "127.0.0.1", "192.0.2.20", "iptables-nft", env)
-        verify(binary, socket.AF_INET6, "::1", "2001:db8::20", "ip6tables-nft", env)
-        verify(binary, socket.AF_INET, "127.0.0.1", "192.0.2.20", "iptables-nft", env, pass_mask=0)
-        verify(binary, socket.AF_INET6, "::1", "2001:db8::20", "ip6tables-nft", env, pass_mask=2)
+        verify(binary, socket.AF_INET, "127.0.0.1", "192.0.2.20", "iptables-nft", env, 40529)
+        verify(binary, socket.AF_INET6, "::1", "2001:db8::20", "ip6tables-nft", env, 40531)
+        verify(binary, socket.AF_INET, "127.0.0.1", "192.0.2.20", "iptables-nft", env, 40533, pass_mask=0)
+        verify(binary, socket.AF_INET6, "::1", "2001:db8::20", "ip6tables-nft", env, 40535, pass_mask=2)
         verify_android_ipv4_rule(binary, env)
     print("ROOT socket baseline and TCP planning verified on IPv4 and IPv6 in a private network namespace")
 

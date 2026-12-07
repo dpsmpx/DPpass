@@ -14,7 +14,7 @@ interface DeviceSuite {
  * видно здесь. Набор, которого нет в списке, — ошибка `check_device_tests.py`.
  */
 object DeviceTests {
-    val ALL: List<DeviceSuite> = listOf(LaunchTests, AccessibilityTests, NavigationTests, RootHotspotDeviceTests)
+    val ALL: List<DeviceSuite> = listOf(LaunchTests, AccessibilityTests, NavigationTests, PortableArchiveDeviceTests, RootHotspotDeviceTests)
 
     /** ROOT hotspot cases require real Wi-Fi, native descriptors and an explicit device selection. */
     val AUTOMATIC: List<DeviceSuite> = ALL.filter { it !== RootHotspotDeviceTests }

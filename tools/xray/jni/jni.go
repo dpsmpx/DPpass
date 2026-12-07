@@ -89,6 +89,37 @@ static jobject dppass_hold_protector(JNIEnv *env, jobject p) {
 	return (*env)->NewGlobalRef(env, p);
 }
 
+// Resolve the callback on the initiating Java thread. The method ID
+// lives as long as the corresponding global object reference.
+static jmethodID dppass_relay_bound_method(JNIEnv *env, jobject ref) {
+    jclass cls = (*env)->GetObjectClass(env, ref);
+    if (cls == NULL) {
+        (*env)->ExceptionClear(env);
+        return NULL;
+    }
+    jmethodID method = (*env)->GetMethodID(env, cls, "relaySocketBound", "(I)Z");
+    (*env)->DeleteLocalRef(env, cls);
+    if (method == NULL) (*env)->ExceptionClear(env);
+    return method;
+}
+
+static int dppass_relay_bound(jobject p, jmethodID method, int port) {
+    JNIEnv *env = NULL;
+    int attached = 0;
+    jint st = (*dppass_vm)->GetEnv(dppass_vm, (void **)&env, JNI_VERSION_1_6);
+    if (st == JNI_EDETACHED) {
+        if ((*dppass_vm)->AttachCurrentThread(dppass_vm, DPPASS_ENV(&env), NULL) != JNI_OK) return 0;
+        attached = 1;
+    } else if (st != JNI_OK) return 0;
+    jboolean ok = (*env)->CallBooleanMethod(env, p, method, (jint)port);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        ok = JNI_FALSE;
+    }
+    if (attached) (*dppass_vm)->DetachCurrentThread(dppass_vm);
+    return ok == JNI_TRUE;
+}
+
 static void dppass_release(JNIEnv *env, jobject ref) {
 	(*env)->DeleteGlobalRef(env, ref);
 }
@@ -121,8 +152,10 @@ static int dppass_protect(jobject p, int fd) {
 import "C"
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -148,6 +181,17 @@ const (
 type jvmProtector struct{ ref C.jobject }
 
 func (p jvmProtector) Protect(fd int) bool { return C.dppass_protect(p.ref, C.int(fd)) != 0 }
+
+type jvmRelayProtector struct {
+    jvmProtector
+    port uint16
+    bound C.jmethodID
+}
+
+func (p jvmRelayProtector) RelayPort() uint16 { return p.port }
+func (p jvmRelayProtector) RelaySocketBound(port uint16) bool {
+    return C.dppass_relay_bound(p.ref, p.bound, C.int(port)) != 0
+}
 
 var (
 	jmu     sync.Mutex
@@ -276,8 +320,38 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeValidate(env *C.JNIEnv, _ 
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStart(
 	env *C.JNIEnv, _ C.jclass, config C.jbyteArray, tunFd C.jint, tunMtu C.jint, protector C.jobject,
 ) C.jbyteArray {
+	return startOrdinary(env, config, tunFd, tunMtu, protector, nil, 0)
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartWithServiceAdmission
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartWithServiceAdmission(
+	env *C.JNIEnv, _ C.jclass, config C.jbyteArray, tunFd C.jint, tunMtu C.jint, protector C.jobject, policy C.jbyteArray,
+) C.jbyteArray {
+	if n := C.dppass_length(env, policy); n <= 0 || n > 2*1024*1024 {
+		return status(env, byte(bridge.KindConfig), "service firewall: invalid initial policy size")
+	}
+	return startOrdinary(env, config, tunFd, tunMtu, protector, bytesOf(env, policy), 0)
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartPersonalRelay
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartPersonalRelay(
+    env *C.JNIEnv, _ C.jclass, config C.jbyteArray, tunFd C.jint, tunMtu C.jint, protector C.jobject, port C.jint,
+) C.jbyteArray {
+    if runtime.GOOS == "windows" || protector == 0 || port < 1024 || port > 65535 ||
+        C.dppass_length(env, config) <= 0 || C.dppass_length(env, config) > 4*1024*1024 {
+        return status(env, byte(bridge.KindContract), "personal relay unavailable or invalid parameters")
+    }
+    return startOrdinary(env, config, tunFd, tunMtu, protector, nil, uint16(port))
+}
+
+// startOrdinary owns the JNI protector reference under the existing
+// lifecycle mutex. A rejected initial snapshot never uses plain Start.
+func startOrdinary(env *C.JNIEnv, config C.jbyteArray, tunFd C.jint, tunMtu C.jint, protector C.jobject, initial []byte, relayPort uint16) C.jbyteArray {
 	jmu.Lock()
 	defer jmu.Unlock()
+	if personalWorker!=nil {
+		return status(env,byte(bridge.KindRunning),"personal VPN occupied")
+	}
 	var p bridge.Protector
 	var ref C.jobject
 	if protector != 0 {
@@ -286,9 +360,25 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStart(
 			return status(env, byte(bridge.KindContract), "защитник сокетов не принят JNI (нет SocketProtector.protect)")
 		}
 		p = jvmProtector{ref: ref}
+        if relayPort != 0 {
+            bound := C.dppass_relay_bound_method(env, ref)
+            if bound == nil {
+                C.dppass_release(env, ref)
+                return status(env, byte(bridge.KindContract), "personal relay callback unavailable")
+            }
+            p = jvmRelayProtector{jvmProtector: jvmProtector{ref:ref}, port:relayPort, bound:bound}
+        }
 	}
 	tun := bridge.Tun{FD: int(tunFd), MTU: int(tunMtu)}
-	if err := bridge.Start(bytesOf(env, config), tun, p); err != nil {
+	cfg := bytesOf(env, config)
+	defer clear(cfg)
+	var err error
+	if initial == nil {
+		err = bridge.Start(cfg, tun, p)
+	} else {
+		err = bridge.StartWithServiceAdmission(cfg, tun, p, initial)
+	}
+	if err != nil {
 		if ref != 0 {
 			C.dppass_release(env, ref)
 		}
@@ -296,6 +386,112 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStart(
 	}
 	session = ref
 	return status(env, statusOK, "")
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartVerifiedWorker
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartVerifiedWorker(
+	env *C.JNIEnv, _ C.jclass, config C.jbyteArray, payload C.jbyteArray, executable C.jbyteArray, digest C.jbyteArray,
+	tunFd C.jint, tunMtu C.jint, protector C.jobject,
+) C.jbyteArray {
+	jmu.Lock()
+	defer jmu.Unlock()
+	if personalWorker!=nil || bridge.Occupied() {
+		return status(env, byte(bridge.KindRunning), "worker: native bridge occupied")
+	}
+	cn, pn, en := C.dppass_length(env, config), C.dppass_length(env, payload), C.dppass_length(env, executable)
+	if cn <= 0 || cn > 4*1024*1024 || pn <= 0 || pn > 256*1024 ||
+		en <= 0 || en > 4096 || C.dppass_length(env, digest) != 32 || protector == 0 {
+		return status(env, byte(bridge.KindContract), "worker: invalid JNI parameters")
+	}
+	ref := C.dppass_hold_protector(env, protector)
+	if ref == 0 {
+		return status(env, byte(bridge.KindContract), "worker: protector not accepted")
+	}
+	cfg, worker := bytesOf(env, config), bytesOf(env, payload)
+	defer clear(cfg)
+	defer clear(worker)
+	err := bridge.StartVerifiedWorker(cfg, worker, string(bytesOf(env, executable)), bytesOf(env, digest),
+		bridge.Tun{FD:int(tunFd), MTU:int(tunMtu)}, jvmProtector{ref:ref})
+	if err != nil {
+		// The bridge retires its protection gate before returning failure.
+		C.dppass_release(env, ref)
+		var be *bridge.Error
+		if errors.As(err, &be) {
+			return status(env, byte(be.Kind), "worker: start rejected")
+		}
+		return status(env, byte(bridge.KindStart), "worker: start rejected")
+	}
+	session = ref
+	return status(env, statusOK, "")
+}
+
+// Separate worker owner. jmu protects JNI references and exact retirement.
+type personalVpnSupervisor interface {
+	StartProtected(context.Context, []byte, func(int)bool) error
+	Running() bool
+	Snapshot(context.Context)([]byte,error)
+	Stop(context.Context) error
+}
+var personalWorker personalVpnSupervisor
+var personalRef C.jobject
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnStart
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnStart(env *C.JNIEnv,_ C.jclass,payload C.jbyteArray,path C.jbyteArray,digest C.jbyteArray,protector C.jobject) C.jbyteArray {
+	jmu.Lock()
+	defer jmu.Unlock()
+	if personalWorker!=nil || bridge.Occupied() {return status(env,byte(bridge.KindRunning),"personal VPN occupied")}
+	if C.dppass_length(env,payload)<=0 || C.dppass_length(env,payload)>16384 || C.dppass_length(env,path)<=0 || C.dppass_length(env,path)>4096 || C.dppass_length(env,digest)!=32 || protector==0 {
+		return status(env,byte(bridge.KindContract),"personal VPN invalid parameters")
+	}
+	worker,err:=newPersonalVpnSupervisor(string(bytesOf(env,path)),bytesOf(env,digest))
+	if err!=nil {return status(env,byte(bridge.KindStart),"personal VPN unavailable")}
+	ref:=C.dppass_hold_protector(env,protector)
+	if ref==0{return status(env,byte(bridge.KindContract),"personal VPN protector unavailable")}
+	personalWorker,personalRef=worker,ref
+	cfg:=bytesOf(env,payload)
+	defer clear(cfg)
+	if err:=worker.StartProtected(context.Background(),cfg,jvmProtector{ref:ref}.Protect);err!=nil{
+		// Retain the JNI ref and owner until explicit Stop proves Wait,
+		// including the failure path.
+		return status(env,byte(bridge.KindStart),"personal VPN start refused")
+	}
+	return status(env,statusOK,"")
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnRunning
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnRunning(env *C.JNIEnv,_ C.jclass) C.jboolean {
+	jmu.Lock()
+	defer jmu.Unlock()
+	if personalWorker!=nil && personalWorker.Running(){return C.JNI_TRUE}
+	return C.JNI_FALSE
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnSnapshot
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnSnapshot(env *C.JNIEnv,_ C.jclass) C.jbyteArray {
+	jmu.Lock()
+	defer jmu.Unlock()
+	if personalWorker==nil{return 0}
+	data,err:=personalWorker.Snapshot(context.Background())
+	if err!=nil || len(data)<2 || len(data)>274{return 0}
+	return newBytes(env,data)
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnStop
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnStop(env *C.JNIEnv,_ C.jclass) C.jbyteArray {
+	jmu.Lock()
+	defer jmu.Unlock()
+	if personalWorker==nil{return status(env,statusOK,"")}
+	if err:=personalWorker.Stop(context.Background());err!=nil{return status(env,byte(bridge.KindStart),"personal VPN retirement pending")}
+	C.dppass_release(env,personalRef)
+	personalRef=0
+	personalWorker=nil
+	return status(env,statusOK,"")
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeRunning
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeRunning(env *C.JNIEnv, _ C.jclass) C.jboolean {
+	if bridge.Running() { return C.JNI_TRUE }
+	return C.JNI_FALSE
 }
 
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStop
@@ -380,6 +576,51 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeProbeDns(env *C.JNIEnv, _ 
 	return newBytes(env, out)
 }
 
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceProbeToken
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceProbeToken(env *C.JNIEnv, _ C.jclass) C.jlong {
+	return C.jlong(bridge.ServiceProbeToken())
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceProbe
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceProbe(env *C.JNIEnv, _ C.jclass, token C.jlong, host C.jbyteArray, maxBytes C.jint, timeoutMillis C.jint) C.jbyteArray {
+	if n := C.dppass_length(env, host); n <= 0 || n > 253 {
+		return newBytes(env, []byte{1, 0, 0, 0, 0, 0, 0, 0, 0})
+	}
+	r := bridge.ProbeServiceHTTPS(int64(token), string(bytesOf(env, host)), int(maxBytes), time.Duration(timeoutMillis)*time.Millisecond)
+	return serviceProbeWire(env, r)
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSetServiceRoute
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSetServiceRoute(env *C.JNIEnv, _ C.jclass, token C.jlong, host C.jbyteArray, slot C.jint, ttlMillis C.jint) C.jbyteArray {
+	if n := C.dppass_length(env, host); n <= 0 || n > 253 {
+		return statusOf(env, bridge.SetServiceRoute(0, "", -1, 0))
+	}
+	return statusOf(env, bridge.SetServiceRoute(int64(token), string(bytesOf(env, host)), int(slot), time.Duration(ttlMillis)*time.Millisecond))
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeClearServiceRoutes
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeClearServiceRoutes(env *C.JNIEnv, _ C.jclass, token C.jlong) C.jbyteArray {
+	return statusOf(env, bridge.ClearServiceRoutes(int64(token)))
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceCandidateProbe
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeServiceCandidateProbe(env *C.JNIEnv, _ C.jclass, token C.jlong, slot C.jint, host C.jbyteArray, maxBytes C.jint, timeoutMillis C.jint) C.jbyteArray {
+	if n := C.dppass_length(env, host); n <= 0 || n > 253 {
+		return newBytes(env, []byte{1, 0, 0, 0, 0, 0, 0, 0, 0})
+	}
+	r := bridge.ProbeServiceCandidateHTTPS(int64(token), string(bytesOf(env, host)), int(slot), int(maxBytes), time.Duration(timeoutMillis)*time.Millisecond)
+	return serviceProbeWire(env, r)
+}
+
+func serviceProbeWire(env *C.JNIEnv, r bridge.ServiceProbeResult) C.jbyteArray {
+	status := byte(1)
+	if r.Verified { status = 0 }
+	out := []byte{status}
+	out = binary.BigEndian.AppendUint32(out, uint32(min(max(r.Elapsed.Milliseconds(), 1), 1<<31-1)))
+	out = binary.BigEndian.AppendUint32(out, uint32(r.Bytes))
+	return newBytes(env, out)
+}
+
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSpeedTest
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSpeedTest(env *C.JNIEnv, _ C.jclass, target C.jbyteArray, pings C.jint, maxBytes C.jlong, maxTimeMillis C.jint, timeoutMillis C.jint) C.jbyteArray {
 	r := bridge.SpeedTest(string(bytesOf(env, target)), int(pings), int64(maxBytes),
@@ -430,4 +671,12 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeConnections(env *C.JNIEnv,
 		b.WriteString(l)
 	}
 	return newBytes(env, []byte(b.String()))
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSetServiceAdmission
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSetServiceAdmission(env *C.JNIEnv, _ C.jclass, policy C.jbyteArray) C.jbyteArray {
+	if n := C.dppass_length(env, policy); n <= 0 || n > 2*1024*1024 {
+		return statusOf(env, bridge.SetServiceAdmission(nil))
+	}
+	return statusOf(env, bridge.SetServiceAdmission(bytesOf(env, policy)))
 }

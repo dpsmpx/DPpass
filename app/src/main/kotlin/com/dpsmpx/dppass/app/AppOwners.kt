@@ -9,6 +9,7 @@ import android.system.OsConstants
 import com.dpsmpx.dppass.connection.ConnectionOwners
 import com.dpsmpx.dppass.core.IpAddress
 import com.dpsmpx.dppass.engine.ConnNetwork
+import com.dpsmpx.dppass.engine.ConnState
 import com.dpsmpx.dppass.engine.EngineConnection
 import com.dpsmpx.dppass.engine.InboundKind
 import java.net.InetAddress
@@ -26,6 +27,18 @@ class AppOwners(private val context: Context) : ConnectionOwners {
     private val labels = ConcurrentHashMap<String, String>()
 
     override fun owner(c: EngineConnection): String? {
+        val uid = uid(c) ?: return null
+        return context.packageManager.getPackagesForUid(uid)?.minOrNull() ?: "uid $uid"
+    }
+
+    override fun verifiedOwner(c: EngineConnection): String? {
+        if (c.state != ConnState.OPEN) return null
+        val uid = uid(c) ?: return null
+        // Shared UID cannot identify which package originated the flow.
+        return context.packageManager.getPackagesForUid(uid)?.singleOrNull()
+    }
+
+    private fun uid(c: EngineConnection): Int? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || c.inboundKind != InboundKind.TUN) return null
         val local = socket(c.source) ?: return null
         val remote = socket(c.target) ?: return null
@@ -39,7 +52,7 @@ class AppOwners(private val context: Context) : ConnectionOwners {
             return null
         }
         if (uid == Process.INVALID_UID) return null
-        return context.packageManager.getPackagesForUid(uid)?.minOrNull() ?: "uid $uid"
+        return uid
     }
 
     /** Ярлык приложения по имени пакета; не найти — само имя. */

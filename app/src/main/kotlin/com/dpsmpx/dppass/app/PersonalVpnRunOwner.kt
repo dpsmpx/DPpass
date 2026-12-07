@@ -1,0 +1,189 @@
+package com.dpsmpx.dppass.app
+
+import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.Target
+import com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic
+import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
+import com.dpsmpx.dppass.diagnostics.Secret
+import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** D-164: process-owned session, no secrets or executable in Intent. */
+internal class PersonalVpnRunOwner(private val now: () -> Long) {
+    enum class Phase { IDLE, PENDING, STARTING, READY, STOPPING, CLEANUP_PENDING, FAILED }
+    enum class BrokerStatus { DISABLED, WAITING, ANSWERED, REFUSED, UNAVAILABLE }
+    class BrokerOptions(val origin: String, val capability: Secret)
+    class RelayOptions(val origin: String, val capability: Secret, val persistent: Boolean = false, val recovery: Secret? = null, val dualIngress: Boolean = false, val assignment: PersonalVpnClientConfig.Assignment? = null)
+    data class Snapshot(
+        val phase: Phase, val id: String? = null, val listener: String? = null,
+        val traffic: List<PersonalVpnTraffic> = emptyList(),
+        val activeSlots: Set<Int> = emptySet(),
+        val brokerStatus: BrokerStatus = BrokerStatus.DISABLED,
+        val relayEnabled: Boolean = false,
+        val dualIngress: Boolean = false,
+    )
+    class Request internal constructor(
+        val id: String, val port: Int, val dns: String, internal val issued: Long,
+        val listenIpv4: String?, val additionalTargets: List<Target>,
+        internal var broker: BrokerOptions? = null,
+        internal var relay: RelayOptions? = null,
+    ) {
+        internal val relayRequested = relay != null
+        internal val dualIngress = relay?.dualIngress == true
+        private val recoveryAllowed = relay?.recovery != null
+        internal var recoveries = 0
+            private set
+        internal fun admitRecovery(): Boolean {
+            if (!recoveryAllowed || recoveries >= com.dpsmpx.dppass.connection.PersonalVpnRelay.MAX_RENEWALS) return false
+            recoveries++
+            return true
+        }
+        internal val cancelled = AtomicBoolean(false)
+        internal val revokeSlot = AtomicInteger(0)
+    }
+
+    private val flow = MutableStateFlow(Snapshot(Phase.IDLE))
+    val state = flow.asStateFlow()
+    private var current: Request? = null
+
+    @Synchronized fun offer(port: Int, dns: String, listenIpv4: String? = null, additionalTargets: List<Target> = emptyList(), broker: BrokerOptions? = null, relay: RelayOptions? = null): Request? {
+        expirePending()
+        if (current != null || (broker != null && (listenIpv4 == null || !PersonalVpnRendezvousBrokerHttps.validConfiguration(broker.origin, broker.capability)))) return null
+        if (relay != null && ((listenIpv4 != null) != relay.dualIngress ||
+            (listenIpv4 != null && !com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.isLanIpv4(listenIpv4)) ||
+            relay.assignment?.let { it.port != port || it.dnsIpv4 != dns ||
+                PersonalVpnClientConfig.encode(it).valueOrNull() == null ||
+                (listenIpv4 != null && it.endpoint != listenIpv4) } == true ||
+            broker != null || PersonalVpnRelayHttps.create(relay.origin, relay.capability) == null ||
+            relay.recovery?.let { it.reveal() == relay.capability.reveal() ||
+                !PersonalVpnRendezvousBrokerHttps.validConfiguration(relay.origin, it) } == true)) return null
+        return Request(UUID.randomUUID().toString(), port, dns, now(), listenIpv4, additionalTargets.toList(), broker, relay).also {
+            current = it
+            flow.value = Snapshot(Phase.PENDING, it.id)
+        }
+    }
+
+    @Synchronized fun take(id: String?): Request? {
+        expirePending()
+        val r = current ?: return null
+        if (r.id != id || flow.value.phase != Phase.PENDING) return null
+        flow.value = Snapshot(Phase.STARTING, r.id)
+        return r
+    }
+
+    @Synchronized fun stop(id: String?) {
+        val r = current ?: return
+        if (r.id != id) return
+        r.cancelled.set(true)
+        r.broker = null
+        r.relay = null
+        if (flow.value.phase == Phase.PENDING) {
+            current = null
+            flow.value = Snapshot(Phase.IDLE)
+        } else if (flow.value.phase != Phase.CLEANUP_PENDING) {
+            flow.value = Snapshot(Phase.STOPPING, r.id)
+        }
+    }
+
+    @Synchronized fun ready(r: Request): Boolean {
+        if (current !== r || r.cancelled.get() || flow.value.phase != Phase.STARTING) return false
+        flow.value = Snapshot(Phase.READY, r.id, "${r.listenIpv4 ?: "127.0.0.1"}:${r.port}", brokerStatus = if (r.broker == null) BrokerStatus.DISABLED else BrokerStatus.WAITING,
+            relayEnabled = r.relayRequested, dualIngress = r.dualIngress)
+        return true
+    }
+
+    /** Caller has observed network loss and confirmed native stop.
+     * Retain the same process owner, reset worker-local traffic counters.
+     */
+    @Synchronized fun recovering(r: Request, stopped: Boolean): Boolean {
+        if (current !== r || r.cancelled.get() || !stopped ||
+            flow.value.phase != Phase.READY || !r.relayRequested || !r.admitRecovery()) return false
+        flow.value = Snapshot(Phase.STARTING, r.id)
+        return true
+    }
+
+    /** Consume the server capability once during STARTING; never expose it in state. */
+    @Synchronized fun takeRelay(r: Request): RelayOptions? {
+        if (current !== r || flow.value.phase != Phase.STARTING || r.cancelled.get()) return null
+        val options = r.relay
+        r.relay = null
+        return options
+    }
+
+    @Synchronized fun brokerOptions(r: Request): BrokerOptions? =
+        if (current === r && flow.value.phase == Phase.READY && !r.cancelled.get()) r.broker else null
+
+    @Synchronized fun brokerStatus(r: Request, status: BrokerStatus): Boolean {
+        if (current !== r || flow.value.phase != Phase.READY || r.cancelled.get() || r.broker == null) return false
+        flow.value = flow.value.copy(brokerStatus = status)
+        return true
+    }
+
+    @Synchronized fun traffic(r: Request, peers: List<PersonalVpnTraffic>): Boolean {
+        if (current !== r || flow.value.phase != Phase.READY || r.cancelled.get()) return false
+        val before = flow.value.traffic
+        if (before.isNotEmpty() && (before.map { it.slot } != peers.map { it.slot } ||
+                before.zip(peers).any { (old, next) -> next.uplink < old.uplink || next.downlink < old.downlink })
+        ) return false
+        val active = peers.filter { next ->
+            val old = before.firstOrNull { it.slot == next.slot }
+            next.uplink > (old?.uplink ?: 0L) || next.downlink > (old?.downlink ?: 0L)
+        }.map { it.slot }.toSet()
+        flow.value = flow.value.copy(traffic = peers.toList(), activeSlots = active)
+        return true
+    }
+
+    @Synchronized fun requestRevocation(id: String?, slot: Int): Boolean {
+        val r = current ?: return false
+        if (r.id != id || flow.value.phase != Phase.READY ||
+            flow.value.traffic.none { it.slot == slot } || !r.revokeSlot.compareAndSet(0, slot)
+        ) return false
+        stop(id)
+        return true
+    }
+
+    @Synchronized fun stopping(r: Request) {
+        if (current === r) {
+            r.cancelled.set(true)
+            r.broker = null
+            r.relay = null
+            flow.value = Snapshot(Phase.STOPPING, r.id)
+        }
+    }
+
+    @Synchronized fun finish(r: Request, cleaned: Boolean, failed: Boolean) {
+        if (current !== r) return
+        r.broker = null
+        r.relay = null
+        if (!cleaned) {
+            flow.value = Snapshot(Phase.CLEANUP_PENDING, r.id)
+            return
+        }
+        current = null
+        flow.value = Snapshot(if (failed) Phase.FAILED else Phase.IDLE)
+    }
+
+    @Synchronized fun retry(id: String?): Request? {
+        val r = current ?: return null
+        if (r.id != id || flow.value.phase != Phase.CLEANUP_PENDING) return null
+        flow.value = Snapshot(Phase.STOPPING, r.id)
+        return r
+    }
+
+    @Synchronized fun expirePending() {
+        val r = current ?: return
+        if (flow.value.phase != Phase.PENDING) return
+        val time = now()
+        if (time < r.issued || time - r.issued >= 30_000L) {
+            r.cancelled.set(true)
+            r.broker = null
+            r.relay = null
+            current = null
+            flow.value = Snapshot(Phase.FAILED)
+        }
+    }
+}

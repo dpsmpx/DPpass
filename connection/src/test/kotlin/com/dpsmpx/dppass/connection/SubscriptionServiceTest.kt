@@ -802,7 +802,7 @@ class SkippedEntriesTest {
     fun lastParsedBodyKeepsItsSkippedEntriesWithReasons() = runBlocking {
         val core = core()
         // Синтетика: две годные ссылки, схема, которой DPpass нет, и ссылка без «секрет@хост:порт».
-        val body = LINKS + "vmess://synthetic-vmess-body\n" + "trojan://203.0.113.40:443\n"
+        val body = LINKS + "tuic://synthetic-tuic-body\n" + "trojan://203.0.113.40:443\n"
         val sub = core.subscriptions.addInline(body, "Мои").valueOrNull()!!
         assertNull(core.subscriptions.skipped(sub.id), "до разбора — ничего не известно")
         val offline = SubscriptionFetcher { _, _ -> Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "свои серверы сеть не зовут") }
@@ -813,10 +813,10 @@ class SkippedEntriesTest {
         assertEquals(listOf("entry[2]", "entry[3]"), skipped.entries.map { it.path })
         assertTrue(skipped.entries.all { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED }, skipped.entries.joinToString { it.render() })
         // Причина — в causes, без текста ссылки (в нём бывают секреты).
-        val vmess = skipped.entries.first().causes.flatMap { listOf(it) + it.causes }
-        assertTrue(vmess.any { "vmess://" in it.message }, vmess.toString())
+        val tuic = skipped.entries.first().causes.flatMap { listOf(it) + it.causes }
+        assertTrue(tuic.any { "tuic://" in it.message }, tuic.toString())
         assertTrue(
-            skipped.entries.none { e -> (listOf(e) + e.causes).any { "synthetic-vmess-body" in it.message } },
+            skipped.entries.none { e -> (listOf(e) + e.causes).any { "synthetic-tuic-body" in it.message } },
             skipped.entries.joinToString { it.render() },
         )
 
