@@ -1205,6 +1205,8 @@
     <string name="portable_import_note">Existing subscriptions are not replaced. No provider request or VPN start occurs. Full restore requires an empty subscription book and activation history.</string>
     <string name="portable_restore_id">Select only subscriptions for which this is the same device and the provider permits restoring the previous registration.</string>
     <string name="portable_restore_config">Restore accepted profiles and their routing/DNS policy</string>
+    <string name="portable_export_sources">Choose subscriptions to export.</string>
+    <string name="portable_export_snapshot">Include accepted profiles and routing/DNS policy of the selected source</string>
     <string name="portable_select_sources">Choose subscriptions to import. Deselecting a source disables its registration and associated snapshot.</string>
     <string name="portable_select_at_least_one">Select at least one subscription.</string>
     <string name="portable_confirm">Confirm offline import</string>

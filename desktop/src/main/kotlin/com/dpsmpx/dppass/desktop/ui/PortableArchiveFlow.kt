@@ -56,6 +56,15 @@ internal class PortableArchiveFlow(
     }
 
     private fun export() {
+        val items = graph.core.subscriptions.state().valueOrNull()?.items
+        if (items.isNullOrEmpty()) {
+            info("Нет подписок для экспорта.")
+            return
+        }
+        val sources = items.mapIndexed { index, subscription ->
+            subscription.id to JCheckBox("${index + 1}. ${subscription.name}", true)
+        }.toMap()
+        val snapshot = JCheckBox("Включить принятые профили выбранного источника и их маршрутизацию/DNS", true)
         val chooser = chooser().apply { selectedFile = File("dppass-subscriptions.dppsub") }
         if (chooser.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return
         val selected = chooser.selectedFile
@@ -69,7 +78,13 @@ internal class PortableArchiveFlow(
             add(first)
             add(JLabel("Повторите пароль:"))
             add(second)
+            add(note("Выберите подписки для экспорта."))
+            val sourcePanel = JPanel(GridLayout(0, 1, 0, Widgets.STEP)).apply {
+                sources.values.forEach { add(it) }
+            }
+            add(JScrollPane(sourcePanel).apply { preferredSize = Dimension(440, minOf(200, 36 * sources.size + 8)) })
             add(include)
+            add(snapshot)
         }
         val confirmed = confirm(form, "Экспорт архива")
         val password = first.password
@@ -83,13 +98,20 @@ internal class PortableArchiveFlow(
             if (confirmed) info("Пароли не совпадают или имеют недопустимую длину.")
             return
         }
+        val ids = sources.filterValues { it.isSelected }.keys.toSet()
+        if (ids.isEmpty()) {
+            password.fill('\u0000')
+            info("Выберите хотя бы одну подписку.")
+            return
+        }
         val preferred = prefs.selectedServer
         val includeRegistration = include.isSelected
+        val includeSnapshot = snapshot.isSelected
         busy = true
         scope.launch(Edt, start = CoroutineStart.UNDISPATCHED) {
             try {
                 val ok = withContext(Dispatchers.IO) {
-                    val result = graph.core.subscriptions.exportPortable(password, includeRegistration, preferred)
+                    val result = graph.core.subscriptions.exportPortable(password, includeRegistration, preferred, ids, includeSnapshot)
                     val bytes = result.valueOrNull() ?: return@withContext false
                     try {
                         PortableArchiveFile.writeNew(target.toPath(), bytes)

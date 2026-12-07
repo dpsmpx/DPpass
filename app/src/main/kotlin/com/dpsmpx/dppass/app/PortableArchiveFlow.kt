@@ -70,6 +70,18 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
     }
 
     private fun exportPassword() {
+        val items = host.graph?.core?.subscriptions?.state()?.valueOrNull()?.items
+        if (items.isNullOrEmpty()) {
+            host.toast(host.getString(R.string.portable_select_at_least_one))
+            return
+        }
+        val sources = items.mapIndexed { index, subscription ->
+            subscription.id to check(R.string.portable_export_sources).apply {
+                text = "${index + 1}. ${subscription.name}"
+                isChecked = true
+            }
+        }.toMap()
+        val snapshot = check(R.string.portable_export_snapshot).apply { isChecked = true }
         val first = passwordField(R.string.portable_password)
         val second = passwordField(R.string.portable_repeat)
         val include = check(R.string.portable_include_id)
@@ -78,9 +90,12 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
             addView(Ui.text(host, R.style.Text_DPpass_Body, host.getString(R.string.portable_export_note)))
             addView(first)
             addView(second)
+            addView(Ui.text(host, R.style.Text_DPpass_Secondary, host.getString(R.string.portable_export_sources)))
+            sources.values.forEach { addView(it) }
             addView(include)
+            addView(snapshot)
         }
-        show(AlertDialog.Builder(host).setTitle(R.string.portable_export).setView(body)
+        show(AlertDialog.Builder(host).setTitle(R.string.portable_export).setView(ScrollView(host).apply { addView(body) })
             .setPositiveButton(R.string.action_save) { _, _ ->
                 val p = password(first)
                 val repeat = password(second)
@@ -91,12 +106,18 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
                 if (!matches) {
                     p.fill('\u0000')
                     host.toast(host.getString(R.string.portable_password_mismatch))
-                } else createExport(p, include.isChecked)
+                } else {
+                    val ids = sources.filterValues { it.isChecked }.keys.toSet()
+                    if (ids.isEmpty()) {
+                        p.fill('\u0000')
+                        host.toast(host.getString(R.string.portable_select_at_least_one))
+                    } else createExport(p, include.isChecked, ids, snapshot.isChecked)
+                }
             }.setNegativeButton(android.R.string.cancel, null))
         dialog?.setOnDismissListener { first.text.clear(); second.text.clear() }
     }
 
-    private fun createExport(password: CharArray, include: Boolean) {
+    private fun createExport(password: CharArray, include: Boolean, ids: Set<SubscriptionId>, snapshot: Boolean) {
         val graph = host.graph
         if (graph == null || busy || closed || AppGraph.storageRecovery.blocked()) {
             password.fill('\u0000')
@@ -107,7 +128,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         host.scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    graph.core.subscriptions.exportPortable(password, include, selected)
+                    graph.core.subscriptions.exportPortable(password, include, selected, ids, snapshot)
                 }
                 if (closed || AppGraph.storageRecovery.blocked() || host.graph !== graph) return@launch
                 when (result) {

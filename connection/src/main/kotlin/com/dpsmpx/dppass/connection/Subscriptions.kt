@@ -188,13 +188,22 @@ class SubscriptionService(
      * Explicit encrypted export; snapshot selection is serialized with
      * subscription mutations, expensive password derivation is outside the lock.
      */
-    fun exportPortable(password: CharArray, includeRegistration: Boolean, selected: ProfileId?): Outcome<ByteArray> {
+    fun exportPortable(
+        password: CharArray,
+        includeRegistration: Boolean,
+        selected: ProfileId?,
+        sourceIds: Set<SubscriptionId>? = null,
+        includeAcceptedConfig: Boolean = true,
+    ): Outcome<ByteArray> {
+        val ids = sourceIds?.toSet()
         val snapshot = mutate {
             state().map { it to core.activation.state }
         }
         if (snapshot is Outcome.Failure) return snapshot
         val (subscriptions, activation) = checkNotNull(snapshot.valueOrNull())
-        return PortableSubscriptionArchive.export(subscriptions, activation, selected, includeRegistration, password)
+        return PortableSubscriptionArchive.export(
+            subscriptions, activation, selected, includeRegistration, password, ids, includeAcceptedConfig,
+        )
     }
 
     /** Always inspect the persisted book again under the mutation lock. */

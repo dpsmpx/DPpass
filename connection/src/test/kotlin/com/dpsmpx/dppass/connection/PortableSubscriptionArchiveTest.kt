@@ -115,6 +115,57 @@ class PortableSubscriptionArchiveTest {
     }
 
     @Test
+    fun selectiveExportExcludesUnselectedSourcesAndOptionalSnapshot() = runBlocking<Unit> {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val original = core(1)
+            val a = assertNotNull(original.subscriptions.add("https://a.example.test/token", "A").valueOrNull())
+            val b = assertNotNull(original.subscriptions.add("https://b.example.test/token", "B").valueOrNull())
+            for (sub in listOf(a, b)) assertTrue(original.subscriptions.setDeviceId(sub.id, true).isSuccess)
+            val fetcher = SubscriptionFetcher { _, _ ->
+                Outcome.Success(FetchedPayload(
+                    "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
+                    emptyMap(), 1_000,
+                ))
+            }
+            assertTrue(original.subscriptions.refresh(a.id, fetcher, "test").valueOrNull()!!.applied)
+            val before = assertNotNull(original.subscriptions.state().valueOrNull())
+            val activation = original.activation.state
+            val profile = assertNotNull(activation.activeConfig).profiles.single().id
+            assertIs<Outcome.Failure>(original.subscriptions.exportPortable(password, true, profile, emptySet()))
+            assertIs<Outcome.Failure>(original.subscriptions.exportPortable(password, true, profile, setOf(a.id, SubscriptionId("s-unknown"))))
+
+            fun exported(ids: Set<SubscriptionId>, registrations: Boolean, snapshot: Boolean): PortableSubscriptionPreview {
+                val archive = assertNotNull(original.subscriptions.exportPortable(password, registrations, profile, ids, snapshot).valueOrNull())
+                return assertNotNull(PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
+            }
+
+            val onlyB = exported(setOf(b.id), true, true)
+            assertEquals(listOf(b.id), onlyB.sourceChoices.map { it.subscriptionId })
+            assertEquals(listOf(b.id), onlyB.registrationChoices.map { it.subscriptionId })
+            assertEquals(0, onlyB.acceptedProfileCount)
+            assertNull(onlyB.selectedProfile)
+            val restored = core(2)
+            assertTrue(restored.subscriptions.restorePortableSources(onlyB, PortableRegistrationMode.NEW_REGISTRATION).isSuccess)
+            assertEquals(listOf(b.id), restored.subscriptions.state().valueOrNull()!!.items.map { it.id })
+            assertNull(restored.subscriptions.nextDueMillis())
+
+            val withoutSnapshot = exported(setOf(a.id), false, false)
+            assertEquals(0, withoutSnapshot.registrationCount)
+            assertEquals(0, withoutSnapshot.acceptedProfileCount)
+            assertNull(withoutSnapshot.selectedProfile)
+            val withSnapshot = exported(setOf(a.id), false, true)
+            assertEquals(1, withSnapshot.acceptedProfileCount)
+            assertEquals(profile, withSnapshot.selectedProfile)
+            assertEquals(0, withSnapshot.registrationCount)
+            assertEquals(before, original.subscriptions.state().valueOrNull())
+            assertEquals(activation, original.activation.state)
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
     fun selectedSourcesKeepOnlyTheirRegistrationsAndMatchingSnapshot() = runBlocking<Unit> {
         val password = "synthetic archive password".toCharArray()
         try {

@@ -113,10 +113,17 @@ object PortableSubscriptionArchive {
         selected: ProfileId?,
         includeRegistration: Boolean,
         password: CharArray,
+        sourceIds: Set<SubscriptionId>? = null,
+        includeAcceptedConfig: Boolean = true,
     ): Outcome<ByteArray> {
         return try {
-            val clean = projected(state, includeRegistration)
-            val source = state.activeId?.let(state::find)
+            val ids = sourceIds?.toSet() ?: state.items.map { it.id }.toSet()
+            val items = state.items.filter { it.id in ids }
+            if (items.isEmpty() || items.size != ids.size) {
+                return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "недопустимый выбор подписок для экспорта")
+            }
+            val clean = projected(SubscriptionsState(items, null), includeRegistration)
+            val source = state.activeId?.takeIf { includeAcceptedConfig && it in ids }?.let(state::find)
             val record = activation.active
             val revision = source?.lastSuccessful
             val accepted = activation.activeConfig?.takeIf {
