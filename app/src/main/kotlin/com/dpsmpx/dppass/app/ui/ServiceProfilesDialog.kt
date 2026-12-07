@@ -316,6 +316,12 @@ class ServiceProfilesDialog(private val host: Host) {
         if (active.groups.any { editor.mergeTargets(state, it.id).isNotEmpty() }) {
             actions += label(R.string.service_merge_group) to { mergeGroups(editor, state) }
         }
+        if (active.groups.any { g -> g.selectors.any { editor.moveTargets(state, g.id, setOf(it.id)).isNotEmpty() } }) {
+            actions += label(R.string.service_move_rule) to { changeRule(editor, state, move = true) }
+        }
+        if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.isNotEmpty() }) {
+            actions += label(R.string.service_remove_rule) to { changeRule(editor, state, move = false) }
+        }
         active.groups.filter { it.kind != ServiceKind.UNKNOWN }.forEach { group ->
             val access = if (group.access == ServiceAccess.BLOCK) label(R.string.service_pending_block) else label(R.string.service_base)
             actions += ("• ${group.name} · ${group.priority} · $access") to { editGroup(editor, state, group) }
@@ -354,6 +360,32 @@ class ServiceProfilesDialog(private val host: Host) {
                 dialog(AlertDialog.Builder(context).setTitle(R.string.service_merge_target)
                     .setItems(targets.map { it.name }.toTypedArray()) { _, target ->
                         confirm(R.string.service_reorganize_note) { save { editor.mergeGroups(state, source.id, targets[target].id) } }
+                    }.setNegativeButton(android.R.string.cancel, null))
+            }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun changeRule(editor: ServiceProfileEditor, state: ServiceProfileState, move: Boolean) {
+        val title = if (move) R.string.service_move_rule else R.string.service_remove_rule
+        val groups = editor.active(state)?.groups.orEmpty().filter { g ->
+            g.kind != ServiceKind.UNKNOWN && g.selectors.any { !move || editor.moveTargets(state, g.id, setOf(it.id)).isNotEmpty() }
+        }
+        if (groups.isEmpty()) return
+        dialog(AlertDialog.Builder(context).setTitle(title)
+            .setItems(groups.map { it.name }.toTypedArray()) { _, index ->
+                val source = groups[index]
+                val rules = source.selectors.filter { !move || editor.moveTargets(state, source.id, setOf(it.id)).isNotEmpty() }
+                dialog(AlertDialog.Builder(context).setTitle(title)
+                    .setItems(rules.map { ServiceSelectorText.format(listOf(it)) }.toTypedArray()) { _, rule ->
+                        val id = rules[rule].id
+                        if (!move) {
+                            confirm(R.string.service_remove_rule_note) { save { editor.removeSelector(state, source.id, id) } }
+                        } else {
+                            val targets = editor.moveTargets(state, source.id, setOf(id))
+                            dialog(AlertDialog.Builder(context).setTitle(R.string.service_merge_target)
+                                .setItems(targets.map { "${it.name} · ${it.priority} · ${context.resources.getStringArray(R.array.service_strategies)[it.strategy.ordinal]}" }.toTypedArray()) { _, target ->
+                                    confirm(R.string.service_move_rule_note) { save { editor.moveSelectors(state, source.id, targets[target].id, setOf(id)) } }
+                                }.setNegativeButton(android.R.string.cancel, null))
+                        }
                     }.setNegativeButton(android.R.string.cancel, null))
             }.setNegativeButton(android.R.string.cancel, null))
     }

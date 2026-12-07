@@ -1267,6 +1267,10 @@
     <string name="service_reset">Clear learning observations?</string>
     <string name="service_add_group">Add custom group</string>
     <string name="service_split_group">Split group</string>
+    <string name="service_move_rule">Move rule</string>
+    <string name="service_remove_rule">Remove rule from group</string>
+    <string name="service_move_rule_note">Move this rule? Access stays the same, but strategy, priority and classification may change. Observations will be reset.</string>
+    <string name="service_remove_rule_note">Remove this rule? Its access block may disappear. Other matching rules remain. Observations will be reset.</string>
     <string name="service_split_selector">Rule for the new group</string>
     <string name="service_merge_group">Merge groups</string>
     <string name="service_merge_target">Destination group</string>

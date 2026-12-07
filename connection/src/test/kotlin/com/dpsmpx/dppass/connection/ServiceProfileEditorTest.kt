@@ -64,6 +64,43 @@ class ServiceProfileEditorTest {
     }
 
     @Test
+    fun moveAndRemoveSelectorsPreserveIdentityAndRejectConflicts() {
+        val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val source = assertNotNull(e.editGroup(start, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
+            ServiceStrategy.LOW_LATENCY, 70, "domain=a.example\ndomain=b.example").valueOrNull())
+        val target = assertNotNull(e.editGroup(source, "streaming", "Video", ServiceAccess.KEEP_BASE_POLICY,
+            ServiceStrategy.STABLE_TRANSFER, 50, "domain=b.example").valueOrNull())
+        val ready = assertNotNull(e.editGroup(target, "servers", "Servers", ServiceAccess.BLOCK,
+            ServiceStrategy.OFF, 0, "domain=c.example").valueOrNull())
+        val rules = assertNotNull(e.active(ready)).groups.single { it.id == "games" }.selectors
+        val a = rules.first()
+        val b = rules.last()
+        assertTrue(e.moveTargets(ready, "games", setOf(a.id)).any { it.id == "streaming" })
+        assertFalse(e.moveSelectors(ready, "games", "streaming", setOf(b.id)).isSuccess)
+        assertFalse(e.moveSelectors(ready, "games", "servers", setOf(a.id)).isSuccess)
+        assertFalse(e.moveSelectors(ready, "games", "unknown", setOf(a.id)).isSuccess)
+        assertFalse(e.moveSelectors(ready, "games", "games", setOf(a.id)).isSuccess)
+        assertFalse(e.moveSelectors(ready, "games", "streaming", setOf("missing")).isSuccess)
+        assertEquals(ready, service.state().valueOrNull())
+        val moved = assertNotNull(e.moveSelectors(ready, "games", "streaming", setOf(a.id)).valueOrNull())
+        assertEquals(ready.revision + 1, moved.revision)
+        val groups = assertNotNull(e.active(moved)).groups
+        assertEquals(listOf(b), groups.single { it.id == "games" }.selectors)
+        val video = groups.single { it.id == "streaming" }
+        assertEquals(a, video.selectors.last())
+        assertEquals(ServiceStrategy.STABLE_TRANSFER, video.strategy)
+        assertEquals(50, video.priority)
+        assertFalse(e.removeSelector(ready, "games", b.id).isSuccess)
+        val removed = assertNotNull(e.removeSelector(moved, "games", b.id).valueOrNull())
+        assertEquals(moved.revision + 1, removed.revision)
+        assertTrue(assertNotNull(e.active(removed)).groups.single { it.id == "games" }.selectors.isEmpty())
+        assertFalse(e.removeSelector(removed, "games", b.id).isSuccess)
+        assertEquals(removed, service.state().valueOrNull())
+    }
+
+    @Test
     fun invalidSelectorsDoNotSilentlyNormalize() {
         for (text in listOf("ip=203.0.113.4/24", "domain=Example.org", "port=0", "protocol=icmp", "domain=example.org; domain=other.org", "suffix=org", "domain=example.org\ndomain=example.org")) {
             assertNull(ServiceSelectorText.parse(text, emptyList()))

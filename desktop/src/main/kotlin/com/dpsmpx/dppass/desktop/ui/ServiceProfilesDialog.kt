@@ -349,6 +349,8 @@ class ServiceProfilesDialog(
         actions += "Добавить группу" to { name("Добавить группу", "")?.let { save { editor.addGroup(s, it) } } }
         if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }) actions += "Разделить группу" to { splitGroup(s) }
         if (active.groups.any { editor.mergeTargets(s, it.id).isNotEmpty() }) actions += "Объединить группы" to { mergeGroups(s) }
+        if (active.groups.any { g -> g.selectors.any { editor.moveTargets(s, g.id, setOf(it.id)).isNotEmpty() } }) actions += "Перенести правило" to { changeRule(s, move = true) }
+        if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.isNotEmpty() }) actions += "Исключить правило из группы" to { changeRule(s, move = false) }
         active.groups.filter { it.kind != ServiceKind.UNKNOWN }.forEach { g ->
             actions += ("Группа: ${g.name} · ${g.priority} · " + if (g.access == ServiceAccess.BLOCK) "сохранённый запрет" else "базовый доступ") to { group(s, g) }
         }
@@ -382,6 +384,32 @@ class ServiceProfilesDialog(
         val targets = editor.mergeTargets(s, source.id)
         val target = choose("Группа назначения", targets.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
         if (target >= 0 && confirm(REORGANIZE)) save { editor.mergeGroups(s, source.id, targets[target].id) }
+    }
+
+    private fun changeRule(s: ServiceProfileState, move: Boolean) {
+        val title = if (move) "Перенести правило" else "Исключить правило из группы"
+        val groups = editor.active(s)?.groups.orEmpty().filter { g ->
+            g.kind != ServiceKind.UNKNOWN && g.selectors.any { !move || editor.moveTargets(s, g.id, setOf(it.id)).isNotEmpty() }
+        }
+        if (groups.isEmpty()) return
+        val i = choose(title, groups.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
+        if (i < 0) return
+        val source = groups[i]
+        val rules = source.selectors.filter { !move || editor.moveTargets(s, source.id, setOf(it.id)).isNotEmpty() }
+        val rule = choose(title, rules.mapIndexed { n, selector -> "${n + 1}. ${ServiceSelectorText.format(listOf(selector))}" })
+        if (rule < 0) return
+        val id = rules[rule].id
+        if (!move) {
+            if (confirm("Удалить это правило? Может исчезнуть его запрет доступа. Другие совпадающие правила сохраняются. Наблюдения будут сброшены.")) {
+                save { editor.removeSelector(s, source.id, id) }
+            }
+        } else {
+            val targets = editor.moveTargets(s, source.id, setOf(id))
+            val target = choose("Группа назначения", targets.mapIndexed { n, g -> "${n + 1}. ${g.name} · ${g.priority} · ${g.strategy}" })
+            if (target >= 0 && confirm("Перенести правило? Доступ не изменится, но стратегия, приоритет и классификация могут измениться. Наблюдения будут сброшены.")) {
+                save { editor.moveSelectors(s, source.id, targets[target].id, setOf(id)) }
+            }
+        }
     }
 
     private fun group(s: ServiceProfileState, g: ServiceGroup) {

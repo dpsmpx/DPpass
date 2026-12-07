@@ -97,6 +97,41 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
         }) }
     }
 
+    /** Destination may change strategy/priority, never the explicit access setting. */
+    fun moveTargets(s: ServiceProfileState, sourceId: String, selectorIds: Set<String>): List<ServiceGroup> {
+        val p = active(s) ?: return emptyList()
+        val source = p.groups.singleOrNull { it.id == sourceId && it.kind != ServiceKind.UNKNOWN } ?: return emptyList()
+        if (selectorIds.isEmpty() || !source.selectors.map { it.id }.containsAll(selectorIds)) return emptyList()
+        val moving = source.selectors.filter { it.id in selectorIds }
+        return p.groups.filter { target ->
+            target.id != source.id && target.kind != ServiceKind.UNKNOWN && target.access == source.access &&
+                target.selectors.none { t -> moving.any { it.conditions == t.conditions } }
+        }
+    }
+
+    /** Source group remains even if empty; selected rule IDs are retained. */
+    fun moveSelectors(s: ServiceProfileState, sourceId: String, targetId: String, selectorIds: Set<String>): Outcome<ServiceProfileState> {
+        val p = active(s) ?: return bad()
+        val source = p.groups.singleOrNull { it.id == sourceId } ?: return bad()
+        val target = moveTargets(s, sourceId, selectorIds).singleOrNull { it.id == targetId } ?: return bad()
+        return update(s) { it.copy(groups = it.groups.map { g ->
+            when (g.id) {
+                source.id -> source.copy(selectors = source.selectors.filterNot { it.id in selectorIds })
+                target.id -> target.copy(selectors = target.selectors + source.selectors.filter { it.id in selectorIds })
+                else -> g
+            }
+        }) }
+    }
+
+    /** Explicit removal of a selector, not an exemption from other matching rules. */
+    fun removeSelector(s: ServiceProfileState, groupId: String, selectorId: String): Outcome<ServiceProfileState> {
+        val group = active(s)?.groups?.singleOrNull { it.id == groupId && it.kind != ServiceKind.UNKNOWN } ?: return bad()
+        if (group.selectors.none { it.id == selectorId }) return bad()
+        return update(s) { it.copy(groups = it.groups.map { g ->
+            if (g.id == groupId) g.copy(selectors = g.selectors.filterNot { rule -> rule.id == selectorId }) else g
+        }) }
+    }
+
     fun active(s: ServiceProfileState): AdaptiveConnectionProfile? = s.profiles.singleOrNull { it.id == s.activeId }
 
     private fun update(s: ServiceProfileState, change: (AdaptiveConnectionProfile) -> AdaptiveConnectionProfile): Outcome<ServiceProfileState> {
