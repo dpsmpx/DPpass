@@ -297,6 +297,7 @@ class ServiceProfilesDialog(private val host: Host) {
                 if (state.alternativeProbesEnabled) save { editor.alternatives(state, false) }
                 else confirm(R.string.service_alternative_note) { save { editor.alternatives(state, true) } }
             }
+            actions += label(R.string.service_review_title) to { learningReview(state) }
             actions += label(R.string.service_probe_title) to { chooseProbe(state) }
             actions += label(R.string.service_compare_title) to { chooseProbe(state, compare = true) }
         }
@@ -335,6 +336,48 @@ class ServiceProfilesDialog(private val host: Host) {
             .setItems((listOf(firewallStatus(state, live) + "\n" + label(R.string.service_warning)) + actions.map { it.first }).toTypedArray()) { _, i ->
                 if (i == 0) show() else actions[i - 1].second()
             }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun learningReview(state: ServiceProfileState) {
+        val core = host.graph?.core ?: return
+        host.scope.launch {
+            val result = withContext(Dispatchers.IO) { core.serviceProfiles.learningReport(state.revision) }
+            if (result is Outcome.Failure) {
+                host.problem(label(R.string.service_review_title), result.errors.first())
+                return@launch
+            }
+            val reviews = result.valueOrNull()?.reviews.orEmpty()
+            if (reviews.isEmpty()) {
+                dialog(AlertDialog.Builder(context).setTitle(R.string.service_review_title)
+                    .setMessage(R.string.service_review_empty).setPositiveButton(android.R.string.ok, null))
+                return@launch
+            }
+            val rows = reviews.map { r ->
+                val m = r.summary
+                val latency = m.meanFirstByteMillis?.toLong()?.toString() ?: "—"
+                context.getString(R.string.service_review_row, r.groupName, m.key.network.toString(), m.key.executor.name,
+                    m.observations, m.responseSamples, latency) + if (r.suggested) "\n" + label(R.string.service_review_suggest) else ""
+            }
+            dialog(AlertDialog.Builder(context).setTitle(R.string.service_review_title)
+                .setItems(rows.toTypedArray()) { _, i ->
+                    val r = reviews[i]
+                    if (!r.suggested) {
+                        dialog(AlertDialog.Builder(context).setTitle(R.string.service_review_title).setMessage(rows[i])
+                            .setPositiveButton(android.R.string.ok, null))
+                    } else {
+                        dialog(AlertDialog.Builder(context).setTitle(R.string.service_review_title)
+                            .setMessage(rows[i] + "\n\n" + label(R.string.service_review_note))
+                            .setPositiveButton(R.string.service_review_accept) { _, _ ->
+                                save { core.serviceProfiles.acceptLearningReview(state.revision, r.summary.key) }
+                            }.setNeutralButton(R.string.service_review_dismiss) { _, _ ->
+                                host.scope.launch {
+                                    withContext(Dispatchers.IO) { core.serviceProfiles.dismissLearningReview(state.revision, r.summary.key) }
+                                    learningReview(state)
+                                }
+                            }.setNegativeButton(android.R.string.cancel, null))
+                    }
+                }.setNegativeButton(android.R.string.cancel, null))
+        }
     }
 
     private fun preview(editor: ServiceProfileEditor, state: ServiceProfileState) {

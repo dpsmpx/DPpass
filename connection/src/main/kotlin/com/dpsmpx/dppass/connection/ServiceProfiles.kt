@@ -15,6 +15,7 @@ import com.dpsmpx.dppass.routing.ServiceDecision
 import com.dpsmpx.dppass.routing.ServiceObservation
 import com.dpsmpx.dppass.routing.ServicePolicy
 import com.dpsmpx.dppass.routing.ServiceStrategy
+import com.dpsmpx.dppass.routing.ServiceKind
 import com.dpsmpx.dppass.storage.BlobStore
 
 /** Metadata aggregates only. Executor is a closed enum, never an arbitrary label. */
@@ -36,6 +37,16 @@ data class ServiceLearningSummary(
     val meanFirstByteVariationMillis: Double = 0.0,
 )
 
+/** A review suggestion, not a measured improvement or a network action. */
+data class ServiceLearningReview(
+    val summary: ServiceLearningSummary,
+    val groupName: String,
+    val strategy: ServiceStrategy,
+    val suggested: Boolean,
+)
+
+data class ServiceLearningReport(val revision: Long, val reviews: List<ServiceLearningReview>)
+
 data class VersionedServiceDecision(val revision: Long, val decision: ServiceDecision)
 
 /**
@@ -49,6 +60,7 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
     private var cached: Snapshot? = null
     private val learning = LinkedHashMap<ServiceLearningKey, ServiceLearningSummary>()
     private var lastClock: Long? = null
+    private val dismissed = HashSet<String>()
 
     @Synchronized
     fun state(): Outcome<ServiceProfileState> = when (val result = load()) {
@@ -140,6 +152,7 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
                 // Consent revocation, profile switch and any selector edit
                 // invalidate prior observations. No transfer across revisions.
                 learning.clear()
+                dismissed.clear()
                 lastClock = null
                 Outcome.Success(copyState(state), written.diagnostics)
             }
@@ -208,16 +221,66 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         return Outcome.Success(learning.values.toList())
     }
 
+    /** Keep each network/executor bucket separate. No inferred service identity. */
+    @Synchronized
+    fun learningReport(expectedRevision: Long): Outcome<ServiceLearningReport> {
+        val loaded = load()
+        if (loaded is Outcome.Failure) return loaded
+        val s = checkNotNull(loaded.valueOrNull()).state
+        if (s.revision != expectedRevision || !s.learningEnabled) return reviewUnavailable()
+        val p = s.profiles.single { it.id == s.activeId }
+        prune(clock.nowMillis(), p.observationWindowMillis)
+        val reviews = learning.values.mapNotNull { summary ->
+            val g = p.groups.singleOrNull { it.id == summary.key.groupId } ?: return@mapNotNull null
+            val suggest = g.kind != ServiceKind.CUSTOM && g.kind != ServiceKind.UNKNOWN &&
+                g.access == ServiceAccess.KEEP_BASE_POLICY && g.strategy == ServiceStrategy.OFF &&
+                summary.observations >= MIN_REVIEW_OBSERVATIONS && g.id !in dismissed
+            ServiceLearningReview(summary, g.name, g.strategy, suggest)
+        }.sortedWith(compareByDescending<ServiceLearningReview> { it.suggested }.thenByDescending { it.summary.observations })
+        return Outcome.Success(ServiceLearningReport(s.revision, reviews))
+    }
+
+    /** Recheck fresh evidence under the same lock as the CAS; no new selectors. */
+    @Synchronized
+    fun acceptLearningReview(expectedRevision: Long, key: ServiceLearningKey): Outcome<ServiceProfileState> {
+        val report = learningReport(expectedRevision)
+        if (report is Outcome.Failure) return report
+        if (report.valueOrNull()?.reviews?.any { it.summary.key == key && it.suggested } != true) return reviewUnavailable()
+        val s = checkNotNull(load().valueOrNull()).state
+        val profiles = s.profiles.map { p ->
+            if (p.id == s.activeId) p.copy(groups = p.groups.map { g ->
+                if (g.id == key.groupId) g.copy(strategy = ServiceStrategy.BALANCED) else g
+            }) else p
+        }
+        return replace(expectedRevision, s.activeId, profiles, s.learningEnabled)
+    }
+
+    @Synchronized
+    fun dismissLearningReview(expectedRevision: Long, key: ServiceLearningKey): Boolean {
+        val report = learningReport(expectedRevision).valueOrNull() ?: return false
+        if (report.reviews.none { it.summary.key == key && it.suggested }) return false
+        return dismissed.add(key.groupId)
+    }
+
+    private fun reviewUnavailable(): Outcome.Failure =
+        Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "наблюдения или ревизия профилей изменились")
+
     @Synchronized
     fun clearLearning() {
         learning.clear()
+        dismissed.clear()
         lastClock = null
     }
 
     private fun prune(now: Long, window: Long) {
         val previous = lastClock
-        if (now < 0 || (previous != null && now < previous)) learning.clear()
-        else learning.entries.removeAll { now - it.value.lastMillis >= window }
+        if (now < 0 || (previous != null && now < previous)) {
+            learning.clear()
+            dismissed.clear()
+        } else {
+            learning.entries.removeAll { now - it.value.lastMillis >= window }
+            dismissed.retainAll(learning.keys.map { it.groupId }.toSet())
+        }
         lastClock = now
     }
 
@@ -240,6 +303,7 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
 
     companion object {
         const val KEY = "adaptive/service-profiles"
+        const val MIN_REVIEW_OBSERVATIONS = 10
         const val MAX_RECORDS = 256
         const val MAX_COUNT = 100_000
         const val MIN_SAMPLE_INTERVAL_MILLIS = 1_000L

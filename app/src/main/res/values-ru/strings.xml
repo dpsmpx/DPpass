@@ -1294,6 +1294,13 @@
     <string name="service_learning_off">Выключить обучение</string>
     <string name="service_learning_note">Разрешить локальные агрегаты метаданных? Эта модель не сохраняет адреса и содержимое. Журнал анализатора управляется отдельно.</string>
     <string name="service_reset">Очистить наблюдения обучения?</string>
+    <string name="service_review_title">Наблюдения и предложения</string>
+    <string name="service_review_empty">Нет подтверждённых наблюдений в текущем окне.</string>
+    <string name="service_review_row">%1$s · %2$s · %3$s\nНаблюдений: %4$d; отсчётов первого байта: %5$d; EWMA: %6$s мс (не RTT)</string>
+    <string name="service_review_suggest">Предложение: попробовать баланс</string>
+    <string name="service_review_note">Основано на частоте наблюдений, не доказывает ускорение. Меняется только сохранённая стратегия группы. При принятии наблюдения сбрасываются. Отклонение локальное и временное.</string>
+    <string name="service_review_accept">Сохранить баланс</string>
+    <string name="service_review_dismiss">Отклонить</string>
     <string name="service_preview_title">Предпросмотр классификации</string>
     <string name="service_preview_input">domain=example.org; port=443; protocol=tcp</string>
     <string name="service_preview_note">Офлайн-проверка сохранённой ревизии, не живой фаервол. Поля: domain, ip, app, port, protocol. Пропущенные значения неизвестны.</string>

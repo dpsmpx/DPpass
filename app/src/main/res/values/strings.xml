@@ -1265,6 +1265,13 @@
     <string name="service_learning_off">Disable learning</string>
     <string name="service_learning_note">Allow local metadata aggregates? This model does not save addresses or contents. The analyzer journal is controlled separately.</string>
     <string name="service_reset">Clear learning observations?</string>
+    <string name="service_review_title">Observations and suggestions</string>
+    <string name="service_review_empty">No confirmed observations in the current window.</string>
+    <string name="service_review_row">%1$s · %2$s · %3$s\nObservations: %4$d; first-byte samples: %5$d; EWMA: %6$s ms (not RTT)</string>
+    <string name="service_review_suggest">Suggestion: try Balanced strategy</string>
+    <string name="service_review_note">Based on observation frequency, not proof of improved performance. Only the saved group strategy changes. Observations reset on acceptance. Dismissal is local and temporary.</string>
+    <string name="service_review_accept">Save Balanced</string>
+    <string name="service_review_dismiss">Dismiss</string>
     <string name="service_preview_title">Classification preview</string>
     <string name="service_preview_input">domain=example.org; port=443; protocol=tcp</string>
     <string name="service_preview_note">Offline simulation of the saved revision, not the live firewall. Fields: domain, ip, app, port, protocol. Omitted values remain unknown.</string>

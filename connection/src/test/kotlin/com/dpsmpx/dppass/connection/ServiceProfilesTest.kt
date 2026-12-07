@@ -96,6 +96,61 @@ class ServiceProfilesTest {
     }
 
     @Test
+    fun reviewSuggestionsAreScopedDismissibleAndRequireFreshConsent() {
+        val service = ServiceProfiles(InMemoryBlobStore(), clock)
+        val off = profile.copy(groups = profile.groups.map { it.copy(strategy = ServiceStrategy.OFF) })
+        val saved = assertNotNull(service.replace(0, off.id, listOf(off), true).valueOrNull())
+        repeat(5) {
+            assertTrue(service.observe(saved.revision, observed, network, ServiceExecutor.XRAY).valueOrNull() == true)
+            assertTrue(service.observe(saved.revision, observed, network, ServiceExecutor.ROOT).valueOrNull() == true)
+            clock.advance(1_000)
+        }
+        assertTrue(assertNotNull(service.learningReport(saved.revision).valueOrNull()).reviews.none { it.suggested })
+        repeat(5) {
+            service.observe(saved.revision, observed, network, ServiceExecutor.XRAY)
+            clock.advance(1_000)
+        }
+        val report = assertNotNull(service.learningReport(saved.revision).valueOrNull())
+        val proposal = report.reviews.single { it.suggested }
+        assertEquals(10, proposal.summary.observations)
+        assertEquals(ServiceExecutor.XRAY, proposal.summary.key.executor)
+        assertEquals(saved, service.state().valueOrNull())
+        assertFalse(service.dismissLearningReview(saved.revision - 1, proposal.summary.key))
+        assertTrue(service.dismissLearningReview(saved.revision, proposal.summary.key))
+        assertTrue(assertNotNull(service.learningReport(saved.revision).valueOrNull()).reviews.none { it.suggested })
+        assertIs<Outcome.Failure>(service.acceptLearningReview(saved.revision, proposal.summary.key))
+        service.clearLearning()
+        repeat(10) {
+            service.observe(saved.revision, observed, network, ServiceExecutor.XRAY)
+            clock.advance(1_000)
+        }
+        assertTrue(assertNotNull(service.learningReport(saved.revision).valueOrNull()).reviews.single().suggested)
+        val applied = assertNotNull(service.acceptLearningReview(saved.revision, proposal.summary.key).valueOrNull())
+        assertEquals(saved.revision + 1, applied.revision)
+        assertEquals(off.groups.single().copy(strategy = ServiceStrategy.BALANCED), applied.profiles.single().groups.single())
+        assertTrue(assertNotNull(service.learningReport(applied.revision).valueOrNull()).reviews.isEmpty())
+        assertIs<Outcome.Failure>(service.acceptLearningReview(saved.revision, proposal.summary.key))
+    }
+
+    @Test
+    fun reviewExpiresAndCustomOptOutIsNotSuggested() {
+        val service = ServiceProfiles(InMemoryBlobStore(), clock)
+        val off = profile.copy(groups = profile.groups.map { it.copy(strategy = ServiceStrategy.OFF) })
+        val saved = assertNotNull(service.replace(0, off.id, listOf(off), true).valueOrNull())
+        repeat(10) { service.observe(saved.revision, observed, network, ServiceExecutor.XRAY); clock.advance(1_000) }
+        val key = assertNotNull(service.learningReport(saved.revision).valueOrNull()).reviews.single().summary.key
+        clock.advance(60_000)
+        assertIs<Outcome.Failure>(service.acceptLearningReview(saved.revision, key))
+        val custom = off.copy(groups = off.groups.map { it.copy(kind = ServiceKind.CUSTOM) })
+        val next = assertNotNull(service.replace(saved.revision, custom.id, listOf(custom), true).valueOrNull())
+        repeat(10) { service.observe(next.revision, observed, network, ServiceExecutor.XRAY); clock.advance(1_000) }
+        assertFalse(assertNotNull(service.learningReport(next.revision).valueOrNull()).reviews.single().suggested)
+        assertIs<Outcome.Failure>(service.acceptLearningReview(next.revision, key))
+        val revoked = assertNotNull(service.replace(next.revision, custom.id, listOf(custom), false).valueOrNull())
+        assertIs<Outcome.Failure>(service.learningReport(revoked.revision))
+    }
+
+    @Test
     fun alternativeConsentMigratesOffAndRevokingLearningDisablesIt() {
         val raw = InMemoryBlobStore()
         val service = ServiceProfiles(raw, clock)

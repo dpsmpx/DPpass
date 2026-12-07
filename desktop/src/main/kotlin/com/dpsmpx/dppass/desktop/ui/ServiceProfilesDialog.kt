@@ -332,6 +332,7 @@ class ServiceProfilesDialog(
                     save { editor.alternatives(s, !s.alternativeProbesEnabled) }
                 }
             }
+            actions += "Наблюдения и предложения" to { learningReview(s) }
             actions += "Проба сервиса" to { chooseProbe(s) }
             actions += "Сравнение сервисных задержек" to { chooseProbe(s, compare = true) }
         }
@@ -363,6 +364,47 @@ class ServiceProfilesDialog(
     private fun choose(title: String, choices: List<String>, note: String = WARNING): Int {
         val selected = JOptionPane.showInputDialog(parent, note, title, JOptionPane.PLAIN_MESSAGE, null, choices.toTypedArray(), choices.firstOrNull())
         return choices.indexOf(selected)
+    }
+
+    private fun learningReview(s: ServiceProfileState) {
+        if (busy) return
+        busy = true
+        scope.launch(Edt) {
+            val result = withContext(Dispatchers.IO) { service.learningReport(s.revision) }
+            busy = false
+            if (result is Outcome.Failure) { error(result.errors.first().message); return@launch }
+            val reviews = result.valueOrNull()?.reviews.orEmpty()
+            if (reviews.isEmpty()) {
+                JOptionPane.showMessageDialog(parent, "Нет подтверждённых наблюдений в текущем окне.", "Наблюдения", JOptionPane.INFORMATION_MESSAGE)
+                return@launch
+            }
+            val rows = reviews.mapIndexed { i, r ->
+                val m = r.summary
+                "${i + 1}. ${r.groupName} · ${m.key.network} · ${m.key.executor} · наблюдений: ${m.observations}" +
+                    if (r.suggested) " · предложен баланс" else ""
+            }
+            val i = choose("Наблюдения и предложения", rows, "Локальные агрегаты, отдельно по сети и исполнителю.")
+            if (i < 0) return@launch
+            val r = reviews[i]
+            val m = r.summary
+            val latency = m.meanFirstByteMillis?.toLong()?.toString() ?: "—"
+            val detail = rows[i] + "\nОтсчётов первого байта: ${m.responseSamples}; EWMA: $latency мс (не RTT)."
+            if (!r.suggested) {
+                JOptionPane.showMessageDialog(parent, detail, "Наблюдения", JOptionPane.INFORMATION_MESSAGE)
+                return@launch
+            }
+            val choices = arrayOf("Сохранить баланс", "Отклонить", "Отмена")
+            when (JOptionPane.showOptionDialog(parent, detail + "\n\nПредложение по частоте наблюдений, не доказательство ускорения. Изменится только сохранённая стратегия группы.", "Предложение", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.INFORMATION_MESSAGE, null, choices, choices[2])) {
+                0 -> save { service.acceptLearningReview(s.revision, m.key) }
+                1 -> {
+                    busy = true
+                    withContext(Dispatchers.IO) { service.dismissLearningReview(s.revision, m.key) }
+                    busy = false
+                    learningReview(s)
+                }
+            }
+        }
     }
 
     private fun preview(s: ServiceProfileState) {
