@@ -309,6 +309,7 @@ class ServiceProfilesDialog(private val host: Host) {
                 }
             }
         }
+        actions += label(R.string.service_preview_title) to { preview(editor, state) }
         actions += label(R.string.service_add_group) to { nameDialog(R.string.service_add_group, "") { name -> save { editor.addGroup(state, name) } } }
         if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }) {
             actions += label(R.string.service_split_group) to { splitGroup(editor, state) }
@@ -334,6 +335,45 @@ class ServiceProfilesDialog(private val host: Host) {
             .setItems((listOf(firewallStatus(state, live) + "\n" + label(R.string.service_warning)) + actions.map { it.first }).toTypedArray()) { _, i ->
                 if (i == 0) show() else actions[i - 1].second()
             }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun preview(editor: ServiceProfileEditor, state: ServiceProfileState) {
+        val input = field(R.string.service_preview_input, "", 1024)
+        val builder = AlertDialog.Builder(context).setTitle(R.string.service_preview_title)
+            .setMessage(R.string.service_preview_note).setView(input)
+            .setPositiveButton(android.R.string.ok, null).setNegativeButton(android.R.string.cancel, null)
+        val d = dialog(builder)
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val text = input.text.toString()
+            if (com.dpsmpx.dppass.connection.ServicePreviewQuery.parse(text) == null) {
+                input.error = label(R.string.service_preview_input)
+                return@setOnClickListener
+            }
+            d.dismiss()
+            host.scope.launch {
+                val result = withContext(Dispatchers.Default) { editor.preview(state, text) } ?: return@launch
+                val decision = result.decision
+                val strategies = context.resources.getStringArray(R.array.service_strategies)
+                val selected = result.groups.firstOrNull { it.id == decision.selectedGroup }?.name ?: "—"
+                val reason = when (decision.reason) {
+                    com.dpsmpx.dppass.routing.ServiceDecisionReason.EXPLICIT_BLOCK -> R.string.service_preview_block
+                    com.dpsmpx.dppass.routing.ServiceDecisionReason.AMBIGUOUS -> R.string.service_preview_tie
+                    com.dpsmpx.dppass.routing.ServiceDecisionReason.CLASSIFIED -> R.string.service_preview_classified
+                    else -> R.string.service_preview_unknown
+                }
+                val report = buildString {
+                    appendLine(context.getString(R.string.service_preview_result, result.revision, selected, strategies[decision.strategy.ordinal], decision.confidence.name))
+                    appendLine(label(reason))
+                    for (g in result.groups) {
+                        appendLine("\n${g.name} · ${g.priority} · ${strategies[g.strategy.ordinal]} · " +
+                            label(if (g.access == ServiceAccess.BLOCK) R.string.service_pending_block else R.string.service_base))
+                        appendLine(ServiceSelectorText.format(g.selectors))
+                    }
+                }
+                dialog(AlertDialog.Builder(context).setTitle(R.string.service_preview_title).setMessage(report)
+                    .setPositiveButton(android.R.string.ok) { _, _ -> show() })
+            }
+        }
     }
 
     private fun splitGroup(editor: ServiceProfileEditor, state: ServiceProfileState) {

@@ -140,6 +140,34 @@ class ServiceProfileEditorTest {
     }
 
     @Test
+    fun classificationPreviewIsOfflineReadOnlyAndExplainsConflicts() {
+        val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val first = assertNotNull(e.editGroup(start, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
+            ServiceStrategy.LOW_LATENCY, 70, "domain=a.example; port=443").valueOrNull())
+        val tied = assertNotNull(e.editGroup(first, "streaming", "Video", ServiceAccess.KEEP_BASE_POLICY,
+            ServiceStrategy.STABLE_TRANSFER, 70, "domain=a.example").valueOrNull())
+        val text = "domain=a.example; port=443; protocol=tcp"
+        val preview = assertNotNull(e.preview(tied, text))
+        assertEquals(tied.revision, preview.revision)
+        assertEquals(ClassificationConfidence.AMBIGUOUS, preview.decision.confidence)
+        assertEquals(setOf("games", "streaming"), preview.groups.map { it.id }.toSet())
+        assertEquals(2, preview.groups.sumOf { it.selectors.size })
+        assertEquals("streaming", assertNotNull(e.preview(tied, "domain=a.example")).decision.selectedGroup)
+        val blocked = assertNotNull(e.editGroup(tied, "servers", "Block", ServiceAccess.BLOCK,
+            ServiceStrategy.OFF, 0, "domain=a.example").valueOrNull())
+        assertEquals(ServiceAccess.BLOCK, assertNotNull(e.preview(blocked, text)).decision.access)
+        assertEquals(ClassificationConfidence.UNKNOWN, assertNotNull(e.preview(blocked, "ip=192.0.2.1")).decision.confidence)
+        assertEquals(blocked, service.state().valueOrNull())
+        assertEquals(tied.revision, assertNotNull(e.preview(tied, text)).revision)
+        for (invalid in listOf("", "domain=Example.org", "domain=192.0.2.1", "port=0", "protocol=icmp",
+            "domain=a.example; domain=b.example", "ip=example.org", "suffix=a.example", "app=a/b")) {
+            assertNull(e.preview(blocked, invalid))
+        }
+    }
+
+    @Test
     fun invalidSelectorsDoNotSilentlyNormalize() {
         for (text in listOf("ip=203.0.113.4/24", "domain=Example.org", "port=0", "protocol=icmp", "domain=example.org; domain=other.org", "suffix=org", "domain=example.org\ndomain=example.org")) {
             assertNull(ServiceSelectorText.parse(text, emptyList()))

@@ -2,6 +2,13 @@ package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.core.Cidr
 import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.core.IpAddress
+import com.dpsmpx.dppass.routing.AppEvidence
+import com.dpsmpx.dppass.routing.DomainEvidence
+import com.dpsmpx.dppass.routing.RouteQuery
+import com.dpsmpx.dppass.routing.RoutingValidator
+import com.dpsmpx.dppass.routing.ServiceDecision
+import com.dpsmpx.dppass.routing.ServiceObservation
 import com.dpsmpx.dppass.core.PortRange
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
@@ -159,6 +166,19 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
         } + child) }
     }
 
+    /** Pure simulation of the reviewed saved snapshot, not an actual flow or probe. */
+    fun preview(s: ServiceProfileState, text: String): ServiceClassificationPreview? {
+        val p = active(s) ?: return null
+        val observation = ServicePreviewQuery.parse(text) ?: return null
+        val decision = ServicePolicy.compile(p).decide(observation)
+        val groups = decision.matchedGroups.mapNotNull { id ->
+            p.groups.singleOrNull { it.id == id }?.let { g ->
+                g.copy(selectors = g.selectors.filter { it.id in decision.matchedSelectors })
+            }
+        }
+        return ServiceClassificationPreview(s.revision, decision, groups)
+    }
+
     fun active(s: ServiceProfileState): AdaptiveConnectionProfile? = s.profiles.singleOrNull { it.id == s.activeId }
 
     private fun update(s: ServiceProfileState, change: (AdaptiveConnectionProfile) -> AdaptiveConnectionProfile): Outcome<ServiceProfileState> {
@@ -168,6 +188,37 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
 
     private fun bad(): Outcome.Failure = Outcome.failure(DiagCode.STORAGE_CORRUPTED, "недопустимая правка профиля или селекторов")
     private fun id(prefix: String) = "$prefix-${UUID.randomUUID()}"
+}
+
+/** No host, app or address from a real connection is read or retained. */
+data class ServiceClassificationPreview(val revision: Long, val decision: ServiceDecision, val groups: List<ServiceGroup>)
+
+object ServicePreviewQuery {
+    /** Each supplied field is one hypothetical known value; omitted fields stay unknown. */
+    fun parse(text: String): ServiceObservation? = try {
+        require(text.length in 1..1024)
+        val fields = LinkedHashMap<String, String>()
+        for (part in text.split(';')) {
+            val pair = part.split('=', limit = 2)
+            require(pair.size == 2)
+            val key = pair[0].trim()
+            val value = pair[1].trim()
+            require(key in setOf("domain", "ip", "app", "port", "protocol") && key !in fields && value.isNotEmpty())
+            fields[key] = value
+        }
+        val domain = fields["domain"]?.let { checkNotNull(Host.normalizeDomain(it)).also { d -> require(d == it && IpAddress.parse(d) == null) } }
+        val ip = fields["ip"]?.let { checkNotNull(IpAddress.parse(it)) }
+        val app = fields["app"]?.also { require(RoutingValidator.isValidPackage(it)) }
+        val port = fields["port"]?.let { checkNotNull(it.toIntOrNull()).also { n -> require(n in 1..65535 && n.toString() == it) } }
+        val protocol = fields["protocol"]?.let { when (it) {
+            "tcp" -> TransportProtocol.TCP
+            "udp" -> TransportProtocol.UDP
+            else -> error("protocol")
+        } }
+        ServiceObservation(RouteQuery(domain = domain, ip = ip, port = port, protocol = protocol, packageName = app),
+            if (domain == null) DomainEvidence.NONE else DomainEvidence.FLOW_NAME,
+            if (app == null) AppEvidence.NONE else AppEvidence.FLOW_OWNER)
+    } catch (_: Exception) { null }
 }
 
 /** One rule per line; semicolon is AND, comma is OR within a field.
