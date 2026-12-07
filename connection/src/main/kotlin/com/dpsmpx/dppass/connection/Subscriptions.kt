@@ -194,6 +194,7 @@ class SubscriptionService(
         selected: ProfileId?,
         sourceIds: Set<SubscriptionId>? = null,
         includeAcceptedConfig: Boolean = true,
+        includeServiceProfiles: Boolean = false,
     ): Outcome<ByteArray> {
         val ids = sourceIds?.toSet()
         val snapshot = mutate {
@@ -201,8 +202,13 @@ class SubscriptionService(
         }
         if (snapshot is Outcome.Failure) return snapshot
         val (subscriptions, activation) = checkNotNull(snapshot.valueOrNull())
+        val serviceProfiles = if (includeServiceProfiles) {
+            val read = core.serviceProfiles.state()
+            if (read is Outcome.Failure) return read
+            checkNotNull(read.valueOrNull()).profiles
+        } else null
         return PortableSubscriptionArchive.export(
-            subscriptions, activation, selected, includeRegistration, password, ids, includeAcceptedConfig,
+            subscriptions, activation, selected, includeRegistration, password, ids, includeAcceptedConfig, serviceProfiles,
         )
     }
 

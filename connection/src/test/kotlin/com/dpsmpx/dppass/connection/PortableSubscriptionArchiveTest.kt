@@ -7,6 +7,7 @@ import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.mock.MockBackendCompiler
 import com.dpsmpx.dppass.engine.mock.MockBehavior
 import com.dpsmpx.dppass.engine.mock.MockProxyEngine
+import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
 import com.dpsmpx.dppass.storage.BlobStore
 import com.dpsmpx.dppass.storage.EncryptingBlobStore
 import com.dpsmpx.dppass.storage.FileBlobStore
@@ -109,6 +110,59 @@ class PortableSubscriptionArchiveTest {
             val merged = core(4)
             assertEquals(PortableMergeResult(3, 0), merged.subscriptions.mergePortableSources(preview, mode, emptySet()).valueOrNull())
             assertTrue(merged.subscriptions.state().valueOrNull()!!.items.all { it.deviceId == null })
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun portableServiceProfilesAreOptInInactiveAndRevisionChecked() {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val original = core(1)
+            val sub = assertNotNull(original.subscriptions.add("https://a.example.test/token", "A").valueOrNull())
+            val profile = AdaptiveConnectionProfile.defaults("games-test", "Games test")
+            assertTrue(original.serviceProfiles.replace(0, profile.id, listOf(profile), true, true, true).isSuccess)
+
+            val legacy = assertNotNull(original.subscriptions.exportPortable(password, false, null).valueOrNull())
+            val oldPreview = assertNotNull(PortableSubscriptionArchive.inspect(legacy, password).valueOrNull())
+            assertEquals(0, oldPreview.serviceProfileCount)
+            val bytes = assertNotNull(original.subscriptions.exportPortable(password, false, null,
+                includeServiceProfiles = true).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
+            assertEquals(1, preview.serviceProfileCount)
+            assertEquals(listOf(profile.id), preview.serviceProfileChoices.map { it.id })
+            assertFalse(preview.serviceProfileChoices.toString().contains("Games test"))
+            assertEquals(1, preview.selectSources(setOf(sub.id)).valueOrNull()?.serviceProfileCount)
+            val projected = assertNotNull(preview.serviceProfileState)
+            assertEquals(0L, projected.revision)
+            assertFalse(projected.learningEnabled)
+            assertFalse(projected.firewallEnabled)
+            assertFalse(projected.alternativeProbesEnabled)
+
+            val destination = core(2)
+            assertTrue(destination.subscriptions.restorePortableSources(preview, PortableRegistrationMode.NEW_REGISTRATION).isSuccess)
+            val baseline = assertNotNull(destination.serviceProfiles.state().valueOrNull())
+            assertEquals(1, baseline.profiles.size)
+            assertIs<Outcome.Failure>(destination.serviceProfiles.importPortableProfiles(0, oldPreview, setOf(profile.id)))
+            assertIs<Outcome.Failure>(destination.serviceProfiles.importPortableProfiles(1, preview, setOf(profile.id)))
+            assertIs<Outcome.Failure>(destination.serviceProfiles.importPortableProfiles(0, preview, emptySet()))
+            assertIs<Outcome.Failure>(destination.serviceProfiles.importPortableProfiles(0, preview, setOf("missing")))
+            assertEquals(baseline, destination.serviceProfiles.state().valueOrNull())
+            val imported = assertNotNull(destination.serviceProfiles.importPortableProfiles(0, preview, setOf(profile.id)).valueOrNull())
+            assertEquals(1L, imported.revision)
+            assertEquals(baseline.activeId, imported.activeId)
+            assertEquals(baseline.profiles + profile, imported.profiles)
+            assertFalse(imported.learningEnabled)
+            assertFalse(imported.firewallEnabled)
+            assertFalse(imported.alternativeProbesEnabled)
+            assertEquals(imported, destination.serviceProfiles.importPortableProfiles(1, preview, setOf(profile.id)).valueOrNull())
+
+            val conflict = core(3)
+            assertTrue(conflict.serviceProfiles.replace(0, profile.id, listOf(profile.copy(name = "Other")), false).isSuccess)
+            val before = conflict.serviceProfiles.state().valueOrNull()
+            assertIs<Outcome.Failure>(conflict.serviceProfiles.importPortableProfiles(1, preview, setOf(profile.id)))
+            assertEquals(before, conflict.serviceProfiles.state().valueOrNull())
         } finally {
             password.fill('\u0000')
         }

@@ -12,6 +12,7 @@ import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
 import com.dpsmpx.dppass.storage.PortableArchiveCipher
 import com.dpsmpx.dppass.subscriptions.FetchPolicy
 import com.dpsmpx.dppass.subscriptions.Subscription
@@ -30,7 +31,11 @@ class PortableSubscriptionPreview internal constructor(
     internal val accepted: ConfigIr?,
     internal val acceptedSubscription: SubscriptionId?,
     val selectedProfile: ProfileId?,
+    internal val serviceProfileState: ServiceProfileState? = null,
 ) {
+    val serviceProfileCount: Int get() = serviceProfileState?.profiles?.size ?: 0
+    val serviceProfileChoices: List<PortableServiceProfileChoice>
+        get() = serviceProfileState?.profiles.orEmpty().map { PortableServiceProfileChoice(it.id, it.name) }
     val subscriptionCount: Int get() = sources.items.size
     val registrationCount: Int get() = sources.items.count { it.deviceId != null }
     val acceptedProfileCount: Int get() = accepted?.profiles?.size ?: 0
@@ -52,6 +57,7 @@ class PortableSubscriptionPreview internal constructor(
             accepted.takeIf { keepAccepted },
             acceptedSubscription.takeIf { keepAccepted },
             selectedProfile.takeIf { keepAccepted },
+            serviceProfileState,
         ))
     }
 
@@ -63,6 +69,11 @@ class PortableSubscriptionPreview internal constructor(
 
     override fun toString(): String =
         "PortableSubscriptionPreview(subscriptions=$subscriptionCount, registrations=$registrationCount, profiles=$acceptedProfileCount)"
+}
+
+/** Explicit user-authored profile labels, not learned observations. */
+class PortableServiceProfileChoice internal constructor(val id: String, val displayName: String) {
+    override fun toString(): String = "PortableServiceProfileChoice"
 }
 
 /** Display labels and snapshot ownership only, never source URLs or credentials. */
@@ -97,13 +108,16 @@ enum class PortableRegistrationMode {
 /**
  * Versioned encrypted export. Only subscription sources, names, requested
  * update preferences, optional per-subscription random registration IDs
- * and the current accepted configuration are included. No history,
- * diagnostics, provider metadata, platform keys, hardware IDs or models.
+ * and the current accepted configuration are included. Version 2 can
+ * additionally contain explicitly exported user-authored service profiles.
+ * No history, diagnostics, provider metadata, platform keys, hardware IDs
+ * or learned models. Runtime consents are never transferred.
  * Restoring sources is deliberately separate from activation and fetching.
  */
 object PortableSubscriptionArchive {
     private const val FORMAT = "dppass.portable-subscriptions"
     private const val VERSION = 1
+    private const val VERSION_WITH_SERVICE_PROFILES = 2
 
     internal fun restoredSource(id: SubscriptionId): String = "portable-subscription:${id.value}"
 
@@ -115,6 +129,7 @@ object PortableSubscriptionArchive {
         password: CharArray,
         sourceIds: Set<SubscriptionId>? = null,
         includeAcceptedConfig: Boolean = true,
+        serviceProfiles: List<AdaptiveConnectionProfile>? = null,
     ): Outcome<ByteArray> {
         return try {
             val ids = sourceIds?.toSet() ?: state.items.map { it.id }.toSet()
@@ -134,13 +149,23 @@ object PortableSubscriptionArchive {
                     )
             }
             val chosen = selected?.takeIf { id -> accepted?.profiles?.any { it.id == id } == true }
+            val portableProfiles = serviceProfiles?.let { profiles ->
+                val projection = ServiceProfileState(activeId = profiles.first().id, profiles = profiles)
+                val encoded = checkNotNull(ServiceProfileCodec.encode(projection).valueOrNull())
+                try {
+                    Json.parse(encoded.decodeToString(throwOnInvalidSequence = true))
+                } finally {
+                    encoded.fill(0)
+                }
+            }
             val document = Json.obj(
                 "format" to Json.str(FORMAT),
-                "version" to Json.num(VERSION),
+                "version" to Json.num(if (portableProfiles == null) VERSION else VERSION_WITH_SERVICE_PROFILES),
                 "subscriptions" to Json.parse(SubscriptionCodec.write(clean)),
                 "accepted_subscription" to accepted?.let { Json.str(source?.id?.value) },
                 "accepted_config" to accepted?.let { ConfigWriter.toJson(it, ConfigWriter.Mode.FULL) },
                 "selected_profile" to chosen?.let { Json.str(it.value) },
+                "service_profiles" to portableProfiles,
             )
             val bytes = Json.write(document, pretty = false).encodeToByteArray()
             try {
@@ -209,8 +234,30 @@ object PortableSubscriptionArchive {
     private fun decode(bytes: ByteArray): PortableSubscriptionPreview {
         require(bytes.size in 1..PortableArchiveCipher.MAX_PLAINTEXT_BYTES)
         val root = Json.parse(bytes.decodeToString(throwOnInvalidSequence = true)) as JsonObject
-        require(root["format"] == JsonString(FORMAT) && root["version"] == Json.num(VERSION))
-        require(root.fields.keys.all { it in setOf("format", "version", "subscriptions", "accepted_subscription", "accepted_config", "selected_profile") })
+        require(root["format"] == JsonString(FORMAT))
+        val version = root["version"]
+        require(version == Json.num(VERSION) || version == Json.num(VERSION_WITH_SERVICE_PROFILES))
+        val withProfiles = version == Json.num(VERSION_WITH_SERVICE_PROFILES)
+        require(root.fields.keys.all { it in setOf("format", "version", "subscriptions", "accepted_subscription", "accepted_config", "selected_profile") ||
+            (withProfiles && it == "service_profiles") })
+        require(withProfiles == (root["service_profiles"] != null))
+        val serviceProfiles = root["service_profiles"]?.let { value ->
+            val encoded = Json.write(value, pretty = false).encodeToByteArray()
+            try {
+                val state = checkNotNull(ServiceProfileCodec.decode(encoded).valueOrNull())
+                require(state.revision == 0L && state.activeId == state.profiles.first().id &&
+                    !state.learningEnabled && !state.firewallEnabled && !state.alternativeProbesEnabled)
+                val canonical = checkNotNull(ServiceProfileCodec.encode(state).valueOrNull())
+                try {
+                    require(value == Json.parse(canonical.decodeToString(throwOnInvalidSequence = true)))
+                } finally {
+                    canonical.fill(0)
+                }
+                state
+            } finally {
+                encoded.fill(0)
+            }
+        }
         val raw = root["subscriptions"] as JsonObject
         val items = (raw["items"] as JsonArray).items
         require(items.size in 1..SubscriptionService.MAX_SUBSCRIPTIONS)
@@ -243,7 +290,7 @@ object PortableSubscriptionArchive {
         require(acceptedId == null || parsed.find(acceptedId) != null)
         val selected = root["selected_profile"]?.let { ProfileId((it as JsonString).value) }
         require(selected == null || config?.profiles?.any { it.id == selected } == true)
-        return PortableSubscriptionPreview(parsed, config, acceptedId, selected)
+        return PortableSubscriptionPreview(parsed, config, acceptedId, selected, serviceProfiles)
     }
 
     private fun invalid(): Outcome.Failure =

@@ -188,6 +188,42 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         }
     }
 
+    /**
+     * Separate explicit import of inactive user-authored profiles from an
+     * authenticated archive. Callers must hold their disconnected-session
+     * gate. Does not select a profile, transfer consent or apply a live policy.
+     * Identical IDs are idempotent; conflicting IDs fail the entire operation.
+     */
+    @Synchronized
+    fun importPortableProfiles(
+        expectedRevision: Long,
+        preview: PortableSubscriptionPreview,
+        profileIds: Set<String>,
+    ): Outcome<ServiceProfileState> {
+        val loaded = load()
+        if (loaded is Outcome.Failure) return loaded
+        val current = checkNotNull(loaded.valueOrNull()).state
+        if (expectedRevision != current.revision) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "ревизия профилей изменилась; повторите импорт")
+        }
+        val ids = profileIds.toSet()
+        val incoming = preview.serviceProfileState?.profiles.orEmpty().filter { it.id in ids }
+        if (incoming.isEmpty() || incoming.size != ids.size) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "недопустимый выбор профилей")
+        }
+        val existing = current.profiles.associateBy { it.id }
+        if (incoming.any { existing[it.id]?.let { previous -> previous != it } == true }) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "конфликт идентификаторов профилей")
+        }
+        val additions = incoming.filter { it.id !in existing }
+        if (additions.isEmpty()) return Outcome.Success(copyState(current))
+        if (current.profiles.size + additions.size > ServiceProfileCodec.MAX_PROFILES) {
+            return Outcome.failure(DiagCode.LIMIT_EXCEEDED, "превышен предел профилей")
+        }
+        return replace(expectedRevision, current.activeId, current.profiles + additions,
+            current.learningEnabled, current.firewallEnabled, current.alternativeProbesEnabled)
+    }
+
     @Synchronized
     fun decide(observation: ServiceObservation): Outcome<VersionedServiceDecision> =
         when (val loaded = load()) {
