@@ -6,6 +6,7 @@ import com.dpsmpx.dppass.core.JsonArray
 import com.dpsmpx.dppass.core.JsonNumber
 import com.dpsmpx.dppass.core.JsonObject
 import com.dpsmpx.dppass.core.JsonString
+import com.dpsmpx.dppass.core.JsonValue
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
@@ -17,6 +18,27 @@ internal object Sip008Import {
     private val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
     private val fields = setOf("id", "remarks", "server", "server_port", "password", "method", "plugin", "plugin_opts")
 
+    fun isDocument(root: JsonObject): Boolean =
+        root["format"] == null && root["servers"] != null && root["version"] != null &&
+            root["proxies"] == null && root["outbounds"] == null && root["endpoints"] == null
+
+    fun servers(root: JsonObject): JsonArray? =
+        if ((root["version"] as? JsonNumber)?.toIntOrNull() == 1) root["servers"] as? JsonArray else null
+
+    // UUID uniqueness is scoped to one SIP008 document, including nested documents.
+    fun converter(): (JsonValue) -> String {
+        val seen = mutableSetOf<String>()
+        return { entry ->
+            val item = requireNotNull(entry as? JsonObject)
+            require(item.fields.keys.all { it in fields })
+            val id = item.required("id")
+            require(uuid.matches(id))
+            val converted = link(item)
+            require(seen.add(id.lowercase()))
+            converted
+        }
+    }
+
     fun decode(root: JsonObject, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         if ((root["version"] as? JsonNumber)?.toIntOrNull() != 1) {
             return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "SIP008: поддерживается только версия 1")
@@ -26,7 +48,7 @@ internal object Sip008Import {
         val profiles = mutableListOf<ServerProfile>()
         val paths = mutableListOf<String>()
         val notes = mutableListOf<Diagnostic>()
-        val seen = mutableSetOf<String>()
+        val convert = converter()
         if (root.fields.keys.any { it !in setOf("version", "servers") }) {
             notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_DIRECTIVE_IGNORED, "SIP008: дополнительные поля документа не применяются")
         }
@@ -37,13 +59,7 @@ internal object Sip008Import {
             }
             val path = "servers[$index]"
             val converted = try {
-                val item = requireNotNull(entry as? JsonObject)
-                require(item.fields.keys.all { it in fields })
-                val id = item.required("id")
-                require(uuid.matches(id))
-                val link = link(item)
-                require(seen.add(id.lowercase()))
-                link
+                convert(entry)
             } catch (_: IllegalArgumentException) {
                 null
             }

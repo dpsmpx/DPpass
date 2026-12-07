@@ -56,6 +56,34 @@ class Sip008ImportTest {
     }
 
     @Test
+    fun mixedDocumentsKeepSip008PathsAndShareEntryBudget() {
+        val socks = """{"type":"socks","server":"192.0.2.1","server_port":1080,"version":"4a"}"""
+        val sip = document(entry(1), entry(1), entry(2))
+        val raw = "[$socks,$sip,$socks]"
+        val result = PayloadDecoder.decode(raw.toByteArray(), "s", 10)
+        val decoded = result.valueOrNull()!!
+        assertEquals(listOf("outbounds[0]", "documents[1].servers[0]", "documents[1].servers[2]", "outbounds[2]"), decoded.paths)
+        assertTrue(result.diagnostics.any { it.path == "documents[1].servers[1]" })
+        assertFalse(result.diagnostics.toString().contains("test:pass@word"))
+        assertEquals(decoded, PayloadDecoder.decode(Base64.getEncoder().encode(raw.toByteArray()), "s", 10).valueOrNull())
+        val limited = PayloadDecoder.decode(raw.toByteArray(), "s", 3)
+        assertEquals(listOf("outbounds[0]", "documents[1].servers[0]"), limited.valueOrNull()!!.paths)
+        assertTrue(limited.diagnostics.any { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED && it.path == null })
+    }
+
+    @Test
+    fun invalidSip008DocumentsAreSkippedWithoutDialectFallback() {
+        val valid = document(entry(1))
+        val badVersion = valid.replace("\"version\":1", "\"version\":2")
+        val badServers = """{"version":1,"servers":{}}"""
+        val empty = document()
+        val raw = "[$badVersion,$badServers,$empty,$valid,$valid]"
+        val result = PayloadDecoder.decode(raw.toByteArray(), "s", 10)
+        assertEquals(listOf("documents[3].servers[0]", "documents[4].servers[0]"), result.valueOrNull()!!.paths)
+        assertEquals(listOf("documents[0]", "documents[1]", "documents[2]"), result.diagnostics.mapNotNull { it.path })
+    }
+
+    @Test
     fun legacyUriPreservesRawPasswordAndIpv6() {
         val authority = "aes-128-gcm:test:pass@word%@[2001:db8::5]:8388"
         val standard = Base64.getEncoder().encodeToString(authority.toByteArray())

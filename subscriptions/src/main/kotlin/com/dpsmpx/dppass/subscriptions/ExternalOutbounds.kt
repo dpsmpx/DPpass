@@ -31,7 +31,16 @@ internal object ExternalOutbounds {
             val proxies = item?.takeIf {
                 it["format"] == null && it["outbounds"] == null && it["endpoints"] == null
             }?.get("proxies") as? JsonArray
+            val sipDocument = item?.takeIf(Sip008Import::isDocument)
+            val sipServers = sipDocument?.let(Sip008Import::servers)
             when {
+                sipDocument != null -> {
+                    val convert = Sip008Import.converter()
+                    sipServers?.items?.asSequence()?.mapIndexed { serverIndex, entry ->
+                        Record("documents[$index].servers[$serverIndex]", entry, false, convert)
+                    }?.ifEmpty { sequenceOf(Record("documents[$index]", value, false) { throw IllegalArgumentException() }) }
+                        ?: sequenceOf(Record("documents[$index]", value, false) { throw IllegalArgumentException() })
+                }
                 records != null -> records.map { (path, entry) -> Record("documents[$index].$path", entry, false) }
                     .ifEmpty { sequenceOf(Record("documents[$index]", value, false)) }
                 proxies != null -> proxies.items.asSequence().mapIndexed { proxyIndex, entry ->
@@ -43,7 +52,8 @@ internal object ExternalOutbounds {
         }
         return decodeRecords(entries, prefix, maxEntries, root.items.any {
             val item = it as? JsonObject
-            item?.get("outbounds") != null || item?.get("endpoints") != null || item?.get("proxies") != null
+            item?.get("outbounds") != null || item?.get("endpoints") != null || item?.get("proxies") != null ||
+                (item != null && Sip008Import.isDocument(item))
         })
     }
 
@@ -53,7 +63,12 @@ internal object ExternalOutbounds {
             item["name"] != null && item["server_port"] == null &&
             (item["port"] != null || item["type"] == JsonString("wireguard"))
 
-    private data class Record(val path: String, val value: JsonValue, val clash: Boolean)
+    private data class Record(
+        val path: String,
+        val value: JsonValue,
+        val clash: Boolean,
+        val sip008: ((JsonValue) -> String)? = null,
+    )
 
     private fun externalEntries(root: JsonObject): Sequence<Pair<String, JsonValue>>? {
         if (root["proxies"] != null || (root["outbounds"] == null && root["endpoints"] == null)) return null
@@ -103,7 +118,7 @@ internal object ExternalOutbounds {
                 break
             }
             val (path, entry, clashDialect) = pair
-            val wireGuard = (entry as? JsonObject)?.let { item ->
+            val wireGuard = (entry as? JsonObject)?.takeIf { pair.sip008 == null }?.let { item ->
                 when {
                     clashDialect && item["type"] == JsonString("wireguard") -> WireGuardImport.clash(item, prefix)
                     !clashDialect && item["protocol"] == JsonString("wireguard") && item["type"] == null -> WireGuardImport.xray(item, prefix)
@@ -124,14 +139,18 @@ internal object ExternalOutbounds {
                 continue
             }
             val link = try {
-                val item = entry.obj()
-                if (clashDialect) {
-                    clash(item)
+                if (pair.sip008 != null) {
+                    pair.sip008.invoke(entry)
                 } else {
-                    val isXray = item["protocol"] != null
-                    val isSingBox = item["type"] != null
-                    require(isXray != isSingBox)
-                    if (isXray) xray(item) else singBox(item)
+                    val item = entry.obj()
+                    if (clashDialect) {
+                        clash(item)
+                    } else {
+                        val isXray = item["protocol"] != null
+                        val isSingBox = item["type"] != null
+                        require(isXray != isSingBox)
+                        if (isXray) xray(item) else singBox(item)
+                    }
                 }
             } catch (_: IllegalArgumentException) {
                 null
