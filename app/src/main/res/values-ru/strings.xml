@@ -1255,6 +1255,13 @@
     <string name="portable_preferences_review">Проверка сети: %1$s → %2$s\nРазбиение ClientHello: %3$s → %4$s\nЭкспериментальные функции: %5$s → %6$s\nПодтвердите все три настройки. Изменения действуют при следующем подключении. Согласия и маршруты не переносятся.</string>
     <string name="portable_preferences_done">Общие настройки сохранены.</string>
     <string name="portable_preferences_failed">Сохранение настроек не подтверждено. Проверьте текущие настройки и повторите импорт.</string>
+    <string name="portable_export_advisor">Включить модель TransportAdvisor (без истории серверов)</string>
+    <string name="portable_import_advisor">Импорт модели TransportAdvisor</string>
+    <string name="portable_advisor_unavailable">Нет свежей модели, обученной в текущем процессе.</string>
+    <string name="portable_advisor_stale">Модель устарела или дата обучения находится в будущем.</string>
+    <string name="portable_advisor_review">Последнее обучение: %1$s.\nПереносятся только девять весов с начальным коэффициентом 0,25. Требуется пустая локальная модель и отсутствие её записи на диске. Опыт другой сети может не подойти. Остановите VPN перед импортом. Импорт не запускает VPN.</string>
+    <string name="portable_advisor_done">Стартовые веса модели сохранены. VPN не запущен.</string>
+    <string name="portable_advisor_failed">Модель не импортирована. Проверьте её возраст, локальное хранилище и состояние VPN.</string>
     <string name="portable_confirm">Подтвердите офлайн-импорт</string>
     <string name="portable_full_done">Восстановлено подписок: %1$d, профилей: %2$d. Автообновление выключено.</string>
     <string name="portable_merge_done">Добавлено: %1$d, пропущено существующих: %2$d. Запросов в сеть не было.</string>

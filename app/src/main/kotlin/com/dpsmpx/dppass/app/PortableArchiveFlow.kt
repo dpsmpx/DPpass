@@ -85,6 +85,9 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         val snapshot = check(R.string.portable_export_snapshot).apply { isChecked = true }
         val serviceProfiles = check(R.string.portable_export_service_profiles)
         val preferences = check(R.string.portable_export_preferences)
+        val advisor = check(R.string.portable_export_advisor).apply {
+            isEnabled = host.graph?.core?.portableAdvisorExportAvailable() == true
+        }
         val first = passwordField(R.string.portable_password)
         val second = passwordField(R.string.portable_repeat)
         val include = check(R.string.portable_include_id)
@@ -99,6 +102,9 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
             addView(snapshot)
             addView(serviceProfiles)
             addView(preferences)
+            addView(advisor)
+            if (!advisor.isEnabled) addView(Ui.text(host, R.style.Text_DPpass_Secondary,
+                host.getString(R.string.portable_advisor_unavailable)))
         }
         show(AlertDialog.Builder(host).setTitle(R.string.portable_export).setView(ScrollView(host).apply { addView(body) })
             .setPositiveButton(R.string.action_save) { _, _ ->
@@ -117,7 +123,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
                         p.fill('\u0000')
                         host.toast(host.getString(R.string.portable_select_at_least_one))
                     } else createExport(p, include.isChecked, ids, snapshot.isChecked, serviceProfiles.isChecked,
-                        host.prefs.portablePreferences().takeIf { preferences.isChecked })
+                        host.prefs.portablePreferences().takeIf { preferences.isChecked }, advisor.isChecked)
                 }
             }.setNegativeButton(android.R.string.cancel, null))
         dialog?.setOnDismissListener { first.text.clear(); second.text.clear() }
@@ -125,7 +131,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
 
     private fun createExport(
         password: CharArray, include: Boolean, ids: Set<SubscriptionId>, snapshot: Boolean, serviceProfiles: Boolean,
-        preferences: PortablePreferences?,
+        preferences: PortablePreferences?, advisor: Boolean,
     ) {
         val graph = host.graph
         if (graph == null || busy || closed || AppGraph.storageRecovery.blocked()) {
@@ -137,11 +143,15 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         host.scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    graph.core.subscriptions.exportPortable(password, include, selected, ids, snapshot, serviceProfiles, preferences)
+                    graph.core.subscriptions.exportPortable(password, include, selected, ids, snapshot, serviceProfiles, preferences, advisor)
                 }
                 if (closed || AppGraph.storageRecovery.blocked() || host.graph !== graph) return@launch
                 when (result) {
-                    is Outcome.Failure -> failure()
+                    is Outcome.Failure -> {
+                        if (advisor && !graph.core.portableAdvisorExportAvailable()) {
+                            host.toast(host.getString(R.string.portable_advisor_unavailable))
+                        } else failure()
+                    }
                     is Outcome.Success -> {
                         pendingExport = result.value
                         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -259,19 +269,59 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
 
     /** Independent transactions: importing profiles never writes the subscription book. */
     private fun chooseImport(preview: PortableSubscriptionPreview) {
-        if (preview.serviceProfileCount == 0 && preview.preferences == null) {
+        if (preview.serviceProfileCount == 0 && preview.preferences == null && preview.advisorTrainedMillis == null) {
             preview(preview)
             return
         }
         val choices = mutableListOf(R.string.portable_import_subscriptions)
         if (preview.serviceProfileCount > 0) choices += R.string.portable_import_service_profiles
         if (preview.preferences != null) choices += R.string.portable_import_preferences
+        if (preview.advisorTrainedMillis != null) choices += R.string.portable_import_advisor
         show(AlertDialog.Builder(host).setTitle(R.string.portable_import_kind)
             .setItems(choices.map { host.getString(it) }.toTypedArray()) { _, i ->
                 when (choices[i]) {
                     R.string.portable_import_subscriptions -> preview(preview)
                     R.string.portable_import_service_profiles -> previewServiceProfiles(preview)
                     R.string.portable_import_preferences -> previewPreferences(preview)
+                    R.string.portable_import_advisor -> previewAdvisor(preview)
+                }
+            }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun previewAdvisor(preview: PortableSubscriptionPreview) {
+        val graph = host.graph ?: return failure()
+        val trained = preview.advisorTrainedMillis ?: return failure()
+        if (!graph.core.portableAdvisorIsFresh(preview)) {
+            host.toast(host.getString(R.string.portable_advisor_stale))
+            return
+        }
+        val date = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(trained))
+        show(AlertDialog.Builder(host).setTitle(R.string.portable_import_advisor)
+            .setMessage(host.getString(R.string.portable_advisor_review, date))
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                if (closed || busy || host.graph !== graph ||
+                    !AppGraph.storageRecovery.acquireArchiveImport(TunnelState.status.value)) {
+                    host.toast(host.getString(R.string.portable_busy))
+                } else {
+                    busy = true
+                    host.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            val result = withContext(NonCancellable + Dispatchers.IO) {
+                                try {
+                                    graph.core.importPortableAdvisor(preview)
+                                } finally {
+                                    AppGraph.storageRecovery.releaseArchiveImport()
+                                }
+                            }
+                            if (!closed) {
+                                host.toast(host.getString(if (result.isSuccess) R.string.portable_advisor_done
+                                    else R.string.portable_advisor_failed))
+                                host.changed()
+                            }
+                        } finally {
+                            busy = false
+                        }
+                    }
                 }
             }.setNegativeButton(android.R.string.cancel, null))
     }

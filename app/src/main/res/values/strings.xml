@@ -1226,6 +1226,13 @@
     <string name="portable_preferences_review">Network change check: %1$s → %2$s\nSplit ClientHello: %3$s → %4$s\nExperimental features: %5$s → %6$s\nConfirm all three settings. Changes apply on the next connection. Runtime consent and routes are not transferred.</string>
     <string name="portable_preferences_done">Common preferences saved.</string>
     <string name="portable_preferences_failed">Settings were not confirmed saved. Check current settings and retry.</string>
+    <string name="portable_export_advisor">Include TransportAdvisor model (without server history)</string>
+    <string name="portable_import_advisor">Import TransportAdvisor model</string>
+    <string name="portable_advisor_unavailable">No fresh model trained in this process is available for export.</string>
+    <string name="portable_advisor_stale">The model is too old or its training date is in the future.</string>
+    <string name="portable_advisor_review">Last training: %1$s.\nOnly nine weights are imported, with a starting factor of 0.25. Both the local model and its stored record must be empty. Experience may not generalize to another network. Stop VPN before importing. Import does not start VPN.</string>
+    <string name="portable_advisor_done">Initial model weights saved. VPN was not started.</string>
+    <string name="portable_advisor_failed">Model not imported. Check its age, local storage and VPN status.</string>
     <string name="portable_confirm">Confirm offline import</string>
     <string name="portable_full_done">Restored %1$d subscriptions and %2$d profiles. Auto-update is off.</string>
     <string name="portable_merge_done">Added: %1$d; existing skipped: %2$d. No network request made.</string>

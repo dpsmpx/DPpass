@@ -40,21 +40,28 @@ class PortableSubscriptionArchiveTest {
         try {
             val source = core(1)
             val sub = assertNotNull(source.subscriptions.add("https://a.example.test/token", "A").valueOrNull())
+            assertFalse(source.portableAdvisorExportAvailable())
             assertIs<Outcome.Failure>(source.subscriptions.exportPortable(password, false, null, includeAdvisor = true))
             val profile = ir("valid-multi.json").profiles.first {
                 it.transportClass != com.dpsmpx.dppass.config.TransportClass.LOCAL_RELAY
             }
             source.stability.observe(profile.id, NetworkContext.of(null),
                 StabilityObservation(true, 100, timestampMillis = 1_000), profile)
+            assertTrue(source.portableAdvisorExportAvailable())
             val archive = assertNotNull(source.subscriptions.exportPortable(password, false, null,
                 includeAdvisor = true).valueOrNull())
             val preview = assertNotNull(PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
             assertEquals(1_000L, preview.advisorTrainedMillis)
+            assertTrue(source.portableAdvisorIsFresh(preview))
+            val oldPreview = assertNotNull(PortableSubscriptionArchive.inspect(
+                assertNotNull(source.subscriptions.exportPortable(password, false, null).valueOrNull()), password).valueOrNull())
+            assertFalse(source.portableAdvisorIsFresh(oldPreview))
             assertEquals(1_000L, preview.selectSources(setOf(sub.id)).valueOrNull()?.advisorTrainedMillis)
             val dest = core(2)
             assertTrue(dest.subscriptions.restorePortableSources(preview, PortableRegistrationMode.NEW_REGISTRATION).isSuccess)
             assertTrue(dest.stability.snapshot().second.all { it == 0.0 })
             assertTrue(dest.importPortableAdvisor(preview).isSuccess)
+            assertFalse(dest.portableAdvisorExportAvailable())
             assertEquals(0, dest.stability.size())
             assertIs<Outcome.Failure>(dest.importPortableAdvisor(preview))
             val plain = assertNotNull(PortableArchiveCipher.open(archive, password).valueOrNull())

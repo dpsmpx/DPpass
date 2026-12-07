@@ -68,6 +68,9 @@ internal class PortableArchiveFlow(
         val snapshot = JCheckBox("Включить принятые профили выбранного источника и их маршрутизацию/DNS", true)
         val serviceProfiles = JCheckBox("Включить пользовательские профили сервисов (без обучения и согласий)")
         val preferences = JCheckBox("Включить общие пользовательские настройки")
+        val advisor = JCheckBox("Включить модель TransportAdvisor (без истории серверов)").apply {
+            isEnabled = graph.core.portableAdvisorExportAvailable()
+        }
         val chooser = chooser().apply { selectedFile = File("dppass-subscriptions.dppsub") }
         if (chooser.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return
         val selected = chooser.selectedFile
@@ -90,6 +93,8 @@ internal class PortableArchiveFlow(
             add(snapshot)
             add(serviceProfiles)
             add(preferences)
+            add(advisor)
+            if (!advisor.isEnabled) add(note("Нет свежей модели, обученной в текущем процессе."))
         }
         val confirmed = confirm(form, "Экспорт архива")
         val password = first.password
@@ -114,11 +119,12 @@ internal class PortableArchiveFlow(
         val includeSnapshot = snapshot.isSelected
         val includeServiceProfiles = serviceProfiles.isSelected
         val portablePreferences = prefs.portablePreferences().takeIf { preferences.isSelected }
+        val includeAdvisor = advisor.isSelected
         busy = true
         scope.launch(Edt, start = CoroutineStart.UNDISPATCHED) {
             try {
                 val ok = withContext(Dispatchers.IO) {
-                    val result = graph.core.subscriptions.exportPortable(password, includeRegistration, preferred, ids, includeSnapshot, includeServiceProfiles, portablePreferences)
+                    val result = graph.core.subscriptions.exportPortable(password, includeRegistration, preferred, ids, includeSnapshot, includeServiceProfiles, portablePreferences, includeAdvisor)
                     val bytes = result.valueOrNull() ?: return@withContext false
                     try {
                         PortableArchiveFile.writeNew(target.toPath(), bytes)
@@ -126,7 +132,11 @@ internal class PortableArchiveFlow(
                         bytes.fill(0)
                     }
                 }
-                info(if (ok) "Зашифрованный архив сохранён." else "Архив не сохранён. Проверьте пароль, данные и выберите новое имя файла.")
+                info(when {
+                    ok -> "Зашифрованный архив сохранён."
+                    includeAdvisor && !graph.core.portableAdvisorExportAvailable() -> "Нет свежей совместимой модели для экспорта."
+                    else -> "Архив не сохранён. Проверьте пароль, данные и выберите новое имя файла."
+                })
             } finally {
                 password.fill('\u0000')
                 busy = false
@@ -171,13 +181,14 @@ internal class PortableArchiveFlow(
     }
 
     private suspend fun chooseImport(preview: PortableSubscriptionPreview) {
-        if (preview.serviceProfileCount == 0 && preview.preferences == null) {
+        if (preview.serviceProfileCount == 0 && preview.preferences == null && preview.advisorTrainedMillis == null) {
             preview(preview)
             return
         }
         val choices = mutableListOf("Подписки")
         if (preview.serviceProfileCount > 0) choices += "Профили сервисов"
         if (preview.preferences != null) choices += "Общие настройки"
+        if (preview.advisorTrainedMillis != null) choices += "Модель TransportAdvisor"
         choices += "Отмена"
         val choice = JOptionPane.showOptionDialog(parent,
             "Выберите отдельную операцию восстановления.", TITLE,
@@ -187,7 +198,25 @@ internal class PortableArchiveFlow(
             "Подписки" -> preview(preview)
             "Профили сервисов" -> previewServiceProfiles(preview)
             "Общие настройки" -> previewPreferences(preview)
+            "Модель TransportAdvisor" -> previewAdvisor(preview)
         }
+    }
+
+    private suspend fun previewAdvisor(preview: PortableSubscriptionPreview) {
+        val trained = preview.advisorTrainedMillis ?: return
+        if (!graph.core.portableAdvisorIsFresh(preview)) return info("Модель устарела или дата обучения находится в будущем.")
+        val date = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(trained))
+        val message = "Последнее обучение: $date.\n" +
+            "Импортирует только 9 весов с начальным коэффициентом 0,25. " +
+            "Требуется пустая локальная модель и отсутствие её записи на диске. " +
+            "Применимость опыта в другой сети не гарантирована. VPN не запускается. Остановите VPN перед импортом."
+        if (!confirm(note(message), "Импорт модели TransportAdvisor")) return
+        val result = withContext(NonCancellable + Dispatchers.IO) {
+            session.withArchiveImport { graph.core.importPortableAdvisor(preview) }
+        }
+        changed()
+        info(if (result.isSuccess) "Стартовые веса модели сохранены. VPN не запущен."
+            else "Модель не импортирована. Проверьте её возраст, локальное хранилище и состояние VPN.")
     }
 
     private suspend fun previewPreferences(preview: PortableSubscriptionPreview) {

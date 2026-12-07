@@ -419,6 +419,13 @@ class DPpassCore(
     /** Сохранить адаптивную модель (D-44): вызывает сервис при остановке и периодически. */
     fun persistStability(): Outcome<Unit> = synchronized(stability) { stabilityStore.save(stability) }
 
+    /** UI hint only: export revalidates the snapshot at execution time. */
+    fun portableAdvisorExportAvailable(): Boolean = stability.portableAdvisor(clock.nowMillis()) != null
+
+    /** UI hint only: import rechecks freshness and both local stores. */
+    fun portableAdvisorIsFresh(preview: PortableSubscriptionPreview): Boolean =
+        preview.advisorTrainedMillis?.let { PortableAdvisor.fresh(it, clock.nowMillis()) } == true
+
     /** Explicit offline import; callers must hold the platform archive gate. */
     fun importPortableAdvisor(preview: PortableSubscriptionPreview): Outcome<Unit> {
         val model = preview.advisor
