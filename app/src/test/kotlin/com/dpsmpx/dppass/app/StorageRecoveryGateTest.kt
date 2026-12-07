@@ -42,6 +42,21 @@ class StorageRecoveryGateTest {
         assertFalse(gate.acquireArchiveImport(TunnelStatus.Idle))
     }
 
+    @Test fun profileArchiveImportRejectsStoppingAndBlockedFailure() {
+        val gate = StorageRecoveryGate()
+        val diagnostic = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test")
+        assertFalse(gate.acquireArchiveImport(TunnelStatus.Stopping))
+        assertFalse(gate.acquireArchiveImport(TunnelStatus.Failed(diagnostic, rootCleanupPending = true)))
+        assertFalse(gate.acquireArchiveImport(TunnelStatus.Failed(diagnostic, trafficBlocked = true)))
+        assertTrue(gate.acquireArchiveImport(TunnelStatus.Idle))
+        assertFalse(gate.acquirePersonalVpnServer())
+        assertFalse(gate.acquirePersonalVpnClient())
+        assertFalse(gate.acquireTunnel())
+        gate.releaseArchiveImport()
+        assertTrue(gate.acquireTunnel())
+        gate.releaseTunnel()
+    }
+
     @Test fun personalVpnOperationsExcludeArchiveAndReset() {
         val gate = StorageRecoveryGate()
         assertTrue(gate.acquirePersonalVpn())

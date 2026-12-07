@@ -158,6 +158,19 @@ class PortableSubscriptionArchiveTest {
             assertFalse(imported.alternativeProbesEnabled)
             assertEquals(imported, destination.serviceProfiles.importPortableProfiles(1, preview, setOf(profile.id)).valueOrNull())
 
+            val independent = core(4)
+            val existing = AdaptiveConnectionProfile.defaults("local", "Local")
+            assertTrue(independent.serviceProfiles.replace(0, existing.id, listOf(existing), true, true, true).isSuccess)
+            val bookBefore = independent.subscriptions.state().valueOrNull()
+            val activationBefore = independent.activation.state
+            val added = assertNotNull(independent.serviceProfiles.importPortableProfiles(1, preview, setOf(profile.id)).valueOrNull())
+            assertEquals(existing.id, added.activeId)
+            assertTrue(added.learningEnabled)
+            assertTrue(added.firewallEnabled)
+            assertTrue(added.alternativeProbesEnabled)
+            assertEquals(bookBefore, independent.subscriptions.state().valueOrNull())
+            assertEquals(activationBefore, independent.activation.state)
+
             val conflict = core(3)
             assertTrue(conflict.serviceProfiles.replace(0, profile.id, listOf(profile.copy(name = "Other")), false).isSuccess)
             val before = conflict.serviceProfiles.state().valueOrNull()

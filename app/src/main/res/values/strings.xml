@@ -1209,6 +1209,14 @@
     <string name="portable_export_snapshot">Include accepted profiles and routing/DNS policy of the selected source</string>
     <string name="portable_select_sources">Choose subscriptions to import. Deselecting a source disables its registration and associated snapshot.</string>
     <string name="portable_select_at_least_one">Select at least one subscription.</string>
+    <string name="portable_export_service_profiles">Include user-defined service profiles (without learning or runtime consent)</string>
+    <string name="portable_import_kind">Choose a separate restore operation</string>
+    <string name="portable_import_subscriptions">Restore subscriptions</string>
+    <string name="portable_import_service_profiles">Import service profiles</string>
+    <string name="portable_service_profiles_note">Select profiles to add without activating them. Existing profiles, subscriptions and runtime consent remain unchanged. Stop VPN first. Conflicting profile IDs reject the operation.</string>
+    <string name="portable_select_profile">Select at least one service profile.</string>
+    <string name="portable_service_profiles_done">Selected profiles are available in settings. The active profile is unchanged.</string>
+    <string name="portable_service_profiles_failed">Profiles were not imported. Check conflicts, limits, revision and stop VPN.</string>
     <string name="portable_confirm">Confirm offline import</string>
     <string name="portable_full_done">Restored %1$d subscriptions and %2$d profiles. Auto-update is off.</string>
     <string name="portable_merge_done">Added: %1$d; existing skipped: %2$d. No network request made.</string>

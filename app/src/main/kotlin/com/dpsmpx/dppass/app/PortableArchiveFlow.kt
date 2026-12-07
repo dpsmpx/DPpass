@@ -82,6 +82,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
             }
         }.toMap()
         val snapshot = check(R.string.portable_export_snapshot).apply { isChecked = true }
+        val serviceProfiles = check(R.string.portable_export_service_profiles)
         val first = passwordField(R.string.portable_password)
         val second = passwordField(R.string.portable_repeat)
         val include = check(R.string.portable_include_id)
@@ -94,6 +95,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
             sources.values.forEach { addView(it) }
             addView(include)
             addView(snapshot)
+            addView(serviceProfiles)
         }
         show(AlertDialog.Builder(host).setTitle(R.string.portable_export).setView(ScrollView(host).apply { addView(body) })
             .setPositiveButton(R.string.action_save) { _, _ ->
@@ -111,13 +113,15 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
                     if (ids.isEmpty()) {
                         p.fill('\u0000')
                         host.toast(host.getString(R.string.portable_select_at_least_one))
-                    } else createExport(p, include.isChecked, ids, snapshot.isChecked)
+                    } else createExport(p, include.isChecked, ids, snapshot.isChecked, serviceProfiles.isChecked)
                 }
             }.setNegativeButton(android.R.string.cancel, null))
         dialog?.setOnDismissListener { first.text.clear(); second.text.clear() }
     }
 
-    private fun createExport(password: CharArray, include: Boolean, ids: Set<SubscriptionId>, snapshot: Boolean) {
+    private fun createExport(
+        password: CharArray, include: Boolean, ids: Set<SubscriptionId>, snapshot: Boolean, serviceProfiles: Boolean,
+    ) {
         val graph = host.graph
         if (graph == null || busy || closed || AppGraph.storageRecovery.blocked()) {
             password.fill('\u0000')
@@ -128,7 +132,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         host.scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    graph.core.subscriptions.exportPortable(password, include, selected, ids, snapshot)
+                    graph.core.subscriptions.exportPortable(password, include, selected, ids, snapshot, serviceProfiles)
                 }
                 if (closed || AppGraph.storageRecovery.blocked() || host.graph !== graph) return@launch
                 when (result) {
@@ -237,12 +241,74 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
                 val result = withContext(Dispatchers.IO) { PortableSubscriptionArchive.inspect(bytes, password) }
                 if (closed || AppGraph.storageRecovery.blocked()) return@launch
                 when (result) {
-                    is Outcome.Success -> preview(result.value)
+                    is Outcome.Success -> chooseImport(result.value)
                     is Outcome.Failure -> failure()
                 }
             } finally {
                 bytes.fill(0)
                 password.fill('\u0000')
+                busy = false
+            }
+        }
+    }
+
+    /** Independent transactions: importing profiles never writes the subscription book. */
+    private fun chooseImport(preview: PortableSubscriptionPreview) {
+        if (preview.serviceProfileCount == 0) {
+            preview(preview)
+            return
+        }
+        val choices = arrayOf(host.getString(R.string.portable_import_subscriptions),
+            host.getString(R.string.portable_import_service_profiles))
+        show(AlertDialog.Builder(host).setTitle(R.string.portable_import_kind).setItems(choices) { _, i ->
+            if (i == 0) preview(preview) else previewServiceProfiles(preview)
+        }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun previewServiceProfiles(preview: PortableSubscriptionPreview) {
+        val graph = host.graph ?: return failure()
+        val current = graph.core.serviceProfiles.state().valueOrNull() ?: return failure()
+        val profiles = preview.serviceProfileChoices.mapIndexed { index, choice ->
+            choice.id to check(R.string.portable_import_service_profiles).apply {
+                text = "${index + 1}. ${choice.displayName}"
+            }
+        }.toMap()
+        val body = Ui.column(host, 8).apply {
+            setPadding(Ui.dp(host, 24), Ui.dp(host, 8), Ui.dp(host, 24), 0)
+            addView(Ui.text(host, R.style.Text_DPpass_Body, host.getString(R.string.portable_service_profiles_note)))
+            profiles.values.forEach { addView(it) }
+        }
+        show(AlertDialog.Builder(host).setTitle(R.string.portable_import_service_profiles)
+            .setView(ScrollView(host).apply { addView(body) })
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val ids = profiles.filterValues { it.isChecked }.keys.toSet()
+                if (ids.isEmpty()) host.toast(host.getString(R.string.portable_select_profile))
+                else commitServiceProfiles(preview, current.revision, ids)
+            }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun commitServiceProfiles(preview: PortableSubscriptionPreview, revision: Long, ids: Set<String>) {
+        val graph = host.graph ?: return failure()
+        if (closed || busy || !AppGraph.storageRecovery.acquireArchiveImport(TunnelState.status.value)) {
+            host.toast(host.getString(R.string.portable_busy))
+            return
+        }
+        busy = true
+        host.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val result = withContext(NonCancellable + Dispatchers.IO) {
+                    try {
+                        graph.core.serviceProfiles.importPortableProfiles(revision, preview, ids)
+                    } finally {
+                        AppGraph.storageRecovery.releaseArchiveImport()
+                    }
+                }
+                if (!closed) {
+                    host.toast(host.getString(if (result.isSuccess) R.string.portable_service_profiles_done
+                        else R.string.portable_service_profiles_failed))
+                    host.changed()
+                }
+            } finally {
                 busy = false
             }
         }

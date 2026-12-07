@@ -65,6 +65,7 @@ internal class PortableArchiveFlow(
             subscription.id to JCheckBox("${index + 1}. ${subscription.name}", true)
         }.toMap()
         val snapshot = JCheckBox("Включить принятые профили выбранного источника и их маршрутизацию/DNS", true)
+        val serviceProfiles = JCheckBox("Включить пользовательские профили сервисов (без обучения и согласий)")
         val chooser = chooser().apply { selectedFile = File("dppass-subscriptions.dppsub") }
         if (chooser.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return
         val selected = chooser.selectedFile
@@ -85,6 +86,7 @@ internal class PortableArchiveFlow(
             add(JScrollPane(sourcePanel).apply { preferredSize = Dimension(440, minOf(200, 36 * sources.size + 8)) })
             add(include)
             add(snapshot)
+            add(serviceProfiles)
         }
         val confirmed = confirm(form, "Экспорт архива")
         val password = first.password
@@ -107,11 +109,12 @@ internal class PortableArchiveFlow(
         val preferred = prefs.selectedServer
         val includeRegistration = include.isSelected
         val includeSnapshot = snapshot.isSelected
+        val includeServiceProfiles = serviceProfiles.isSelected
         busy = true
         scope.launch(Edt, start = CoroutineStart.UNDISPATCHED) {
             try {
                 val ok = withContext(Dispatchers.IO) {
-                    val result = graph.core.subscriptions.exportPortable(password, includeRegistration, preferred, ids, includeSnapshot)
+                    val result = graph.core.subscriptions.exportPortable(password, includeRegistration, preferred, ids, includeSnapshot, includeServiceProfiles)
                     val bytes = result.valueOrNull() ?: return@withContext false
                     try {
                         PortableArchiveFile.writeNew(target.toPath(), bytes)
@@ -154,13 +157,51 @@ internal class PortableArchiveFlow(
                 if (checked == null) {
                     info("Архив не прочитан: неверный пароль, формат или размер.")
                 } else {
-                    preview(checked)
+                    chooseImport(checked)
                 }
             } finally {
                 password.fill('\u0000')
                 busy = false
             }
         }
+    }
+
+    private suspend fun chooseImport(preview: PortableSubscriptionPreview) {
+        if (preview.serviceProfileCount == 0) {
+            preview(preview)
+            return
+        }
+        val choices = arrayOf("Подписки", "Профили сервисов", "Отмена")
+        when (JOptionPane.showOptionDialog(parent,
+            "Выберите отдельную операцию восстановления.", TITLE,
+            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, choices, choices[0],
+        )) {
+            0 -> preview(preview)
+            1 -> previewServiceProfiles(preview)
+        }
+    }
+
+    private suspend fun previewServiceProfiles(preview: PortableSubscriptionPreview) {
+        val current = graph.core.serviceProfiles.state().valueOrNull()
+            ?: return info("Не удалось прочитать текущие профили сервисов.")
+        val profiles = preview.serviceProfileChoices.mapIndexed { index, choice ->
+            choice.id to JCheckBox("${index + 1}. ${choice.displayName}")
+        }.toMap()
+        val form = JPanel(GridLayout(0, 1, 0, Widgets.STEP)).apply {
+            add(note("Выберите профили. Они добавляются без активации и переноса согласий, существующие не заменяются. Остановите VPN. При совпадении идентификатора с другим содержимым импорт отклоняется. Подписки не меняются."))
+            profiles.values.forEach { add(it) }
+        }
+        if (!confirm(form, "Импорт профилей сервисов")) return
+        val ids = profiles.filterValues { it.isSelected }.keys.toSet()
+        if (ids.isEmpty()) return info("Выберите хотя бы один профиль.")
+        val result = withContext(NonCancellable + Dispatchers.IO) {
+            session.withArchiveImport {
+                graph.core.serviceProfiles.importPortableProfiles(current.revision, preview, ids)
+            }
+        }
+        changed()
+        info(if (result.isSuccess) "Выбранные профили доступны в настройках. Активный профиль не изменён."
+            else "Профили не импортированы. Проверьте конфликты, лимит, ревизию и остановите VPN.")
     }
 
     private suspend fun preview(preview: PortableSubscriptionPreview) {

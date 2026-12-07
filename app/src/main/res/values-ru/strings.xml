@@ -1238,6 +1238,14 @@
     <string name="portable_export_snapshot">Включить принятые профили выбранного источника и их маршрутизацию/DNS</string>
     <string name="portable_select_sources">Выберите подписки для импорта. Снятие выбора отключает перенос их регистрации и связанного снимка.</string>
     <string name="portable_select_at_least_one">Выберите хотя бы одну подписку.</string>
+    <string name="portable_export_service_profiles">Включить пользовательские профили сервисов (без обучения и согласий)</string>
+    <string name="portable_import_kind">Выберите отдельную операцию восстановления</string>
+    <string name="portable_import_subscriptions">Восстановить подписки</string>
+    <string name="portable_import_service_profiles">Импорт профилей сервисов</string>
+    <string name="portable_service_profiles_note">Выберите профили для добавления без активации. Существующие профили, подписки и согласия не изменяются. Остановите VPN. Конфликт идентификаторов отклоняет импорт.</string>
+    <string name="portable_select_profile">Выберите хотя бы один профиль сервисов.</string>
+    <string name="portable_service_profiles_done">Выбранные профили доступны в настройках. Активный профиль не изменён.</string>
+    <string name="portable_service_profiles_failed">Профили не импортированы. Проверьте конфликты, лимит, ревизию и остановите VPN.</string>
     <string name="portable_confirm">Подтвердите офлайн-импорт</string>
     <string name="portable_full_done">Восстановлено подписок: %1$d, профилей: %2$d. Автообновление выключено.</string>
     <string name="portable_merge_done">Добавлено: %1$d, пропущено существующих: %2$d. Запросов в сеть не было.</string>
