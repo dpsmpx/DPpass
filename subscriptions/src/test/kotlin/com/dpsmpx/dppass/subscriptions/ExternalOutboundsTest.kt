@@ -56,6 +56,38 @@ class ExternalOutboundsTest {
     }
 
     @Test
+    fun uriStringsInMixedArraysAreImportedWithoutProviderPolicy() {
+        val uri = "socks5://192.0.2.1:1080#Example"
+        val unsupported = "tuic://secret-example@192.0.2.2:443"
+        val raw = """["$uri",$vless,"$unsupported","happ://routing/secret-policy","not a link","$uri"]"""
+        val result = PayloadDecoder.decode(raw.toByteArray(), "s", 10)
+        val decoded = result.valueOrNull()!!
+        assertEquals(listOf("links[0]", "outbounds[1]", "links[5]"), decoded.paths)
+        assertEquals(ShareLinkParser.parse(uri, "s").valueOrNull(), decoded.profiles.first())
+        assertEquals(decoded.profiles.first().id, decoded.profiles.last().id)
+        assertEquals(listOf("links[2]", "links[3]", "links[4]"), result.diagnostics.filter {
+            it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED
+        }.map { it.path })
+        assertEquals(null, decoded.providerProfile)
+        assertEquals(null, decoded.providerRouting)
+        assertEquals(null, decoded.providerDns)
+        assertFalse(result.diagnostics.toString().contains("secret-example"))
+        assertFalse(result.diagnostics.toString().contains("secret-policy"))
+        assertEquals(decoded, PayloadDecoder.decode(Base64.getEncoder().encode(raw.toByteArray()), "s", 10).valueOrNull())
+        val limited = PayloadDecoder.decode(raw.toByteArray(), "s", 2)
+        assertEquals(listOf("links[0]", "outbounds[1]"), limited.valueOrNull()!!.paths)
+        assertTrue(limited.diagnostics.any { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED && it.path == null })
+    }
+
+    @Test
+    fun uriArrayElementsDoNotContainMultipleLines() {
+        val raw = """["socks5://192.0.2.1:1080\nsocks5://192.0.2.2:1080","socks5://192.0.2.3:1080"]"""
+        val result = PayloadDecoder.decode(raw.toByteArray(), "s", 10)
+        assertEquals(listOf("links[1]"), result.valueOrNull()!!.paths)
+        assertTrue(result.diagnostics.any { it.path == "links[0]" })
+    }
+
+    @Test
     fun ambiguousStandaloneRecordsAreNotReinterpreted() {
         val clash = """{"type":"trojan","name":"Clash","server":"192.0.2.20","port":443,"password":"test-password-3"}"""
         val ambiguous = clash.dropLast(1) + ",\"server_port\":443}"

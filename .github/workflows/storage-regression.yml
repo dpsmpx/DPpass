@@ -35,6 +35,12 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # A shared immutable key can retain a partial cache from a JVM-only job.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            **/libs.versions.toml
+            .github/workflows/storage-regression.yml
       - uses: actions/setup-go@v5
         with:
           go-version-file: tools/xray/go.mod
@@ -49,18 +55,20 @@ jobs:
         env:
           DPPASS_RELAY_FIXTURE_BINARY: ${{ runner.temp }}/dppass-relay-fixture
       - run: bash tools/ci/gradle-resolution-retry.sh :engine:test --tests '*PersonalVpn*Test'
-      - name: Verify actual CLI relay and measure local baseline
-        run: bash tools/ci/gradle-resolution-retry.sh :cli:test
-        env:
-          DPPASS_RELAY_FIXTURE_BINARY: ${{ runner.temp }}/dppass-relay-fixture
       - name: Verify acceptance report parser
+        if: ${{ !cancelled() }}
         run: python3 -m unittest discover -s tools/device -p 'test_summarize_personal_vpn.py'
       - name: Collect native DIRECT and handoff evidence
+        if: ${{ !cancelled() }}
         working-directory: tools/xray
         shell: bash
         run: |
           set -o pipefail
           go test -json -count=1 -timeout=90s -run '^(TestDualIngressRoaming|TestDualIngressContract|TestEgressPolicy)$' ./cmd/dppass-personal-vpn | tee "$RUNNER_TEMP/personal-vpn-go.jsonl"
+      - name: Verify actual CLI relay and measure local baseline
+        run: bash tools/ci/gradle-resolution-retry.sh :cli:test
+        env:
+          DPPASS_RELAY_FIXTURE_BINARY: ${{ runner.temp }}/dppass-relay-fixture
       - name: Verify synthetic personal VPN acceptance evidence
         if: always()
         run: python3 tools/device/summarize_personal_vpn.py --go-json "$RUNNER_TEMP/personal-vpn-go.jsonl" --out "$RUNNER_TEMP/personal-vpn-acceptance.json"

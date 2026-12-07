@@ -194,6 +194,12 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # A shared immutable key can retain a partial cache from a JVM-only job.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            **/libs.versions.toml
+            .github/workflows/zapret2-auto-regression.yml
       - uses: actions/setup-go@v5
         with:
           go-version-file: tools/xray/go.mod

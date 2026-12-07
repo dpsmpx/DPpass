@@ -34,6 +34,11 @@ internal object ExternalOutbounds {
             val sipDocument = item?.takeIf(Sip008Import::isDocument)
             val sipServers = sipDocument?.let(Sip008Import::servers)
             when {
+                value is JsonString -> sequenceOf(Record("links[$index]", value, false) { entry ->
+                    val uri = (entry as JsonString).value
+                    require(uri.none { it.isISOControl() } && ShareLinkParser.isLink(uri))
+                    uri
+                })
                 sipDocument != null -> {
                     val convert = Sip008Import.converter()
                     sipServers?.items?.asSequence()?.mapIndexed { serverIndex, entry ->
@@ -67,7 +72,7 @@ internal object ExternalOutbounds {
         val path: String,
         val value: JsonValue,
         val clash: Boolean,
-        val sip008: ((JsonValue) -> String)? = null,
+        val convertLink: ((JsonValue) -> String)? = null,
     )
 
     private fun externalEntries(root: JsonObject): Sequence<Pair<String, JsonValue>>? {
@@ -118,7 +123,7 @@ internal object ExternalOutbounds {
                 break
             }
             val (path, entry, clashDialect) = pair
-            val wireGuard = (entry as? JsonObject)?.takeIf { pair.sip008 == null }?.let { item ->
+            val wireGuard = (entry as? JsonObject)?.takeIf { pair.convertLink == null }?.let { item ->
                 when {
                     clashDialect && item["type"] == JsonString("wireguard") -> WireGuardImport.clash(item, prefix)
                     !clashDialect && item["protocol"] == JsonString("wireguard") && item["type"] == null -> WireGuardImport.xray(item, prefix)
@@ -139,8 +144,8 @@ internal object ExternalOutbounds {
                 continue
             }
             val link = try {
-                if (pair.sip008 != null) {
-                    pair.sip008.invoke(entry)
+                if (pair.convertLink != null) {
+                    pair.convertLink.invoke(entry)
                 } else {
                     val item = entry.obj()
                     if (clashDialect) {
