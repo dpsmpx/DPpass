@@ -37,6 +37,17 @@ class StabilityBook(
         return Outcome.Success(StabilityModel(), listOfNotNull((q as? Outcome.Success)?.let { reason }) + (q as? Outcome.Failure)?.diagnostics.orEmpty())
     }
 
+    /** Refuse any existing persisted data, including corrupt or unreadable data. */
+    internal fun savePortableIfAbsent(model: StabilityModel): Outcome<Unit> {
+        val store = blobs ?: return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "хранилище модели недоступно")
+        val existing = store.read(KEY)
+        if (existing is Outcome.Failure) return existing
+        if (existing.valueOrNull() != null || existing.diagnostics.isNotEmpty()) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "локальное хранилище модели не пусто")
+        }
+        return save(model)
+    }
+
     fun save(model: StabilityModel): Outcome<Unit> {
         val store = blobs ?: return Outcome.Success(Unit)
         val (records, weights) = model.snapshot()

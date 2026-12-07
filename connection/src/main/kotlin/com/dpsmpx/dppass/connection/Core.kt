@@ -417,7 +417,14 @@ class DPpassCore(
         plan(null, regime = regime)?.attempts?.firstOrNull { it.profile.id != profileId }?.profile
 
     /** Сохранить адаптивную модель (D-44): вызывает сервис при остановке и периодически. */
-    fun persistStability(): Outcome<Unit> = stabilityStore.save(stability)
+    fun persistStability(): Outcome<Unit> = synchronized(stability) { stabilityStore.save(stability) }
+
+    /** Explicit offline import; callers must hold the platform archive gate. */
+    fun importPortableAdvisor(preview: PortableSubscriptionPreview): Outcome<Unit> {
+        val model = preview.advisor
+            ?: return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "в архиве нет совместимой модели")
+        return stability.importPortableAdvisor(model, clock.nowMillis(), stabilityStore::savePortableIfAbsent)
+    }
 
     fun tunnelSpec(): Outcome<TunnelSpec>? = activation.state.activeConfig?.let(::tunnelSpecFor)
 

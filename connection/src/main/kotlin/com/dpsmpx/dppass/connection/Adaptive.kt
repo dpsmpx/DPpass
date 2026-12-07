@@ -5,6 +5,8 @@ import com.dpsmpx.dppass.config.TransportClass
 import com.dpsmpx.dppass.config.transportClass
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.Diagnostic
+import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.network.NetworkAssessment
 import com.dpsmpx.dppass.network.NetworkType
 import com.dpsmpx.dppass.network.Reachability
@@ -259,9 +261,13 @@ class TransportAdvisor(weights: DoubleArray? = null) {
  */
 class StabilityModel internal constructor(
     private val records: LinkedHashMap<String, StabilityStats>,
-    private val advisor: TransportAdvisor,
+    private var advisor: TransportAdvisor,
 ) {
     constructor() : this(LinkedHashMap(), TransportAdvisor())
+
+    // Only actual training in this process establishes freshness; legacy
+    // persisted weights have no trustworthy training timestamp.
+    private var lastAdvisorTrainingMillis: Long? = null
 
     @Synchronized
     fun observe(
@@ -275,7 +281,10 @@ class StabilityModel internal constructor(
         records[key] = (records[key] ?: StabilityStats()).fold(sample)
         // Исход устройства раздачи (D-55) говорит о своей сети, а не о сети оператора:
         // обобщение по классам на нём не учится — ни в его пользу, ни во вред другим.
-        if (profile != null && profile.transportClass != TransportClass.LOCAL_RELAY) advisor.learn(profile, assessment, sample.success)
+        if (profile != null && profile.transportClass != TransportClass.LOCAL_RELAY) {
+            advisor.learn(profile, assessment, sample.success)
+            lastAdvisorTrainingMillis = sample.timestampMillis
+        }
         trim()
     }
 
@@ -316,6 +325,29 @@ class StabilityModel internal constructor(
 
     @Synchronized
     internal fun snapshot(): Pair<Map<String, StabilityStats>, DoubleArray> = LinkedHashMap(records) to advisor.weights()
+
+    @Synchronized
+    internal fun portableAdvisor(now: Long): PortableAdvisor? {
+        val trained = lastAdvisorTrainingMillis ?: return null
+        val weights = advisor.weights()
+        if (!PortableAdvisor.fresh(trained, now) || weights.all { it == 0.0 }) return null
+        return PortableAdvisor.create(trained, weights.toList())
+    }
+
+    /** Called under the platform's disconnected-session gate. Persist before publish. */
+    @Synchronized
+    internal fun importPortableAdvisor(
+        portable: PortableAdvisor, now: Long, persist: (StabilityModel) -> Outcome<Unit>,
+    ): Outcome<Unit> {
+        if (!PortableAdvisor.fresh(portable.trainedMillis, now) ||
+            records.isNotEmpty() || advisor.weights().any { it != 0.0 }) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "модель устарела или локальная модель уже содержит опыт")
+        }
+        val warmed = TransportAdvisor(portable.weights().map { it * PortableAdvisor.WARM_START_FACTOR }.toDoubleArray())
+        val result = persist(StabilityModel(LinkedHashMap(), warmed))
+        if (result is Outcome.Success) advisor = warmed
+        return result
+    }
 
     /**
      * Серверы, которые в контексте [context] чаще отказывали, чем работали

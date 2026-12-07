@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.connection
 
+import com.dpsmpx.dppass.config.transportClass
 import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.core.Json
 import com.dpsmpx.dppass.storage.PortableArchiveCipher
@@ -33,6 +34,53 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PortableSubscriptionArchiveTest {
+    @Test
+    fun portableAdvisorArchiveRejectsInvalidSchemaAndDoesNotRestoreAutomatically() {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val source = core(1)
+            val sub = assertNotNull(source.subscriptions.add("https://a.example.test/token", "A").valueOrNull())
+            assertIs<Outcome.Failure>(source.subscriptions.exportPortable(password, false, null, includeAdvisor = true))
+            val profile = ir("valid-multi.json").profiles.first {
+                it.transportClass != com.dpsmpx.dppass.config.TransportClass.LOCAL_RELAY
+            }
+            source.stability.observe(profile.id, NetworkContext.of(null),
+                StabilityObservation(true, 100, timestampMillis = 1_000), profile)
+            val archive = assertNotNull(source.subscriptions.exportPortable(password, false, null,
+                includeAdvisor = true).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
+            assertEquals(1_000L, preview.advisorTrainedMillis)
+            assertEquals(1_000L, preview.selectSources(setOf(sub.id)).valueOrNull()?.advisorTrainedMillis)
+            val dest = core(2)
+            assertTrue(dest.subscriptions.restorePortableSources(preview, PortableRegistrationMode.NEW_REGISTRATION).isSuccess)
+            assertTrue(dest.stability.snapshot().second.all { it == 0.0 })
+            assertTrue(dest.importPortableAdvisor(preview).isSuccess)
+            assertEquals(0, dest.stability.size())
+            assertIs<Outcome.Failure>(dest.importPortableAdvisor(preview))
+            val plain = assertNotNull(PortableArchiveCipher.open(archive, password).valueOrNull())
+            try {
+                val model = assertNotNull(preview.advisor)
+                val original = Json.write(model.toJson(), pretty = false)
+                val text = plain.decodeToString()
+                assertTrue(original in text)
+                for (bad in listOf(
+                    original.replace("\"schema\":1", "\"schema\":99"),
+                    original.replace(Regex("\\[[^]]*]"), "[1e999]"),
+                    original.replace(Regex("\\[[^]]*]"), "[8.1,0,0,0,0,0,0,0,0]"),
+                    original.dropLast(1) + ",\"server_id\":\"secret\"}",
+                )) {
+                    val modified = text.replace(original, bad).encodeToByteArray()
+                    val sealed = assertNotNull(PortableArchiveCipher.seal(modified, password).valueOrNull())
+                    assertIs<Outcome.Failure>(PortableSubscriptionArchive.inspect(sealed, password))
+                }
+            } finally {
+                plain.fill(0)
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
     @Test
     fun portablePreferencesAreOptionalAndStrictlyTyped() {
         val password = "synthetic archive password".toCharArray()

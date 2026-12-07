@@ -196,6 +196,7 @@ class SubscriptionService(
         includeAcceptedConfig: Boolean = true,
         includeServiceProfiles: Boolean = false,
         preferences: PortablePreferences? = null,
+        includeAdvisor: Boolean = false,
     ): Outcome<ByteArray> {
         val ids = sourceIds?.toSet()
         val snapshot = mutate {
@@ -208,8 +209,12 @@ class SubscriptionService(
             if (read is Outcome.Failure) return read
             checkNotNull(read.valueOrNull()).profiles
         } else null
+        val advisor = if (includeAdvisor) {
+            core.stability.portableAdvisor(clock.nowMillis())
+                ?: return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "нет свежей совместимой модели для экспорта")
+        } else null
         return PortableSubscriptionArchive.export(
-            subscriptions, activation, selected, includeRegistration, password, ids, includeAcceptedConfig, serviceProfiles, preferences,
+            subscriptions, activation, selected, includeRegistration, password, ids, includeAcceptedConfig, serviceProfiles, preferences, advisor,
         )
     }
 

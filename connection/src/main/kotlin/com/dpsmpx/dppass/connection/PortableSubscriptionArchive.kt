@@ -34,7 +34,9 @@ class PortableSubscriptionPreview internal constructor(
     val selectedProfile: ProfileId?,
     internal val serviceProfileState: ServiceProfileState? = null,
     val preferences: PortablePreferences? = null,
+    internal val advisor: PortableAdvisor? = null,
 ) {
+    val advisorTrainedMillis: Long? get() = advisor?.trainedMillis
     val serviceProfileCount: Int get() = serviceProfileState?.profiles?.size ?: 0
     val serviceProfileChoices: List<PortableServiceProfileChoice>
         get() = serviceProfileState?.profiles.orEmpty().map { PortableServiceProfileChoice(it.id, it.name) }
@@ -69,6 +71,7 @@ class PortableSubscriptionPreview internal constructor(
             selectedProfile.takeIf { keepAccepted },
             serviceProfileState,
             preferences,
+            advisor,
         ))
     }
 
@@ -146,7 +149,8 @@ enum class PortableRegistrationMode {
  * and the current accepted configuration are included. Version 2 can
  * additionally contain explicitly exported user-authored service profiles.
  * No history, diagnostics, provider metadata, platform keys, hardware IDs
- * or learned models. Runtime consents are never transferred.
+ * or raw learned observations. Version 4 may contain bounded advisor weights.
+ * Runtime consents are never transferred.
  * Restoring sources is deliberately separate from activation and fetching.
  */
 object PortableSubscriptionArchive {
@@ -154,6 +158,7 @@ object PortableSubscriptionArchive {
     private const val VERSION = 1
     private const val VERSION_WITH_SERVICE_PROFILES = 2
     private const val VERSION_WITH_PREFERENCES = 3
+    private const val VERSION_WITH_ADVISOR = 4
 
     internal fun restoredSource(id: SubscriptionId): String = "portable-subscription:${id.value}"
 
@@ -167,6 +172,7 @@ object PortableSubscriptionArchive {
         includeAcceptedConfig: Boolean = true,
         serviceProfiles: List<AdaptiveConnectionProfile>? = null,
         preferences: PortablePreferences? = null,
+        advisor: PortableAdvisor? = null,
     ): Outcome<ByteArray> {
         return try {
             val ids = sourceIds?.toSet() ?: state.items.map { it.id }.toSet()
@@ -198,6 +204,7 @@ object PortableSubscriptionArchive {
             val document = Json.obj(
                 "format" to Json.str(FORMAT),
                 "version" to Json.num(when {
+                    advisor != null -> VERSION_WITH_ADVISOR
                     preferences != null -> VERSION_WITH_PREFERENCES
                     portableProfiles != null -> VERSION_WITH_SERVICE_PROFILES
                     else -> VERSION
@@ -208,6 +215,7 @@ object PortableSubscriptionArchive {
                 "selected_profile" to chosen?.let { Json.str(it.value) },
                 "service_profiles" to portableProfiles,
                 "preferences" to preferences?.toJson(),
+                "transport_advisor" to advisor?.toJson(),
             )
             val bytes = Json.write(document, pretty = false).encodeToByteArray()
             try {
@@ -280,11 +288,15 @@ object PortableSubscriptionArchive {
         val version = root["version"]
         val withPreferences = version == Json.num(VERSION_WITH_PREFERENCES)
         val withProfiles = version == Json.num(VERSION_WITH_SERVICE_PROFILES)
-        require(version == Json.num(VERSION) || withProfiles || withPreferences)
+        val withAdvisor = version == Json.num(VERSION_WITH_ADVISOR)
+        require(version == Json.num(VERSION) || withProfiles || withPreferences || withAdvisor)
         require(root.fields.keys.all { it in setOf("format", "version", "subscriptions", "accepted_subscription", "accepted_config", "selected_profile") ||
-            ((withProfiles || withPreferences) && it == "service_profiles") || (withPreferences && it == "preferences") })
-        require(withPreferences == (root["preferences"] != null))
+            ((withProfiles || withPreferences || withAdvisor) && it == "service_profiles") ||
+            ((withPreferences || withAdvisor) && it == "preferences") || (withAdvisor && it == "transport_advisor") })
+        require(!withPreferences || root["preferences"] != null)
         require(!withProfiles || root["service_profiles"] != null)
+        require(withAdvisor == (root["transport_advisor"] != null))
+        val advisor = root["transport_advisor"]?.let { PortableAdvisor.parse(it as JsonObject) }
         val preferences = root["preferences"]?.let { PortablePreferences.parse(it as JsonObject) }
         val serviceProfiles = root["service_profiles"]?.let { value ->
             val encoded = Json.write(value, pretty = false).encodeToByteArray()
@@ -335,7 +347,7 @@ object PortableSubscriptionArchive {
         require(acceptedId == null || parsed.find(acceptedId) != null)
         val selected = root["selected_profile"]?.let { ProfileId((it as JsonString).value) }
         require(selected == null || config?.profiles?.any { it.id == selected } == true)
-        return PortableSubscriptionPreview(parsed, config, acceptedId, selected, serviceProfiles, preferences)
+        return PortableSubscriptionPreview(parsed, config, acceptedId, selected, serviceProfiles, preferences, advisor)
     }
 
     private fun invalid(): Outcome.Failure =

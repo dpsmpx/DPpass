@@ -15,6 +15,9 @@ import com.dpsmpx.dppass.storage.Quarantine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private val MOBILE_NORMAL = NetworkContext(NetworkType.MOBILE, RestrictionClass.NORMAL)
@@ -135,6 +138,45 @@ class SessionSupervisorTest {
             if (sup.onObservation(fail(t * 1_000L, stalled = true)) == SessionSupervisor.Decision.RECONNECT) count++
         }
         assertTrue(count <= 2, "не чаще предела переключений в час, было $count")
+    }
+}
+
+class PortableAdvisorTest {
+    @Test
+    fun onlyFreshTrainingIsExportableAndImportIsAttenuated() {
+        val profile = ir("valid-multi.json").profiles.first { it.transportClass != TransportClass.LOCAL_RELAY }
+        val model = StabilityModel()
+        assertNull(model.portableAdvisor(1_000))
+        model.observe(profile.id, MOBILE_NORMAL, good(100, 1_000), profile)
+        val portable = assertNotNull(model.portableAdvisor(1_000))
+        assertNull(model.portableAdvisor(999))
+        assertNull(model.portableAdvisor(1_001 + PortableAdvisor.MAX_AGE_MILLIS))
+        val destination = StabilityModel()
+        val store = InMemoryBlobStore()
+        val book = StabilityBook(store)
+        assertIs<Outcome.Failure>(destination.importPortableAdvisor(portable, 999, book::savePortableIfAbsent))
+        assertIs<Outcome.Failure>(destination.importPortableAdvisor(portable, 1_001 + PortableAdvisor.MAX_AGE_MILLIS, book::savePortableIfAbsent))
+        assertTrue(destination.importPortableAdvisor(portable, 1_000, book::savePortableIfAbsent).isSuccess)
+        assertEquals(0, destination.size())
+        assertEquals(portable.weights().map { it * PortableAdvisor.WARM_START_FACTOR }, destination.snapshot().second.toList())
+        assertEquals(destination.snapshot().second.toList(), book.load().valueOrNull()!!.snapshot().second.toList())
+        assertNull(destination.portableAdvisor(1_000))
+        assertIs<Outcome.Failure>(destination.importPortableAdvisor(portable, 1_000, book::savePortableIfAbsent))
+        assertIs<Outcome.Failure>(StabilityModel().importPortableAdvisor(portable, 1_000, book::savePortableIfAbsent))
+    }
+
+    @Test
+    fun existingLocalEvidenceAndFailedWritesAreNotReplaced() {
+        val portable = PortableAdvisor.create(1_000, List(TransportAdvisor.FEATURES) { 0.5 })
+        val local = StabilityModel()
+        local.observe(ProfileId("local"), MOBILE_NORMAL, good(100, 1_000))
+        assertIs<Outcome.Failure>(local.importPortableAdvisor(portable, 1_000) { error("must not write") })
+        val empty = StabilityModel()
+        assertIs<Outcome.Failure>(empty.importPortableAdvisor(portable, 1_000) {
+            Outcome.failure(com.dpsmpx.dppass.diagnostics.DiagCode.STORAGE_WRITE_FAILED, "synthetic")
+        })
+        assertTrue(empty.snapshot().second.all { it == 0.0 })
+        assertEquals(0, empty.size())
     }
 }
 
