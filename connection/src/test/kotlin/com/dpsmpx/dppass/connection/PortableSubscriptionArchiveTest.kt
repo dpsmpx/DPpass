@@ -115,6 +115,55 @@ class PortableSubscriptionArchiveTest {
     }
 
     @Test
+    fun selectedSourcesKeepOnlyTheirRegistrationsAndMatchingSnapshot() = runBlocking<Unit> {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val original = core(1)
+            val a = assertNotNull(original.subscriptions.add("https://a.example.test/token", "Same name").valueOrNull())
+            val b = assertNotNull(original.subscriptions.add("https://b.example.test/token", "Same name").valueOrNull())
+            for (sub in listOf(a, b)) assertTrue(original.subscriptions.setDeviceId(sub.id, true).isSuccess)
+            val fetcher = SubscriptionFetcher { _, _ ->
+                Outcome.Success(FetchedPayload(
+                    "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
+                    emptyMap(), 1_000,
+                ))
+            }
+            assertTrue(original.subscriptions.refresh(a.id, fetcher, "test").valueOrNull()!!.applied)
+            val profile = assertNotNull(original.activation.state.activeConfig).profiles.single().id
+            val bytes = assertNotNull(original.subscriptions.exportPortable(password, true, profile).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
+            assertEquals(listOf(a.id, b.id), preview.sourceChoices.map { it.subscriptionId })
+            assertEquals(listOf(true, false), preview.sourceChoices.map { it.ownsAcceptedConfig })
+            assertFalse(preview.sourceChoices.toString().contains("Same name"))
+            assertIs<Outcome.Failure>(preview.selectSources(emptySet()))
+            assertIs<Outcome.Failure>(preview.selectSources(setOf(a.id, SubscriptionId("s-unknown"))))
+            val onlyB = assertNotNull(preview.selectSources(setOf(b.id)).valueOrNull())
+            assertEquals(1, onlyB.subscriptionCount)
+            assertEquals(listOf(b.id), onlyB.registrationChoices.map { it.subscriptionId })
+            assertEquals(0, onlyB.acceptedProfileCount)
+            assertNull(onlyB.selectedProfile)
+            val destination = core(2)
+            val mode = PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS
+            assertIs<Outcome.Failure>(destination.subscriptions.mergePortableSources(onlyB, mode, setOf(a.id)))
+            assertTrue(destination.subscriptions.state().valueOrNull()!!.items.isEmpty())
+            assertEquals(PortableMergeResult(1, 0), destination.subscriptions.mergePortableSources(onlyB, mode, setOf(b.id)).valueOrNull())
+            assertEquals(listOf(b.id), destination.subscriptions.state().valueOrNull()!!.items.map { it.id })
+            assertNull(destination.subscriptions.nextDueMillis())
+            val onlyA = assertNotNull(preview.selectSources(setOf(a.id)).valueOrNull())
+            assertEquals(1, onlyA.acceptedProfileCount)
+            assertEquals(profile, onlyA.selectedProfile)
+            val full = core(3)
+            assertTrue(full.subscriptions.restorePortableWithConfig(onlyA, PortableRegistrationMode.NEW_REGISTRATION).isSuccess)
+            assertEquals(listOf(a.id), full.subscriptions.state().valueOrNull()!!.items.map { it.id })
+            assertEquals(profile, onlyA.selectedProfile)
+            assertEquals(2, preview.subscriptionCount)
+            assertEquals(2, original.subscriptions.state().valueOrNull()!!.items.size)
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
     fun importedSubscriptionsRequireManualSuccessAndExplicitSchedule() = runBlocking<Unit> {
         val password = "synthetic archive password".toCharArray()
         try {

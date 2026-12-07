@@ -228,17 +228,38 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
     }
 
     private fun preview(preview: PortableSubscriptionPreview) {
+        val sources = preview.sourceChoices.associate { choice ->
+            choice.subscriptionId to check(R.string.portable_select_sources).apply {
+                text = "${choice.position}. ${choice.displayName}"
+                isChecked = true
+            }
+        }
         val registrations = preview.registrationChoices.associate { choice ->
             choice.subscriptionId to check(R.string.portable_restore_id).apply {
                 text = "${choice.position}. ${choice.displayName}"
             }
         }
         val full = check(R.string.portable_restore_config).apply { isEnabled = preview.acceptedProfileCount > 0 }
+        val owner = preview.sourceChoices.firstOrNull { it.ownsAcceptedConfig }?.subscriptionId
+        for ((id, source) in sources) {
+            source.setOnCheckedChangeListener { _, selected ->
+                registrations[id]?.apply {
+                    isEnabled = selected
+                    if (!selected) isChecked = false
+                }
+                if (id == owner) {
+                    full.isEnabled = selected
+                    if (!selected) full.isChecked = false
+                }
+            }
+        }
         val body = Ui.column(host, 8).apply {
             setPadding(Ui.dp(host, 24), Ui.dp(host, 8), Ui.dp(host, 24), 0)
             addView(Ui.text(host, R.style.Text_DPpass_Body,
                 host.getString(R.string.portable_preview, preview.subscriptionCount, preview.registrationCount, preview.acceptedProfileCount)))
             addView(Ui.text(host, R.style.Text_DPpass_Secondary, host.getString(R.string.portable_import_note)))
+            addView(Ui.text(host, R.style.Text_DPpass_Secondary, host.getString(R.string.portable_select_sources)))
+            sources.values.forEach { addView(it) }
             if (registrations.isNotEmpty()) {
                 addView(Ui.text(host, R.style.Text_DPpass_Secondary, host.getString(R.string.portable_restore_id)))
                 registrations.values.forEach { addView(it) }
@@ -248,7 +269,12 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         val scroll = ScrollView(host).apply { addView(body) }
         show(AlertDialog.Builder(host).setTitle(R.string.portable_confirm).setView(scroll)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                commit(preview, registrations.filterValues { it.isChecked }.keys.toSet(), full.isChecked)
+                val selected = preview.selectSources(sources.filterValues { it.isChecked }.keys.toSet()).valueOrNull()
+                if (selected == null) {
+                    host.toast(host.getString(R.string.portable_select_at_least_one))
+                } else {
+                    commit(selected, registrations.filterValues { it.isChecked }.keys.toSet(), full.isChecked)
+                }
             }.setNegativeButton(android.R.string.cancel, null))
     }
 

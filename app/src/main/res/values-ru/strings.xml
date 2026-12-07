@@ -1234,6 +1234,8 @@
     <string name="portable_import_note">Существующие подписки не заменяются. Запросы поставщику и запуск VPN не выполняются. Полное восстановление требует пустой книги и истории активаций.</string>
     <string name="portable_restore_id">Отметьте только подписки, для которых это то же устройство и поставщик разрешает восстановить прежнюю регистрацию.</string>
     <string name="portable_restore_config">Восстановить принятые профили и их маршрутизацию/DNS</string>
+    <string name="portable_select_sources">Выберите подписки для импорта. Снятие выбора отключает перенос их регистрации и связанного снимка.</string>
+    <string name="portable_select_at_least_one">Выберите хотя бы одну подписку.</string>
     <string name="portable_confirm">Подтвердите офлайн-импорт</string>
     <string name="portable_full_done">Восстановлено подписок: %1$d, профилей: %2$d. Автообновление выключено.</string>
     <string name="portable_merge_done">Добавлено: %1$d, пропущено существующих: %2$d. Запросов в сеть не было.</string>

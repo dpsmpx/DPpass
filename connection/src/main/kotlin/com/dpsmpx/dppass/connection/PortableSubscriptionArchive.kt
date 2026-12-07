@@ -34,6 +34,27 @@ class PortableSubscriptionPreview internal constructor(
     val subscriptionCount: Int get() = sources.items.size
     val registrationCount: Int get() = sources.items.count { it.deviceId != null }
     val acceptedProfileCount: Int get() = accepted?.profiles?.size ?: 0
+    val sourceChoices: List<PortableSourceChoice>
+        get() = sources.items.mapIndexed { index, subscription ->
+            PortableSourceChoice(subscription.id, index + 1, subscription.name, subscription.id == acceptedSubscription)
+        }
+
+    /** Restrict an authenticated preview without changing storage or contacting a provider. */
+    fun selectSources(ids: Set<SubscriptionId>): Outcome<PortableSubscriptionPreview> {
+        val selected = ids.toSet()
+        val items = sources.items.filter { it.id in selected }
+        if (items.isEmpty() || items.size != selected.size) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "недопустимый выбор подписок; ничего не изменено")
+        }
+        val keepAccepted = acceptedSubscription in selected
+        return Outcome.Success(PortableSubscriptionPreview(
+            SubscriptionsState(items, null),
+            accepted.takeIf { keepAccepted },
+            acceptedSubscription.takeIf { keepAccepted },
+            selectedProfile.takeIf { keepAccepted },
+        ))
+    }
+
     val registrationChoices: List<PortableRegistrationChoice>
         get() = sources.items.mapIndexedNotNull { index, subscription ->
             if (subscription.deviceId == null) null
@@ -42,6 +63,16 @@ class PortableSubscriptionPreview internal constructor(
 
     override fun toString(): String =
         "PortableSubscriptionPreview(subscriptions=$subscriptionCount, registrations=$registrationCount, profiles=$acceptedProfileCount)"
+}
+
+/** Display labels and snapshot ownership only, never source URLs or credentials. */
+class PortableSourceChoice internal constructor(
+    val subscriptionId: SubscriptionId,
+    val position: Int,
+    val displayName: String,
+    val ownsAcceptedConfig: Boolean,
+) {
+    override fun toString(): String = "PortableSourceChoice(position=$position)"
 }
 
 /** Display labels only; never includes the registration value or source URL. */
