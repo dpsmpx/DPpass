@@ -7,12 +7,14 @@ import android.text.InputFilter
 import android.text.InputType
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ScrollView
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.ui.Ui
 import com.dpsmpx.dppass.connection.PortableRegistrationMode
 import com.dpsmpx.dppass.connection.PortableSubscriptionArchive
 import com.dpsmpx.dppass.connection.PortableSubscriptionPreview
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.core.SubscriptionId
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -226,41 +228,49 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
     }
 
     private fun preview(preview: PortableSubscriptionPreview) {
-        val registration = check(R.string.portable_restore_id).apply { isEnabled = preview.registrationCount > 0 }
+        val registrations = preview.registrationChoices.associate { choice ->
+            choice.subscriptionId to check(R.string.portable_restore_id).apply {
+                text = "${choice.position}. ${choice.displayName}"
+            }
+        }
         val full = check(R.string.portable_restore_config).apply { isEnabled = preview.acceptedProfileCount > 0 }
         val body = Ui.column(host, 8).apply {
             setPadding(Ui.dp(host, 24), Ui.dp(host, 8), Ui.dp(host, 24), 0)
             addView(Ui.text(host, R.style.Text_DPpass_Body,
                 host.getString(R.string.portable_preview, preview.subscriptionCount, preview.registrationCount, preview.acceptedProfileCount)))
             addView(Ui.text(host, R.style.Text_DPpass_Secondary, host.getString(R.string.portable_import_note)))
-            addView(registration)
+            if (registrations.isNotEmpty()) {
+                addView(Ui.text(host, R.style.Text_DPpass_Secondary, host.getString(R.string.portable_restore_id)))
+                registrations.values.forEach { addView(it) }
+            }
             addView(full)
         }
-        show(AlertDialog.Builder(host).setTitle(R.string.portable_confirm).setView(body)
+        val scroll = ScrollView(host).apply { addView(body) }
+        show(AlertDialog.Builder(host).setTitle(R.string.portable_confirm).setView(scroll)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                commit(preview, registration.isChecked, full.isChecked)
+                commit(preview, registrations.filterValues { it.isChecked }.keys.toSet(), full.isChecked)
             }.setNegativeButton(android.R.string.cancel, null))
     }
 
-    private fun commit(preview: PortableSubscriptionPreview, registration: Boolean, full: Boolean) {
+    private fun commit(preview: PortableSubscriptionPreview, registrationIds: Set<SubscriptionId>, full: Boolean) {
         val graph = host.graph ?: return failure()
         if (closed || busy || !AppGraph.storageRecovery.acquireArchiveImport(TunnelState.status.value)) {
             host.toast(host.getString(R.string.portable_busy))
             return
         }
         busy = true
-        val mode = if (registration) PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS else PortableRegistrationMode.NEW_REGISTRATION
+        val mode = if (registrationIds.isNotEmpty()) PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS else PortableRegistrationMode.NEW_REGISTRATION
         host.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val summary = withContext(NonCancellable + Dispatchers.IO) {
                     try {
                         if (full) {
-                            graph.core.subscriptions.restorePortableWithConfig(preview, mode).valueOrNull()?.let {
+                            graph.core.subscriptions.restorePortableWithConfig(preview, mode, registrationIds).valueOrNull()?.let {
                                 host.prefs.selectedServer = it.selectedProfile
                                 host.getString(R.string.portable_full_done, it.subscriptions, it.profiles)
                             }
                         } else {
-                            graph.core.subscriptions.mergePortableSources(preview, mode).valueOrNull()?.let {
+                            graph.core.subscriptions.mergePortableSources(preview, mode, registrationIds).valueOrNull()?.let {
                                 host.getString(R.string.portable_merge_done, it.added, it.skippedExisting)
                             }
                         }

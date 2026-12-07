@@ -1201,7 +1201,7 @@
     <string name="portable_failed">Backup operation failed. Check the password, file and storage; full restore requires empty storage.</string>
     <string name="portable_preview">Subscriptions: %1$d\nRegistration IDs: %2$d\nAccepted profiles: %3$d</string>
     <string name="portable_import_note">Existing subscriptions are not replaced. No provider request or VPN start occurs. Full restore requires an empty subscription book and activation history.</string>
-    <string name="portable_restore_id">Same device; provider permits restoring the previous registration</string>
+    <string name="portable_restore_id">Select only subscriptions for which this is the same device and the provider permits restoring the previous registration.</string>
     <string name="portable_restore_config">Restore accepted profiles and their routing/DNS policy</string>
     <string name="portable_confirm">Confirm offline import</string>
     <string name="portable_full_done">Restored %1$d subscriptions and %2$d profiles. Auto-update is off.</string>

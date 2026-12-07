@@ -34,9 +34,23 @@ class PortableSubscriptionPreview internal constructor(
     val subscriptionCount: Int get() = sources.items.size
     val registrationCount: Int get() = sources.items.count { it.deviceId != null }
     val acceptedProfileCount: Int get() = accepted?.profiles?.size ?: 0
+    val registrationChoices: List<PortableRegistrationChoice>
+        get() = sources.items.mapIndexedNotNull { index, subscription ->
+            if (subscription.deviceId == null) null
+            else PortableRegistrationChoice(subscription.id, index + 1, subscription.name)
+        }
 
     override fun toString(): String =
         "PortableSubscriptionPreview(subscriptions=$subscriptionCount, registrations=$registrationCount, profiles=$acceptedProfileCount)"
+}
+
+/** Display labels only; never includes the registration value or source URL. */
+class PortableRegistrationChoice internal constructor(
+    val subscriptionId: SubscriptionId,
+    val position: Int,
+    val displayName: String,
+) {
+    override fun toString(): String = "PortableRegistrationChoice(position=$position)"
 }
 
 data class PortableMergeResult(val added: Int, val skippedExisting: Int)
@@ -122,15 +136,23 @@ object PortableSubscriptionArchive {
     internal fun restoredSources(
         preview: PortableSubscriptionPreview,
         mode: PortableRegistrationMode,
-    ): SubscriptionsState = SubscriptionsState(
-        preview.sources.items.map {
-            it.copy(
-                deviceId = it.deviceId.takeIf { mode == PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS },
-                updatePolicy = it.updatePolicy.copy(intervalMinutes = null),
-            )
-        },
-        null,
-    )
+        registrationIds: Set<SubscriptionId>? = null,
+    ): Outcome<SubscriptionsState> {
+        val eligible = preview.registrationChoices.map { it.subscriptionId }.toSet()
+        val chosen = registrationIds?.toSet() ?: if (mode == PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS) eligible else emptySet()
+        if (!eligible.containsAll(chosen) || (mode == PortableRegistrationMode.NEW_REGISTRATION && chosen.isNotEmpty())) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "недопустимый выбор прежних регистраций; ничего не изменено")
+        }
+        return Outcome.Success(SubscriptionsState(
+            preview.sources.items.map {
+                it.copy(
+                    deviceId = it.deviceId.takeIf { _ -> it.id in chosen },
+                    updatePolicy = it.updatePolicy.copy(intervalMinutes = null),
+                )
+            },
+            null,
+        ))
+    }
 
     private fun projected(state: SubscriptionsState, registration: Boolean): SubscriptionsState = SubscriptionsState(
         state.items.map {

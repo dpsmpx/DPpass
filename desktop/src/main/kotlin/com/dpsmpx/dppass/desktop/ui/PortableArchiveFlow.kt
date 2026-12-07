@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.Component
 import java.awt.GridLayout
+import java.awt.Dimension
 import java.io.File
 import javax.swing.JCheckBox
 import javax.swing.JFileChooser
@@ -24,6 +25,7 @@ import javax.swing.JLabel
 import javax.swing.JOptionPane
 import javax.swing.JPanel
 import javax.swing.JPasswordField
+import javax.swing.JScrollPane
 import javax.swing.filechooser.FileNameExtensionFilter
 
 /** One operation at a time; passwords and plaintext are never clipboard data. */
@@ -140,8 +142,8 @@ internal class PortableArchiveFlow(
     }
 
     private suspend fun preview(preview: PortableSubscriptionPreview) {
-        val registration = JCheckBox("То же устройство; поставщик разрешает восстановить прежнюю регистрацию").apply {
-            isEnabled = preview.registrationCount > 0
+        val registrations = preview.registrationChoices.associate { choice ->
+            choice.subscriptionId to JCheckBox("${choice.position}. ${choice.displayName}")
         }
         val full = JCheckBox("Восстановить принятые профили и их маршрутизацию/DNS").apply {
             isEnabled = preview.acceptedProfileCount > 0
@@ -149,21 +151,28 @@ internal class PortableArchiveFlow(
         val form = JPanel(GridLayout(0, 1, 0, Widgets.STEP)).apply {
             add(JLabel("Подписок: ${preview.subscriptionCount}; регистраций: ${preview.registrationCount}; профилей: ${preview.acceptedProfileCount}"))
             add(note("Существующие подписки не заменяются. Запросов поставщику и запуска VPN не будет. Полное восстановление требует пустой книги и истории активаций. На другом устройстве оставьте прежнюю регистрацию выключенной."))
-            add(registration)
+            if (registrations.isNotEmpty()) {
+                add(note("Отметьте только подписки, для которых это то же устройство и поставщик разрешает восстановить прежнюю регистрацию."))
+                val choices = JPanel(GridLayout(0, 1, 0, Widgets.STEP)).apply {
+                    registrations.values.forEach { add(it) }
+                }
+                add(JScrollPane(choices).apply { preferredSize = Dimension(440, minOf(200, 36 * registrations.size + 8)) })
+            }
             add(full)
         }
         if (!confirm(form, "Подтвердите офлайн-импорт")) return
-        val mode = if (registration.isSelected) PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS else PortableRegistrationMode.NEW_REGISTRATION
+        val registrationIds = registrations.filterValues { it.isSelected }.keys.toSet()
+        val mode = if (registrationIds.isNotEmpty()) PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS else PortableRegistrationMode.NEW_REGISTRATION
         val restoreProfiles = full.isSelected
         val result = withContext(NonCancellable + Dispatchers.IO) {
             session.withArchiveImport {
                 if (restoreProfiles) {
-                    graph.core.subscriptions.restorePortableWithConfig(preview, mode).map {
+                    graph.core.subscriptions.restorePortableWithConfig(preview, mode, registrationIds).map {
                         prefs.selectedServer = it.selectedProfile
                         "Восстановлено подписок: ${it.subscriptions}, профилей: ${it.profiles}. Автообновление выключено."
                     }
                 } else {
-                    graph.core.subscriptions.mergePortableSources(preview, mode).map {
+                    graph.core.subscriptions.mergePortableSources(preview, mode, registrationIds).map {
                         "Добавлено: ${it.added}; существующих пропущено: ${it.skippedExisting}."
                     }
                 }

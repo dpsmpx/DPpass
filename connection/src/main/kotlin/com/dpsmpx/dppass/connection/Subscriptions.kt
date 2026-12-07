@@ -209,25 +209,38 @@ class SubscriptionService(
     }
 
     /** Source-only import, no activation, no fetch, no replacement. */
-    fun restorePortableSources(preview: PortableSubscriptionPreview, mode: PortableRegistrationMode): Outcome<SubscriptionsState> = mutate {
+    fun restorePortableSources(
+        preview: PortableSubscriptionPreview,
+        mode: PortableRegistrationMode,
+        registrationIds: Set<SubscriptionId>? = null,
+    ): Outcome<SubscriptionsState> = mutate {
         when (val current = portableCurrent()) {
             is Outcome.Failure -> current
             is Outcome.Success -> {
                 if (current.value != SubscriptionsState.EMPTY) {
                     Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "восстановление требует пустой книги подписок")
                 } else {
-                    commit(PortableSubscriptionArchive.restoredSources(preview, mode))
+                    when (val restored = PortableSubscriptionArchive.restoredSources(preview, mode, registrationIds)) {
+                        is Outcome.Failure -> restored
+                        is Outcome.Success -> commit(restored.value)
+                    }
                 }
             }
         }
     }
 
     /** Explicit append-only conflict policy. Existing records stay byte-for-byte equivalent. */
-    fun mergePortableSources(preview: PortableSubscriptionPreview, mode: PortableRegistrationMode): Outcome<PortableMergeResult> = mutate {
+    fun mergePortableSources(
+        preview: PortableSubscriptionPreview,
+        mode: PortableRegistrationMode,
+        registrationIds: Set<SubscriptionId>? = null,
+    ): Outcome<PortableMergeResult> = mutate {
         val read = portableCurrent()
         if (read is Outcome.Failure) return@mutate read
         val current = checkNotNull(read.valueOrNull())
-        val incoming = PortableSubscriptionArchive.restoredSources(preview, mode)
+        val restored = PortableSubscriptionArchive.restoredSources(preview, mode, registrationIds)
+        if (restored is Outcome.Failure) return@mutate restored
+        val incoming = checkNotNull(restored.valueOrNull())
         val additions = mutableListOf<Subscription>()
         var skippedCount = 0
         for (sub in incoming.items) {
@@ -259,6 +272,7 @@ class SubscriptionService(
     suspend fun restorePortableWithConfig(
         preview: PortableSubscriptionPreview,
         mode: PortableRegistrationMode,
+        registrationIds: Set<SubscriptionId>? = null,
     ): Outcome<PortableRestoreResult> = mutations.withLock {
         val current = portableCurrent()
         if (current is Outcome.Failure) return@withLock current
@@ -269,7 +283,9 @@ class SubscriptionService(
             ?: return@withLock Outcome.failure(DiagCode.PROFILES_EMPTY, "в архиве нет принятой конфигурации")
         val id = preview.acceptedSubscription
             ?: return@withLock Outcome.failure(DiagCode.PROFILES_EMPTY, "в архиве нет источника принятой конфигурации")
-        val next = PortableSubscriptionArchive.restoredSources(preview, mode).copy(activeId = id)
+        val restored = PortableSubscriptionArchive.restoredSources(preview, mode, registrationIds)
+        if (restored is Outcome.Failure) return@withLock restored
+        val next = checkNotNull(restored.valueOrNull()).copy(activeId = id)
         val bytes = book.encode(next)
         try {
             val activated = core.activation.restorePortable(

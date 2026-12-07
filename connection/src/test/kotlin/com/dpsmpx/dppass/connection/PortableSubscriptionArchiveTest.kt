@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.core.ManualClock
+import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.mock.MockBackendCompiler
@@ -56,6 +57,58 @@ class PortableSubscriptionArchiveTest {
             assertEquals(restored, same.subscriptions.state().valueOrNull())
             val without = assertNotNull(original.subscriptions.exportPortable(password, false, null).valueOrNull())
             assertEquals(0, PortableSubscriptionArchive.inspect(without, password).valueOrNull()?.registrationCount)
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun registrationSelectionIsScopedAndDoesNotEnableAutoUpdate() = runBlocking<Unit> {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val original = core(1)
+            val a = assertNotNull(original.subscriptions.add("https://a.example.test/token", "Same name").valueOrNull())
+            val b = assertNotNull(original.subscriptions.add("https://b.example.test/token", "Same name").valueOrNull())
+            val c = assertNotNull(original.subscriptions.add("https://c.example.test/token", "No registration").valueOrNull())
+            for (sub in listOf(a, b)) assertTrue(original.subscriptions.setDeviceId(sub.id, true).isSuccess)
+            val expected = original.subscriptions.state().valueOrNull()!!
+            val fetcher = SubscriptionFetcher { _, _ ->
+                Outcome.Success(FetchedPayload(
+                    "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
+                    emptyMap(), 1_000,
+                ))
+            }
+            assertTrue(original.subscriptions.refresh(a.id, fetcher, "test").isSuccess)
+            val bytes = assertNotNull(original.subscriptions.exportPortable(password, true, null).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
+            assertEquals(listOf(a.id, b.id), preview.registrationChoices.map { it.subscriptionId })
+            assertEquals(listOf(1, 2), preview.registrationChoices.map { it.position })
+            assertFalse(preview.registrationChoices.toString().contains("Same name"))
+            val mode = PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS
+            val dest = core(2)
+            for (bad in listOf(setOf(c.id), setOf(SubscriptionId("s-unknown")))) {
+                assertIs<Outcome.Failure>(dest.subscriptions.restorePortableSources(preview, mode, bad))
+                assertIs<Outcome.Failure>(dest.subscriptions.mergePortableSources(preview, mode, bad))
+                assertIs<Outcome.Failure>(dest.subscriptions.restorePortableWithConfig(preview, mode, bad))
+                assertTrue(dest.subscriptions.state().valueOrNull()!!.items.isEmpty())
+                assertEquals(ActivationState.EMPTY, dest.activation.state)
+            }
+            assertIs<Outcome.Failure>(dest.subscriptions.restorePortableSources(
+                preview, PortableRegistrationMode.NEW_REGISTRATION, setOf(a.id),
+            ))
+            val selected = setOf(b.id)
+            val restored = assertNotNull(dest.subscriptions.restorePortableSources(preview, mode, selected).valueOrNull())
+            assertNull(restored.find(a.id)?.deviceId)
+            assertEquals(expected.find(b.id)?.deviceId, restored.find(b.id)?.deviceId)
+            assertTrue(restored.items.all { it.updatePolicy.intervalMinutes == null })
+            val full = core(3)
+            assertTrue(full.subscriptions.restorePortableWithConfig(preview, mode, selected).isSuccess)
+            assertNull(full.subscriptions.state().valueOrNull()?.find(a.id)?.deviceId)
+            assertEquals(expected.find(b.id)?.deviceId, full.subscriptions.state().valueOrNull()?.find(b.id)?.deviceId)
+            assertNull(full.subscriptions.nextDueMillis())
+            val merged = core(4)
+            assertEquals(PortableMergeResult(3, 0), merged.subscriptions.mergePortableSources(preview, mode, emptySet()).valueOrNull())
+            assertTrue(merged.subscriptions.state().valueOrNull()!!.items.all { it.deviceId == null })
         } finally {
             password.fill('\u0000')
         }
