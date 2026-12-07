@@ -262,12 +262,10 @@ class TransportAdvisor(weights: DoubleArray? = null) {
 class StabilityModel internal constructor(
     private val records: LinkedHashMap<String, StabilityStats>,
     private var advisor: TransportAdvisor,
+    // Legacy and imported weights are not evidence of local training.
+    private var lastAdvisorTrainingMillis: Long? = null,
 ) {
     constructor() : this(LinkedHashMap(), TransportAdvisor())
-
-    // Only actual training in this process establishes freshness; legacy
-    // persisted weights have no trustworthy training timestamp.
-    private var lastAdvisorTrainingMillis: Long? = null
 
     @Synchronized
     fun observe(
@@ -283,7 +281,7 @@ class StabilityModel internal constructor(
         // обобщение по классам на нём не учится — ни в его пользу, ни во вред другим.
         if (profile != null && profile.transportClass != TransportClass.LOCAL_RELAY) {
             advisor.learn(profile, assessment, sample.success)
-            lastAdvisorTrainingMillis = sample.timestampMillis
+            lastAdvisorTrainingMillis = sample.timestampMillis.takeIf { it >= 0 }
         }
         trim()
     }
@@ -325,6 +323,11 @@ class StabilityModel internal constructor(
 
     @Synchronized
     internal fun snapshot(): Pair<Map<String, StabilityStats>, DoubleArray> = LinkedHashMap(records) to advisor.weights()
+
+    /** Read weights and their training timestamp under one lock. */
+    @Synchronized
+    internal fun persistenceSnapshot(): Triple<Map<String, StabilityStats>, DoubleArray, Long?> =
+        Triple(LinkedHashMap(records), advisor.weights(), lastAdvisorTrainingMillis)
 
     @Synchronized
     internal fun portableAdvisor(now: Long): PortableAdvisor? {

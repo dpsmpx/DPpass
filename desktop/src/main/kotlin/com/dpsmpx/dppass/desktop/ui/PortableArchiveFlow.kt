@@ -94,7 +94,7 @@ internal class PortableArchiveFlow(
             add(serviceProfiles)
             add(preferences)
             add(advisor)
-            if (!advisor.isEnabled) add(note("Нет свежей модели, обученной в текущем процессе."))
+            if (!advisor.isEnabled) add(note("Нет модели с подтверждённым недавним локальным обучением."))
         }
         val confirmed = confirm(form, "Экспорт архива")
         val password = first.password

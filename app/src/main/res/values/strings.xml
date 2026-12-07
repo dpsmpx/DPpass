@@ -1228,7 +1228,7 @@
     <string name="portable_preferences_failed">Settings were not confirmed saved. Check current settings and retry.</string>
     <string name="portable_export_advisor">Include TransportAdvisor model (without server history)</string>
     <string name="portable_import_advisor">Import TransportAdvisor model</string>
-    <string name="portable_advisor_unavailable">No fresh model trained in this process is available for export.</string>
+    <string name="portable_advisor_unavailable">No model with confirmed recent local training is available for export.</string>
     <string name="portable_advisor_stale">The model is too old or its training date is in the future.</string>
     <string name="portable_advisor_review">Last training: %1$s.\nOnly nine weights are imported, with a starting factor of 0.25. Both the local model and its stored record must be empty. Experience may not generalize to another network. Stop VPN before importing. Import does not start VPN.</string>
     <string name="portable_advisor_done">Initial model weights saved. VPN was not started.</string>
