@@ -115,6 +115,59 @@ class PortableSubscriptionArchiveTest {
     }
 
     @Test
+    fun importedSubscriptionsRequireManualSuccessAndExplicitSchedule() = runBlocking<Unit> {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val original = core(1)
+            val sub = assertNotNull(original.subscriptions.add("https://sub.example.test/offline", "test").valueOrNull())
+            val good = SubscriptionFetcher { _, _ ->
+                Outcome.Success(FetchedPayload(
+                    "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
+                    emptyMap(), 1_000,
+                ))
+            }
+            assertTrue(original.subscriptions.refresh(sub.id, good, "test").valueOrNull()!!.applied)
+            val archive = assertNotNull(original.subscriptions.exportPortable(password, false, null).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
+            val mode = PortableRegistrationMode.NEW_REGISTRATION
+            val raw = InMemoryBlobStore()
+            val dest = core(2, raw)
+            assertTrue(dest.subscriptions.restorePortableWithConfig(preview, mode).isSuccess)
+            val sourceOnly = core(3)
+            assertTrue(sourceOnly.subscriptions.restorePortableSources(preview, mode).isSuccess)
+            val merged = core(4)
+            assertTrue(merged.subscriptions.mergePortableSources(preview, mode).isSuccess)
+            for (target in listOf(dest, sourceOnly, merged)) {
+                val before = target.subscriptions.state().valueOrNull()
+                assertTrue(target.subscriptions.requiresManualRefreshBeforeAutoUpdate(sub.id))
+                assertIs<Outcome.Failure>(target.subscriptions.setUpdateInterval(sub.id, 360))
+                assertEquals(before, target.subscriptions.state().valueOrNull())
+                assertNull(target.subscriptions.nextDueMillis())
+                assertNull(target.subscriptions.refreshDue(SubscriptionFetcher { _, _ -> error("no background request") }, "test"))
+            }
+            val restarted = core(2, raw)
+            restarted.restore()
+            assertTrue(restarted.subscriptions.isRestoredSnapshot(sub.id))
+            val config = restarted.activation.state.activeConfig
+            val failed = restarted.subscriptions.refresh(sub.id, SubscriptionFetcher { _, _ ->
+                Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "synthetic refusal")
+            }, "test").valueOrNull()!!
+            assertFalse(failed.applied)
+            assertEquals(config, restarted.activation.state.activeConfig)
+            assertTrue(restarted.subscriptions.isRestoredSnapshot(sub.id))
+            assertIs<Outcome.Failure>(restarted.subscriptions.setUpdateInterval(sub.id, 360))
+            assertTrue(restarted.subscriptions.refresh(sub.id, good, "test").valueOrNull()!!.applied)
+            assertFalse(restarted.subscriptions.isRestoredSnapshot(sub.id))
+            assertFalse(restarted.subscriptions.requiresManualRefreshBeforeAutoUpdate(sub.id))
+            assertNull(restarted.subscriptions.nextDueMillis(), "manual success is not consent to scheduling")
+            assertTrue(restarted.subscriptions.setUpdateInterval(sub.id, 360).isSuccess)
+            assertEquals(360 * 60_000L, restarted.subscriptions.nextDueMillis())
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
     fun duplicateSourcesAndNonemptyDestinationAreRejected() {
         val password = "synthetic archive password".toCharArray()
         try {

@@ -166,6 +166,10 @@ class SubscriptionsPanel(
             problem("Автообновление", "«${s.name}» — свои серверы: загружать их неоткуда, автообновление им не нужно.")
             return
         }
+        if (graph.core.subscriptions.requiresManualRefreshBeforeAutoUpdate(s.id)) {
+            problem("Автообновление", "Сначала успешно обновите и примените подписку вручную. Затем явно выберите интервал автообновления.")
+            return
+        }
         val choices = UpdatePolicy.CHOICES_MINUTES
         val labels = choices.map(::interval).toTypedArray()
         val current = labels[choices.indexOf(s.updatePolicy.intervalMinutes).coerceAtLeast(0)]
@@ -217,7 +221,11 @@ class SubscriptionsPanel(
                 if (s.source is SubscriptionSource.Url) add(autoUpdate(s))
                 if (s.providerProfile != null) add(if (s.useProviderLists) "списки поставщика включены" else "списки поставщика получены")
             }
-            val active = if (s.id == activeId) " — применена" else ""
+            val active = when {
+                graph.core.subscriptions.isRestoredSnapshot(s.id) -> " — офлайн-снимок"
+                s.id == activeId -> " — применена"
+                else -> ""
+            }
             text = "<html><b>${esc(s.name)}</b>${esc(active)}<br><span>${esc(parts.joinToString(" · "))}</span></html>"
             border = Widgets.pad(2)
             return c
@@ -226,6 +234,7 @@ class SubscriptionsPanel(
 
     /** Автообновление подписки: выключено, когда следующее у применённой — или что оно только у применённой (D-77). */
     private fun autoUpdate(s: Subscription): String {
+        if (graph.core.subscriptions.requiresManualRefreshBeforeAutoUpdate(s.id)) return "автообновление выключено до ручного обновления"
         val every = s.updatePolicy.intervalMinutes ?: return "автообновление выключено"
         val now = graph.core.clock.nowMillis()
         val next = if (s.id == activeId) UpdateSchedule.waitMillis(s, now) else null

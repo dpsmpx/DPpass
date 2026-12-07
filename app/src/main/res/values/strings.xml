@@ -135,6 +135,8 @@
     <string name="subs_inline">Your servers</string>
     <string name="subs_updated">updated %1$s</string>
     <string name="subs_never">not loaded yet</string>
+    <string name="subs_restored_snapshot">restored offline snapshot; not yet checked with provider</string>
+    <string name="subs_auto_manual_first">First update and apply the subscription manually. After success, explicitly choose an auto-update interval.</string>
     <string name="subs_traffic">Traffic: %1$s of %2$s</string>
     <string name="subs_traffic_unlimited">Traffic: %1$s, no limit</string>
     <string name="subs_expires">Valid until %1$s</string>

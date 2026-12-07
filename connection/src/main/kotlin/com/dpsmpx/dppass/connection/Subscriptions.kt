@@ -366,9 +366,35 @@ class SubscriptionService(
         return edit { st -> st.copy(items = st.items.map { if (it.id == id) it.copy(name = n, nameByUser = true) else it }) }
     }
 
+    /** An offline archive snapshot is not a successful provider response. */
+    fun isRestoredSnapshot(id: SubscriptionId): Boolean {
+        val activation = core.activation.state
+        return activation.activeConfig != null && activation.active?.source == PortableSubscriptionArchive.restoredSource(id)
+    }
+
+    /** Source-only imports and snapshots start in manual-only mode. */
+    private fun needsManualRefresh(sub: Subscription): Boolean =
+        sub.source is SubscriptionSource.Url && sub.lastSuccessful == null &&
+            (sub.updatePolicy.intervalMinutes == null || isRestoredSnapshot(sub.id))
+
+    fun requiresManualRefreshBeforeAutoUpdate(id: SubscriptionId): Boolean =
+        state().valueOrNull()?.find(id)?.let(::needsManualRefresh) == true
+
     /** Срок автообновления (D-39): null — только вручную. */
-    fun setUpdateInterval(id: SubscriptionId, minutes: Long?): Outcome<SubscriptionsState> = edit { st ->
-        st.copy(items = st.items.map { if (it.id == id) it.copy(updatePolicy = it.updatePolicy.copy(intervalMinutes = minutes)) else it })
+    fun setUpdateInterval(id: SubscriptionId, minutes: Long?): Outcome<SubscriptionsState> = mutate {
+        when (val current = state()) {
+            is Outcome.Failure -> current
+            is Outcome.Success -> {
+                val sub = current.value.find(id)
+                if (minutes != null && sub != null && needsManualRefresh(sub)) {
+                    Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "сначала успешно обновите и примените подписку вручную")
+                } else {
+                    commit(current.value.copy(items = current.value.items.map {
+                        if (it.id == id) it.copy(updatePolicy = it.updatePolicy.copy(intervalMinutes = minutes)) else it
+                    }))
+                }
+            }
+        }
     }
 
     fun remove(id: SubscriptionId): Outcome<SubscriptionsState> = edit { st ->

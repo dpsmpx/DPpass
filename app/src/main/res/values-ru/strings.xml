@@ -134,6 +134,8 @@
     <string name="subs_inline">Свои серверы</string>
     <string name="subs_updated">обновлено %1$s</string>
     <string name="subs_never">ещё не загружена</string>
+    <string name="subs_restored_snapshot">офлайн-снимок; ещё не проверен у поставщика</string>
+    <string name="subs_auto_manual_first">Сначала успешно обновите и примените подписку вручную. Затем явно выберите интервал автообновления.</string>
     <string name="subs_traffic">Трафик: %1$s из %2$s</string>
     <string name="subs_traffic_unlimited">Трафик: %1$s, без ограничений</string>
     <string name="subs_expires">Действует до %1$s</string>
