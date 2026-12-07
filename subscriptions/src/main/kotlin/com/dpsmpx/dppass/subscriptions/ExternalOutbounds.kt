@@ -496,8 +496,20 @@ internal object ExternalOutbounds {
             )
         }
         if (type == "socks") {
+            val version = item.string("version")
+            if (version in setOf("4", "4a")) {
+                // SOCKS4/4a are TCP only. Do not silently drop UDP-over-TCP,
+                // passwords, resolver overrides or other dial options.
+                item.only(*common, "version", "username", "network", "udp_over_tcp")
+                require(item.string("network") in setOf(null, "tcp"))
+                require(item["udp_over_tcp"] in setOf(null, JsonBool(false)))
+                return socks4Link(
+                    if (version == "4") "socks4" else "socks4a",
+                    item.string("username"), item.required("server"), item.port("server_port"), item.string("tag"),
+                )
+            }
             item.only(*common, "version", "username", "password")
-            require(item.string("version") in setOf(null, "5"))
+            require(version in setOf(null, "5"))
             return proxyLink("socks5", item.string("username"), item.string("password"), item.required("server"), item.port("server_port"), item.string("tag"))
         }
         val q = linkedMapOf<String, String>()
@@ -603,6 +615,13 @@ internal object ExternalOutbounds {
             }
         }
         return link(type, password, item.required("server"), item.port("server_port"), q, item.string("tag"))
+    }
+
+    private fun socks4Link(scheme: String, userId: String?, host: String, port: Int, tag: String?): String {
+        require(Host.parse(host) is Host.Ip && host.none { it in "@/?#%" || it.isWhitespace() })
+        val address = if (':' in host && !host.startsWith("[")) "[$host]" else host
+        val credentials = userId?.let { "${encode(it)}@" }.orEmpty()
+        return "$scheme://$credentials$address:$port" + (tag?.let { "#${encode(it)}" } ?: "")
     }
 
     private fun proxyLink(scheme: String, user: String?, password: String?, host: String, port: Int, tag: String?, sni: String? = null): String {

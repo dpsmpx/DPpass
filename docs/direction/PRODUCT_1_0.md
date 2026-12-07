@@ -46,6 +46,16 @@ Android — первый целевой клиент; пригодные общ�
       серверах, обновление подписок и fail-closed IPv4/IPv6/DNS;
       таблица частичной/полной/отсутствующей поддержки в интерфейсе.
 
+### SOCKS4/4a — импорт sing-box (D-194)
+
+Подмножество SOCKS outbound с version "4"/"4a", числовым IP,
+необязательным username (user ID), network отсутствует или tcp,
+udp_over_tcp отсутствует или false. Пароль, UDP, resolver и dial
+overrides не импортируются. Разбор использует существующий URI и
+сохраняет идентичность профиля. Xray JSON и Clash/Mihomo для этих
+двух вариантов не заявлены. Источник: https://sing-box.sagernet.org/configuration/outbound/socks/.
+D-193: CI 7/7 PASS (9e55233). D-194: CI ожидается, физическая приёмка открыта.
+
 ### SOCKS4/4a — профиль и компилятор (D-193)
 
 Формат 11, URI и общий каталог Android/Desktop, числовой адрес
@@ -138,7 +148,7 @@ REALITY (VLESS с Vision) в обоих JSON-диалектах, XHTTP Xray и H
 | Legacy VMess, потоковые шифры SS, OpenVPN, AmneziaWG, TUIC, AnyTLS, NaiveProxy | нет | нет | нет | нет |
 | Внешний SOCKS5 | `socks5` | частично | частично | частично |
 | HTTP CONNECT | `http-proxy` | частично | частично | частично |
-| SOCKS4/4a | нет | нет | нет | нет |
+| SOCKS4/4a | частично | нет | частично | нет |
 
 Clash/Mihomo: блоковые и flow-записи proxies, Base64 YAML, JSON proxies,
 VLESS TCP/TLS/REALITY/Vision, Trojan TCP/WS/gRPC, SS-2022 и базовый

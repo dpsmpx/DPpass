@@ -37,5 +37,9 @@ class ProtocolSupportCatalogTest {
         assertEquals(UdpSupport.CONDITIONAL, row(ProtocolKind.SOCKS5).udp)
         assertEquals(UdpSupport.TCP_ONLY, row(ProtocolKind.HTTP_PROXY).udp)
         assertEquals(UdpSupport.TCP_ONLY, row(ProtocolKind.HTTPS_PROXY).udp)
+        for (kind in listOf(ProtocolKind.SOCKS4, ProtocolKind.SOCKS4A)) {
+            assertEquals(UdpSupport.TCP_ONLY, row(kind).udp)
+            assertEquals(setOf(ImportDialect.URI, ImportDialect.DP_PASS, ImportDialect.SING_BOX), row(kind).imports)
+        }
     }
 }
