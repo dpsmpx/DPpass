@@ -44,6 +44,14 @@ class PortableSubscriptionPreview internal constructor(
             PortableSourceChoice(subscription.id, index + 1, subscription.name, subscription.id == acceptedSubscription)
         }
 
+    /** Compare against the reviewed local revision; commit repeats the check. */
+    fun conflictingServiceProfileIds(current: ServiceProfileState): Set<String> {
+        val existing = current.profiles.associateBy { it.id }
+        return serviceProfileState?.profiles.orEmpty().filter { profile ->
+            existing[profile.id]?.let { it != profile } == true
+        }.map { it.id }.toSet()
+    }
+
     /** Restrict an authenticated preview without changing storage or contacting a provider. */
     fun selectSources(ids: Set<SubscriptionId>): Outcome<PortableSubscriptionPreview> {
         val selected = ids.toSet()

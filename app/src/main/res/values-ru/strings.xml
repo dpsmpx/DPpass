@@ -1242,7 +1242,9 @@
     <string name="portable_import_kind">Выберите отдельную операцию восстановления</string>
     <string name="portable_import_subscriptions">Восстановить подписки</string>
     <string name="portable_import_service_profiles">Импорт профилей сервисов</string>
-    <string name="portable_service_profiles_note">Выберите профили для добавления без активации. Существующие профили, подписки и согласия не изменяются. Остановите VPN. Конфликт идентификаторов отклоняет импорт.</string>
+    <string name="portable_service_profiles_note">Выберите профили для добавления без активации. Существующие профили, подписки и согласия не изменяются. Остановите VPN. Конфликт ID отклоняет импорт, если не разрешено создание копий.</string>
+    <string name="portable_profile_conflict">конфликт ID</string>
+    <string name="portable_copy_profile_conflicts">Добавить конфликтующие профили как независимые копии</string>
     <string name="portable_select_profile">Выберите хотя бы один профиль сервисов.</string>
     <string name="portable_service_profiles_done">Выбранные профили доступны в настройках. Активный профиль не изменён.</string>
     <string name="portable_service_profiles_failed">Профили не импортированы. Проверьте конфликты, лимит, ревизию и остановите VPN.</string>

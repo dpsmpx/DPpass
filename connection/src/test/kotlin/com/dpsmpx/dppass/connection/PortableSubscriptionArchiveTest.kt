@@ -116,6 +116,51 @@ class PortableSubscriptionArchiveTest {
     }
 
     @Test
+    fun conflictingPortableProfilesCanBeCopiedWithoutReplacingOrDuplicating() {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val source = core(1)
+            assertNotNull(source.subscriptions.add("https://a.example.test/token", "A").valueOrNull())
+            val incoming = AdaptiveConnectionProfile.defaults("same", "Incoming")
+            val additional = AdaptiveConnectionProfile.defaults("new", "New")
+            assertTrue(source.serviceProfiles.replace(0, incoming.id, listOf(incoming, additional), false).isSuccess)
+            val bytes = assertNotNull(source.subscriptions.exportPortable(password, false, null,
+                includeServiceProfiles = true).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
+            val dest = core(2)
+            val local = incoming.copy(name = "Local")
+            val before = assertNotNull(dest.serviceProfiles.replace(0, local.id, listOf(local), true, true, true).valueOrNull())
+            val ids = setOf(incoming.id, additional.id)
+            assertEquals(setOf(incoming.id), preview.conflictingServiceProfileIds(before))
+            assertIs<Outcome.Failure>(dest.serviceProfiles.importPortableProfiles(before.revision, preview, ids))
+            assertEquals(before, dest.serviceProfiles.state().valueOrNull())
+            val added = assertNotNull(dest.serviceProfiles.importPortableProfiles(before.revision, preview, ids, true).valueOrNull())
+            assertEquals(local, added.profiles.first())
+            assertEquals(local.id, added.activeId)
+            assertTrue(added.learningEnabled && added.firewallEnabled && added.alternativeProbesEnabled)
+            assertEquals(3, added.profiles.size)
+            val copy = added.profiles.single { it.id.startsWith("p-import-") }
+            assertEquals(incoming, copy.copy(id = incoming.id, name = incoming.name))
+            assertTrue(copy.name.endsWith(" (import)"))
+            assertTrue(additional in added.profiles)
+            assertEquals(added, dest.serviceProfiles.importPortableProfiles(added.revision, preview, ids, true).valueOrNull())
+            assertIs<Outcome.Failure>(dest.serviceProfiles.importPortableProfiles(before.revision, preview, ids, true))
+            val edited = assertNotNull(dest.serviceProfiles.replace(added.revision, added.activeId,
+                added.profiles.map { if (it.id == copy.id) it.copy(name = "Edited copy") else it }, true).valueOrNull())
+            assertIs<Outcome.Failure>(dest.serviceProfiles.importPortableProfiles(edited.revision, preview, ids, true))
+            assertEquals(edited, dest.serviceProfiles.state().valueOrNull())
+
+            val full = core(3)
+            val localProfiles = listOf(local) + (1..6).map { AdaptiveConnectionProfile.defaults("local-$it", "Local $it") }
+            val fullState = assertNotNull(full.serviceProfiles.replace(0, local.id, localProfiles, false).valueOrNull())
+            assertIs<Outcome.Failure>(full.serviceProfiles.importPortableProfiles(fullState.revision, preview, ids, true))
+            assertEquals(fullState, full.serviceProfiles.state().valueOrNull())
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
     fun portableServiceProfilesAreOptInInactiveAndRevisionChecked() {
         val password = "synthetic archive password".toCharArray()
         try {

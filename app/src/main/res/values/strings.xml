@@ -1213,7 +1213,9 @@
     <string name="portable_import_kind">Choose a separate restore operation</string>
     <string name="portable_import_subscriptions">Restore subscriptions</string>
     <string name="portable_import_service_profiles">Import service profiles</string>
-    <string name="portable_service_profiles_note">Select profiles to add without activating them. Existing profiles, subscriptions and runtime consent remain unchanged. Stop VPN first. Conflicting profile IDs reject the operation.</string>
+    <string name="portable_service_profiles_note">Select profiles to add without activating them. Existing profiles, subscriptions and runtime consent remain unchanged. Stop VPN first. Conflicting IDs reject the operation unless creating copies is explicitly allowed.</string>
+    <string name="portable_profile_conflict">ID conflict</string>
+    <string name="portable_copy_profile_conflicts">Add conflicting profiles as independent copies</string>
     <string name="portable_select_profile">Select at least one service profile.</string>
     <string name="portable_service_profiles_done">Selected profiles are available in settings. The active profile is unchanged.</string>
     <string name="portable_service_profiles_failed">Profiles were not imported. Check conflicts, limits, revision and stop VPN.</string>

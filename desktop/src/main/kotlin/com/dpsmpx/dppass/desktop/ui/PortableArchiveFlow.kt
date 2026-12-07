@@ -184,19 +184,24 @@ internal class PortableArchiveFlow(
     private suspend fun previewServiceProfiles(preview: PortableSubscriptionPreview) {
         val current = graph.core.serviceProfiles.state().valueOrNull()
             ?: return info("Не удалось прочитать текущие профили сервисов.")
+        val conflicts = preview.conflictingServiceProfileIds(current)
+        val copyConflicts = JCheckBox("Добавить конфликтующие профили как независимые копии")
         val profiles = preview.serviceProfileChoices.mapIndexed { index, choice ->
-            choice.id to JCheckBox("${index + 1}. ${choice.displayName}")
+            val suffix = if (choice.id in conflicts) " — конфликт ID" else ""
+            choice.id to JCheckBox("${index + 1}. ${choice.displayName}$suffix")
         }.toMap()
         val form = JPanel(GridLayout(0, 1, 0, Widgets.STEP)).apply {
-            add(note("Выберите профили. Они добавляются без активации и переноса согласий, существующие не заменяются. Остановите VPN. При совпадении идентификатора с другим содержимым импорт отклоняется. Подписки не меняются."))
+            add(note("Выберите профили. Они добавляются без активации и переноса согласий, существующие не заменяются. Остановите VPN. Конфликт ID отклоняется, если не разрешено создание копии. Подписки не меняются."))
             profiles.values.forEach { add(it) }
+            if (conflicts.isNotEmpty()) add(copyConflicts)
         }
         if (!confirm(form, "Импорт профилей сервисов")) return
         val ids = profiles.filterValues { it.isSelected }.keys.toSet()
         if (ids.isEmpty()) return info("Выберите хотя бы один профиль.")
+        val allowCopies = copyConflicts.isSelected
         val result = withContext(NonCancellable + Dispatchers.IO) {
             session.withArchiveImport {
-                graph.core.serviceProfiles.importPortableProfiles(current.revision, preview, ids)
+                graph.core.serviceProfiles.importPortableProfiles(current.revision, preview, ids, allowCopies)
             }
         }
         changed()

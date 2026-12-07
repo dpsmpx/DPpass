@@ -268,26 +268,33 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
     private fun previewServiceProfiles(preview: PortableSubscriptionPreview) {
         val graph = host.graph ?: return failure()
         val current = graph.core.serviceProfiles.state().valueOrNull() ?: return failure()
+        val conflicts = preview.conflictingServiceProfileIds(current)
+        val copyConflicts = check(R.string.portable_copy_profile_conflicts)
         val profiles = preview.serviceProfileChoices.mapIndexed { index, choice ->
             choice.id to check(R.string.portable_import_service_profiles).apply {
-                text = "${index + 1}. ${choice.displayName}"
+                text = "${index + 1}. ${choice.displayName}" +
+                    if (choice.id in conflicts) " — " + host.getString(R.string.portable_profile_conflict) else ""
             }
         }.toMap()
+        copyConflicts.isEnabled = conflicts.isNotEmpty()
         val body = Ui.column(host, 8).apply {
             setPadding(Ui.dp(host, 24), Ui.dp(host, 8), Ui.dp(host, 24), 0)
             addView(Ui.text(host, R.style.Text_DPpass_Body, host.getString(R.string.portable_service_profiles_note)))
             profiles.values.forEach { addView(it) }
+            if (conflicts.isNotEmpty()) addView(copyConflicts)
         }
         show(AlertDialog.Builder(host).setTitle(R.string.portable_import_service_profiles)
             .setView(ScrollView(host).apply { addView(body) })
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val ids = profiles.filterValues { it.isChecked }.keys.toSet()
                 if (ids.isEmpty()) host.toast(host.getString(R.string.portable_select_profile))
-                else commitServiceProfiles(preview, current.revision, ids)
+                else commitServiceProfiles(preview, current.revision, ids, copyConflicts.isChecked)
             }.setNegativeButton(android.R.string.cancel, null))
     }
 
-    private fun commitServiceProfiles(preview: PortableSubscriptionPreview, revision: Long, ids: Set<String>) {
+    private fun commitServiceProfiles(
+        preview: PortableSubscriptionPreview, revision: Long, ids: Set<String>, copyConflicts: Boolean,
+    ) {
         val graph = host.graph ?: return failure()
         if (closed || busy || !AppGraph.storageRecovery.acquireArchiveImport(TunnelState.status.value)) {
             host.toast(host.getString(R.string.portable_busy))
@@ -298,7 +305,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
             try {
                 val result = withContext(NonCancellable + Dispatchers.IO) {
                     try {
-                        graph.core.serviceProfiles.importPortableProfiles(revision, preview, ids)
+                        graph.core.serviceProfiles.importPortableProfiles(revision, preview, ids, copyConflicts)
                     } finally {
                         AppGraph.storageRecovery.releaseArchiveImport()
                     }

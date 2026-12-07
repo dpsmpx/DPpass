@@ -192,13 +192,16 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
      * Separate explicit import of inactive user-authored profiles from an
      * authenticated archive. Callers must hold their disconnected-session
      * gate. Does not select a profile, transfer consent or apply a live policy.
-     * Identical IDs are idempotent; conflicting IDs fail the entire operation.
+     * Identical IDs are idempotent; conflicting IDs fail by default.
+     * With explicit copy consent, stable derived IDs prevent duplicate
+     * copies on a repeated import of the exact same profile.
      */
     @Synchronized
     fun importPortableProfiles(
         expectedRevision: Long,
         preview: PortableSubscriptionPreview,
         profileIds: Set<String>,
+        copyConflicts: Boolean = false,
     ): Outcome<ServiceProfileState> {
         val loaded = load()
         if (loaded is Outcome.Failure) return loaded
@@ -212,10 +215,36 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
             return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "недопустимый выбор профилей")
         }
         val existing = current.profiles.associateBy { it.id }
-        if (incoming.any { existing[it.id]?.let { previous -> previous != it } == true }) {
-            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "конфликт идентификаторов профилей")
+        val additions = mutableListOf<AdaptiveConnectionProfile>()
+        val incomingIds = incoming.map { it.id }.toSet()
+        for (profile in incoming) {
+            val previous = existing[profile.id]
+            if (previous == profile) continue
+            if (previous == null) {
+                additions += profile
+                continue
+            }
+            if (!copyConflicts) {
+                return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "конфликт идентификаторов профилей")
+            }
+            val encoded = ServiceProfileCodec.encode(ServiceProfileState(activeId = profile.id, profiles = listOf(profile)))
+            if (encoded is Outcome.Failure) return encoded
+            val bytes = checkNotNull(encoded.valueOrNull())
+            // Content-derived identity is only a local deduplication key,
+            // not a signature or security boundary. A collision never overwrites.
+            val id = try {
+                "p-import-" + UUID.nameUUIDFromBytes(bytes)
+            } finally {
+                bytes.fill(0)
+            }
+            val name = if (profile.name.length <= 71) profile.name + " (import)" else "Imported profile " + id.takeLast(8)
+            val copy = profile.copy(id = id, name = name)
+            if (id in incomingIds || additions.any { it.id == id } ||
+                existing[id]?.let { it != copy } == true) {
+                return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "конфликт идентификатора копии профиля")
+            }
+            if (id !in existing) additions += copy
         }
-        val additions = incoming.filter { it.id !in existing }
         if (additions.isEmpty()) return Outcome.Success(copyState(current))
         if (current.profiles.size + additions.size > ServiceProfileCodec.MAX_PROFILES) {
             return Outcome.failure(DiagCode.LIMIT_EXCEEDED, "превышен предел профилей")
