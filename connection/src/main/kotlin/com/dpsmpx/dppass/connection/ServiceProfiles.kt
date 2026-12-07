@@ -2,6 +2,13 @@ package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.core.IpAddress
+import com.dpsmpx.dppass.routing.AppEvidence
+import com.dpsmpx.dppass.routing.Conditions
+import com.dpsmpx.dppass.routing.RoutingValidator
+import com.dpsmpx.dppass.routing.ServiceGroup
+import com.dpsmpx.dppass.routing.ServiceSelector
+import java.util.UUID
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
@@ -47,6 +54,22 @@ data class ServiceLearningReview(
 
 data class ServiceLearningReport(val revision: Long, val reviews: List<ServiceLearningReview>)
 
+enum class DiscoveryKind { DOMAIN, APP }
+
+data class ServiceDiscoveryCandidate(
+    val id: String,
+    val kind: DiscoveryKind,
+    val value: String,
+    val network: NetworkContext,
+    val executor: ServiceExecutor,
+    val observations: Int,
+    val lastMillis: Long,
+) {
+    override fun toString(): String = "ServiceDiscoveryCandidate(kind=$kind, observations=$observations)"
+}
+
+data class ServiceDiscoveryReport(val enabled: Boolean, val candidates: List<ServiceDiscoveryCandidate>)
+
 data class VersionedServiceDecision(val revision: Long, val decision: ServiceDecision)
 
 /**
@@ -61,6 +84,11 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
     private val learning = LinkedHashMap<ServiceLearningKey, ServiceLearningSummary>()
     private var lastClock: Long? = null
     private val dismissed = HashSet<String>()
+    private var discoveryEpoch = 0L
+    private var discoveryStart: Long? = null
+    private data class DiscoveryKey(val kind: DiscoveryKind, val value: String, val network: NetworkContext, val executor: ServiceExecutor)
+    private data class DiscoveryEntry(val candidate: ServiceDiscoveryCandidate, val dismissed: Boolean = false)
+    private val discovery = LinkedHashMap<DiscoveryKey, DiscoveryEntry>()
 
     @Synchronized
     fun state(): Outcome<ServiceProfileState> = when (val result = load()) {
@@ -153,6 +181,7 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
                 // invalidate prior observations. No transfer across revisions.
                 learning.clear()
                 dismissed.clear()
+                stopDiscovery()
                 lastClock = null
                 Outcome.Success(copyState(state), written.diagnostics)
             }
@@ -181,6 +210,7 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         network: NetworkContext,
         executor: ServiceExecutor,
         firstByteMillis: Long? = null,
+        sampledDiscoveryEpoch: Long? = null,
     ): Outcome<Boolean> {
         val loaded = load()
         if (loaded is Outcome.Failure) return loaded
@@ -188,6 +218,11 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         if (!s.state.learningEnabled || expectedRevision != s.state.revision) return Outcome.Success(false)
         val decision = s.policy.decide(observation)
         val group = decision.selectedGroup
+        if (decision.confidence == ClassificationConfidence.UNKNOWN && decision.access == ServiceAccess.KEEP_BASE_POLICY &&
+            sampledDiscoveryEpoch != null && sampledDiscoveryEpoch == discoveryEpoch && discoveryActive()) {
+            val p = s.state.profiles.single { it.id == s.state.activeId }
+            return Outcome.Success(discover(p, observation, network, executor))
+        }
         if (group == null || decision.access == ServiceAccess.BLOCK ||
             decision.confidence != ClassificationConfidence.CONFIRMED_SELECTOR
         ) return Outcome.Success(false)
@@ -219,6 +254,108 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         if (!state.learningEnabled) return Outcome.Success(emptyList())
         prune(clock.nowMillis(), state.profiles.single { it.id == state.activeId }.observationWindowMillis)
         return Outcome.Success(learning.values.toList())
+    }
+
+    /** Separate process-only consent; fixed lifetime, no persistence. */
+    @Synchronized
+    fun setDiscovery(expectedRevision: Long, enabled: Boolean): Boolean {
+        val s = load().valueOrNull()?.state ?: return false
+        if (s.revision != expectedRevision || !s.learningEnabled) return false
+        stopDiscovery()
+        if (enabled) {
+            val now = clock.nowMillis()
+            if (now < 0) return false
+            discoveryStart = now
+        }
+        return true
+    }
+
+    /** Included in the sampler scope to prevent replay of pre-consent flows. */
+    @Synchronized
+    fun discoverySamplingEpoch(): Long {
+        discoveryActive()
+        return discoveryEpoch
+    }
+
+    @Synchronized
+    fun discoveryReport(expectedRevision: Long): Outcome<ServiceDiscoveryReport> {
+        val loaded = load()
+        if (loaded is Outcome.Failure) return loaded
+        val s = checkNotNull(loaded.valueOrNull()).state
+        if (s.revision != expectedRevision || !s.learningEnabled) return reviewUnavailable()
+        val on = discoveryActive()
+        val candidates = if (on) discovery.values.filter { !it.dismissed && it.candidate.observations >= MIN_DISCOVERY_OBSERVATIONS }
+            .map { it.candidate }.sortedByDescending { it.observations } else emptyList()
+        return Outcome.Success(ServiceDiscoveryReport(on, candidates))
+    }
+
+    @Synchronized
+    fun dismissDiscovery(expectedRevision: Long, id: String): Boolean {
+        val report = discoveryReport(expectedRevision).valueOrNull() ?: return false
+        if (report.candidates.none { it.id == id }) return false
+        val entry = discovery.entries.singleOrNull { it.value.candidate.id == id } ?: return false
+        entry.setValue(entry.value.copy(dismissed = true))
+        return true
+    }
+
+    /** Explicitly persist a reviewed exact identity as OFF / KEEP_BASE_POLICY only. */
+    @Synchronized
+    fun acceptDiscovery(expectedRevision: Long, id: String, name: String): Outcome<ServiceProfileState> {
+        val report = discoveryReport(expectedRevision)
+        if (report is Outcome.Failure) return report
+        val candidate = report.valueOrNull()?.candidates?.singleOrNull { it.id == id } ?: return reviewUnavailable()
+        val s = checkNotNull(load().valueOrNull()).state
+        val p = s.profiles.single { it.id == s.activeId }
+        if (p.groups.size >= ServicePolicy.MAX_GROUPS || p.groups.sumOf { it.selectors.size } >= ServicePolicy.MAX_SELECTORS ||
+            knownIdentity(p, candidate.kind, candidate.value)) return reviewUnavailable()
+        val conditions = if (candidate.kind == DiscoveryKind.DOMAIN) Conditions(domains = listOf(DomainMatcher.Full(candidate.value)))
+            else Conditions(apps = listOf(candidate.value))
+        val group = ServiceGroup("g-${UUID.randomUUID()}", name.trim(), ServiceKind.CUSTOM,
+            selectors = listOf(ServiceSelector("s-${UUID.randomUUID()}", conditions)))
+        val profiles = s.profiles.map { if (it.id == p.id) it.copy(groups = it.groups + group) else it }
+        return replace(expectedRevision, s.activeId, profiles, s.learningEnabled)
+    }
+
+    private fun knownIdentity(p: AdaptiveConnectionProfile, kind: DiscoveryKind, value: String): Boolean =
+        p.groups.any { g -> g.selectors.any { s ->
+            if (kind == DiscoveryKind.DOMAIN) s.conditions.domains.any { it.matches(value) }
+            else value in s.conditions.apps
+        } }
+
+    private fun discover(p: AdaptiveConnectionProfile, observation: ServiceObservation, network: NetworkContext, executor: ServiceExecutor): Boolean {
+        val q = observation.query
+        val domain = q.domain?.takeIf { observation.domainEvidence == DomainEvidence.FLOW_NAME && it.length <= 253 }
+            ?.let(Host::normalizeDomain)?.takeIf { '.' in it && IpAddress.parse(it) == null }
+        val app = q.packageName?.takeIf { observation.appEvidence == AppEvidence.FLOW_OWNER && it.length <= 255 && RoutingValidator.isValidPackage(it) }
+        val kind = if (domain != null) DiscoveryKind.DOMAIN else DiscoveryKind.APP
+        val value = domain ?: app ?: return false
+        if (knownIdentity(p, kind, value)) return false
+        val now = clock.nowMillis()
+        if (!discoveryActive()) return false
+        val key = DiscoveryKey(kind, value, network, executor)
+        val old = discovery[key]
+        if (old?.dismissed == true || (old != null && now - old.candidate.lastMillis < MIN_SAMPLE_INTERVAL_MILLIS)) return false
+        if (old == null && discovery.size >= MAX_DISCOVERY_RECORDS) return false
+        val candidate = ServiceDiscoveryCandidate(old?.candidate?.id ?: UUID.randomUUID().toString(), kind, value, network, executor,
+            ((old?.candidate?.observations ?: 0) + 1).coerceAtMost(MAX_COUNT), now)
+        discovery[key] = DiscoveryEntry(candidate)
+        return true
+    }
+
+    private fun discoveryActive(): Boolean {
+        val start = discoveryStart ?: return false
+        val now = clock.nowMillis()
+        if (now < start || now - start >= DISCOVERY_WINDOW_MILLIS) {
+            stopDiscovery()
+            return false
+        }
+        return true
+    }
+
+    private fun stopDiscovery() {
+        discoveryStart = null
+        discovery.clear()
+        discoveryEpoch++
     }
 
     /** Keep each network/executor bucket separate. No inferred service identity. */
@@ -269,6 +406,7 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
     fun clearLearning() {
         learning.clear()
         dismissed.clear()
+        stopDiscovery()
         lastClock = null
     }
 
@@ -304,6 +442,9 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
     companion object {
         const val KEY = "adaptive/service-profiles"
         const val MIN_REVIEW_OBSERVATIONS = 10
+        const val MIN_DISCOVERY_OBSERVATIONS = 5
+        const val MAX_DISCOVERY_RECORDS = 64
+        const val DISCOVERY_WINDOW_MILLIS = 30 * 60 * 1_000L
         const val MAX_RECORDS = 256
         const val MAX_COUNT = 100_000
         const val MIN_SAMPLE_INTERVAL_MILLIS = 1_000L

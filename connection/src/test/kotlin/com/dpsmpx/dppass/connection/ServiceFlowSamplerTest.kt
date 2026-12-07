@@ -78,6 +78,53 @@ class ServiceFlowSamplerTest {
     }
 
     @Test
+    fun discoveryConsentFencesHistoryAndCreatesOnlyReviewedOffGroup() {
+        assertTrue(profiles.replace(0, "p1", listOf(profile), true).isSuccess)
+        assertEquals(0, sample(conn(1, target = "new.example:443")))
+        clock.advance(10_000)
+        assertEquals(0, sample(conn(2, target = "new.example:443")))
+        assertTrue(profiles.setDiscovery(1, true))
+        clock.advance(10_000)
+        assertEquals(0, sample(conn(3, target = "new.example:443")))
+        repeat(5) { i ->
+            clock.advance(10_000)
+            assertEquals(1, sample(conn(4L + i, target = "new.example:443")))
+        }
+        val candidate = profiles.discoveryReport(1).valueOrNull()!!.candidates.single()
+        assertEquals("new.example", candidate.value)
+        assertEquals(5, candidate.observations)
+        assertEquals(DiscoveryKind.DOMAIN, candidate.kind)
+        assertTrue(!candidate.toString().contains("new.example"))
+        assertTrue(!profiles.acceptDiscovery(0, candidate.id, "New").isSuccess)
+        val saved = profiles.acceptDiscovery(1, candidate.id, "New").valueOrNull()!!
+        val group = saved.profiles.single().groups.last()
+        assertEquals(ServiceStrategy.OFF, group.strategy)
+        assertEquals(com.dpsmpx.dppass.routing.ServiceAccess.KEEP_BASE_POLICY, group.access)
+        assertEquals(listOf(DomainMatcher.Full("new.example")), group.selectors.single().conditions.domains)
+        assertEquals(false, profiles.discoveryReport(saved.revision).valueOrNull()?.enabled)
+        assertTrue(!profiles.acceptDiscovery(saved.revision, candidate.id, "Replay").isSuccess)
+    }
+
+    @Test
+    fun discoveryRejectsHintsAndExpiresOrDismisses() {
+        assertTrue(profiles.replace(0, "p1", listOf(profile), true).isSuccess)
+        assertTrue(profiles.setDiscovery(1, true))
+        assertEquals(0, sample(conn(1, target = "203.0.113.8:443", inbound = InboundKind.TUN)))
+        clock.advance(10_000)
+        assertEquals(0, sample(conn(2, target = "203.0.113.8:443", inbound = InboundKind.TUN)))
+        repeat(5) { i ->
+            clock.advance(10_000)
+            assertEquals(1, sample(conn(3L + i, target = "new.example:443")))
+        }
+        val candidate = profiles.discoveryReport(1).valueOrNull()!!.candidates.single()
+        assertTrue(profiles.dismissDiscovery(1, candidate.id))
+        assertTrue(profiles.discoveryReport(1).valueOrNull()!!.candidates.isEmpty())
+        assertTrue(!profiles.acceptDiscovery(1, candidate.id, "Dismissed").isSuccess)
+        clock.advance(ServiceProfiles.DISCOVERY_WINDOW_MILLIS)
+        assertEquals(false, profiles.discoveryReport(1).valueOrNull()?.enabled)
+    }
+
+    @Test
     fun scopedScoringUsesVerifiedSamplesAndFallsBack() {
         val stats = (1L..20).fold(StabilityStats()) { s, i -> s.fold(StabilityObservation(true, 40, false, i * 1_000)) }
         assertEquals(.4, ServiceStrategyScore.score(ServiceStrategy.OFF, stats, .4))

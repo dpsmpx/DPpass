@@ -333,6 +333,7 @@ class ServiceProfilesDialog(
                 }
             }
             actions += "Наблюдения и предложения" to { learningReview(s) }
+            actions += "Обнаружение сервисов" to { discovery(s) }
             actions += "Проба сервиса" to { chooseProbe(s) }
             actions += "Сравнение сервисных задержек" to { chooseProbe(s, compare = true) }
         }
@@ -364,6 +365,51 @@ class ServiceProfilesDialog(
     private fun choose(title: String, choices: List<String>, note: String = WARNING): Int {
         val selected = JOptionPane.showInputDialog(parent, note, title, JOptionPane.PLAIN_MESSAGE, null, choices.toTypedArray(), choices.firstOrNull())
         return choices.indexOf(selected)
+    }
+
+    private fun discovery(s: ServiceProfileState) {
+        if (busy) return
+        busy = true
+        scope.launch(Edt) {
+            val result = withContext(Dispatchers.IO) { service.discoveryReport(s.revision) }
+            busy = false
+            if (result is Outcome.Failure) { error(result.errors.first().message); return@launch }
+            val report = result.valueOrNull() ?: return@launch
+            if (!report.enabled) {
+                if (confirm("На 30 минут разрешить хранение в RAM точных явно известных доменов и подтверждённых пакетов приложений? До 64 записей, без URL и содержимого. Ничего не сохраняется на диск до принятия группы.")) {
+                    busy = true
+                    val ok = withContext(Dispatchers.IO) { service.setDiscovery(s.revision, true) }
+                    busy = false
+                    if (ok) discovery(s) else show()
+                }
+                return@launch
+            }
+            val rows = report.candidates.mapIndexed { i, item ->
+                "${i + 1}. ${item.kind}: ${item.value} · ${item.observations} · ${item.network} · ${item.executor}"
+            }
+            val i = choose("Обнаружение сервисов", listOf("Остановить и очистить") + rows,
+                "Предложения после 5 наблюдений. Сбор ограничен 30 минутами.")
+            if (i < 0) return@launch
+            if (i == 0) {
+                busy = true
+                withContext(Dispatchers.IO) { service.setDiscovery(s.revision, false) }
+                busy = false
+                show()
+                return@launch
+            }
+            val item = report.candidates[i - 1]
+            val choices = arrayOf("Создать группу", "Отклонить", "Отмена")
+            when (JOptionPane.showOptionDialog(parent, rows[i - 1] + "\nСохранится точное правило новой группы без адаптации и блокировки.",
+                "Обнаружение сервисов", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, choices, choices[2])) {
+                0 -> name("Название новой группы", "")?.let { save { service.acceptDiscovery(s.revision, item.id, it) } }
+                1 -> {
+                    busy = true
+                    withContext(Dispatchers.IO) { service.dismissDiscovery(s.revision, item.id) }
+                    busy = false
+                    discovery(s)
+                }
+            }
+        }
     }
 
     private fun learningReview(s: ServiceProfileState) {

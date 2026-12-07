@@ -298,6 +298,7 @@ class ServiceProfilesDialog(private val host: Host) {
                 else confirm(R.string.service_alternative_note) { save { editor.alternatives(state, true) } }
             }
             actions += label(R.string.service_review_title) to { learningReview(state) }
+            actions += label(R.string.service_discovery_title) to { discovery(state) }
             actions += label(R.string.service_probe_title) to { chooseProbe(state) }
             actions += label(R.string.service_compare_title) to { chooseProbe(state, compare = true) }
         }
@@ -336,6 +337,44 @@ class ServiceProfilesDialog(private val host: Host) {
             .setItems((listOf(firewallStatus(state, live) + "\n" + label(R.string.service_warning)) + actions.map { it.first }).toTypedArray()) { _, i ->
                 if (i == 0) show() else actions[i - 1].second()
             }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun discovery(state: ServiceProfileState) {
+        val core = host.graph?.core ?: return
+        host.scope.launch {
+            val result = withContext(Dispatchers.IO) { core.serviceProfiles.discoveryReport(state.revision) }
+            if (result is Outcome.Failure) { host.problem(label(R.string.service_discovery_title), result.errors.first()); return@launch }
+            val report = result.valueOrNull() ?: return@launch
+            fun toggle(on: Boolean) {
+                host.scope.launch {
+                    val ok = withContext(Dispatchers.IO) { core.serviceProfiles.setDiscovery(state.revision, on) }
+                    if (ok) discovery(state) else show()
+                }
+            }
+            if (!report.enabled) {
+                confirm(R.string.service_discovery_consent) { toggle(true) }
+                return@launch
+            }
+            val rows = report.candidates.map { "${it.kind}: ${it.value} · ${it.observations} · ${it.network} · ${it.executor}" }
+            dialog(AlertDialog.Builder(context).setTitle(R.string.service_discovery_title)
+                .setItems((listOf(label(R.string.service_discovery_stop)) + rows).toTypedArray()) { _, i ->
+                    if (i == 0) toggle(false) else {
+                        val item = report.candidates[i - 1]
+                        dialog(AlertDialog.Builder(context).setTitle(R.string.service_discovery_title)
+                            .setMessage(rows[i - 1] + "\n\n" + label(R.string.service_discovery_accept_note))
+                            .setPositiveButton(R.string.action_save) { _, _ ->
+                                nameDialog(R.string.service_add_group, "") { name ->
+                                    save { core.serviceProfiles.acceptDiscovery(state.revision, item.id, name) }
+                                }
+                            }.setNeutralButton(R.string.service_review_dismiss) { _, _ ->
+                                host.scope.launch {
+                                    withContext(Dispatchers.IO) { core.serviceProfiles.dismissDiscovery(state.revision, item.id) }
+                                    discovery(state)
+                                }
+                            }.setNegativeButton(android.R.string.cancel, null))
+                    }
+                }.setNegativeButton(android.R.string.cancel, null))
+        }
     }
 
     private fun learningReview(state: ServiceProfileState) {

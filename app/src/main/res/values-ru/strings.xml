@@ -1294,6 +1294,10 @@
     <string name="service_learning_off">Выключить обучение</string>
     <string name="service_learning_note">Разрешить локальные агрегаты метаданных? Эта модель не сохраняет адреса и содержимое. Журнал анализатора управляется отдельно.</string>
     <string name="service_reset">Очистить наблюдения обучения?</string>
+    <string name="service_discovery_title">Обнаружение сервисов</string>
+    <string name="service_discovery_stop">Остановить и очистить (предложения после 5 наблюдений)</string>
+    <string name="service_discovery_consent">На 30 минут разрешить хранение в RAM точных явно известных доменов и подтверждённых пакетов приложений? До 64 записей, без URL и содержимого. На диск ничего не записывается до принятия группы.</string>
+    <string name="service_discovery_accept_note">Сохранить точное правило в новой группе без адаптации и блокировки?</string>
     <string name="service_review_title">Наблюдения и предложения</string>
     <string name="service_review_empty">Нет подтверждённых наблюдений в текущем окне.</string>
     <string name="service_review_row">%1$s · %2$s · %3$s\nНаблюдений: %4$d; отсчётов первого байта: %5$d; EWMA: %6$s мс (не RTT)</string>

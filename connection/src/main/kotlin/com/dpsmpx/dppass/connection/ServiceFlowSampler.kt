@@ -49,7 +49,7 @@ internal object ServiceFlowEvidence {
  * No per-flow addresses or identifiers are retained (one numeric watermark).
  */
 class ServiceFlowSampler(private val profiles: ServiceProfiles) {
-    private data class Scope(val revision: Long, val network: NetworkContext, val generation: Long, val executor: ServiceExecutor)
+    private data class Scope(val revision: Long, val network: NetworkContext, val generation: Long, val executor: ServiceExecutor, val discoveryEpoch: Long)
     private var scope: Scope? = null
     private var highId = 0L
     private var lastPoll = 0L
@@ -74,7 +74,8 @@ class ServiceFlowSampler(private val profiles: ServiceProfiles) {
             reset()
             return 0
         }
-        val next = Scope(revision, network, generation, executor)
+        val discoveryEpoch = profiles.discoverySamplingEpoch()
+        val next = Scope(revision, network, generation, executor, discoveryEpoch)
         val latest = snapshot.connections.maxOfOrNull { it.id } ?: highId
         if (scope != next || monotonicMillis < lastPoll || latest < highId) {
             scope = next
@@ -95,7 +96,7 @@ class ServiceFlowSampler(private val profiles: ServiceProfiles) {
                 c.downBytes <= 0 || c.routeKind !in setOf(RouteKind.PROXY, RouteKind.DIRECT)
             ) continue
             val observation = ServiceFlowEvidence.of(c, owners) ?: continue
-            if (profiles.observe(revision, observation, network, executor, c.firstByteMillis).valueOrNull() == true) accepted++
+            if (profiles.observe(revision, observation, network, executor, c.firstByteMillis, discoveryEpoch).valueOrNull() == true) accepted++
         }
         return accepted
     }

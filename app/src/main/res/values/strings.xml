@@ -1265,6 +1265,10 @@
     <string name="service_learning_off">Disable learning</string>
     <string name="service_learning_note">Allow local metadata aggregates? This model does not save addresses or contents. The analyzer journal is controlled separately.</string>
     <string name="service_reset">Clear learning observations?</string>
+    <string name="service_discovery_title">Discover services</string>
+    <string name="service_discovery_stop">Stop and clear discovery (suggestions appear after 5 observations)</string>
+    <string name="service_discovery_consent">Allow exact explicit domains and verified app packages in RAM for 30 minutes? Up to 64 records, no URLs or content. Nothing is written to disk unless you accept a group.</string>
+    <string name="service_discovery_accept_note">Save an exact rule in a new group with adaptation off and no access block?</string>
     <string name="service_review_title">Observations and suggestions</string>
     <string name="service_review_empty">No confirmed observations in the current window.</string>
     <string name="service_review_row">%1$s · %2$s · %3$s\nObservations: %4$d; first-byte samples: %5$d; EWMA: %6$s ms (not RTT)</string>
