@@ -25,7 +25,27 @@ func socks4BridgeConfig(port int, remoteDNS bool) []byte {
 }
 
 func TestSocks4BridgeProtectedExchange(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		remoteDNS bool
+	}{
+		{"ipv4", false},
+		{"remote-dns", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testSocks4BridgeProtectedExchange(t, tc.remoteDNS)
+		})
+	}
+}
+
+func testSocks4BridgeProtectedExchange(t *testing.T, remoteDNS bool) {
 	setup(t)
+	want := append([]byte{4, 1, 0, 80, 192, 0, 2, 1}, []byte("test\x00")...)
+	target := xnet.TCPDestination(xnet.ParseAddress("192.0.2.1"), 80)
+	if remoteDNS {
+		want = append([]byte{4, 1, 0, 80, 0, 0, 0, 1}, []byte("test\x00example.test\x00")...)
+		target = xnet.TCPDestination(xnet.DomainAddress("example.test"), 80)
+	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +64,6 @@ func TestSocks4BridgeProtectedExchange(t *testing.T) {
 			go func() {
 				defer conn.Close()
 				_ = conn.SetDeadline(time.Now().Add(10*time.Second))
-				want := append([]byte{4,1,0,80,0,0,0,1}, []byte("test\x00example.test\x00")...)
 				req := make([]byte, len(want))
 				if _, err := io.ReadFull(conn, req); err != nil || !bytes.Equal(req,want) {
 					return
@@ -57,7 +76,7 @@ func TestSocks4BridgeProtectedExchange(t *testing.T) {
 		}
 	}()
 	defer func(){ _ = listener.Close(); <-done }()
-	config := socks4BridgeConfig(listener.Addr().(*net.TCPAddr).Port,true)
+	config := socks4BridgeConfig(listener.Addr().(*net.TCPAddr).Port, remoteDNS)
 	if full, err := Validate(config); err != nil || !full {
 		t.Fatalf("validation: %v %v",full,err)
 	}
@@ -70,18 +89,22 @@ func TestSocks4BridgeProtectedExchange(t *testing.T) {
 			protector:=&recorder{allow:tc.allow,fds:make(chan int,8)}
 			if err:=Start(config,NoTun,protector);err!=nil { t.Fatal(err) }
 			defer func(){ if err:=Stop();err!=nil { t.Error(err) } }()
-			target:=xnet.TCPDestination(xnet.DomainAddress("example.test"),80)
 			if err:=exchangeBridgeEcho(target); (err==nil)!=tc.allow { t.Fatalf("echo: %v",err) }
 			if len(protector.fds)==0 { t.Fatal("no protected dial") }
 			after:=accepted.Load()
 			if tc.allow && after!=before+1 || !tc.allow && after!=before { t.Fatal("unexpected proxy connections") }
-			for _, target:=range []xnet.Destination{
-				xnet.UDPDestination(xnet.LocalHostIP,80),
-				xnet.TCPDestination(xnet.ParseAddress("2001:db8::1"),80),
-			} {
+			unsupported := []xnet.Destination{
+				xnet.UDPDestination(xnet.LocalHostIP, 80),
+				xnet.TCPDestination(xnet.ParseAddress("2001:db8::1"), 80),
+			}
+			if !remoteDNS {
+				unsupported = append(unsupported, xnet.TCPDestination(xnet.DomainAddress("example.test"), 80))
+			}
+			protectedBefore := len(protector.fds)
+			for _, target := range unsupported {
 				if err:=exchangeBridgeEcho(target);err==nil { t.Fatal("unsupported target succeeded") }
 			}
-			if accepted.Load()!=after { t.Fatal("unsupported target dialed proxy") }
+			if accepted.Load()!=after || len(protector.fds)!=protectedBefore { t.Fatal("unsupported target attempted protected dial") }
 			if up,down,_:=Traffic();tc.allow && (up!=3792 || down!=3792) {
 				t.Errorf("payload counters: %d / %d",up,down)
 			}

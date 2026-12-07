@@ -4,6 +4,7 @@ import com.dpsmpx.dppass.config.PlainProxyKind
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Secret
+import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -66,6 +67,20 @@ class Socks4ImportTest {
         val domain = valid.replace("192.0.2.1", "proxy.example.test")
         assertTrue(PayloadDecoder.decode("""{"outbounds":[$domain]}""".toByteArray(), "s", 10)
             .valueOrNull()?.profiles.orEmpty().isEmpty())
+    }
+
+    @Test
+    fun base64AndMixedDocumentsKeepPathsAndDoNotApplyProviderRouting() {
+        val json = """[{"outbounds":[{"type":"socks","server":"192.0.2.1","server_port":1080,"version":"4"}],
+            "route":{"final":"direct"}},{"type":"socks","server":"192.0.2.2","server_port":1080,"version":"4a"}]"""
+        val plain = PayloadDecoder.decode(json.toByteArray(), "s", 10).valueOrNull()!!
+        val wrapped = PayloadDecoder.decode(Base64.getEncoder().encode(json.toByteArray()), "s", 10).valueOrNull()!!
+        assertEquals(plain, wrapped)
+        assertEquals(listOf("documents[0].outbounds[0]", "outbounds[1]"), plain.paths)
+        assertEquals(listOf(PlainProxyKind.SOCKS4, PlainProxyKind.SOCKS4A),
+            plain.profiles.map { assertIs<ProtocolSpec.PlainProxy>(it.protocol).variant })
+        assertNull(plain.providerRouting)
+        assertNull(plain.providerDns)
     }
 
     @Test

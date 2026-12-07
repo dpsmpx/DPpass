@@ -67,14 +67,17 @@ class ExternalOutboundsTest {
     }
 
     @Test
-    fun importsPlainProxyProfilesAndRejectsLegacySocks() {
+    fun importsPlainProxyProfilesIncludingSocks4aAndRejectsUnsupportedVersions() {
         val socks = """{"protocol":"socks","settings":{"servers":[{"address":"192.0.2.11","port":1080,
             "users":[{"user":"test-user","pass":"test-password"}]}]}}"""
         val http = """{"type":"http","server":"192.0.2.12","server_port":8080}"""
         val legacy = """{"type":"socks","server":"192.0.2.13","server_port":1080,"version":"4a"}"""
-        val imported = PayloadDecoder.decode(document(socks, http, legacy).toByteArray(), "s", 10).valueOrNull()!!
-        assertEquals(listOf("outbounds[0]", "outbounds[1]"), imported.paths)
-        assertEquals(listOf("socks5", "http-proxy"), imported.profiles.map { assertIs<ProtocolSpec.PlainProxy>(it.protocol).variant.wire })
+        val unsupported = legacy.replace("\"4a\"", "\"6\"")
+        val result = PayloadDecoder.decode(document(socks, http, legacy, unsupported).toByteArray(), "s", 10)
+        val imported = result.valueOrNull()!!
+        assertEquals(listOf("outbounds[0]", "outbounds[1]", "outbounds[2]"), imported.paths)
+        assertEquals(listOf("socks5", "http-proxy", "socks4a"), imported.profiles.map { assertIs<ProtocolSpec.PlainProxy>(it.protocol).variant.wire })
+        assertEquals(listOf("outbounds[3]"), result.diagnostics.filter { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED }.map { it.path })
         assertTrue(imported.profiles.all { it.transport == TransportSpec.Tcp && it.security == SecuritySpec.None })
 
         val yaml = "proxies:\n  - {name: Test, type: socks5, server: 192.0.2.12, port: 1080, udp: true}"
