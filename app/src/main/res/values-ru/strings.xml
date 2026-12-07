@@ -1297,6 +1297,8 @@
     <string name="service_add_group">Добавить группу</string>
     <string name="service_split_group">Разделить группу</string>
     <string name="service_move_rule">Перенести правило</string>
+    <string name="service_individual_strategy">Индивидуальная стратегия сервиса</string>
+    <string name="service_individual_note">Перенести правило в отдельную группу с приоритетом 100? Запреты сохраняются, равный приоритет отключает адаптацию при пересечении. Наблюдения будут сброшены.</string>
     <string name="service_remove_rule">Исключить правило из группы</string>
     <string name="service_move_rule_note">Перенести правило? Доступ не изменится, но стратегия, приоритет и классификация могут измениться. Наблюдения будут сброшены.</string>
     <string name="service_remove_rule_note">Удалить это правило? Может исчезнуть его запрет доступа. Другие совпадающие правила сохраняются. Наблюдения будут сброшены.</string>

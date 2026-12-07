@@ -322,6 +322,9 @@ class ServiceProfilesDialog(private val host: Host) {
         if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.isNotEmpty() }) {
             actions += label(R.string.service_remove_rule) to { changeRule(editor, state, move = false) }
         }
+        if (active.groups.any { editor.individualRules(state, it.id).isNotEmpty() }) {
+            actions += label(R.string.service_individual_strategy) to { individualStrategy(editor, state) }
+        }
         active.groups.filter { it.kind != ServiceKind.UNKNOWN }.forEach { group ->
             val access = if (group.access == ServiceAccess.BLOCK) label(R.string.service_pending_block) else label(R.string.service_base)
             actions += ("• ${group.name} · ${group.priority} · $access") to { editGroup(editor, state, group) }
@@ -386,6 +389,27 @@ class ServiceProfilesDialog(private val host: Host) {
                                     confirm(R.string.service_move_rule_note) { save { editor.moveSelectors(state, source.id, targets[target].id, setOf(id)) } }
                                 }.setNegativeButton(android.R.string.cancel, null))
                         }
+                    }.setNegativeButton(android.R.string.cancel, null))
+            }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun individualStrategy(editor: ServiceProfileEditor, state: ServiceProfileState) {
+        val groups = editor.active(state)?.groups.orEmpty().filter { editor.individualRules(state, it.id).isNotEmpty() }
+        if (groups.isEmpty()) return
+        dialog(AlertDialog.Builder(context).setTitle(R.string.service_individual_strategy)
+            .setItems(groups.map { it.name }.toTypedArray()) { _, index ->
+                val group = groups[index]
+                val rules = editor.individualRules(state, group.id)
+                dialog(AlertDialog.Builder(context).setTitle(R.string.service_individual_strategy)
+                    .setItems(rules.map { ServiceSelectorText.format(listOf(it)) }.toTypedArray()) { _, rule ->
+                        dialog(AlertDialog.Builder(context).setTitle(R.string.service_strategy)
+                            .setItems(context.resources.getStringArray(R.array.service_strategies)) { _, strategy ->
+                                nameDialog(R.string.service_individual_strategy, "") { name ->
+                                    confirm(R.string.service_individual_note) {
+                                        save { editor.individualStrategy(state, group.id, rules[rule].id, name, ServiceStrategy.entries[strategy]) }
+                                    }
+                                }
+                            }.setNegativeButton(android.R.string.cancel, null))
                     }.setNegativeButton(android.R.string.cancel, null))
             }.setNegativeButton(android.R.string.cancel, null))
     }

@@ -351,6 +351,7 @@ class ServiceProfilesDialog(
         if (active.groups.any { editor.mergeTargets(s, it.id).isNotEmpty() }) actions += "Объединить группы" to { mergeGroups(s) }
         if (active.groups.any { g -> g.selectors.any { editor.moveTargets(s, g.id, setOf(it.id)).isNotEmpty() } }) actions += "Перенести правило" to { changeRule(s, move = true) }
         if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.isNotEmpty() }) actions += "Исключить правило из группы" to { changeRule(s, move = false) }
+        if (active.groups.any { editor.individualRules(s, it.id).isNotEmpty() }) actions += "Индивидуальная стратегия сервиса" to { individualStrategy(s) }
         active.groups.filter { it.kind != ServiceKind.UNKNOWN }.forEach { g ->
             actions += ("Группа: ${g.name} · ${g.priority} · " + if (g.access == ServiceAccess.BLOCK) "сохранённый запрет" else "базовый доступ") to { group(s, g) }
         }
@@ -409,6 +410,24 @@ class ServiceProfilesDialog(
             if (target >= 0 && confirm("Перенести правило? Доступ не изменится, но стратегия, приоритет и классификация могут измениться. Наблюдения будут сброшены.")) {
                 save { editor.moveSelectors(s, source.id, targets[target].id, setOf(id)) }
             }
+        }
+    }
+
+    private fun individualStrategy(s: ServiceProfileState) {
+        val title = "Индивидуальная стратегия сервиса"
+        val groups = editor.active(s)?.groups.orEmpty().filter { editor.individualRules(s, it.id).isNotEmpty() }
+        if (groups.isEmpty()) return
+        val i = choose(title, groups.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
+        if (i < 0) return
+        val group = groups[i]
+        val rules = editor.individualRules(s, group.id)
+        val rule = choose(title, rules.mapIndexed { n, selector -> "${n + 1}. ${ServiceSelectorText.format(listOf(selector))}" })
+        if (rule < 0) return
+        val strategy = choose("Стратегия", listOf("Выключена", "Баланс", "Низкая задержка", "Стабильная передача", "Доступность"))
+        if (strategy < 0) return
+        val name = name("Название новой группы", "") ?: return
+        if (confirm("Перенести правило в отдельную группу с приоритетом 100? Запреты сохраняются, равный приоритет отключает адаптацию при пересечении. Наблюдения будут сброшены.")) {
+            save { editor.individualStrategy(s, group.id, rules[rule].id, name, ServiceStrategy.entries[strategy]) }
         }
     }
 

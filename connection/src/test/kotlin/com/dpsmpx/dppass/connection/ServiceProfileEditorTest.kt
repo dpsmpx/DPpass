@@ -2,6 +2,10 @@ package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.routing.ServiceAccess
+import com.dpsmpx.dppass.routing.DomainEvidence
+import com.dpsmpx.dppass.routing.RouteQuery
+import com.dpsmpx.dppass.routing.ServiceObservation
+import com.dpsmpx.dppass.routing.ClassificationConfidence
 import com.dpsmpx.dppass.routing.ServiceStrategy
 import com.dpsmpx.dppass.storage.InMemoryBlobStore
 import kotlin.test.Test
@@ -98,6 +102,41 @@ class ServiceProfileEditorTest {
         assertTrue(assertNotNull(e.active(removed)).groups.single { it.id == "games" }.selectors.isEmpty())
         assertFalse(e.removeSelector(removed, "games", b.id).isSuccess)
         assertEquals(removed, service.state().valueOrNull())
+    }
+
+    @Test
+    fun individualStrategyKeepsAccessAndStopsOnAmbiguousOrBlockedMatch() {
+        val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val first = assertNotNull(e.editGroup(start, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
+            ServiceStrategy.LOW_LATENCY, 70, "domain=a.example\nsuffix=example.org\ndomain=b.example,c.example").valueOrNull())
+        val group = assertNotNull(e.active(first)).groups.single { it.id == "games" }
+        val rule = group.selectors.first()
+        assertEquals(listOf(rule), e.individualRules(first, group.id))
+        assertFalse(e.individualStrategy(first, group.id, group.selectors[1].id, "Invalid", ServiceStrategy.OFF).isSuccess)
+        val pinned = assertNotNull(e.individualStrategy(first, group.id, rule.id, "Individual", ServiceStrategy.OFF).valueOrNull())
+        val child = assertNotNull(e.active(pinned)).groups.last()
+        assertEquals(listOf(rule), child.selectors)
+        assertEquals(100, child.priority)
+        assertEquals(ServiceAccess.KEEP_BASE_POLICY, child.access)
+        val observation = ServiceObservation(RouteQuery(domain = "a.example"), DomainEvidence.FLOW_NAME)
+        val disabled = assertNotNull(service.decide(observation).valueOrNull()).decision
+        assertEquals(child.id, disabled.selectedGroup)
+        assertEquals(ServiceStrategy.OFF, disabled.strategy)
+        assertFalse(e.individualStrategy(first, group.id, rule.id, "Stale", ServiceStrategy.BALANCED).isSuccess)
+        val enabled = assertNotNull(e.editGroup(pinned, child.id, child.name, child.access, ServiceStrategy.BALANCED,
+            child.priority, ServiceSelectorText.format(child.selectors)).valueOrNull())
+        assertEquals(ServiceStrategy.BALANCED, assertNotNull(service.decide(observation).valueOrNull()).decision.strategy)
+        val overlap = assertNotNull(e.editGroup(enabled, "streaming", "Video", ServiceAccess.KEEP_BASE_POLICY,
+            ServiceStrategy.STABLE_TRANSFER, 100, "domain=a.example").valueOrNull())
+        val ambiguous = assertNotNull(service.decide(observation).valueOrNull()).decision
+        assertEquals(ClassificationConfidence.AMBIGUOUS, ambiguous.confidence)
+        assertEquals(ServiceStrategy.OFF, ambiguous.strategy)
+        val blocked = assertNotNull(e.editGroup(overlap, "servers", "Blocked", ServiceAccess.BLOCK,
+            ServiceStrategy.OFF, 0, "domain=a.example").valueOrNull())
+        assertEquals(ServiceAccess.BLOCK, assertNotNull(service.decide(observation).valueOrNull()).decision.access)
+        assertTrue(e.individualRules(blocked, "servers").isEmpty())
     }
 
     @Test

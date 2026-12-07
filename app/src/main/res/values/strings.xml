@@ -1268,6 +1268,8 @@
     <string name="service_add_group">Add custom group</string>
     <string name="service_split_group">Split group</string>
     <string name="service_move_rule">Move rule</string>
+    <string name="service_individual_strategy">Individual service strategy</string>
+    <string name="service_individual_note">Move the rule to a separate group with priority 100? Blocks still apply. Equal-priority overlaps disable adaptation. Observations will be reset.</string>
     <string name="service_remove_rule">Remove rule from group</string>
     <string name="service_move_rule_note">Move this rule? Access stays the same, but strategy, priority and classification may change. Observations will be reset.</string>
     <string name="service_remove_rule_note">Remove this rule? Its access block may disappear. Other matching rules remain. Observations will be reset.</string>

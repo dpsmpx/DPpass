@@ -132,6 +132,33 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
         }) }
     }
 
+    /** Explicit single-service override using ordinary group priority, never an access grant. */
+    fun individualRules(s: ServiceProfileState, groupId: String): List<ServiceSelector> {
+        val p = active(s) ?: return emptyList()
+        if (p.groups.size >= ServicePolicy.MAX_GROUPS) return emptyList()
+        val g = p.groups.singleOrNull { it.id == groupId && it.kind != ServiceKind.UNKNOWN &&
+            it.access == ServiceAccess.KEEP_BASE_POLICY } ?: return emptyList()
+        return g.selectors.filter { rule ->
+            val c = rule.conditions
+            // A single exact domain or app, not an entire suffix, address range or shared port.
+            c.ipCidrs.isEmpty() && (
+                (c.domains.size == 1 && c.domains.single() is DomainMatcher.Full && c.apps.isEmpty()) ||
+                    (c.domains.isEmpty() && c.apps.size == 1)
+                )
+        }
+    }
+
+    /** Move to a dedicated top-priority group; equal-priority overlap remains ambiguous. */
+    fun individualStrategy(s: ServiceProfileState, groupId: String, selectorId: String, name: String,
+                           strategy: ServiceStrategy): Outcome<ServiceProfileState> {
+        val rule = individualRules(s, groupId).singleOrNull { it.id == selectorId } ?: return bad()
+        val child = ServiceGroup(id("g"), name.trim(), ServiceKind.CUSTOM, ServiceAccess.KEEP_BASE_POLICY,
+            strategy, 100, listOf(rule))
+        return update(s) { p -> p.copy(groups = p.groups.map { g ->
+            if (g.id == groupId) g.copy(selectors = g.selectors.filterNot { it.id == selectorId }) else g
+        } + child) }
+    }
+
     fun active(s: ServiceProfileState): AdaptiveConnectionProfile? = s.profiles.singleOrNull { it.id == s.activeId }
 
     private fun update(s: ServiceProfileState, change: (AdaptiveConnectionProfile) -> AdaptiveConnectionProfile): Outcome<ServiceProfileState> {
