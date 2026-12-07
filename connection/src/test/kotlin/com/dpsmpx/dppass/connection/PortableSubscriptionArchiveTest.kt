@@ -1,6 +1,8 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.core.ManualClock
+import com.dpsmpx.dppass.core.Json
+import com.dpsmpx.dppass.storage.PortableArchiveCipher
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
@@ -31,6 +33,46 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PortableSubscriptionArchiveTest {
+    @Test
+    fun portablePreferencesAreOptionalAndStrictlyTyped() {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val source = core(1)
+            val sub = assertNotNull(source.subscriptions.add("https://a.example.test/token", "A").valueOrNull())
+            val prefs = PortablePreferences(false, true, true)
+            val old = assertNotNull(source.subscriptions.exportPortable(password, false, null).valueOrNull())
+            assertNull(PortableSubscriptionArchive.inspect(old, password).valueOrNull()?.preferences)
+            val bytes = assertNotNull(source.subscriptions.exportPortable(password, false, null,
+                includeServiceProfiles = true, preferences = prefs).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
+            assertEquals(prefs, preview.preferences)
+            assertEquals(1, preview.serviceProfileCount)
+            assertEquals(prefs, preview.selectSources(setOf(sub.id)).valueOrNull()?.preferences)
+            val dest = core(2)
+            assertTrue(dest.subscriptions.restorePortableSources(preview, PortableRegistrationMode.NEW_REGISTRATION).isSuccess)
+            assertNull(dest.subscriptions.nextDueMillis())
+            val plain = assertNotNull(PortableArchiveCipher.open(bytes, password).valueOrNull())
+            try {
+                val text = plain.decodeToString()
+                val original = Json.write(prefs.toJson(), pretty = false)
+                assertTrue(original in text)
+                for (bad in listOf(
+                    original.replace("true", "1"),
+                    original.dropLast(1) + ",\"auto_switch\":true}",
+                    "{}",
+                )) {
+                    val modified = text.replace(original, bad).encodeToByteArray()
+                    val sealed = assertNotNull(PortableArchiveCipher.seal(modified, password).valueOrNull())
+                    assertIs<Outcome.Failure>(PortableSubscriptionArchive.inspect(sealed, password))
+                }
+            } finally {
+                plain.fill(0)
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
     @Test
     fun newInstallCanRestoreExistingRegistrationOnlyWithExplicitMode() {
         val password = "synthetic archive password".toCharArray()

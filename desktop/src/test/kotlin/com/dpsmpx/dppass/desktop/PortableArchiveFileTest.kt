@@ -1,6 +1,8 @@
 package com.dpsmpx.dppass.desktop
 
 import java.nio.file.Files
+import com.dpsmpx.dppass.connection.PortablePreferences
+import kotlin.test.assertEquals
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertFalse
@@ -8,6 +10,28 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PortableArchiveFileTest {
+    @Test
+    fun portablePreferencesPersistWithoutReplacingOtherSettings() {
+        val dir = Files.createTempDirectory("dppsub-prefs-test")
+        try {
+            val file = dir.resolve("prefs.properties").toFile()
+            val prefs = DesktopPrefs(file)
+            prefs.autoSwitch = true
+            val before = prefs.portablePreferences()
+            val next = PortablePreferences(false, true, true)
+            assertTrue(prefs.applyPortablePreferences(before, next))
+            assertEquals(next, DesktopPrefs(file).portablePreferences())
+            assertTrue(DesktopPrefs(file).autoSwitch)
+            assertFalse(prefs.applyPortablePreferences(before, before))
+            val invalid = DesktopPrefs(dir.resolve("absent").resolve("prefs").toFile())
+            val initial = invalid.portablePreferences()
+            assertFalse(invalid.applyPortablePreferences(initial, next))
+            assertEquals(initial, invalid.portablePreferences())
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
     @Test
     fun boundedReadAndNoOverwrite() {
         val dir = Files.createTempDirectory("dppsub-test")

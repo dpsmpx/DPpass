@@ -8,6 +8,7 @@ import com.dpsmpx.dppass.desktop.DesktopPrefs
 import com.dpsmpx.dppass.desktop.DesktopSession
 import com.dpsmpx.dppass.desktop.PortableArchiveFile
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.map
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -66,6 +67,7 @@ internal class PortableArchiveFlow(
         }.toMap()
         val snapshot = JCheckBox("Включить принятые профили выбранного источника и их маршрутизацию/DNS", true)
         val serviceProfiles = JCheckBox("Включить пользовательские профили сервисов (без обучения и согласий)")
+        val preferences = JCheckBox("Включить общие пользовательские настройки")
         val chooser = chooser().apply { selectedFile = File("dppass-subscriptions.dppsub") }
         if (chooser.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return
         val selected = chooser.selectedFile
@@ -87,6 +89,7 @@ internal class PortableArchiveFlow(
             add(include)
             add(snapshot)
             add(serviceProfiles)
+            add(preferences)
         }
         val confirmed = confirm(form, "Экспорт архива")
         val password = first.password
@@ -110,11 +113,12 @@ internal class PortableArchiveFlow(
         val includeRegistration = include.isSelected
         val includeSnapshot = snapshot.isSelected
         val includeServiceProfiles = serviceProfiles.isSelected
+        val portablePreferences = prefs.portablePreferences().takeIf { preferences.isSelected }
         busy = true
         scope.launch(Edt, start = CoroutineStart.UNDISPATCHED) {
             try {
                 val ok = withContext(Dispatchers.IO) {
-                    val result = graph.core.subscriptions.exportPortable(password, includeRegistration, preferred, ids, includeSnapshot, includeServiceProfiles)
+                    val result = graph.core.subscriptions.exportPortable(password, includeRegistration, preferred, ids, includeSnapshot, includeServiceProfiles, portablePreferences)
                     val bytes = result.valueOrNull() ?: return@withContext false
                     try {
                         PortableArchiveFile.writeNew(target.toPath(), bytes)
@@ -167,18 +171,43 @@ internal class PortableArchiveFlow(
     }
 
     private suspend fun chooseImport(preview: PortableSubscriptionPreview) {
-        if (preview.serviceProfileCount == 0) {
+        if (preview.serviceProfileCount == 0 && preview.preferences == null) {
             preview(preview)
             return
         }
-        val choices = arrayOf("Подписки", "Профили сервисов", "Отмена")
-        when (JOptionPane.showOptionDialog(parent,
+        val choices = mutableListOf("Подписки")
+        if (preview.serviceProfileCount > 0) choices += "Профили сервисов"
+        if (preview.preferences != null) choices += "Общие настройки"
+        choices += "Отмена"
+        val choice = JOptionPane.showOptionDialog(parent,
             "Выберите отдельную операцию восстановления.", TITLE,
-            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, choices, choices[0],
-        )) {
-            0 -> preview(preview)
-            1 -> previewServiceProfiles(preview)
+            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, choices.toTypedArray(), choices[0],
+        )
+        when (choices.getOrNull(choice)) {
+            "Подписки" -> preview(preview)
+            "Профили сервисов" -> previewServiceProfiles(preview)
+            "Общие настройки" -> previewPreferences(preview)
         }
+    }
+
+    private suspend fun previewPreferences(preview: PortableSubscriptionPreview) {
+        val imported = preview.preferences ?: return
+        val current = prefs.portablePreferences()
+        fun flag(value: Boolean) = if (value) "Вкл." else "Выкл."
+        val message = "Проверка сети: ${flag(current.checkOnNetworkChange)} → ${flag(imported.checkOnNetworkChange)}\n" +
+            "Разбиение ClientHello: ${flag(current.splitClientHello)} → ${flag(imported.splitClientHello)}\n" +
+            "Экспериментальные функции: ${flag(current.desyncExperiment)} → ${flag(imported.desyncExperiment)}\n" +
+            "Настройки вступят в силу при следующем подключении. Согласия и маршруты не переносятся."
+        if (!confirm(note(message), "Импорт общих настроек")) return
+        val result = withContext(NonCancellable + Dispatchers.IO) {
+            session.withArchiveImport {
+                if (prefs.applyPortablePreferences(current, imported)) Outcome.Success(Unit)
+                else Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "настройки изменились или не сохранены")
+            }
+        }
+        changed()
+        info(if (result.isSuccess) "Общие настройки сохранены."
+            else "Настройки не сохранены. Проверьте состояние подключения и повторите импорт.")
     }
 
     private suspend fun previewServiceProfiles(preview: PortableSubscriptionPreview) {

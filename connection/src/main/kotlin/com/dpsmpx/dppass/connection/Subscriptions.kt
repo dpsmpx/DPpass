@@ -195,6 +195,7 @@ class SubscriptionService(
         sourceIds: Set<SubscriptionId>? = null,
         includeAcceptedConfig: Boolean = true,
         includeServiceProfiles: Boolean = false,
+        preferences: PortablePreferences? = null,
     ): Outcome<ByteArray> {
         val ids = sourceIds?.toSet()
         val snapshot = mutate {
@@ -208,7 +209,7 @@ class SubscriptionService(
             checkNotNull(read.valueOrNull()).profiles
         } else null
         return PortableSubscriptionArchive.export(
-            subscriptions, activation, selected, includeRegistration, password, ids, includeAcceptedConfig, serviceProfiles,
+            subscriptions, activation, selected, includeRegistration, password, ids, includeAcceptedConfig, serviceProfiles, preferences,
         )
     }
 

@@ -10,6 +10,7 @@ import android.widget.EditText
 import android.widget.ScrollView
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.ui.Ui
+import com.dpsmpx.dppass.connection.PortablePreferences
 import com.dpsmpx.dppass.connection.PortableRegistrationMode
 import com.dpsmpx.dppass.connection.PortableSubscriptionArchive
 import com.dpsmpx.dppass.connection.PortableSubscriptionPreview
@@ -83,6 +84,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         }.toMap()
         val snapshot = check(R.string.portable_export_snapshot).apply { isChecked = true }
         val serviceProfiles = check(R.string.portable_export_service_profiles)
+        val preferences = check(R.string.portable_export_preferences)
         val first = passwordField(R.string.portable_password)
         val second = passwordField(R.string.portable_repeat)
         val include = check(R.string.portable_include_id)
@@ -96,6 +98,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
             addView(include)
             addView(snapshot)
             addView(serviceProfiles)
+            addView(preferences)
         }
         show(AlertDialog.Builder(host).setTitle(R.string.portable_export).setView(ScrollView(host).apply { addView(body) })
             .setPositiveButton(R.string.action_save) { _, _ ->
@@ -113,7 +116,8 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
                     if (ids.isEmpty()) {
                         p.fill('\u0000')
                         host.toast(host.getString(R.string.portable_select_at_least_one))
-                    } else createExport(p, include.isChecked, ids, snapshot.isChecked, serviceProfiles.isChecked)
+                    } else createExport(p, include.isChecked, ids, snapshot.isChecked, serviceProfiles.isChecked,
+                        host.prefs.portablePreferences().takeIf { preferences.isChecked })
                 }
             }.setNegativeButton(android.R.string.cancel, null))
         dialog?.setOnDismissListener { first.text.clear(); second.text.clear() }
@@ -121,6 +125,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
 
     private fun createExport(
         password: CharArray, include: Boolean, ids: Set<SubscriptionId>, snapshot: Boolean, serviceProfiles: Boolean,
+        preferences: PortablePreferences?,
     ) {
         val graph = host.graph
         if (graph == null || busy || closed || AppGraph.storageRecovery.blocked()) {
@@ -132,7 +137,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         host.scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    graph.core.subscriptions.exportPortable(password, include, selected, ids, snapshot, serviceProfiles)
+                    graph.core.subscriptions.exportPortable(password, include, selected, ids, snapshot, serviceProfiles, preferences)
                 }
                 if (closed || AppGraph.storageRecovery.blocked() || host.graph !== graph) return@launch
                 when (result) {
@@ -254,15 +259,56 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
 
     /** Independent transactions: importing profiles never writes the subscription book. */
     private fun chooseImport(preview: PortableSubscriptionPreview) {
-        if (preview.serviceProfileCount == 0) {
+        if (preview.serviceProfileCount == 0 && preview.preferences == null) {
             preview(preview)
             return
         }
-        val choices = arrayOf(host.getString(R.string.portable_import_subscriptions),
-            host.getString(R.string.portable_import_service_profiles))
-        show(AlertDialog.Builder(host).setTitle(R.string.portable_import_kind).setItems(choices) { _, i ->
-            if (i == 0) preview(preview) else previewServiceProfiles(preview)
-        }.setNegativeButton(android.R.string.cancel, null))
+        val choices = mutableListOf(R.string.portable_import_subscriptions)
+        if (preview.serviceProfileCount > 0) choices += R.string.portable_import_service_profiles
+        if (preview.preferences != null) choices += R.string.portable_import_preferences
+        show(AlertDialog.Builder(host).setTitle(R.string.portable_import_kind)
+            .setItems(choices.map { host.getString(it) }.toTypedArray()) { _, i ->
+                when (choices[i]) {
+                    R.string.portable_import_subscriptions -> preview(preview)
+                    R.string.portable_import_service_profiles -> previewServiceProfiles(preview)
+                    R.string.portable_import_preferences -> previewPreferences(preview)
+                }
+            }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun previewPreferences(preview: PortableSubscriptionPreview) {
+        val imported = preview.preferences ?: return failure()
+        val current = host.prefs.portablePreferences()
+        fun flag(value: Boolean) = host.getString(if (value) R.string.portable_flag_on else R.string.portable_flag_off)
+        val message = host.getString(R.string.portable_preferences_review,
+            flag(current.checkOnNetworkChange), flag(imported.checkOnNetworkChange),
+            flag(current.splitClientHello), flag(imported.splitClientHello),
+            flag(current.desyncExperiment), flag(imported.desyncExperiment))
+        show(AlertDialog.Builder(host).setTitle(R.string.portable_import_preferences).setMessage(message)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                if (closed || busy || !AppGraph.storageRecovery.acquireArchiveImport(TunnelState.status.value)) {
+                    host.toast(host.getString(R.string.portable_busy))
+                } else {
+                    busy = true
+                    host.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            val ok = withContext(NonCancellable + Dispatchers.IO) {
+                                try {
+                                    host.prefs.applyPortablePreferences(current, imported)
+                                } finally {
+                                    AppGraph.storageRecovery.releaseArchiveImport()
+                                }
+                            }
+                            if (!closed) {
+                                host.toast(host.getString(if (ok) R.string.portable_preferences_done else R.string.portable_preferences_failed))
+                                host.changed()
+                            }
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            }.setNegativeButton(android.R.string.cancel, null))
     }
 
     private fun previewServiceProfiles(preview: PortableSubscriptionPreview) {

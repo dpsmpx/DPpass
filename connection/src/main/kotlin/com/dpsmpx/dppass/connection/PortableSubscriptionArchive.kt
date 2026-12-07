@@ -6,6 +6,7 @@ import com.dpsmpx.dppass.config.ConfigWriter
 import com.dpsmpx.dppass.core.DisplayName
 import com.dpsmpx.dppass.core.Json
 import com.dpsmpx.dppass.core.JsonArray
+import com.dpsmpx.dppass.core.JsonBool
 import com.dpsmpx.dppass.core.JsonObject
 import com.dpsmpx.dppass.core.JsonString
 import com.dpsmpx.dppass.core.ProfileId
@@ -32,6 +33,7 @@ class PortableSubscriptionPreview internal constructor(
     internal val acceptedSubscription: SubscriptionId?,
     val selectedProfile: ProfileId?,
     internal val serviceProfileState: ServiceProfileState? = null,
+    val preferences: PortablePreferences? = null,
 ) {
     val serviceProfileCount: Int get() = serviceProfileState?.profiles?.size ?: 0
     val serviceProfileChoices: List<PortableServiceProfileChoice>
@@ -66,6 +68,7 @@ class PortableSubscriptionPreview internal constructor(
             acceptedSubscription.takeIf { keepAccepted },
             selectedProfile.takeIf { keepAccepted },
             serviceProfileState,
+            preferences,
         ))
     }
 
@@ -77,6 +80,30 @@ class PortableSubscriptionPreview internal constructor(
 
     override fun toString(): String =
         "PortableSubscriptionPreview(subscriptions=$subscriptionCount, registrations=$registrationCount, profiles=$acceptedProfileCount)"
+}
+
+/** Cross-platform allowlist. No credentials, device IDs or runtime consent. */
+data class PortablePreferences(
+    val checkOnNetworkChange: Boolean,
+    val splitClientHello: Boolean,
+    val desyncExperiment: Boolean,
+) {
+    internal fun toJson(): JsonObject = Json.obj(
+        "check_on_network_change" to Json.bool(checkOnNetworkChange),
+        "split_client_hello" to Json.bool(splitClientHello),
+        "desync_experiment" to Json.bool(desyncExperiment),
+    )
+
+    internal companion object {
+        fun parse(value: JsonObject): PortablePreferences {
+            require(value.fields.keys == setOf("check_on_network_change", "split_client_hello", "desync_experiment"))
+            return PortablePreferences(
+                (value["check_on_network_change"] as JsonBool).value,
+                (value["split_client_hello"] as JsonBool).value,
+                (value["desync_experiment"] as JsonBool).value,
+            )
+        }
+    }
 }
 
 /** Explicit user-authored profile labels, not learned observations. */
@@ -126,6 +153,7 @@ object PortableSubscriptionArchive {
     private const val FORMAT = "dppass.portable-subscriptions"
     private const val VERSION = 1
     private const val VERSION_WITH_SERVICE_PROFILES = 2
+    private const val VERSION_WITH_PREFERENCES = 3
 
     internal fun restoredSource(id: SubscriptionId): String = "portable-subscription:${id.value}"
 
@@ -138,6 +166,7 @@ object PortableSubscriptionArchive {
         sourceIds: Set<SubscriptionId>? = null,
         includeAcceptedConfig: Boolean = true,
         serviceProfiles: List<AdaptiveConnectionProfile>? = null,
+        preferences: PortablePreferences? = null,
     ): Outcome<ByteArray> {
         return try {
             val ids = sourceIds?.toSet() ?: state.items.map { it.id }.toSet()
@@ -168,12 +197,17 @@ object PortableSubscriptionArchive {
             }
             val document = Json.obj(
                 "format" to Json.str(FORMAT),
-                "version" to Json.num(if (portableProfiles == null) VERSION else VERSION_WITH_SERVICE_PROFILES),
+                "version" to Json.num(when {
+                    preferences != null -> VERSION_WITH_PREFERENCES
+                    portableProfiles != null -> VERSION_WITH_SERVICE_PROFILES
+                    else -> VERSION
+                }),
                 "subscriptions" to Json.parse(SubscriptionCodec.write(clean)),
                 "accepted_subscription" to accepted?.let { Json.str(source?.id?.value) },
                 "accepted_config" to accepted?.let { ConfigWriter.toJson(it, ConfigWriter.Mode.FULL) },
                 "selected_profile" to chosen?.let { Json.str(it.value) },
                 "service_profiles" to portableProfiles,
+                "preferences" to preferences?.toJson(),
             )
             val bytes = Json.write(document, pretty = false).encodeToByteArray()
             try {
@@ -244,11 +278,14 @@ object PortableSubscriptionArchive {
         val root = Json.parse(bytes.decodeToString(throwOnInvalidSequence = true)) as JsonObject
         require(root["format"] == JsonString(FORMAT))
         val version = root["version"]
-        require(version == Json.num(VERSION) || version == Json.num(VERSION_WITH_SERVICE_PROFILES))
+        val withPreferences = version == Json.num(VERSION_WITH_PREFERENCES)
         val withProfiles = version == Json.num(VERSION_WITH_SERVICE_PROFILES)
+        require(version == Json.num(VERSION) || withProfiles || withPreferences)
         require(root.fields.keys.all { it in setOf("format", "version", "subscriptions", "accepted_subscription", "accepted_config", "selected_profile") ||
-            (withProfiles && it == "service_profiles") })
-        require(withProfiles == (root["service_profiles"] != null))
+            ((withProfiles || withPreferences) && it == "service_profiles") || (withPreferences && it == "preferences") })
+        require(withPreferences == (root["preferences"] != null))
+        require(!withProfiles || root["service_profiles"] != null)
+        val preferences = root["preferences"]?.let { PortablePreferences.parse(it as JsonObject) }
         val serviceProfiles = root["service_profiles"]?.let { value ->
             val encoded = Json.write(value, pretty = false).encodeToByteArray()
             try {
@@ -298,7 +335,7 @@ object PortableSubscriptionArchive {
         require(acceptedId == null || parsed.find(acceptedId) != null)
         val selected = root["selected_profile"]?.let { ProfileId((it as JsonString).value) }
         require(selected == null || config?.profiles?.any { it.id == selected } == true)
-        return PortableSubscriptionPreview(parsed, config, acceptedId, selected, serviceProfiles)
+        return PortableSubscriptionPreview(parsed, config, acceptedId, selected, serviceProfiles, preferences)
     }
 
     private fun invalid(): Outcome.Failure =
