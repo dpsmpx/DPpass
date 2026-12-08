@@ -37,6 +37,57 @@ class ServiceProfileEditorTest {
     }
 
     @Test
+    fun duplicateKeepsOriginalSelectedAndCopiesOnlyAuthoredPolicy() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val edited = assertNotNull(e.editGroup(start, "games", "Games", ServiceAccess.BLOCK,
+            ServiceStrategy.LOW_LATENCY, 70, "domain=a.example").valueOrNull())
+        val learning = assertNotNull(e.learning(edited, true).valueOrNull())
+        val alternatives = assertNotNull(e.alternatives(learning, true).valueOrNull())
+        val automatic = assertNotNull(e.automatic(alternatives, true).valueOrNull())
+        assertTrue(automatic.automaticAdaptationEnabled)
+        val copied = assertNotNull(e.duplicate(automatic, " Copy ").valueOrNull())
+        val original = assertNotNull(e.active(automatic))
+        val copy = copied.profiles.last()
+        assertEquals(automatic.revision + 1, copied.revision)
+        assertEquals(automatic.activeId, copied.activeId)
+        assertEquals(original, e.active(copied))
+        assertTrue(copy.id != original.id)
+        assertEquals(original.copy(id = copy.id, name = "Copy"), copy)
+        assertTrue(copied.learningEnabled)
+        assertTrue(copied.alternativeProbesEnabled)
+        assertFalse(copied.automaticAdaptationEnabled)
+        assertEquals(copied, ServiceProfiles(blobs, clock).state().valueOrNull())
+        assertFalse(e.duplicate(automatic, "Stale").isSuccess)
+        val selected = assertNotNull(e.select(copied, copy.id).valueOrNull())
+        val changed = assertNotNull(e.editGroup(selected, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
+            ServiceStrategy.OFF, 0, "domain=b.example").valueOrNull())
+        assertEquals(original, changed.profiles.single { it.id == original.id })
+        assertTrue(changed.profiles.single { it.id == copy.id } != copy)
+    }
+
+    @Test
+    fun duplicateRejectsInvalidNamesAndCapacityWithoutWriting() {
+        val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+        val e = ServiceProfileEditor(service)
+        var state = assertNotNull(service.state().valueOrNull())
+        for (invalid in listOf(" ", "x".repeat(81))) {
+            assertFalse(e.duplicate(state, invalid).isSuccess)
+            assertEquals(state, service.state().valueOrNull())
+        }
+        repeat(ServiceProfileCodec.MAX_PROFILES - 1) { n ->
+            state = assertNotNull(e.duplicate(state, "Copy $n").valueOrNull())
+        }
+        assertEquals(ServiceProfileCodec.MAX_PROFILES, state.profiles.size)
+        assertEquals(state.profiles.size, state.profiles.map { it.id }.toSet().size)
+        assertFalse(e.duplicate(state, "Overflow").isSuccess)
+        assertEquals(state, service.state().valueOrNull())
+    }
+
+    @Test
     fun splitAndMergePreserveRulesAndPolicyWithAtomicRevision() {
         val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
         val e = ServiceProfileEditor(service)

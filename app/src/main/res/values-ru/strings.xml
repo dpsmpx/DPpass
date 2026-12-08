@@ -1351,6 +1351,8 @@
     <string name="service_firewall_pending">Есть неприменённые изменения.</string>
     <string name="service_switch">Выбрать профиль</string>
     <string name="service_create">Создать профиль</string>
+    <string name="service_duplicate">Копировать профиль</string>
+    <string name="service_duplicate_note">Создать независимую копию правил и групп? Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена.</string>
     <string name="service_rename">Переименовать профиль</string>
     <string name="service_remove">Удалить текущий профиль?</string>
     <string name="service_learning_on">Включить локальное обучение</string>

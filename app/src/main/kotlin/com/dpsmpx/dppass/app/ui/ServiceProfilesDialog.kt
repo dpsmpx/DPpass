@@ -289,6 +289,13 @@ class ServiceProfilesDialog(private val host: Host) {
                 .setItems(labels) { _, i -> save { editor.select(state, state.profiles[i].id) } })
         }
         actions += label(R.string.service_create) to { nameDialog(R.string.service_create, "") { name -> save { editor.create(state, name) } } }
+        if (state.profiles.size < com.dpsmpx.dppass.connection.ServiceProfileCodec.MAX_PROFILES) {
+            actions += label(R.string.service_duplicate) to {
+                confirm(R.string.service_duplicate_note) {
+                    nameDialog(R.string.service_duplicate, "") { name -> save { editor.duplicate(state, name) } }
+                }
+            }
+        }
         actions += label(R.string.service_rename) to { nameDialog(R.string.service_rename, active.name) { name -> save { editor.rename(state, name) } } }
         if (state.profiles.size > 1) actions += label(R.string.service_remove) to {
             confirm(R.string.service_remove) { save { editor.remove(state) } }

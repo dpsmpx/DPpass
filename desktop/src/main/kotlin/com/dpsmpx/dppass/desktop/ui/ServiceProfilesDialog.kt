@@ -322,6 +322,13 @@ class ServiceProfilesDialog(
             if (selected >= 0) save { editor.select(s, s.profiles[selected].id) }
         }
         actions += "Создать профиль" to { name("Создать профиль", "")?.let { save { editor.create(s, it) } } }
+        if (s.profiles.size < com.dpsmpx.dppass.connection.ServiceProfileCodec.MAX_PROFILES) {
+            actions += "Копировать профиль" to {
+                if (confirm("Создать независимую копию правил и групп? Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена.")) {
+                    name("Копировать профиль", "")?.let { save { editor.duplicate(s, it) } }
+                }
+            }
+        }
         actions += "Переименовать профиль" to { name("Переименовать профиль", active.name)?.let { save { editor.rename(s, it) } } }
         if (s.profiles.size > 1) actions += "Удалить профиль" to {
             if (confirm("Удалить текущий профиль?")) save { editor.remove(s) }

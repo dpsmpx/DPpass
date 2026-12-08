@@ -1322,6 +1322,8 @@
     <string name="service_firewall_pending">Saved changes pending.</string>
     <string name="service_switch">Select profile</string>
     <string name="service_create">Create profile</string>
+    <string name="service_duplicate">Duplicate profile</string>
+    <string name="service_duplicate_note">Create an independent copy of rules and groups? The current profile stays selected. Observations will be reset and automatic adaptation disabled.</string>
     <string name="service_rename">Rename profile</string>
     <string name="service_remove">Delete current profile?</string>
     <string name="service_learning_on">Enable local learning</string>
