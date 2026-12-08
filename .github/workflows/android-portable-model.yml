@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PortableArchiveFlow.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/PersonalVpn*.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ServerAutoModel.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/Zapret2NeuralModel.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ModelJsonPreflight.kt'
