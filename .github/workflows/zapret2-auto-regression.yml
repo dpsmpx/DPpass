@@ -184,7 +184,14 @@ jobs:
           sudo unshare --net -- python3 ../localdpi/tests/root_packet_netns_test.py "$binary"
   v2fly-android-candidates:
     # B1 candidate artifacts only; never publish or package into a release.
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/b1-json-subscriptions' && github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.head_ref == 'feat/b1-json-subscriptions' ||
+        (github.head_ref == 'integration/dppass-debt-release-20261208' && github.base_ref == 'main'))) ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/integration/dppass-debt-release-20261208' &&
+       inputs.full_hostcheck)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -261,6 +268,9 @@ jobs:
           mkdir "$RUNNER_TEMP/personal-vpn-debug-apk"
           cp "$apk" "$RUNNER_TEMP/personal-vpn-debug-apk/DPpass-PersonalVPN-arm64-debug.apk"
           (cd "$RUNNER_TEMP/personal-vpn-debug-apk" && sha256sum DPpass-PersonalVPN-arm64-debug.apk > SHA256SUMS)
+          printf 'Commit: %s\nHead: %s\nActions run: %s/%s/actions/runs/%s\n' \
+            "$GITHUB_SHA" "${{ github.event.pull_request.head.sha || github.sha }}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" \
+            > "$RUNNER_TEMP/personal-vpn-debug-apk/BUILD_SOURCE.txt"
           # Separate build property and package: remove only the preceding APK
           # outputs, not the native build caches or source files.
           rm -rf app/build/outputs/apk/debug
@@ -268,6 +278,36 @@ jobs:
         with:
           name: personal-vpn-arm64-debug-apk
           path: ${{ runner.temp }}/personal-vpn-debug-apk/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Assemble matching personal VPN relay CLI distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci/gradle-resolution-retry.sh :cli:distZip
+          mapfile -d '' -t archives < <(find cli/build/distributions -maxdepth 1 -type f -name 'dppass-cli*.zip' -print0)
+          [[ ${#archives[@]} -eq 1 ]]
+          out="$RUNNER_TEMP/personal-vpn-relay-cli"
+          mkdir "$out"
+          cp -- "${archives[0]}" "$out/DPpass-Relay-CLI.zip"
+          # Validate ZIP integrity and the distribution entry points; do not
+          # start a relay or provision any credentials in CI.
+          python3 - "$out/DPpass-Relay-CLI.zip" <<'PY'
+          import sys
+          import zipfile
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              names = archive.namelist()
+              assert archive.testzip() is None
+              assert sum(name.endswith("/bin/dppass-cli") for name in names) == 1
+              assert sum(name.endswith("/bin/dppass-cli.bat") for name in names) == 1
+              assert any("/lib/" in name and name.endswith(".jar") for name in names)
+          PY
+          (cd "$out" && sha256sum DPpass-Relay-CLI.zip > SHA256SUMS)
+          cp -- "$RUNNER_TEMP/personal-vpn-debug-apk/BUILD_SOURCE.txt" "$out/BUILD_SOURCE.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: personal-vpn-relay-cli
+          path: ${{ runner.temp }}/personal-vpn-relay-cli/
           if-no-files-found: error
           retention-days: 7
       - name: Select ARM64 from the verified full ABI set
@@ -306,6 +346,7 @@ jobs:
           cp "$apk" "$RUNNER_TEMP/v2fly-debug-apk/DPpass-V2Fly-arm64-debug.apk"
           cp "$RUNNER_TEMP/v2fly-arm64/manifest.json" "$RUNNER_TEMP/v2fly-debug-apk/worker-manifest.json"
           (cd "$RUNNER_TEMP/v2fly-debug-apk" && sha256sum DPpass-V2Fly-arm64-debug.apk > SHA256SUMS)
+          cp -- "$RUNNER_TEMP/personal-vpn-debug-apk/BUILD_SOURCE.txt" "$RUNNER_TEMP/v2fly-debug-apk/BUILD_SOURCE.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: b2-arm64-instrumentation
@@ -342,7 +383,8 @@ jobs:
     # A branch run records its exact SHA in the full hostcheck report.
     if: >-
       (github.event_name == 'pull_request' &&
-       (github.head_ref == 'integration/dppass-0.8.3' || github.head_ref == 'codex/dppass-debt-release') &&
+       (github.head_ref == 'integration/dppass-0.8.3' || github.head_ref == 'codex/dppass-debt-release' ||
+        github.head_ref == 'integration/dppass-debt-release-20261208') &&
        github.event.pull_request.head.repo.full_name == github.repository &&
        github.base_ref == 'main') ||
       (github.event_name == 'workflow_dispatch' &&

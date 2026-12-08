@@ -166,3 +166,16 @@ dialog expires or the tunnel changes, repeat the explicit Connect
 action. Stop cancels pending consent; a delayed result is not reused
 for another request. On-device consent, stop and foreground lifecycle
 still require physical acceptance.
+
+## Matching CI candidate distribution
+
+The trusted integration PR to main now runs the existing Android
+candidate job. Download personal-vpn-arm64-debug-apk and
+personal-vpn-relay-cli from the same successful Actions run.
+Verify SHA256SUMS and matching BUILD_SOURCE.txt (merge checkout SHA,
+PR head SHA and run URL); unpack the CLI only on the owned test host.
+The CLI ZIP includes the existing JVM launchers and libraries, not a
+configured TLS identity, running service, or issued pair. Use the actual
+ZIP file as the relay_distribution artifact in the B5 field journal.
+These short-retention debug/test artifacts do not authorize deployment
+or release.
