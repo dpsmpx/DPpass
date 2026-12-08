@@ -121,11 +121,14 @@ func probeServiceHTTPSVia(token int64, host, tag string, maxBytes int, timeout t
 		ctx = context.WithValue(ctx, serviceProbeContextKey{}, true)
 		ctx = session.ContextWithInbound(ctx, &session.Inbound{Tag: localTag})
 		ctx = session.ContextWithOutbounds(ctx, []*session.Outbound{ob})
+		// Incumbent and alternatives both require a base proxy decision
+		// BEFORE I/O. Automatic probes must not even perform a direct TLS
+		// handshake for destinations governed by DIRECT or BLOCK.
+		d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher)
+		if !ok || !d.serviceCandidateAllowed(ctx, dest, tag) || ctx.Err() != nil {
+			return nil, nil, errServiceAdmission
+		}
 		if tag != proxyTag {
-			d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher)
-			if !ok || !d.serviceCandidateAllowed(ctx, dest, tag) || ctx.Err() != nil {
-				return nil, nil, errServiceAdmission
-			}
 			// Only the internal probe context may force this reserved outbound.
 			// Dispatch still performs live admission, including revocation.
 			ctx = session.SetForcedOutboundTagToContext(ctx, tag)

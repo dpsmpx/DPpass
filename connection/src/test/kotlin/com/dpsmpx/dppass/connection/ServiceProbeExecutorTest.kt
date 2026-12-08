@@ -58,6 +58,8 @@ class ServiceProbeExecutorTest {
                                 private val alternatives: List<CompiledServiceCandidate> = emptyList()) : EngineSession, ServiceProbeEngineSession, ServiceRouteEngineSession {
         override val compiled = CompiledConfig("test", "1", id, "{}", "synthetic-${id.value}", alternatives)
         val candidateCalls = mutableListOf<ProfileId>()
+        val mainCalls = mutableListOf<String>()
+        val alternateHosts = mutableListOf<String>()
         val routes = mutableMapOf<String, ProfileId>()
         var routeWrites = 0
         var routeRemovalFails = false
@@ -81,12 +83,15 @@ class ServiceProbeExecutorTest {
         override fun state() = state
         override fun stats() = TrafficStats(0, 0)
         override fun serviceProbeAvailable() = state == EngineState.RUNNING
-        override suspend fun measureServiceEndpoint(host: String, maxBytes: Int, timeoutMillis: Long) =
-            ServiceEndpointMeasurement(latency, 128)
+        override suspend fun measureServiceEndpoint(host: String, maxBytes: Int, timeoutMillis: Long): ServiceEndpointMeasurement {
+            mainCalls += host
+            return ServiceEndpointMeasurement(latency, 128)
+        }
         override fun serviceCandidates() = alternatives.takeIf { serviceProbeAvailable() }.orEmpty()
         override suspend fun measureServiceCandidate(candidate: ProfileId, host: String, maxBytes: Int, timeoutMillis: Long): ServiceEndpointMeasurement? {
             if (serviceCandidates().none { it.profileId == candidate }) return null
             candidateCalls += candidate
+            alternateHosts += host
             return ServiceEndpointMeasurement(50, 128)
         }
         override suspend fun stop() { state = EngineState.STOPPED }
@@ -104,6 +109,94 @@ class ServiceProbeExecutorTest {
     }
 
     private fun success() = ServiceProbeOutcome(ServiceProbeResult.VERIFIED_SUCCESS, 50, 128)
+
+    @Test
+    fun automaticPairUsesOnlyExactDomainsAndAppliesOnceAfterTenProbes() = runBlocking {
+        assertTrue(profiles.replace(0, "p1", listOf(profile), true,
+            alternativeProbesEnabled = true, automaticAdaptationEnabled = true).isSuccess)
+        // The first edit installs a different profile and deliberately cannot
+        // grant automatic consent. Review that exact persisted revision.
+        val configured = assertNotNull(profiles.state().valueOrNull())
+        assertFalse(configured.automaticAdaptationEnabled)
+        val enabled = assertNotNull(ServiceProfileEditor(profiles).automatic(configured, true).valueOrNull())
+        assertTrue(enabled.automaticAdaptationEnabled)
+        val a = CompiledServiceCandidate(ProfileId("alternate-a"), "dppass:service-probe:0", "sha-a")
+        val b = CompiledServiceCandidate(ProfileId("alternate-b"), "dppass:service-probe:1", "sha-b")
+        val active = Session(candidate, 250, listOf(a, b))
+        val owner = ServiceProbeController(profiles, scheduler, executor, configurationRevision = { 3L }, clock = clock)
+        owner.bind(active) { scope }
+        assertEquals(ServiceAutomaticState.ENABLED, owner.automaticState())
+        repeat(10) { index ->
+            assertTrue(owner.automaticDue(active))
+            assertEquals(ServiceProbeRequestStatus.RECORDED, owner.automaticStep(active)?.status)
+            assertFalse(owner.automaticDue(active))
+            assertNull(owner.automaticStep(active))
+            if (index < 9) assertTrue(active.routes.isEmpty())
+            clock.advance(ServiceProbeController.AUTO_INTERVAL_MILLIS)
+        }
+        assertEquals(List(5) { "game.example" }, active.mainCalls)
+        assertEquals(List(5) { "game.example" }, active.alternateHosts)
+        assertEquals(List(5) { a.profileId }, active.candidateCalls)
+        assertEquals(a.profileId, active.routes["game.example"])
+        assertTrue(owner.routeStatuses().single().automatic)
+        assertEquals(1, active.routeWrites)
+        assertNull(owner.automaticStep(active))
+        // Restore base routes suppresses automatic mode for this reviewed revision.
+        assertTrue(owner.clearRoutes())
+        assertTrue(active.routes.isEmpty())
+        assertEquals(ServiceAutomaticState.PAUSED, owner.automaticState())
+        clock.advance(ServiceProbeScheduler.HOUR)
+        assertNull(owner.automaticStep(active))
+        assertEquals(5, active.candidateCalls.size)
+    }
+
+    @Test
+    fun automaticPairSharesManualBudgetAndDoesNotRunWithoutSeparateConsent() = runBlocking {
+        assertTrue(profiles.replace(0, "p1", listOf(profile), true, alternativeProbesEnabled = true).isSuccess)
+        val a = CompiledServiceCandidate(ProfileId("alternate-a"), "dppass:service-probe:0", "sha-a")
+        val active = Session(candidate, 250, listOf(a))
+        val owner = ServiceProbeController(profiles, scheduler, executor, configurationRevision = { 3L }, clock = clock)
+        owner.bind(active) { scope }
+        assertEquals(ServiceAutomaticState.OFF, owner.automaticState())
+        assertNull(owner.automaticStep(active))
+        repeat(3) {
+            assertEquals(ServiceProbeRequestStatus.RECORDED, owner.run(owner.choices(1).single()).status)
+            clock.advance(61_000)
+        }
+        val saved = assertNotNull(profiles.state().valueOrNull())
+        assertTrue(ServiceProfileEditor(profiles).automatic(saved, true).isSuccess)
+        // The shared hourly spending is not reset when consent changes.
+        assertEquals(ServiceAutomaticState.ENABLED, owner.automaticState())
+        assertNull(owner.automaticStep(active))
+        assertTrue(active.candidateCalls.isEmpty())
+        clock.advance(ServiceProbeScheduler.HOUR)
+        assertEquals(ServiceProbeRequestStatus.RECORDED, owner.automaticStep(active)?.status)
+        assertEquals(4, active.mainCalls.size)
+    }
+
+    @Test
+    fun automaticRevocationDuringIoPreventsRecordingAndNextRequest() = runBlocking {
+        assertTrue(profiles.replace(0, "p1", listOf(profile), true, alternativeProbesEnabled = true).isSuccess)
+        val saved = assertNotNull(profiles.state().valueOrNull())
+        val enabled = assertNotNull(ServiceProfileEditor(profiles).automatic(saved, true).valueOrNull())
+        val alt = CompiledServiceCandidate(ProfileId("alternate"), "dppass:service-probe:0", "sha")
+        val active = Session(candidate, 250, listOf(alt))
+        var calls = 0
+        val owner = ServiceProbeController(profiles, scheduler, executor,
+            transport = ServiceProbeTransport { _, _, _, _ ->
+                calls++
+                assertTrue(ServiceProfileEditor(profiles).automatic(enabled, false).isSuccess)
+                success()
+            }, configurationRevision = { 3L }, clock = clock)
+        owner.bind(active) { scope }
+        assertEquals(ServiceProbeRequestStatus.STALE, owner.automaticStep(active)?.status)
+        assertEquals(ServiceAutomaticState.OFF, owner.automaticState())
+        clock.advance(61_000)
+        assertNull(owner.automaticStep(active))
+        assertEquals(1, calls)
+        assertTrue(active.routes.isEmpty())
+        assertTrue(active.candidateCalls.isEmpty())
+    }
 
     @Test
     fun temporaryRouteRequiresFreshEvidenceAndRevokesOnNetworkChange() = runBlocking {

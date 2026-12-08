@@ -1295,6 +1295,13 @@
     <string name="service_batch_stopping">Остановка после текущей пробы…</string>
     <string name="service_batch_complete">Серия измерений завершена.</string>
     <string name="service_batch_cancelled">Серия измерений остановлена.</string>
+    <string name="service_auto_off">Автоадаптация: выключена (включить)</string>
+    <string name="service_auto_paused">Автоадаптация: приостановлена (выключить)</string>
+    <string name="service_auto_waiting">Автоадаптация: ждёт локальную сессию (выключить)</string>
+    <string name="service_auto_enabled">Автоадаптация: разрешена (выключить)</string>
+    <string name="service_auto_route">автоматически</string>
+    <string name="service_auto_cleared">Базовые маршруты восстановлены. Автоадаптация приостановлена до повторного согласия или перезапуска процесса.</string>
+    <string name="service_auto_consent">Разрешить автоматические HTTPS HEAD-пробы только явно настроенных точных доменов LOW_LATENCY и временные маршруты при подтверждённом преимуществе? Одна пара серверов за час, по пять проб на каждый, не чаще одного запроса за 30 секунд. До 160 КиБ TLS-потока автоматических проб в час, общий лимит с ручными — 192 КиБ; DNS и накладные расходы не включены. Только обычный локальный Xray. Новые подходящие TLS TCP/443 потоки могут направляться через альтернативу до 5 минут. Основной сервер и DIRECT/BLOCK не меняются. Правка профиля отзывает согласие.</string>
     <string name="service_route_apply">Временно применить</string>
     <string name="service_route_title">Временные маршруты сервисов</string>
     <string name="service_route_confirm">Направлять новые TLS TCP/443 соединения к %1$s через %2$s до %3$d секунд? Только точные доменные назначения с совпадающим TLS SNI. DIRECT и BLOCK имеют приоритет. Существующие потоки и основной сервер не меняются.</string>

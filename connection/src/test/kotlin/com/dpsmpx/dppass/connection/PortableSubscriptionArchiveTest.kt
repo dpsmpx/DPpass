@@ -265,6 +265,8 @@ class PortableSubscriptionArchiveTest {
             val sub = assertNotNull(original.subscriptions.add("https://a.example.test/token", "A").valueOrNull())
             val profile = AdaptiveConnectionProfile.defaults("games-test", "Games test")
             assertTrue(original.serviceProfiles.replace(0, profile.id, listOf(profile), true, true, true).isSuccess)
+            val configured = assertNotNull(original.serviceProfiles.state().valueOrNull())
+            assertTrue(ServiceProfileEditor(original.serviceProfiles).automatic(configured, true).valueOrNull()!!.automaticAdaptationEnabled)
 
             val legacy = assertNotNull(original.subscriptions.exportPortable(password, false, null).valueOrNull())
             val oldPreview = assertNotNull(PortableSubscriptionArchive.inspect(legacy, password).valueOrNull())
@@ -281,6 +283,10 @@ class PortableSubscriptionArchiveTest {
             assertFalse(projected.learningEnabled)
             assertFalse(projected.firewallEnabled)
             assertFalse(projected.alternativeProbesEnabled)
+            assertFalse(projected.automaticAdaptationEnabled)
+            val portable = assertNotNull(ServiceProfileCodec.encodePortable(projected).valueOrNull()).decodeToString()
+            assertTrue(portable.contains("\"version\":3"))
+            assertFalse(portable.contains("automatic_adaptation"))
 
             val destination = core(2)
             assertTrue(destination.subscriptions.restorePortableSources(preview, PortableRegistrationMode.NEW_REGISTRATION).isSuccess)

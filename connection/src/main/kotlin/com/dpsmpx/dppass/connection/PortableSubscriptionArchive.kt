@@ -194,7 +194,7 @@ object PortableSubscriptionArchive {
             val chosen = selected?.takeIf { id -> accepted?.profiles?.any { it.id == id } == true }
             val portableProfiles = serviceProfiles?.let { profiles ->
                 val projection = ServiceProfileState(activeId = profiles.first().id, profiles = profiles)
-                val encoded = checkNotNull(ServiceProfileCodec.encode(projection).valueOrNull())
+                val encoded = checkNotNull(ServiceProfileCodec.encodePortable(projection).valueOrNull())
                 try {
                     Json.parse(encoded.decodeToString(throwOnInvalidSequence = true))
                 } finally {
@@ -303,8 +303,9 @@ object PortableSubscriptionArchive {
             try {
                 val state = checkNotNull(ServiceProfileCodec.decode(encoded).valueOrNull())
                 require(state.revision == 0L && state.activeId == state.profiles.first().id &&
-                    !state.learningEnabled && !state.firewallEnabled && !state.alternativeProbesEnabled)
-                val canonical = checkNotNull(ServiceProfileCodec.encode(state).valueOrNull())
+                    !state.learningEnabled && !state.firewallEnabled && !state.alternativeProbesEnabled &&
+                    !state.automaticAdaptationEnabled)
+                val canonical = checkNotNull(ServiceProfileCodec.encodePortable(state).valueOrNull())
                 try {
                     require(value == Json.parse(canonical.decodeToString(throwOnInvalidSequence = true)))
                 } finally {

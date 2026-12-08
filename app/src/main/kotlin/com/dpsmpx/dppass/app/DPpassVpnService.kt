@@ -1994,8 +1994,14 @@ class DPpassVpnService : VpnService() {
             var lastStages = initialStages
             var autoBaseline = initialAuto
             var ticks = 0L
+            var automaticProbe: Job? = null
             while (isActive) {
                 core.serviceProbeController.reconcileRoutes()
+                if (automaticProbe?.isActive != true && core.serviceProbeController.automaticDue(session)) {
+                    // A child of the owning ticker; no blocking the stats/
+                    // notification loop and no detached background worker.
+                    automaticProbe = launch(Dispatchers.IO) { core.serviceProbeController.automaticStep(session) }
+                }
                 val stats = session.stats()
                 firstDownstream?.observe(Clock.MONOTONIC.nowMillis(), stats.downlinkBytes)?.let { sample ->
                     timing.reportDownstream(sample)

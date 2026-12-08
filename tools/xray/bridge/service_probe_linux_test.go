@@ -102,7 +102,10 @@ func TestServiceCandidateRequiresBaseProxyAndCurrentAdmission(t *testing.T) {
 	for _, host := range []string{"direct.example", "block.example", "denied.example"} {
 		if allowed(host, "dppass:service-probe:0", true) { t.Fatal("non-proxy or denied route allowed") }
 		if result := ProbeServiceCandidateHTTPS(ServiceProbeToken(), host, 0, 1024, time.Second); result.Verified || result.Bytes != 0 {
-			t.Fatalf("unexpected I/O: %+v", result)
+			t.Fatalf("unexpected candidate I/O: %+v", result)
+		}
+		if result := ProbeServiceHTTPS(ServiceProbeToken(), host, 1024, time.Second); result.Verified || result.Bytes != 0 {
+			t.Fatalf("unexpected incumbent I/O: %+v", result)
 		}
 	}
 	if allowed("allowed.example", "dppass:service-probe:1", true) || allowed("allowed.example", "dppass:service-probe:0", false) {

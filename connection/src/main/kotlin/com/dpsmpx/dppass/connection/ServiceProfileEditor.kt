@@ -39,6 +39,10 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
     fun alternatives(s: ServiceProfileState, on: Boolean) =
         service.replace(s.revision, s.activeId, s.profiles, s.learningEnabled, alternativeProbesEnabled = on)
 
+    /** Separate opt-in to bounded network probes and automatic temporary routes. */
+    fun automatic(s: ServiceProfileState, on: Boolean) =
+        service.replace(s.revision, s.activeId, s.profiles, s.learningEnabled, automaticAdaptationEnabled = on)
+
     fun create(s: ServiceProfileState, name: String): Outcome<ServiceProfileState> {
         val p = AdaptiveConnectionProfile.defaults(id("p"), name.trim())
         return service.replace(s.revision, p.id, s.profiles + p, s.learningEnabled)
