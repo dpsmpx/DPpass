@@ -1535,4 +1535,7 @@
     <string name="root_share_finding_ipv4">IPv4 default route not confirmed.</string>
     <string name="root_share_finding_dns">DNS configuration not confirmed.</string>
     <string name="root_share_finding_proof">Independent AP ownership, client traffic isolation and device acceptance are still required. VpnService alone does not establish tethering capture.</string>
+    <string name="root_share_neighbors">IPv4 neighbour cache: %1$d entries, %2$d REACHABLE</string>
+    <string name="root_share_neighbors_note">Historical cache on a sole local-only interface, not the number of connected Wi-Fi clients. No network probes were sent.</string>
+    <string name="root_share_neighbors_unknown">IPv4 neighbour cache: not confirmed or not checked.</string>
 </resources>

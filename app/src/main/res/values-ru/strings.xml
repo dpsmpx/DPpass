@@ -1564,4 +1564,7 @@
     <string name="root_share_finding_ipv4">Маршрут IPv4 по умолчанию не подтверждён.</string>
     <string name="root_share_finding_dns">Настройка DNS не подтверждена.</string>
     <string name="root_share_finding_proof">Нужны независимые доказательства владения AP, изоляции клиентского трафика и приёмка на устройстве. Один VpnService не доказывает захват трафика раздачи.</string>
+    <string name="root_share_neighbors">Кэш IPv4-соседей: %1$d записей, %2$d в состоянии REACHABLE</string>
+    <string name="root_share_neighbors_note">Исторический кэш единственного local-only интерфейса, а не число подключённых клиентов Wi-Fi. Сетевые пробы не отправлялись.</string>
+    <string name="root_share_neighbors_unknown">Кэш IPv4-соседей: не подтверждён или не проверялся.</string>
 </resources>

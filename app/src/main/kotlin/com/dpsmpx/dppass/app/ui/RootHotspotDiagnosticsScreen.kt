@@ -345,6 +345,10 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
                 RootHotspotSurvey.Finding.OWNER_AND_TRAFFIC_PROOF_REQUIRED -> R.string.root_share_finding_proof
             }))
         }
+        root?.neighborCounts?.let { counts ->
+            appendLine(context.getString(R.string.root_share_neighbors, counts.entries, counts.reachable))
+            appendLine(context.getString(R.string.root_share_neighbors_note))
+        } ?: appendLine(context.getString(R.string.root_share_neighbors_unknown))
         appendLine(context.getString(R.string.root_share_clients_unknown))
         appendLine(context.getString(R.string.root_share_activation_blocked))
         append(context.getString(R.string.root_share_historical))
