@@ -372,15 +372,21 @@ class ServiceProfilesDialog(
             val selected = choose("Профиль", labels)
             if (selected >= 0) save { editor.select(s, s.profiles[selected].id) }
         }
-        actions += "Создать профиль" to { name("Создать профиль", "")?.let { save { editor.create(s, it) } } }
         if (s.profiles.size < com.dpsmpx.dppass.connection.ServiceProfileCodec.MAX_PROFILES) {
+            actions += "Создать профиль" to { name("Создать профиль", "")?.let { save { editor.create(s, it) } } }
+            actions += "Создать без активации" to {
+                if (confirm(PREPARE_PROFILE)) {
+                    name("Создать без активации", "")?.let { save { editor.create(s, it, select = false) } }
+                }
+            }
             actions += "Копировать профиль" to {
-                if (confirm(
+                val i = choose("Исходный профиль", s.profiles.map { it.name })
+                if (i >= 0 && confirm(
                         "Создать независимую копию правил и групп? Текущий профиль останется выбранным. " +
                             "Наблюдения будут сброшены, автоматическая адаптация отключена.",
                     )
                 ) {
-                    name("Копировать профиль", "")?.let { save { editor.duplicate(s, it) } }
+                    name("Копировать профиль", "")?.let { save { editor.duplicate(s, s.profiles[i].id, it) } }
                 }
             }
         }
@@ -392,6 +398,12 @@ class ServiceProfilesDialog(
         }
         val inactive = s.profiles.filterNot { it.id == s.activeId }
         if (inactive.isNotEmpty()) {
+            actions += "Переименовать неактивный профиль" to {
+                val i = choose("Переименовать неактивный профиль", inactive.map { it.name })
+                if (i >= 0 && confirm(PREPARE_PROFILE)) {
+                    name("Название профиля", inactive[i].name)?.let { save { editor.rename(s, inactive[i].id, it) } }
+                }
+            }
             actions += "Удалить неактивный профиль" to {
                 val i = choose("Удалить неактивный профиль", inactive.mapIndexed { n, p -> "${n + 1}. ${p.name}" })
                 if (i >= 0 && confirm(
@@ -809,6 +821,7 @@ class ServiceProfilesDialog(
     private fun error(text: String) = JOptionPane.showMessageDialog(parent, text, "Не сохранено", JOptionPane.WARNING_MESSAGE)
 
     companion object {
+        private const val PREPARE_PROFILE = "Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена."
         private const val PROBE_UNAVAILABLE = "Нужны обычное подключение Xray в режиме локального прокси, " +
             "включённое обучение и точный разрешённый домен в активном профиле."
         private const val WARNING = "Эксперимент: обычный Xray, в TUN только IP, в локальном прокси IP и явное имя назначения. " +

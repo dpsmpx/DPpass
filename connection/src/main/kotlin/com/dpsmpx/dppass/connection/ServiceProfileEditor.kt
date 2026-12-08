@@ -43,16 +43,24 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
     fun automatic(s: ServiceProfileState, on: Boolean) =
         service.replace(s.revision, s.activeId, s.profiles, s.learningEnabled, automaticAdaptationEnabled = on)
 
-    fun create(s: ServiceProfileState, name: String): Outcome<ServiceProfileState> {
+    fun create(s: ServiceProfileState, name: String): Outcome<ServiceProfileState> = create(s, name, select = true)
+
+    /** Prepare a new profile without switching the currently selected policy. */
+    fun create(s: ServiceProfileState, name: String, select: Boolean): Outcome<ServiceProfileState> {
+        if (s.profiles.size >= ServiceProfileCodec.MAX_PROFILES) {
+            return Outcome.failure(DiagCode.LIMIT_EXCEEDED, "превышен предел профилей")
+        }
         val p = AdaptiveConnectionProfile.defaults(id("p"), name.trim())
-        return service.replace(s.revision, p.id, s.profiles + p, s.learningEnabled)
+        return service.replace(s.revision, if (select) p.id else s.activeId, s.profiles + p, s.learningEnabled)
     }
 
     /** Copy authored policy only. Group and rule IDs are scoped to a profile.
      * Keep the original selected; the ordinary revision gate resets observations
      * and automatic adaptation consent rather than transferring learned state. */
-    fun duplicate(s: ServiceProfileState, name: String): Outcome<ServiceProfileState> {
-        val source = active(s) ?: return bad()
+    fun duplicate(s: ServiceProfileState, name: String): Outcome<ServiceProfileState> = duplicate(s, s.activeId, name)
+
+    fun duplicate(s: ServiceProfileState, sourceId: String, name: String): Outcome<ServiceProfileState> {
+        val source = s.profiles.singleOrNull { it.id == sourceId } ?: return bad()
         if (s.profiles.size >= ServiceProfileCodec.MAX_PROFILES) {
             return Outcome.failure(DiagCode.LIMIT_EXCEEDED, "превышен предел профилей")
         }
@@ -60,7 +68,13 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
         return service.replace(s.revision, s.activeId, s.profiles + copy, s.learningEnabled)
     }
 
-    fun rename(s: ServiceProfileState, name: String) = update(s) { it.copy(name = name.trim()) }
+    fun rename(s: ServiceProfileState, name: String): Outcome<ServiceProfileState> = rename(s, s.activeId, name)
+
+    fun rename(s: ServiceProfileState, profileId: String, name: String): Outcome<ServiceProfileState> {
+        if (s.profiles.none { it.id == profileId }) return bad()
+        val profiles = s.profiles.map { if (it.id == profileId) it.copy(name = name.trim()) else it }
+        return service.replace(s.revision, s.activeId, profiles, s.learningEnabled)
+    }
 
     fun remove(s: ServiceProfileState): Outcome<ServiceProfileState> {
         val remaining = s.profiles.filterNot { it.id == s.activeId }

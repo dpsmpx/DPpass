@@ -1329,6 +1329,10 @@
     <string name="service_switch">Select profile</string>
     <string name="service_create">Create profile</string>
     <string name="service_duplicate">Duplicate profile</string>
+    <string name="service_create_inactive">Create without selecting</string>
+    <string name="service_duplicate_source">Source profile</string>
+    <string name="service_rename_inactive">Rename inactive profile</string>
+    <string name="service_prepare_note">The current profile stays selected. Observations will be reset and automatic adaptation disabled.</string>
     <string name="service_duplicate_note">Create an independent copy of rules and groups? The current profile stays selected. Observations will be reset and automatic adaptation disabled.</string>
     <string name="service_rename">Rename profile</string>
     <string name="service_remove">Delete current profile?</string>

@@ -1358,6 +1358,10 @@
     <string name="service_switch">Выбрать профиль</string>
     <string name="service_create">Создать профиль</string>
     <string name="service_duplicate">Копировать профиль</string>
+    <string name="service_create_inactive">Создать без активации</string>
+    <string name="service_duplicate_source">Исходный профиль</string>
+    <string name="service_rename_inactive">Переименовать неактивный профиль</string>
+    <string name="service_prepare_note">Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена.</string>
     <string name="service_duplicate_note">Создать независимую копию правил и групп? Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена.</string>
     <string name="service_rename">Переименовать профиль</string>
     <string name="service_remove">Удалить текущий профиль?</string>

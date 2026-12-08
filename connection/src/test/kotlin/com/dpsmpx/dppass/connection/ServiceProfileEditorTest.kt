@@ -421,6 +421,47 @@ class ServiceProfileEditorTest {
     }
 
     @Test
+    fun prepareAndManageInactiveProfilesWithoutSwitchingSelection() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val edited = assertNotNull(e.observationWindow(start, 60_000L).valueOrNull())
+        val active = assertNotNull(e.active(edited))
+        val created = assertNotNull(e.create(edited, "Draft", select = false).valueOrNull())
+        val draft = created.profiles.last()
+        assertEquals(edited.activeId, created.activeId)
+        assertEquals(active, e.active(created))
+        assertTrue(draft.observationWindowMillis != active.observationWindowMillis)
+        assertTrue(draft.groups.all { it.selectors.isEmpty() })
+        assertFalse(e.rename(edited, draft.id, "Stale").isSuccess)
+        assertFalse(e.rename(created, "missing", "Invalid").isSuccess)
+        assertFalse(e.rename(created, draft.id, " ").isSuccess)
+        assertEquals(created, service.state().valueOrNull())
+        val renamed = assertNotNull(e.rename(created, draft.id, " Prepared ").valueOrNull())
+        assertEquals(draft.copy(name = "Prepared"), renamed.profiles.last())
+        assertFalse(e.duplicate(renamed, "missing", "Invalid").isSuccess)
+        val copied = assertNotNull(e.duplicate(renamed, draft.id, "Copy").valueOrNull())
+        val copy = copied.profiles.last()
+        assertTrue(copy.id != draft.id)
+        assertEquals(draft.copy(id = copy.id, name = "Copy"), copy)
+        assertEquals(active, e.active(copied))
+        assertEquals(edited.activeId, copied.activeId)
+        assertEquals(edited.revision + 3, copied.revision)
+        assertEquals(copied, ServiceProfiles(blobs, clock).state().valueOrNull())
+        assertFalse(e.duplicate(renamed, draft.id, "Stale").isSuccess)
+        var full = copied
+        repeat(ServiceProfileCodec.MAX_PROFILES - full.profiles.size) { i ->
+            full = assertNotNull(e.create(full, "Draft $i", select = false).valueOrNull())
+        }
+        assertFalse(e.create(full, "Overflow", select = false).isSuccess)
+        assertFalse(e.duplicate(full, draft.id, "Overflow").isSuccess)
+        assertEquals(full, service.state().valueOrNull())
+        assertEquals(active, e.active(full))
+    }
+
+    @Test
     fun invalidSelectorsDoNotSilentlyNormalize() {
         for (text in listOf(
             "ip=203.0.113.4/24", "domain=Example.org", "port=0", "protocol=icmp",
