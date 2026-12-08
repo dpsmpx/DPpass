@@ -84,6 +84,27 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
         it.copy(groups = it.groups + ServiceGroup(id("g"), name.trim(), ServiceKind.CUSTOM))
     }
 
+    /** Copy an authored group only to another profile with room for its rules. */
+    fun copyGroupTargets(s: ServiceProfileState, groupId: String): List<AdaptiveConnectionProfile> {
+        val group = active(s)?.groups?.singleOrNull { it.id == groupId && it.kind != ServiceKind.UNKNOWN } ?: return emptyList()
+        return s.profiles.filter { target ->
+            target.id != s.activeId && target.groups.size < ServicePolicy.MAX_GROUPS &&
+                target.groups.sumOf { it.selectors.size } + group.selectors.size <= ServicePolicy.MAX_SELECTORS
+        }
+    }
+
+    /** Preserve access, strategy and priority; allocate independent group/rule identities. */
+    fun copyGroup(s: ServiceProfileState, groupId: String, targetId: String, name: String): Outcome<ServiceProfileState> {
+        val group = active(s)?.groups?.singleOrNull { it.id == groupId } ?: return bad()
+        val target = copyGroupTargets(s, groupId).singleOrNull { it.id == targetId } ?: return bad()
+        val copy = group.copy(
+            id = id("g"), name = name.trim(), kind = ServiceKind.CUSTOM,
+            selectors = group.selectors.map { it.copy(id = id("s")) },
+        )
+        val profiles = s.profiles.map { if (it.id == target.id) target.copy(groups = target.groups + copy) else it }
+        return service.replace(s.revision, s.activeId, profiles, s.learningEnabled)
+    }
+
     fun removeGroup(s: ServiceProfileState, groupId: String): Outcome<ServiceProfileState> {
         val group = active(s)?.groups?.singleOrNull { it.id == groupId } ?: return bad()
         if (group.kind != ServiceKind.CUSTOM) return bad()

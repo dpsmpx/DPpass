@@ -380,6 +380,47 @@ class ServiceProfileEditorTest {
     }
 
     @Test
+    fun copyGroupAcrossProfilesPreservesAuthoredPolicyAndIndependentIdentities() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val duplicate = assertNotNull(e.duplicate(start, "Other").valueOrNull())
+        val targetId = duplicate.profiles.last().id
+        val edited = assertNotNull(
+            e.editGroup(
+                duplicate, "games", "Game", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 70, "domain=a.example",
+            ).valueOrNull(),
+        )
+        val original = assertNotNull(e.active(edited))
+        val group = original.groups.single { it.id == "games" }
+        assertEquals(listOf(targetId), e.copyGroupTargets(edited, group.id).map { it.id })
+        assertFalse(e.copyGroup(edited, "unknown", targetId, "Copy").isSuccess)
+        assertFalse(e.copyGroup(edited, group.id, edited.activeId, "Copy").isSuccess)
+        assertFalse(e.copyGroup(edited, group.id, "missing", "Copy").isSuccess)
+        assertFalse(e.copyGroup(edited, group.id, targetId, " ").isSuccess)
+        assertEquals(edited, service.state().valueOrNull())
+        val copied = assertNotNull(e.copyGroup(edited, group.id, targetId, "Copy").valueOrNull())
+        val newGroup = copied.profiles.single { it.id == targetId }.groups.last()
+        assertTrue(newGroup.id != group.id)
+        assertEquals(com.dpsmpx.dppass.routing.ServiceKind.CUSTOM, newGroup.kind)
+        assertEquals(group.access, newGroup.access)
+        assertEquals(group.priority, newGroup.priority)
+        assertEquals(group.strategy, newGroup.strategy)
+        assertEquals(group.selectors.map { it.conditions }, newGroup.selectors.map { it.conditions })
+        assertTrue(newGroup.selectors.single().id != group.selectors.single().id)
+        assertEquals(original, e.active(copied))
+        assertEquals(edited.activeId, copied.activeId)
+        assertEquals(edited.revision + 1, copied.revision)
+        assertEquals(copied, ServiceProfiles(blobs, clock).state().valueOrNull())
+        assertFalse(e.copyGroup(edited, group.id, targetId, "Stale").isSuccess)
+        assertEquals(copied, service.state().valueOrNull())
+        assertEquals(ServiceAccess.BLOCK, e.preview(copied, targetId, "domain=a.example")?.decision?.access)
+    }
+
+    @Test
     fun invalidSelectorsDoNotSilentlyNormalize() {
         for (text in listOf(
             "ip=203.0.113.4/24", "domain=Example.org", "port=0", "protocol=icmp",

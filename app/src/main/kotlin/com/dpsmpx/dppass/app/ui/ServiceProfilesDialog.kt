@@ -449,6 +449,9 @@ class ServiceProfilesDialog(private val host: Host) {
             }
         }
         actions += label(R.string.service_add_group) to { nameDialog(R.string.service_add_group, "") { name -> save { editor.addGroup(state, name) } } }
+        if (active.groups.any { editor.copyGroupTargets(state, it.id).isNotEmpty() }) {
+            actions += label(R.string.service_copy_group) to { copyGroup(editor, state) }
+        }
         if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }) {
             actions += label(R.string.service_split_group) to { splitGroup(editor, state) }
         }
@@ -638,6 +641,32 @@ class ServiceProfilesDialog(private val host: Host) {
                 )
             }
         }
+    }
+
+    private fun copyGroup(editor: ServiceProfileEditor, state: ServiceProfileState) {
+        val groups = editor.active(state)?.groups.orEmpty().filter { editor.copyGroupTargets(state, it.id).isNotEmpty() }
+        if (groups.isEmpty()) return
+        dialog(
+            AlertDialog.Builder(context).setTitle(R.string.service_copy_group)
+                .setItems(groups.map { it.name }.toTypedArray()) { _, index ->
+                    val group = groups[index]
+                    val targets = editor.copyGroupTargets(state, group.id)
+                    dialog(
+                        AlertDialog.Builder(context).setTitle(R.string.service_copy_group_target)
+                            .setItems(targets.map { it.name }.toTypedArray()) { _, target ->
+                                nameDialog(R.string.service_copy_group, group.name) { name ->
+                                    dialog(
+                                        AlertDialog.Builder(context)
+                                            .setMessage(context.getString(R.string.service_copy_group_note, targets[target].name))
+                                            .setPositiveButton(android.R.string.ok) { _, _ ->
+                                                save { editor.copyGroup(state, group.id, targets[target].id, name) }
+                                            }.setNegativeButton(android.R.string.cancel, null),
+                                    )
+                                }
+                            }.setNegativeButton(android.R.string.cancel, null),
+                    )
+                }.setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun splitGroup(editor: ServiceProfileEditor, state: ServiceProfileState) {
