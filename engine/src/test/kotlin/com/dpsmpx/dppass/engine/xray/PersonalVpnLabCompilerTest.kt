@@ -60,7 +60,9 @@ class PersonalVpnLabCompilerTest {
             listOf(p.copy(slot = 1)),
             listOf(p.copy(publicKey = identity.publicKey)),
             listOf(p.copy(publicKey = "invalid")),
-        )) assertFalse(PersonalVpnLabCompiler.compile(identity, peers, 51820).isSuccess)
+        )) {
+            assertFalse(PersonalVpnLabCompiler.compile(identity, peers, 51820).isSuccess)
+        }
         assertFalse(PersonalVpnLabCompiler.compile(identity, listOf(p), 0).isSuccess)
         assertTrue(PersonalVpnLabCompiler.compile(identity, listOf(p), 51820).isSuccess)
     }

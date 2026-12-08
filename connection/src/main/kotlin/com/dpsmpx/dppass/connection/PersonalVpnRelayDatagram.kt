@@ -70,7 +70,9 @@ class PersonalVpnRelayDatagram private constructor(
         if (frame.kind == Kind.UNAVAILABLE) return Result.IDLE
         if (frame.kind != Kind.DATAGRAM ||
             frame.payload.size !in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
-        ) return failed()
+        ) {
+            return failed()
+        }
         return deliver(frame.payload)
     }
 
@@ -153,7 +155,9 @@ class PersonalVpnRelayDatagram private constructor(
     private fun failed(): Result = if (closed.compareAndSet(false, true)) {
         socket.close()
         Result.FAILED
-    } else Result.CLOSED
+    } else {
+        Result.CLOSED
+    }
 
     /** Local close only: the session owner must explicitly detach/revoke.
      * Socket timeout is bounded, HTTPS calls have their own deadline.
@@ -172,9 +176,7 @@ class PersonalVpnRelayDatagram private constructor(
         fun create(
             socket: DatagramSocket,
             exchange: (Kind, ByteArray) -> PersonalVpnRelayFrames.Frame?,
-        ): PersonalVpnRelayDatagram? {
-            return createLocal(socket, loopback, exchange)
-        }
+        ): PersonalVpnRelayDatagram? = createLocal(socket, loopback, exchange)
 
         /** Trusted server-only local handoff. Both ends must use the
          * exact same explicitly selected address; no learned endpoint.
@@ -188,7 +190,9 @@ class PersonalVpnRelayDatagram private constructor(
                 socket.localAddress != address || remote.address != address ||
                 remote.port !in 1..65535 || socket.localPort !in 1..65535 ||
                 remote.port == socket.localPort
-            ) return null
+            ) {
+                return null
+            }
             return try {
                 socket.soTimeout = READ_TIMEOUT_MS
                 PersonalVpnRelayDatagram(socket, exchange)

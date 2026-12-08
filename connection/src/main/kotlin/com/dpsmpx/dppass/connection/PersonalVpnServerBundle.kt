@@ -26,19 +26,23 @@ object PersonalVpnServerBundle {
         val recovery: Secret?,
     )
 
-    fun seal(assignment: PersonalVpnClientConfig.Assignment, origin: String,
+    fun seal(
+        assignment: PersonalVpnClientConfig.Assignment, origin: String,
         capability: Secret, recovery: Secret?, password: CharArray,
     ): Outcome<String> {
         val public = PersonalVpnClientConfig.encode(assignment).valueOrNull() ?: return refused()
         if (!valid(origin, capability, recovery)) return refused()
-        val bytes = Json.write(Json.obj(
-            "format" to Json.str(FORMAT),
-            "version" to Json.num(1),
-            "assignment" to Json.parse(public),
-            "origin" to Json.str(origin),
-            "server_capability" to Json.str(capability.reveal()),
-            "server_recovery" to recovery?.let { Json.str(it.reveal()) },
-        ), pretty = false).encodeToByteArray()
+        val bytes = Json.write(
+            Json.obj(
+                "format" to Json.str(FORMAT),
+                "version" to Json.num(1),
+                "assignment" to Json.parse(public),
+                "origin" to Json.str(origin),
+                "server_capability" to Json.str(capability.reveal()),
+                "server_recovery" to recovery?.let { Json.str(it.reveal()) },
+            ),
+            pretty = false,
+        ).encodeToByteArray()
         try {
             if (bytes.size > MAX_BYTES) return refused()
             val sealed = PortableArchiveCipher.seal(bytes, password)
@@ -49,14 +53,16 @@ object PersonalVpnServerBundle {
         } finally { bytes.fill(0) }
     }
 
-    fun open(text: String, password: CharArray, roster: PersonalVpnRoster,
-    ): Outcome<Preview> {
+    fun open(text: String, password: CharArray, roster: PersonalVpnRoster): Outcome<Preview> {
         if (text.length !in 1..MAX_TEXT || !text.startsWith(PREFIX)) return refused()
         val encoded = text.removePrefix(PREFIX)
         val archive = try { Base64.getUrlDecoder().decode(encoded) } catch (_: IllegalArgumentException) { return refused() }
         try {
             if (archive.size > MAX_BYTES + 52 ||
-                Base64.getUrlEncoder().withoutPadding().encodeToString(archive) != encoded) return refused()
+                Base64.getUrlEncoder().withoutPadding().encodeToString(archive) != encoded
+            ) {
+                return refused()
+            }
             val bytes = PortableArchiveCipher.open(archive, password).valueOrNull() ?: return refused()
             try {
                 if (bytes.size !in 1..MAX_BYTES) return refused()
@@ -85,8 +91,12 @@ object PersonalVpnServerBundle {
 
     private fun valid(origin: String, capability: Secret, recovery: Secret?): Boolean =
         PersonalVpnRelayHttps.create(origin, capability) != null &&
-            (recovery == null || (recovery != capability &&
-                PersonalVpnRendezvousBrokerHttps.validConfiguration(origin, recovery)))
+            (
+                recovery == null || (
+                    recovery != capability &&
+                        PersonalVpnRendezvousBrokerHttps.validConfiguration(origin, recovery)
+                    )
+                )
 
     private fun refused() = Outcome.failure(DiagCode.PAIRING_REFUSED, "пакет сервера личного VPN не подтверждён")
 }

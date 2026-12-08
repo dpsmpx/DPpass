@@ -1,17 +1,25 @@
 package com.dpsmpx.dppass.engine.xray
 
-import com.dpsmpx.dppass.config.WireGuardKeys
 import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.config.ConfigValidator
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.SecuritySpec
 import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.config.TransportSpec
+import com.dpsmpx.dppass.config.WireGuardKeys
+import com.dpsmpx.dppass.core.Checksums
 import com.dpsmpx.dppass.core.Cidr
 import com.dpsmpx.dppass.core.Endpoint
 import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.core.Json
+import com.dpsmpx.dppass.core.JsonNumber
+import com.dpsmpx.dppass.core.JsonObject
+import com.dpsmpx.dppass.core.JsonString
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.core.RuleId
+import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.routing.Conditions
 import com.dpsmpx.dppass.routing.DnsPolicy
 import com.dpsmpx.dppass.routing.DnsRoute
@@ -21,14 +29,6 @@ import com.dpsmpx.dppass.routing.DnsTransport
 import com.dpsmpx.dppass.routing.RouteAction
 import com.dpsmpx.dppass.routing.RoutingPolicy
 import com.dpsmpx.dppass.routing.Rule
-import com.dpsmpx.dppass.core.Checksums
-import com.dpsmpx.dppass.core.Json
-import com.dpsmpx.dppass.core.JsonNumber
-import com.dpsmpx.dppass.core.JsonObject
-import com.dpsmpx.dppass.core.JsonString
-import com.dpsmpx.dppass.diagnostics.DiagCode
-import com.dpsmpx.dppass.diagnostics.Outcome
-import com.dpsmpx.dppass.diagnostics.Secret
 import java.util.Base64
 
 /** D-162: public assignment, not a credential or proof of reachability.
@@ -61,16 +61,21 @@ object PersonalVpnClientConfig {
 
     fun encode(a: Assignment): Outcome<String> {
         if (!valid(a)) return refused()
-        return Outcome.Success(Json.write(Json.obj(
-            "format" to Json.str(FORMAT),
-            "version" to Json.num(1),
-            "server_public_key" to Json.str(a.serverPublicKey),
-            "client_public_key" to Json.str(a.clientPublicKey),
-            "slot" to Json.num(a.slot),
-            "endpoint" to Json.str(a.endpoint),
-            "port" to Json.num(a.port),
-            "dns_ipv4" to Json.str(a.dnsIpv4),
-        ), pretty = false))
+        return Outcome.Success(
+            Json.write(
+                Json.obj(
+                    "format" to Json.str(FORMAT),
+                    "version" to Json.num(1),
+                    "server_public_key" to Json.str(a.serverPublicKey),
+                    "client_public_key" to Json.str(a.clientPublicKey),
+                    "slot" to Json.num(a.slot),
+                    "endpoint" to Json.str(a.endpoint),
+                    "port" to Json.num(a.port),
+                    "dns_ipv4" to Json.str(a.dnsIpv4),
+                ),
+                pretty = false,
+            ),
+        )
     }
 
     fun decode(raw: String): Outcome<Assignment> {
@@ -145,17 +150,19 @@ object PersonalVpnClientConfig {
             TransportSpec.Native, SecuritySpec.None,
         )
         if (ConfigValidator.validateProfile(profile, "profile").any { it.isError }) return refused()
-        return Outcome.Success(ConfigIr(
-            "Personal VPN", listOf(profile),
-            RoutingPolicy(
-                rules = listOf(Rule(RuleId("block-ipv6"), Conditions(ipCidrs = listOf(Cidr.ALL_V6)), RouteAction.BLOCK)),
-                defaultAction = RouteAction.PROXY, bypassLan = false, automaticDomestic = false,
+        return Outcome.Success(
+            ConfigIr(
+                "Personal VPN", listOf(profile),
+                RoutingPolicy(
+                    rules = listOf(Rule(RuleId("block-ipv6"), Conditions(ipCidrs = listOf(Cidr.ALL_V6)), RouteAction.BLOCK)),
+                    defaultAction = RouteAction.PROXY, bypassLan = false, automaticDomestic = false,
+                ),
+                DnsPolicy(
+                    servers = listOf(DnsServer("personal", DnsTransport.Udp(Endpoint(dnsHost, 53)), DnsRoute.TUNNEL)),
+                    defaultServerId = "personal", strategy = DnsStrategy.IPV4_ONLY, leakProtection = true,
+                ),
             ),
-            DnsPolicy(
-                servers = listOf(DnsServer("personal", DnsTransport.Udp(Endpoint(dnsHost, 53)), DnsRoute.TUNNEL)),
-                defaultServerId = "personal", strategy = DnsStrategy.IPV4_ONLY, leakProtection = true,
-            ),
-        ))
+        )
     }
 
     private fun refused() = Outcome.failure(DiagCode.PAIRING_REFUSED, "назначение клиента личного VPN не подтверждено")

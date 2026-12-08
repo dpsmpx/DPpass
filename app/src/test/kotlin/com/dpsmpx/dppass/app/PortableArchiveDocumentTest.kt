@@ -23,9 +23,14 @@ class PortableArchiveDocumentTest {
             override fun read(b: ByteArray, off: Int, len: Int): Int = 0
         }
         assertContentEquals(byteArrayOf(1, 2, 3), PortableArchiveDocument.read(stream, 3))
-        assertNull(PortableArchiveDocument.read(object : InputStream() {
-            override fun read(): Int = 1
-            override fun read(b: ByteArray, off: Int, len: Int): Int = 0
-        }, 3))
+        assertNull(
+            PortableArchiveDocument.read(
+                object : InputStream() {
+                    override fun read(): Int = 1
+                    override fun read(b: ByteArray, off: Int, len: Int): Int = 0
+                },
+                3,
+            ),
+        )
     }
 }

@@ -8,9 +8,11 @@ object PersonalVpnNative {
     fun start(artifact: PersonalVpnArtifact, document: PersonalVpnProtectedEgressCompiler.Document, protector: SocketProtector): Boolean {
         val payload = document.payload.reveal().encodeToByteArray()
         return try {
-            XrayJni.decode(XrayJni.nativePersonalVpnStart(
-                payload, artifact.executable.encodeToByteArray(), artifact.digestForEngine(), protector,
-            )) == XrayResult.Ok
+            XrayJni.decode(
+                XrayJni.nativePersonalVpnStart(
+                    payload, artifact.executable.encodeToByteArray(), artifact.digestForEngine(), protector,
+                ),
+            ) == XrayResult.Ok
         } catch (_: UnsatisfiedLinkError) {
             false
         } finally {

@@ -8,11 +8,18 @@ package com.dpsmpx.dppass.app
 internal object RootHotspotSurvey {
     enum class Mode { WITHOUT_ROOT, WITH_ROOT }
     enum class Finding {
-        WIFI_PREREQUISITES, ROOT_NOT_CHECKED, ROOT_BASELINE_UNCONFIRMED,
-        CLAIM_NOT_ABSENT, TETHER_NOT_IDLE, INVENTORY_UNCONFIRMED,
-        OFFLOAD_NOT_DISABLED, PHYSICAL_UPLINK_UNCONFIRMED,
-        INTERNET_UNCONFIRMED, VALIDATION_UNCONFIRMED,
-        IPV4_ROUTE_UNCONFIRMED, DNS_UNCONFIRMED,
+        WIFI_PREREQUISITES,
+        ROOT_NOT_CHECKED,
+        ROOT_BASELINE_UNCONFIRMED,
+        CLAIM_NOT_ABSENT,
+        TETHER_NOT_IDLE,
+        INVENTORY_UNCONFIRMED,
+        OFFLOAD_NOT_DISABLED,
+        PHYSICAL_UPLINK_UNCONFIRMED,
+        INTERNET_UNCONFIRMED,
+        VALIDATION_UNCONFIRMED,
+        IPV4_ROUTE_UNCONFIRMED,
+        DNS_UNCONFIRMED,
         OWNER_AND_TRAFFIC_PROOF_REQUIRED,
     }
 
@@ -30,16 +37,28 @@ internal object RootHotspotSurvey {
             } else {
                 if (RootHotspotReadiness.Check.ROOT_BASELINE !in root.passed) add(Finding.ROOT_BASELINE_UNCONFIRMED)
                 if (root.claim != RootHotspotReadiness.ClaimStatus.ABSENT ||
-                    RootHotspotReadiness.Check.CLAIM_ABSENT !in root.passed) add(Finding.CLAIM_NOT_ABSENT)
+                    RootHotspotReadiness.Check.CLAIM_ABSENT !in root.passed
+                ) {
+                    add(Finding.CLAIM_NOT_ABSENT)
+                }
                 if (root.activity != RootHotspotReadiness.TetherActivity.IDLE ||
-                    RootHotspotReadiness.Check.TETHER_IDLE !in root.passed) add(Finding.TETHER_NOT_IDLE)
+                    RootHotspotReadiness.Check.TETHER_IDLE !in root.passed
+                ) {
+                    add(Finding.TETHER_NOT_IDLE)
+                }
                 if (RootHotspotReadiness.Check.INVENTORY !in root.passed) add(Finding.INVENTORY_UNCONFIRMED)
                 if (root.hardware != RootHotspotOffloadEvidence.Hardware.DISABLED ||
                     root.bpf != RootHotspotOffloadEvidence.Bpf.DISABLED ||
-                    RootHotspotReadiness.Check.OFFLOAD_DISABLED !in root.passed) add(Finding.OFFLOAD_NOT_DISABLED)
+                    RootHotspotReadiness.Check.OFFLOAD_DISABLED !in root.passed
+                ) {
+                    add(Finding.OFFLOAD_NOT_DISABLED)
+                }
             }
-            if (uplink.kind !in setOf(RootHotspotUplinkReadiness.Kind.WIFI,
-                    RootHotspotUplinkReadiness.Kind.MOBILE, RootHotspotUplinkReadiness.Kind.ETHERNET)) {
+            if (uplink.kind !in setOf(
+                    RootHotspotUplinkReadiness.Kind.WIFI,
+                    RootHotspotUplinkReadiness.Kind.MOBILE, RootHotspotUplinkReadiness.Kind.ETHERNET,
+                )
+            ) {
                 add(Finding.PHYSICAL_UPLINK_UNCONFIRMED)
             }
             if (uplink.internet != true) add(Finding.INTERNET_UNCONFIRMED)

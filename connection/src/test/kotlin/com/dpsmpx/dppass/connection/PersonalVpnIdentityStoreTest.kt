@@ -61,9 +61,12 @@ class PersonalVpnIdentityStoreTest {
     }
 
     @Test fun inaccessibleKeyAndFailedWriteDoNotPublishIdentity() {
-        val unavailable = EncryptingBlobStore(raw, KeyProvider {
-            Outcome.failure(DiagCode.STORAGE_DATA_KEY_UNAVAILABLE, "fixture")
-        })
+        val unavailable = EncryptingBlobStore(
+            raw,
+            KeyProvider {
+                Outcome.failure(DiagCode.STORAGE_DATA_KEY_UNAVAILABLE, "fixture")
+            },
+        )
         assertFalse(PersonalVpnIdentityStore(unavailable).initialize().isSuccess)
         assertTrue(raw.rawSnapshot().isEmpty())
         val broken = object : BlobStore by raw {

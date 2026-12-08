@@ -61,8 +61,11 @@ class PersonalVpnRendezvousCycleTest {
         val calls = mutableListOf<String>()
         val failed = PersonalVpnRendezvousBrokerSession { path, body ->
             calls += path
-            if (path == PersonalVpnRendezvousBrokerApi.RECEIVE) PersonalVpnRendezvousBrokerApi.Reply(0)
-            else api.post(path, grant, body)
+            if (path == PersonalVpnRendezvousBrokerApi.RECEIVE) {
+                PersonalVpnRendezvousBrokerApi.Reply(0)
+            } else {
+                api.post(path, grant, body)
+            }
         }
         val cycle = PersonalVpnRendezvousCycle(pairs, clock) { error("unexpected wait") }
         assertFalse(cycle.refresh(failed).isSuccess)

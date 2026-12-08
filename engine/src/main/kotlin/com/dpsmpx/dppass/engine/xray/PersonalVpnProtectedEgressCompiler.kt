@@ -29,23 +29,37 @@ object PersonalVpnProtectedEgressCompiler {
             (relayOnly && (listenIpv4 != null || peers.size != 1)) || (listenIpv4 != null && !isLanIpv4(listenIpv4)) || snapshot.isEmpty() || snapshot.size > MAX_TARGETS ||
             snapshot.any { !isPublicIpv4(it.ip) || it.port !in 1..65535 || it.dns != (it.port == 53) } ||
             snapshot.distinct().size != snapshot.size
-        ) return Outcome.failure(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "выход личного VPN не подтверждён")
+        ) {
+            return Outcome.failure(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "выход личного VPN не подтверждён")
+        }
         val lab = when (val r = PersonalVpnLabCompiler.compile(identity, peers, listenPort)) {
             is Outcome.Failure -> return r
             is Outcome.Success -> r.value
         }
         val root = Json.obj(
-            "version" to Json.num(if (dualIngress) 4 else if (relayOnly) 3 else if (listenIpv4 == null) 1 else 2),
+            "version" to Json.num(
+                if (dualIngress) {
+                    4
+                } else if (relayOnly) {
+                    3
+                } else if (listenIpv4 == null) {
+                    1
+                } else {
+                    2
+                },
+            ),
             "listen_ipv4" to listenIpv4?.let(Json::str),
             "lab" to Json.parse(lab.payload.reveal()),
-            "targets" to Json.arr(snapshot.map {
-                Json.obj(
-                    "ip" to Json.str(it.ip),
-                    "port" to Json.num(it.port),
-                    "network" to Json.str(it.transport.wire),
-                    "dns" to Json.bool(it.dns),
-                )
-            }),
+            "targets" to Json.arr(
+                snapshot.map {
+                    Json.obj(
+                        "ip" to Json.str(it.ip),
+                        "port" to Json.num(it.port),
+                        "network" to Json.str(it.transport.wire),
+                        "dns" to Json.bool(it.dns),
+                    )
+                },
+            ),
         )
         return Outcome.Success(Document(Secret(Json.write(root, pretty = false))))
     }

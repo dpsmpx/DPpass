@@ -192,7 +192,10 @@ object Zapret2NeuralModel {
             }
             if (obj.has("trained_millis")) {
                 if (kind != Kind.SERVER || (ModelNumericFields.integer(obj.get("trained_millis")) ?: 0L) <= 0L ||
-                    (ModelNumericFields.integer(obj.opt("observations")) ?: 0L) <= 0L) return@runCatching false
+                    (ModelNumericFields.integer(obj.opt("observations")) ?: 0L) <= 0L
+                ) {
+                    return@runCatching false
+                }
             }
             val budget = ModelNumericFields.integer(obj.get("parameters")) ?: return@runCatching false
             val used = denseCount(kind, h.length(), deep.length())
@@ -234,7 +237,9 @@ object Zapret2NeuralModel {
                         val value = row.getDouble(j)
                         if (kotlin.math.abs(value) > 1.0 ||
                             (value != 0.0 && !com.dpsmpx.dppass.connection.PortableContextPrior.allowedCoefficient(executor, i, j))
-                        ) return@runCatching false
+                        ) {
+                            return@runCatching false
+                        }
                         nonzero = nonzero || value != 0.0
                     }
                     if (nonzero != (trained > 0)) return@runCatching false
@@ -339,7 +344,9 @@ object Zapret2NeuralModel {
             if (!verify(baseline, kind)) return null
             val candidate = com.dpsmpx.dppass.connection.PortableContextPrior.candidate(prior, executor, baseline, nowMillis)
                 ?: return null
-            if (verify(candidate, kind)) candidate else {
+            if (verify(candidate, kind)) {
+                candidate
+            } else {
                 candidate.fill(0)
                 null
             }
@@ -349,12 +356,16 @@ object Zapret2NeuralModel {
     }
 
     /** Caller holds the disconnected-session/storage recovery gate. */
-    internal fun installPortableContextPrior(context: Context, kind: Kind,
-        preview: com.dpsmpx.dppass.connection.PortableSubscriptionPreview, nowMillis: Long): Boolean =
+    internal fun installPortableContextPrior(
+        context: Context, kind: Kind,
+        preview: com.dpsmpx.dppass.connection.PortableSubscriptionPreview, nowMillis: Long,
+    ): Boolean =
         installPortableContextPrior(directory(context), kind, preview, nowMillis)
 
-    internal fun installPortableContextPrior(directory: File, kind: Kind,
-        preview: com.dpsmpx.dppass.connection.PortableSubscriptionPreview, nowMillis: Long): Boolean = synchronized(storageGuard) {
+    internal fun installPortableContextPrior(
+        directory: File, kind: Kind,
+        preview: com.dpsmpx.dppass.connection.PortableSubscriptionPreview, nowMillis: Long,
+    ): Boolean = synchronized(storageGuard) {
         val executor = portableContextExecutor(kind) ?: return@synchronized false
         val token = editToken(directory, kind) ?: return@synchronized false
         if (token.present) return@synchronized false

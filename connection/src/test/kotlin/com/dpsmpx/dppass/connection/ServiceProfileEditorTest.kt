@@ -1,19 +1,19 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.core.ManualClock
-import com.dpsmpx.dppass.routing.ServiceAccess
+import com.dpsmpx.dppass.routing.ClassificationConfidence
 import com.dpsmpx.dppass.routing.DomainEvidence
 import com.dpsmpx.dppass.routing.RouteQuery
+import com.dpsmpx.dppass.routing.ServiceAccess
 import com.dpsmpx.dppass.routing.ServiceObservation
-import com.dpsmpx.dppass.routing.ClassificationConfidence
 import com.dpsmpx.dppass.routing.ServiceStrategy
 import com.dpsmpx.dppass.storage.InMemoryBlobStore
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.assertFalse
 
 class ServiceProfileEditorTest {
     @Test
@@ -43,8 +43,12 @@ class ServiceProfileEditorTest {
         val service = ServiceProfiles(blobs, clock)
         val e = ServiceProfileEditor(service)
         val start = assertNotNull(service.state().valueOrNull())
-        val edited = assertNotNull(e.editGroup(start, "games", "Games", ServiceAccess.BLOCK,
-            ServiceStrategy.LOW_LATENCY, 70, "domain=a.example").valueOrNull())
+        val edited = assertNotNull(
+            e.editGroup(
+                start, "games", "Games", ServiceAccess.BLOCK,
+                ServiceStrategy.LOW_LATENCY, 70, "domain=a.example",
+            ).valueOrNull(),
+        )
         val learning = assertNotNull(e.learning(edited, true).valueOrNull())
         val alternatives = assertNotNull(e.alternatives(learning, true).valueOrNull())
         val automatic = assertNotNull(e.automatic(alternatives, true).valueOrNull())
@@ -63,8 +67,12 @@ class ServiceProfileEditorTest {
         assertEquals(copied, ServiceProfiles(blobs, clock).state().valueOrNull())
         assertFalse(e.duplicate(automatic, "Stale").isSuccess)
         val selected = assertNotNull(e.select(copied, copy.id).valueOrNull())
-        val changed = assertNotNull(e.editGroup(selected, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
-            ServiceStrategy.OFF, 0, "domain=b.example").valueOrNull())
+        val changed = assertNotNull(
+            e.editGroup(
+                selected, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
+                ServiceStrategy.OFF, 0, "domain=b.example",
+            ).valueOrNull(),
+        )
         assertEquals(original, changed.profiles.single { it.id == original.id })
         assertTrue(changed.profiles.single { it.id == copy.id } != copy)
     }
@@ -139,8 +147,12 @@ class ServiceProfileEditorTest {
         val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
         val e = ServiceProfileEditor(service)
         val start = assertNotNull(service.state().valueOrNull())
-        val edited = assertNotNull(e.editGroup(start, "games", "Games", ServiceAccess.BLOCK,
-            ServiceStrategy.LOW_LATENCY, 70, "domain=a.example\ndomain=b.example").valueOrNull())
+        val edited = assertNotNull(
+            e.editGroup(
+                start, "games", "Games", ServiceAccess.BLOCK,
+                ServiceStrategy.LOW_LATENCY, 70, "domain=a.example\ndomain=b.example",
+            ).valueOrNull(),
+        )
         val group = assertNotNull(e.active(edited)).groups.single { it.id == "games" }
         val first = group.selectors.first()
         assertFalse(e.splitGroup(edited, group.id, emptySet(), "Split").isSuccess)
@@ -170,12 +182,24 @@ class ServiceProfileEditorTest {
         val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
         val e = ServiceProfileEditor(service)
         val start = assertNotNull(service.state().valueOrNull())
-        val source = assertNotNull(e.editGroup(start, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
-            ServiceStrategy.LOW_LATENCY, 70, "domain=a.example\ndomain=b.example").valueOrNull())
-        val target = assertNotNull(e.editGroup(source, "streaming", "Video", ServiceAccess.KEEP_BASE_POLICY,
-            ServiceStrategy.STABLE_TRANSFER, 50, "domain=b.example").valueOrNull())
-        val ready = assertNotNull(e.editGroup(target, "servers", "Servers", ServiceAccess.BLOCK,
-            ServiceStrategy.OFF, 0, "domain=c.example").valueOrNull())
+        val source = assertNotNull(
+            e.editGroup(
+                start, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
+                ServiceStrategy.LOW_LATENCY, 70, "domain=a.example\ndomain=b.example",
+            ).valueOrNull(),
+        )
+        val target = assertNotNull(
+            e.editGroup(
+                source, "streaming", "Video", ServiceAccess.KEEP_BASE_POLICY,
+                ServiceStrategy.STABLE_TRANSFER, 50, "domain=b.example",
+            ).valueOrNull(),
+        )
+        val ready = assertNotNull(
+            e.editGroup(
+                target, "servers", "Servers", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 0, "domain=c.example",
+            ).valueOrNull(),
+        )
         val rules = assertNotNull(e.active(ready)).groups.single { it.id == "games" }.selectors
         val a = rules.first()
         val b = rules.last()
@@ -207,8 +231,12 @@ class ServiceProfileEditorTest {
         val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
         val e = ServiceProfileEditor(service)
         val start = assertNotNull(service.state().valueOrNull())
-        val first = assertNotNull(e.editGroup(start, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
-            ServiceStrategy.LOW_LATENCY, 70, "domain=a.example\nsuffix=example.org\ndomain=b.example,c.example").valueOrNull())
+        val first = assertNotNull(
+            e.editGroup(
+                start, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
+                ServiceStrategy.LOW_LATENCY, 70, "domain=a.example\nsuffix=example.org\ndomain=b.example,c.example",
+            ).valueOrNull(),
+        )
         val group = assertNotNull(e.active(first)).groups.single { it.id == "games" }
         val rule = group.selectors.first()
         assertEquals(listOf(rule), e.individualRules(first, group.id))
@@ -223,16 +251,28 @@ class ServiceProfileEditorTest {
         assertEquals(child.id, disabled.selectedGroup)
         assertEquals(ServiceStrategy.OFF, disabled.strategy)
         assertFalse(e.individualStrategy(first, group.id, rule.id, "Stale", ServiceStrategy.BALANCED).isSuccess)
-        val enabled = assertNotNull(e.editGroup(pinned, child.id, child.name, child.access, ServiceStrategy.BALANCED,
-            child.priority, ServiceSelectorText.format(child.selectors)).valueOrNull())
+        val enabled = assertNotNull(
+            e.editGroup(
+                pinned, child.id, child.name, child.access, ServiceStrategy.BALANCED,
+                child.priority, ServiceSelectorText.format(child.selectors),
+            ).valueOrNull(),
+        )
         assertEquals(ServiceStrategy.BALANCED, assertNotNull(service.decide(observation).valueOrNull()).decision.strategy)
-        val overlap = assertNotNull(e.editGroup(enabled, "streaming", "Video", ServiceAccess.KEEP_BASE_POLICY,
-            ServiceStrategy.STABLE_TRANSFER, 100, "domain=a.example").valueOrNull())
+        val overlap = assertNotNull(
+            e.editGroup(
+                enabled, "streaming", "Video", ServiceAccess.KEEP_BASE_POLICY,
+                ServiceStrategy.STABLE_TRANSFER, 100, "domain=a.example",
+            ).valueOrNull(),
+        )
         val ambiguous = assertNotNull(service.decide(observation).valueOrNull()).decision
         assertEquals(ClassificationConfidence.AMBIGUOUS, ambiguous.confidence)
         assertEquals(ServiceStrategy.OFF, ambiguous.strategy)
-        val blocked = assertNotNull(e.editGroup(overlap, "servers", "Blocked", ServiceAccess.BLOCK,
-            ServiceStrategy.OFF, 0, "domain=a.example").valueOrNull())
+        val blocked = assertNotNull(
+            e.editGroup(
+                overlap, "servers", "Blocked", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 0, "domain=a.example",
+            ).valueOrNull(),
+        )
         assertEquals(ServiceAccess.BLOCK, assertNotNull(service.decide(observation).valueOrNull()).decision.access)
         assertTrue(e.individualRules(blocked, "servers").isEmpty())
     }
@@ -242,10 +282,18 @@ class ServiceProfileEditorTest {
         val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
         val e = ServiceProfileEditor(service)
         val start = assertNotNull(service.state().valueOrNull())
-        val first = assertNotNull(e.editGroup(start, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
-            ServiceStrategy.LOW_LATENCY, 70, "domain=a.example; port=443").valueOrNull())
-        val tied = assertNotNull(e.editGroup(first, "streaming", "Video", ServiceAccess.KEEP_BASE_POLICY,
-            ServiceStrategy.STABLE_TRANSFER, 70, "domain=a.example").valueOrNull())
+        val first = assertNotNull(
+            e.editGroup(
+                start, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
+                ServiceStrategy.LOW_LATENCY, 70, "domain=a.example; port=443",
+            ).valueOrNull(),
+        )
+        val tied = assertNotNull(
+            e.editGroup(
+                first, "streaming", "Video", ServiceAccess.KEEP_BASE_POLICY,
+                ServiceStrategy.STABLE_TRANSFER, 70, "domain=a.example",
+            ).valueOrNull(),
+        )
         val text = "domain=a.example; port=443; protocol=tcp"
         val preview = assertNotNull(e.preview(tied, text))
         assertEquals(tied.revision, preview.revision)
@@ -253,14 +301,20 @@ class ServiceProfileEditorTest {
         assertEquals(setOf("games", "streaming"), preview.groups.map { it.id }.toSet())
         assertEquals(2, preview.groups.sumOf { it.selectors.size })
         assertEquals("streaming", assertNotNull(e.preview(tied, "domain=a.example")).decision.selectedGroup)
-        val blocked = assertNotNull(e.editGroup(tied, "servers", "Block", ServiceAccess.BLOCK,
-            ServiceStrategy.OFF, 0, "domain=a.example").valueOrNull())
+        val blocked = assertNotNull(
+            e.editGroup(
+                tied, "servers", "Block", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 0, "domain=a.example",
+            ).valueOrNull(),
+        )
         assertEquals(ServiceAccess.BLOCK, assertNotNull(e.preview(blocked, text)).decision.access)
         assertEquals(ClassificationConfidence.UNKNOWN, assertNotNull(e.preview(blocked, "ip=192.0.2.1")).decision.confidence)
         assertEquals(blocked, service.state().valueOrNull())
         assertEquals(tied.revision, assertNotNull(e.preview(tied, text)).revision)
-        for (invalid in listOf("", "domain=Example.org", "domain=192.0.2.1", "port=0", "protocol=icmp",
-            "domain=a.example; domain=b.example", "ip=example.org", "suffix=a.example", "app=a/b")) {
+        for (invalid in listOf(
+            "", "domain=Example.org", "domain=192.0.2.1", "port=0", "protocol=icmp",
+            "domain=a.example; domain=b.example", "ip=example.org", "suffix=a.example", "app=a/b",
+        )) {
             assertNull(e.preview(blocked, invalid))
         }
     }

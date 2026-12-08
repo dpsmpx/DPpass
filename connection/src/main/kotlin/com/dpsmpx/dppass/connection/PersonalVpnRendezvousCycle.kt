@@ -41,9 +41,11 @@ class PersonalVpnRendezvousCycle(
         val pair = snapshot.pair
         val started = clock.nowMillis()
         fun withinBudget() = clock.nowMillis() - started in 0L until BUDGET_MS
-        val challenge = when (val begun = PersonalVpnRendezvous.begin(
-            pair.identity, pair.assignment, pair.assignment.serverId, clock,
-        )) {
+        val challenge = when (
+            val begun = PersonalVpnRendezvous.begin(
+                pair.identity, pair.assignment, pair.assignment.serverId, clock,
+            )
+        ) {
             is Outcome.Failure -> return begun
             is Outcome.Success -> begun.value
         }
@@ -129,6 +131,12 @@ class PersonalVpnRendezvousOwnerStep(private val management: PersonalVpnManageme
             ?: return Result.REFUSED
         if (!current()) return Result.STALE
         val sent = session.respond(roster.serverPublicKey, delivery, reply)
-        return if (!current()) Result.STALE else if (sent) Result.ANSWERED else Result.TRANSPORT_FAILED
+        return if (!current()) {
+            Result.STALE
+        } else if (sent) {
+            Result.ANSWERED
+        } else {
+            Result.TRANSPORT_FAILED
+        }
     }
 }

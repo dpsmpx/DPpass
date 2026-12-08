@@ -22,8 +22,11 @@ class PartialUriListTest {
             assertEquals(canonical.profiles, payload.profiles)
             assertEquals(listOf("entry[0]", "entry[3]"), payload.paths)
             assertEquals("Fixture", payload.directives["title"])
-            assertEquals(listOf("entry[1]", "entry[2]"), result.diagnostics
-                .filter { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED }.map { it.path })
+            assertEquals(
+                listOf("entry[1]", "entry[2]"),
+                result.diagnostics
+                    .filter { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED }.map { it.path },
+            )
             assertFalse("broken-record-secret" in result.diagnostics.toString())
         }
     }

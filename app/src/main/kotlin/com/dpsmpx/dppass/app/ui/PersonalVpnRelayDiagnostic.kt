@@ -19,11 +19,14 @@ import kotlinx.coroutines.withContext
  * belongs only to the same attached dialog and unchanged inputs.
  */
 internal object PersonalVpnRelayDiagnostic {
-    fun controls(context: Context, scope: CoroutineScope, origin: () -> String,
+    fun controls(
+        context: Context, scope: CoroutineScope, origin: () -> String,
         token: () -> Secret, allowed: () -> Boolean,
     ): View {
-        val label = Ui.text(context, R.style.Text_DPpass_Secondary,
-            context.getString(R.string.personal_vpn_relay_probe_note))
+        val label = Ui.text(
+            context, R.style.Text_DPpass_Secondary,
+            context.getString(R.string.personal_vpn_relay_probe_note),
+        )
         val button = Ui.button(context, R.string.personal_vpn_relay_probe, Ui.Style.OUTLINE)
         button.setOnClickListener {
             if (!allowed() || TunnelState.status.value != TunnelStatus.Idle) return@setOnClickListener
@@ -42,14 +45,20 @@ internal object PersonalVpnRelayDiagnostic {
                 if (!button.isAttachedToWindow) return@launch
                 button.isEnabled = true
                 if (!allowed() || TunnelState.status.value != TunnelStatus.Idle ||
-                    origin() != address || token() != credential || !network.current()) {
+                    origin() != address || token() != credential || !network.current()
+                ) {
                     label.setText(R.string.personal_vpn_relay_probe_note)
                     return@launch
                 }
-                label.text = if (result == null) context.getString(R.string.personal_vpn_relay_probe_failed)
-                else context.getString(R.string.personal_vpn_relay_probe_result, result.elapsedMillis,
-                    context.getString(if (result.attached) R.string.personal_vpn_relay_probe_attached else R.string.personal_vpn_relay_probe_waiting),
-                    context.getString(if (result.peerAttached) R.string.personal_vpn_relay_probe_attached else R.string.personal_vpn_relay_probe_waiting))
+                label.text = if (result == null) {
+                    context.getString(R.string.personal_vpn_relay_probe_failed)
+                } else {
+                    context.getString(
+                        R.string.personal_vpn_relay_probe_result, result.elapsedMillis,
+                        context.getString(if (result.attached) R.string.personal_vpn_relay_probe_attached else R.string.personal_vpn_relay_probe_waiting),
+                        context.getString(if (result.peerAttached) R.string.personal_vpn_relay_probe_attached else R.string.personal_vpn_relay_probe_waiting),
+                    )
+                }
             }
         }
         return Ui.column(context, 4).apply {

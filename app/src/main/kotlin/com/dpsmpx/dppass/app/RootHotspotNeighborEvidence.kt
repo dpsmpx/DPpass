@@ -11,8 +11,10 @@ internal object RootHotspotNeighborEvidence {
     private const val MAX_ROWS = 4096
     private val ifaceName = Regex("[a-zA-Z0-9_][a-zA-Z0-9_-]{0,14}")
     private val mac = Regex("[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}")
-    private val states = setOf("REACHABLE", "STALE", "DELAY", "PROBE", "FAILED",
-        "INCOMPLETE", "PERMANENT", "NOARP", "NONE")
+    private val states = setOf(
+        "REACHABLE", "STALE", "DELAY", "PROBE", "FAILED",
+        "INCOMPLETE", "PERMANENT", "NOARP", "NONE",
+    )
     private val flags = setOf("router", "proxy", "extern_learn", "offload", "managed", "extern_valid")
 
     data class Counts(val entries: Int, val reachable: Int) {
@@ -32,7 +34,10 @@ internal object RootHotspotNeighborEvidence {
     // formats, duplicate keys and partial rows are unavailable, never zero.
     private fun parse(raw: String, target: String): Set<Entry>? {
         if (!ifaceName.matches(target) || target == "lo" || raw.length > MAX_OUTPUT ||
-            raw.any { it == '\u0000' || it == '\r' }) return null
+            raw.any { it == '\u0000' || it == '\r' }
+        ) {
+            return null
+        }
         if (raw.isEmpty()) return emptySet()
         if (!raw.endsWith('\n')) return null
         val rows = raw.dropLast(1).split('\n')
@@ -42,7 +47,10 @@ internal object RootHotspotNeighborEvidence {
         for (row in rows) {
             val words = row.trim().split(Regex("\\s+"))
             if (words.size < 4 || !ipv4(words[0]) || words[1] != "dev" ||
-                !ifaceName.matches(words[2]) || !keys.add(words[2] to words[0])) return null
+                !ifaceName.matches(words[2]) || !keys.add(words[2] to words[0])
+            ) {
+                return null
+            }
             val state = words.last()
             if (state !in states) return null
             var lladdr: String? = null

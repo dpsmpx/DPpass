@@ -1,9 +1,9 @@
 package com.dpsmpx.dppass.connection
 
-import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.config.ConfigLoader
 import com.dpsmpx.dppass.config.ConfigWriter
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.DisplayName
 import com.dpsmpx.dppass.core.Json
 import com.dpsmpx.dppass.core.JsonArray
@@ -43,6 +43,7 @@ class PortableSubscriptionPreview internal constructor(
     val serverPriorTrainedMillis: Long? get() = serverPrior?.let(PortableServerPrior::trainedMillis)
     fun serverPriorIsFresh(nowMillis: Long): Boolean =
         serverPrior?.let { PortableServerPrior.isFresh(it, nowMillis) } == true
+
     /** Candidate only: caller must hold the disconnected-session gate to install. */
     fun serverPriorCandidate(newSeed: String, nowMillis: Long): ByteArray? =
         serverPrior?.let { PortableServerPrior.coldStart(it, newSeed, nowMillis) }
@@ -80,23 +81,28 @@ class PortableSubscriptionPreview internal constructor(
             return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "недопустимый выбор подписок; ничего не изменено")
         }
         val keepAccepted = acceptedSubscription in selected
-        return Outcome.Success(PortableSubscriptionPreview(
-            SubscriptionsState(items, null),
-            accepted.takeIf { keepAccepted },
-            acceptedSubscription.takeIf { keepAccepted },
-            selectedProfile.takeIf { keepAccepted },
-            serviceProfileState,
-            preferences,
-            advisor,
-            serverPrior,
-            contextPriors,
-        ))
+        return Outcome.Success(
+            PortableSubscriptionPreview(
+                SubscriptionsState(items, null),
+                accepted.takeIf { keepAccepted },
+                acceptedSubscription.takeIf { keepAccepted },
+                selectedProfile.takeIf { keepAccepted },
+                serviceProfileState,
+                preferences,
+                advisor,
+                serverPrior,
+                contextPriors,
+            ),
+        )
     }
 
     val registrationChoices: List<PortableRegistrationChoice>
         get() = sources.items.mapIndexedNotNull { index, subscription ->
-            if (subscription.deviceId == null) null
-            else PortableRegistrationChoice(subscription.id, index + 1, subscription.name)
+            if (subscription.deviceId == null) {
+                null
+            } else {
+                PortableRegistrationChoice(subscription.id, index + 1, subscription.name)
+            }
         }
 
     override fun toString(): String =
@@ -210,8 +216,10 @@ object PortableSubscriptionArchive {
             val revision = source?.lastSuccessful
             val accepted = activation.activeConfig?.takeIf {
                 source != null && record != null && (
-                    (revision != null && record.source == "subscription:${source.id}#${revision.number}" &&
-                        record.sourceChecksum == revision.checksum) ||
+                    (
+                        revision != null && record.source == "subscription:${source.id}#${revision.number}" &&
+                            record.sourceChecksum == revision.checksum
+                        ) ||
                         (record.source == restoredSource(source.id) && record.sourceChecksum == ActivationStore.checksumOf(it))
                     )
             }
@@ -233,14 +241,16 @@ object PortableSubscriptionArchive {
             }
             val document = Json.obj(
                 "format" to Json.str(FORMAT),
-                "version" to Json.num(when {
-                    portableContexts.isNotEmpty() -> VERSION_WITH_CONTEXT_PRIORS
-                    portableServer != null -> VERSION_WITH_SERVER_PRIOR
-                    advisor != null -> VERSION_WITH_ADVISOR
-                    preferences != null -> VERSION_WITH_PREFERENCES
-                    portableProfiles != null -> VERSION_WITH_SERVICE_PROFILES
-                    else -> VERSION
-                }),
+                "version" to Json.num(
+                    when {
+                        portableContexts.isNotEmpty() -> VERSION_WITH_CONTEXT_PRIORS
+                        portableServer != null -> VERSION_WITH_SERVER_PRIOR
+                        advisor != null -> VERSION_WITH_ADVISOR
+                        preferences != null -> VERSION_WITH_PREFERENCES
+                        portableProfiles != null -> VERSION_WITH_SERVICE_PROFILES
+                        else -> VERSION
+                    },
+                ),
                 "subscriptions" to Json.parse(SubscriptionCodec.write(clean)),
                 "accepted_subscription" to accepted?.let { Json.str(source?.id?.value) },
                 "accepted_config" to accepted?.let { ConfigWriter.toJson(it, ConfigWriter.Mode.FULL) },
@@ -291,15 +301,17 @@ object PortableSubscriptionArchive {
         if (!eligible.containsAll(chosen) || (mode == PortableRegistrationMode.NEW_REGISTRATION && chosen.isNotEmpty())) {
             return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "недопустимый выбор прежних регистраций; ничего не изменено")
         }
-        return Outcome.Success(SubscriptionsState(
-            preview.sources.items.map {
-                it.copy(
-                    deviceId = it.deviceId.takeIf { _ -> it.id in chosen },
-                    updatePolicy = it.updatePolicy.copy(intervalMinutes = null),
-                )
-            },
-            null,
-        ))
+        return Outcome.Success(
+            SubscriptionsState(
+                preview.sources.items.map {
+                    it.copy(
+                        deviceId = it.deviceId.takeIf { _ -> it.id in chosen },
+                        updatePolicy = it.updatePolicy.copy(intervalMinutes = null),
+                    )
+                },
+                null,
+            ),
+        )
     }
 
     private fun projected(state: SubscriptionsState, registration: Boolean): SubscriptionsState = SubscriptionsState(
@@ -327,21 +339,33 @@ object PortableSubscriptionArchive {
         val withServer = version == Json.num(VERSION_WITH_SERVER_PRIOR)
         val withContexts = version == Json.num(VERSION_WITH_CONTEXT_PRIORS)
         require(version == Json.num(VERSION) || withProfiles || withPreferences || withAdvisor || withServer || withContexts)
-        require(root.fields.keys.all { it in setOf("format", "version", "subscriptions", "accepted_subscription", "accepted_config", "selected_profile") ||
-            ((withProfiles || withPreferences || withAdvisor || withServer || withContexts) && it == "service_profiles") ||
-            ((withPreferences || withAdvisor || withServer || withContexts) && it == "preferences") ||
-            ((withAdvisor || withServer || withContexts) && it == "transport_advisor") ||
-            ((withServer || withContexts) && it == "server_prior") ||
-            (withContexts && it in setOf("vpn_context_prior", "root_socket_context_prior")) })
+        require(
+            root.fields.keys.all {
+                it in setOf("format", "version", "subscriptions", "accepted_subscription", "accepted_config", "selected_profile") ||
+                    ((withProfiles || withPreferences || withAdvisor || withServer || withContexts) && it == "service_profiles") ||
+                    ((withPreferences || withAdvisor || withServer || withContexts) && it == "preferences") ||
+                    ((withAdvisor || withServer || withContexts) && it == "transport_advisor") ||
+                    ((withServer || withContexts) && it == "server_prior") ||
+                    (withContexts && it in setOf("vpn_context_prior", "root_socket_context_prior"))
+            },
+        )
         require(!withPreferences || root["preferences"] != null)
         require(!withProfiles || root["service_profiles"] != null)
         require(!withAdvisor || root["transport_advisor"] != null)
         require(withContexts || withServer == (root["server_prior"] != null))
         val contextPriors = buildMap {
-            root["vpn_context_prior"]?.let { put(PortableContextPrior.Executor.VPN,
-                PortableContextPrior.inspect(it as JsonObject, PortableContextPrior.Executor.VPN)) }
-            root["root_socket_context_prior"]?.let { put(PortableContextPrior.Executor.ROOT_SOCKET,
-                PortableContextPrior.inspect(it as JsonObject, PortableContextPrior.Executor.ROOT_SOCKET)) }
+            root["vpn_context_prior"]?.let {
+                put(
+                    PortableContextPrior.Executor.VPN,
+                    PortableContextPrior.inspect(it as JsonObject, PortableContextPrior.Executor.VPN),
+                )
+            }
+            root["root_socket_context_prior"]?.let {
+                put(
+                    PortableContextPrior.Executor.ROOT_SOCKET,
+                    PortableContextPrior.inspect(it as JsonObject, PortableContextPrior.Executor.ROOT_SOCKET),
+                )
+            }
         }
         require(withContexts == contextPriors.isNotEmpty())
         val serverPrior = root["server_prior"]?.let { PortableServerPrior.inspect(it as JsonObject) }
@@ -351,9 +375,11 @@ object PortableSubscriptionArchive {
             val encoded = Json.write(value, pretty = false).encodeToByteArray()
             try {
                 val state = checkNotNull(ServiceProfileCodec.decode(encoded).valueOrNull())
-                require(state.revision == 0L && state.activeId == state.profiles.first().id &&
-                    !state.learningEnabled && !state.firewallEnabled && !state.alternativeProbesEnabled &&
-                    !state.automaticAdaptationEnabled)
+                require(
+                    state.revision == 0L && state.activeId == state.profiles.first().id &&
+                        !state.learningEnabled && !state.firewallEnabled && !state.alternativeProbesEnabled &&
+                        !state.automaticAdaptationEnabled,
+                )
                 val canonical = checkNotNull(ServiceProfileCodec.encodePortable(state).valueOrNull())
                 try {
                     require(value == Json.parse(canonical.decodeToString(throwOnInvalidSequence = true)))

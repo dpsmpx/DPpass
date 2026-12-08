@@ -65,9 +65,12 @@ class ExternalOutboundsTest {
         assertEquals(listOf("links[0]", "outbounds[1]", "links[5]"), decoded.paths)
         assertEquals(ShareLinkParser.parse(uri, "s").valueOrNull(), decoded.profiles.first())
         assertEquals(decoded.profiles.first().id, decoded.profiles.last().id)
-        assertEquals(listOf("links[2]", "links[3]", "links[4]"), result.diagnostics.filter {
-            it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED
-        }.map { it.path })
+        assertEquals(
+            listOf("links[2]", "links[3]", "links[4]"),
+            result.diagnostics.filter {
+                it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED
+            }.map { it.path },
+        )
         assertEquals(null, decoded.providerProfile)
         assertEquals(null, decoded.providerRouting)
         assertEquals(null, decoded.providerDns)

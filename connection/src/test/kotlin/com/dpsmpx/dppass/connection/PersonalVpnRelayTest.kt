@@ -172,8 +172,12 @@ class PersonalVpnRelayTest {
 
     @Test fun explicitLongLifetimeDoesNotExtendUnusedAttachOrDefaultPairs() {
         val ordinary = provision()
-        val p = assertNotNull(relay.provision(key(), key(), recoverable = true,
-            lifetimeMillis = PersonalVpnRelay.MAX_PAIR_TTL_MS))
+        val p = assertNotNull(
+            relay.provision(
+                key(), key(), recoverable = true,
+                lifetimeMillis = PersonalVpnRelay.MAX_PAIR_TTL_MS,
+            ),
+        )
         assertEquals(PersonalVpnRelay.MAX_PAIR_TTL_MS, p.lifetimeMillis)
         val c = client(p)
         assertEquals(PersonalVpnRelay.Admission.ATTACHED, relay.status(p.pair)?.client)
@@ -200,8 +204,12 @@ class PersonalVpnRelayTest {
     @Test fun lifetimeBoundsAndRemoteAdmissionAreStrict() {
         assertNull(relay.provision(key(), key(), lifetimeMillis = 0))
         assertNull(relay.provision(key(), key(), lifetimeMillis = PersonalVpnRelay.MAX_PAIR_TTL_MS + 1))
-        val p = assertNotNull(relay.provision(key(), key(), recoverable = true,
-            lifetimeMillis = PersonalVpnRelay.MAX_PAIR_TTL_MS))
+        val p = assertNotNull(
+            relay.provision(
+                key(), key(), recoverable = true,
+                lifetimeMillis = PersonalVpnRelay.MAX_PAIR_TTL_MS,
+            ),
+        )
         val api = PersonalVpnRelayApi(relay)
         assertEquals(200, api.post(PersonalVpnRelayApi.ATTACH, p.clientCapability, byteArrayOf(1)).status)
         clock.advance(PersonalVpnRelay.ATTACH_TTL_MS)

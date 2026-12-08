@@ -22,27 +22,25 @@ import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.ui.Formats
 import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.connection.ConnectionReport
-import com.dpsmpx.dppass.connection.PersonalVpnClientRuntime
-import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
-import com.dpsmpx.dppass.connection.PersonalVpnRelayRecoveryHttps
-import com.dpsmpx.dppass.connection.PersonalVpnRelay
-import com.dpsmpx.dppass.connection.PersonalVpnRelayPersistent
-import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
-import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
-import com.dpsmpx.dppass.connection.PersonalVpnRelayRuntimeOwner
-import com.dpsmpx.dppass.connection.PersonalVpnRecoveryCoordinator
-import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
-import java.io.IOException
-import javax.net.ssl.HttpsURLConnection
 import com.dpsmpx.dppass.connection.DPpassCore
 import com.dpsmpx.dppass.connection.Degradation
 import com.dpsmpx.dppass.connection.HealthChecker
-import com.dpsmpx.dppass.connection.ServerlessSettings
-import com.dpsmpx.dppass.connection.SessionSupervisor
-import com.dpsmpx.dppass.connection.ServiceFlowSampler
-import com.dpsmpx.dppass.connection.ServiceExecutor
-import com.dpsmpx.dppass.connection.ServiceProbeScope
 import com.dpsmpx.dppass.connection.NetworkContext
+import com.dpsmpx.dppass.connection.PersonalVpnClientRuntime
+import com.dpsmpx.dppass.connection.PersonalVpnRecoveryCoordinator
+import com.dpsmpx.dppass.connection.PersonalVpnRelay
+import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
+import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelayPersistent
+import com.dpsmpx.dppass.connection.PersonalVpnRelayRecoveryHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelayRuntimeOwner
+import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
+import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
+import com.dpsmpx.dppass.connection.ServerlessSettings
+import com.dpsmpx.dppass.connection.ServiceExecutor
+import com.dpsmpx.dppass.connection.ServiceFlowSampler
+import com.dpsmpx.dppass.connection.ServiceProbeScope
+import com.dpsmpx.dppass.connection.SessionSupervisor
 import com.dpsmpx.dppass.connection.StabilityObservation
 import com.dpsmpx.dppass.connection.UsageMeter
 import com.dpsmpx.dppass.connection.Zapret2Backend
@@ -55,28 +53,28 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe
-import com.dpsmpx.dppass.engine.DesyncTrick
 import com.dpsmpx.dppass.engine.CompilePlan
-import com.dpsmpx.dppass.engine.xray.XrayProxyEngine
-import com.dpsmpx.dppass.routing.DnsRoute
-import com.dpsmpx.dppass.routing.DnsTransport
+import com.dpsmpx.dppass.engine.DesyncTrick
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
-import com.dpsmpx.dppass.tunnel.TunnelHandle
 import com.dpsmpx.dppass.engine.ServerlessPlan
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.Zapret2Stages
 import com.dpsmpx.dppass.engine.xray.Ipv6Egress
 import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
+import com.dpsmpx.dppass.engine.xray.XrayProxyEngine
 import com.dpsmpx.dppass.engine.xray.XrayResult
 import com.dpsmpx.dppass.network.NetworkAssessment
 import com.dpsmpx.dppass.network.NetworkChangeChecks
 import com.dpsmpx.dppass.network.NetworkProbeEpoch
 import com.dpsmpx.dppass.network.NetworkType
 import com.dpsmpx.dppass.network.RestrictionClass
+import com.dpsmpx.dppass.routing.DnsRoute
+import com.dpsmpx.dppass.routing.DnsTransport
 import com.dpsmpx.dppass.routing.SplitSites
 import com.dpsmpx.dppass.tunnel.Ipv6Mode
+import com.dpsmpx.dppass.tunnel.TunnelHandle
 import com.dpsmpx.dppass.tunnel.TunnelOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -86,8 +84,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -96,8 +94,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.HttpsURLConnection
 
 /**
  * Сервис туннеля в процессе приложения (D-17, D-30): foreground с типом
@@ -168,6 +168,7 @@ class DPpassVpnService : VpnService() {
     @Volatile private var personalStopping = false
     private var candidateOwner: V2FlyTunOwner? = null
     private var connecting: Job? = null
+
     @Volatile private var session: EngineSession? = null
     private var rootRuntime: RootRuntimeHandle? = null
     private var rootWatch: Job? = null
@@ -246,8 +247,11 @@ class DPpassVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
-        recoveryPermit = if (PersonalVpnAndroidService.enabled(this)) AppGraph.storageRecovery.acquirePersonalVpnClient()
-            else AppGraph.storageRecovery.acquireTunnel()
+        recoveryPermit = if (PersonalVpnAndroidService.enabled(this)) {
+            AppGraph.storageRecovery.acquirePersonalVpnClient()
+        } else {
+            AppGraph.storageRecovery.acquireTunnel()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -395,8 +399,7 @@ class DPpassVpnService : VpnService() {
         return restartPolicy
     }
 
-    /** Separate opt-in APK: never fall back to the ordinary engine. */
-    /** D-186: isolated debug package; no ordinary start, sticky restart or fallback. */
+    /** D-186: isolated opt-in debug package; no ordinary start, sticky restart or fallback. */
     private fun personalClientCommand(intent: Intent?, fresh: Boolean, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
@@ -410,7 +413,9 @@ class DPpassVpnService : VpnService() {
                             TunnelState.set(TunnelStatus.Idle)
                             announce()
                             stopSelf()
-                        } else reportRootCleanupFailure()
+                        } else {
+                            reportRootCleanupFailure()
+                        }
                     }
                 }
             }
@@ -536,10 +541,14 @@ class DPpassVpnService : VpnService() {
             // orchestrator stops it on probe failure but does not publish
             // cleanup evidence in its failure report.
             var probed: EngineSession? = null
-            val result = runtime.connect(candidate, bound, HealthChecker { owned, _ ->
-                probed = owned
-                withContext(Dispatchers.IO) { graph.engine.probeSessionHealth(owned, candidate.dnsPolicy, 8_000) }
-            }, { current(physical) }).valueOrNull()
+            val result = runtime.connect(
+                candidate, bound,
+                HealthChecker { owned, _ ->
+                    probed = owned
+                    withContext(Dispatchers.IO) { graph.engine.probeSessionHealth(owned, candidate.dnsPolicy, 8_000) }
+                },
+                { current(physical) },
+            ).valueOrNull()
             val connected = when (result) {
                 is ConnectionReport.Connected -> {
                     auto.retire()
@@ -550,9 +559,11 @@ class DPpassVpnService : VpnService() {
                     val stopped = tested?.state()
                     val exactFailure = result.attempts.singleOrNull()?.failure?.code
                     val fresh = runtime.prepare(expected.serverId).valueOrNull()
-                    val fallback = auto.take(exactFailure, stopped,
+                    val fallback = auto.take(
+                        exactFailure, stopped,
                         current(physical) && runtime.pairCurrent(candidate) && TunnelState.snapshot() == before &&
-                            session == null && fresh != null && fresh.assignment == expected && fresh.tunnelSpec == handle.spec)
+                            session == null && fresh != null && fresh.assignment == expected && fresh.tunnelSpec == handle.spec,
+                    )
                     if (tested != null && stopped != EngineState.STOPPED) {
                         // Retain uncertain cleanup for explicit Stop; never
                         // replace the old session or close its TUN.
@@ -576,21 +587,27 @@ class DPpassVpnService : VpnService() {
             val owned = connected.session
             val accepted = withContext(NonCancellable) {
                 state.withLock {
-                    if (!active() || !current(physical)) false
-                    else {
+                    if (!active() || !current(physical)) {
+                        false
+                    } else {
                         session = owned
-                        TunnelState.setIfCurrent(before, TunnelStatus.Connected(
-                            connected.profileId, getString(R.string.personal_vpn_client_direct_active),
-                            graph.core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
-                        ))
+                        TunnelState.setIfCurrent(
+                            before,
+                            TunnelStatus.Connected(
+                                connected.profileId, getString(R.string.personal_vpn_client_direct_active),
+                                graph.core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
+                            ),
+                        )
                     }
                 }
             }
             if (!accepted) {
-                withContext(NonCancellable) { state.withLock {
-                    if (session === owned) session = null
-                    owned.stop()
-                } }
+                withContext(NonCancellable) {
+                    state.withLock {
+                        if (session === owned) session = null
+                        owned.stop()
+                    }
+                }
                 if (active()) lost()
                 return
             }
@@ -615,13 +632,16 @@ class DPpassVpnService : VpnService() {
             val networkLost = !current(physical)
             val stopped = withContext(NonCancellable) {
                 state.withLock {
-                    if (session !== owned) false
-                    else {
+                    if (session !== owned) {
+                        false
+                    } else {
                         owned.stop()
                         if (owned.state() == EngineState.STOPPED) {
                             session = null
                             true
-                        } else false
+                        } else {
+                            false
+                        }
                     }
                 }
             }
@@ -707,16 +727,20 @@ class DPpassVpnService : VpnService() {
         current: (Network) -> Boolean,
         active: () -> Boolean,
     ) {
-        fun refused() = personalClientFailure(Diagnostic.error(
-            DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed),
-        ))
+        fun refused() = personalClientFailure(
+            Diagnostic.error(
+                DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed),
+            ),
+        )
         val window = PersonalVpnClientRecoveryWindow()
         val returnPolicy = PersonalVpnDirectReturn(options.returnDirect)
         var network = physical
         var selected = options
         while (active() && runtime.pairCurrent(pinned)) {
-            var exit = connectPersonalRelayAttempt(runtime, pinned.assignment, selected, handle, network,
-                { n -> current(n) && runtime.pairCurrent(pinned) }, active, returnPolicy)
+            var exit = connectPersonalRelayAttempt(
+                runtime, pinned.assignment, selected, handle, network,
+                { n -> current(n) && runtime.pairCurrent(pinned) }, active, returnPolicy,
+            )
             if (exit == PersonalRouteExit.TERMINAL || !active()) return
             val grant = options.recovery
             if (grant == null || !runtime.pairCurrent(pinned)) {
@@ -724,8 +748,10 @@ class DPpassVpnService : VpnService() {
                 return
             }
             if (exit == PersonalRouteExit.NETWORK_LOST) {
-                val next = window.await({ NetworkCheck.underlying(this).network },
-                    { n -> current(n) && runtime.pairCurrent(pinned) }, active)
+                val next = window.await(
+                    { NetworkCheck.underlying(this).network },
+                    { n -> current(n) && runtime.pairCurrent(pinned) }, active,
+                )
                 if (!active()) return
                 if (next == null || !current(next) || !setUnderlyingNetworks(arrayOf(next))) {
                     refused()
@@ -733,14 +759,20 @@ class DPpassVpnService : VpnService() {
                 }
                 network = next
             }
-            if (returnPolicy.take(exit == PersonalRouteExit.NETWORK_LOST, exit == PersonalRouteExit.RECHECK,
-                    session == null, active() && current(network) && runtime.pairCurrent(pinned) &&
-                        TunnelState.status.value is TunnelStatus.Connecting)) {
+            if (returnPolicy.take(
+                    exit == PersonalRouteExit.NETWORK_LOST, exit == PersonalRouteExit.RECHECK,
+                    session == null,
+                    active() && current(network) && runtime.pairCurrent(pinned) &&
+                        TunnelState.status.value is TunnelStatus.Connecting,
+                )
+            ) {
                 exit = connectPersonalDirectReturn(runtime, pinned, handle, network, current, active)
                 if (exit == PersonalRouteExit.TERMINAL || !active()) return
                 if (exit == PersonalRouteExit.NETWORK_LOST) {
-                    val next = window.await({ NetworkCheck.underlying(this).network },
-                        { n -> current(n) && runtime.pairCurrent(pinned) }, active)
+                    val next = window.await(
+                        { NetworkCheck.underlying(this).network },
+                        { n -> current(n) && runtime.pairCurrent(pinned) }, active,
+                    )
                     if (!active()) return
                     if (next == null || !current(next) || !setUnderlyingNetworks(arrayOf(next))) {
                         refused()
@@ -774,8 +806,10 @@ class DPpassVpnService : VpnService() {
             val fresh = withContext(Dispatchers.IO) { issuer?.renew(::live) }
             if (!active()) return
             val replacement = fresh?.let {
-                PersonalVpnClientStartTickets.RelayOptions.create(options.origin, it,
-                    options.persistent, recovery = grant, returnDirect = options.returnDirect)
+                PersonalVpnClientStartTickets.RelayOptions.create(
+                    options.origin, it,
+                    options.persistent, recovery = grant, returnDirect = options.returnDirect,
+                )
             }
             if (!live() || replacement == null) {
                 refused()
@@ -798,13 +832,16 @@ class DPpassVpnService : VpnService() {
         active: () -> Boolean,
     ): PersonalRouteExit {
         fun live() = active() && current(physical) && runtime.pairCurrent(pinned)
-        fun refused() = personalClientFailure(Diagnostic.error(
-            DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed),
-        ))
+        fun refused() = personalClientFailure(
+            Diagnostic.error(
+                DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed),
+            ),
+        )
         val before = TunnelState.snapshot()
         val prepared = runtime.prepare(pinned.assignment.serverId).valueOrNull()
         if (!live() || prepared == null || prepared.assignment != pinned.assignment ||
-            prepared.tunnelSpec != handle.spec || before.status !is TunnelStatus.Connecting || session != null) {
+            prepared.tunnelSpec != handle.spec || before.status !is TunnelStatus.Connecting || session != null
+        ) {
             refused()
             return PersonalRouteExit.TERMINAL
         }
@@ -814,10 +851,14 @@ class DPpassVpnService : VpnService() {
                 live() && handle.protect(socketFd) && RelayNetworks.bind(physical, socketFd) && live()
         }
         var probed: EngineSession? = null
-        val result = runtime.connect(prepared, bound, HealthChecker { owned, _ ->
-            probed = owned
-            withContext(Dispatchers.IO) { graph.engine.probeSessionHealth(owned, prepared.dnsPolicy, 8_000) }
-        }, ::live).valueOrNull()
+        val result = runtime.connect(
+            prepared, bound,
+            HealthChecker { owned, _ ->
+                probed = owned
+                withContext(Dispatchers.IO) { graph.engine.probeSessionHealth(owned, prepared.dnsPolicy, 8_000) }
+            },
+            ::live,
+        ).valueOrNull()
         val connected = result as? ConnectionReport.Connected
         if (connected == null) {
             val tested = probed
@@ -828,21 +869,30 @@ class DPpassVpnService : VpnService() {
                 }
             }
             if (result is ConnectionReport.Failed &&
-                PersonalVpnDirectReturn.fallbackAllowed(result.attempts.singleOrNull()?.failure?.code, stopped,
-                    live() && session == null && TunnelState.snapshot() == before)) return PersonalRouteExit.NEED_RELAY
+                PersonalVpnDirectReturn.fallbackAllowed(
+                    result.attempts.singleOrNull()?.failure?.code, stopped,
+                    live() && session == null && TunnelState.snapshot() == before,
+                )
+            ) {
+                return PersonalRouteExit.NEED_RELAY
+            }
             if (result is ConnectionReport.Failed) personalClientFailure(result.reason) else refused()
             return PersonalRouteExit.TERMINAL
         }
         val owned = connected.session
         val accepted = withContext(NonCancellable) {
             state.withLock {
-                if (!live() || session != null) false
-                else {
+                if (!live() || session != null) {
+                    false
+                } else {
                     session = owned
-                    TunnelState.setIfCurrent(before, TunnelStatus.Connected(
-                        connected.profileId, getString(R.string.personal_vpn_client_direct_active),
-                        graph.core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
-                    ))
+                    TunnelState.setIfCurrent(
+                        before,
+                        TunnelStatus.Connected(
+                            connected.profileId, getString(R.string.personal_vpn_client_direct_active),
+                            graph.core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
+                        ),
+                    )
                 }
             }
         }
@@ -875,13 +925,16 @@ class DPpassVpnService : VpnService() {
         val networkLost = !current(physical)
         val stopped = withContext(NonCancellable) {
             state.withLock {
-                if (session !== owned) false
-                else {
+                if (session !== owned) {
+                    false
+                } else {
                     owned.stop()
                     if (owned.state() == EngineState.STOPPED) {
                         session = null
                         true
-                    } else false
+                    } else {
+                        false
+                    }
                 }
             }
         }
@@ -890,8 +943,9 @@ class DPpassVpnService : VpnService() {
             refused()
             return PersonalRouteExit.TERMINAL
         }
-        if (!TunnelState.setIfCurrent(oldStatus, TunnelStatus.Connecting(getString(R.string.personal_vpn_client_recovering))))
+        if (!TunnelState.setIfCurrent(oldStatus, TunnelStatus.Connecting(getString(R.string.personal_vpn_client_recovering)))) {
             return PersonalRouteExit.TERMINAL
+        }
         TunnelState.traffic(Traffic.ZERO)
         announce()
         startInForeground(TunnelState.status.value)
@@ -909,9 +963,11 @@ class DPpassVpnService : VpnService() {
         returnPolicy: PersonalVpnDirectReturn,
     ): PersonalRouteExit = coroutineScope {
         fun live() = current(physical) && active()
-        fun refused() = personalClientFailure(Diagnostic.error(
-            DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed),
-        ))
+        fun refused() = personalClientFailure(
+            Diagnostic.error(
+                DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed),
+            ),
+        )
         val graph = AppGraph.graph(this@DPpassVpnService)
         val https = PersonalVpnRelayHttps.createBound(options.origin, options.capability) { url ->
             if (!live()) throw IOException("physical network changed")
@@ -922,19 +978,23 @@ class DPpassVpnService : VpnService() {
             }
             connection
         }
-        val persistent = if (options.persistent) PersonalVpnRelayPersistent.createBound(
-            options.origin, options.capability,
-            { host -> PersonalVpnPhysicalNetwork.resolveRelayOrigin(physical, host, ::live) },
-            {
-                if (!live()) throw IOException("physical network changed")
-                val socket = physical.socketFactory.createSocket()
-                if (!live()) {
-                    socket.close()
-                    throw IOException("physical network changed")
-                }
-                socket
-            }, ::live,
-        ) else null
+        val persistent = if (options.persistent) {
+            PersonalVpnRelayPersistent.createBound(
+                options.origin, options.capability,
+                { host -> PersonalVpnPhysicalNetwork.resolveRelayOrigin(physical, host, ::live) },
+                {
+                    if (!live()) throw IOException("physical network changed")
+                    val socket = physical.socketFactory.createSocket()
+                    if (!live()) {
+                        socket.close()
+                        throw IOException("physical network changed")
+                    }
+                    socket
+                }, ::live,
+            )
+        } else {
+            null
+        }
         if (https == null || !live() || (options.persistent && persistent == null)) {
             persistent?.close()
             refused()
@@ -951,9 +1011,13 @@ class DPpassVpnService : VpnService() {
             // Publish ownership inside the noncancellable block: cancellation
             // during dispatch back to the caller must not leak the reservation.
             withContext(NonCancellable + Dispatchers.IO) {
-                owner = PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { fd ->
-                    live() && fd >= 0
-                }, ::live)
+                owner = PersonalVpnRelayRuntimeOwner.create(
+                    transport,
+                    SocketProtector { fd ->
+                        live() && fd >= 0
+                    },
+                    ::live,
+                )
             }
             val relay = owner
             if (relay == null || !live()) {
@@ -974,10 +1038,14 @@ class DPpassVpnService : VpnService() {
                     live() && handle.protect(socketFd) && live()
             }
             var probed: EngineSession? = null
-            val result = runtime.connect(prepared, bound, HealthChecker { owned, _ ->
-                probed = owned
-                withContext(Dispatchers.IO) { graph.engine.probeSessionHealth(owned, prepared.dnsPolicy, 8_000) }
-            }, ::live).valueOrNull()
+            val result = runtime.connect(
+                prepared, bound,
+                HealthChecker { owned, _ ->
+                    probed = owned
+                    withContext(Dispatchers.IO) { graph.engine.probeSessionHealth(owned, prepared.dnsPolicy, 8_000) }
+                },
+                ::live,
+            ).valueOrNull()
             val connected = result as? ConnectionReport.Connected
             if (connected == null) {
                 val tested = probed
@@ -992,13 +1060,17 @@ class DPpassVpnService : VpnService() {
             val owned = connected.session
             val accepted = withContext(NonCancellable) {
                 state.withLock {
-                    if (!live() || !relay.isReady()) false
-                    else {
+                    if (!live() || !relay.isReady()) {
+                        false
+                    } else {
                         session = owned
-                        TunnelState.setIfCurrent(before, TunnelStatus.Connected(
-                            connected.profileId, getString(R.string.personal_vpn_client_relay_active),
-                            graph.core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
-                        ))
+                        TunnelState.setIfCurrent(
+                            before,
+                            TunnelStatus.Connected(
+                                connected.profileId, getString(R.string.personal_vpn_client_relay_active),
+                                graph.core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
+                            ),
+                        )
                     }
                 }
             }
@@ -1035,13 +1107,16 @@ class DPpassVpnService : VpnService() {
             val timed = !networkLost && relay.isReady() && owned.state() == EngineState.RUNNING && returnPolicy.due(connectedAt)
             val stopped = withContext(NonCancellable) {
                 state.withLock {
-                    if (session !== owned) false
-                    else {
+                    if (session !== owned) {
+                        false
+                    } else {
                         owned.stop()
                         if (owned.state() == EngineState.STOPPED) {
                             session = null
                             true
-                        } else false
+                        } else {
+                            false
+                        }
                     }
                 }
             }
@@ -1050,8 +1125,9 @@ class DPpassVpnService : VpnService() {
                 refused()
                 return@coroutineScope PersonalRouteExit.TERMINAL
             }
-            if (!TunnelState.setIfCurrent(oldStatus, TunnelStatus.Connecting(getString(R.string.personal_vpn_client_recovering))))
+            if (!TunnelState.setIfCurrent(oldStatus, TunnelStatus.Connecting(getString(R.string.personal_vpn_client_recovering)))) {
                 return@coroutineScope PersonalRouteExit.TERMINAL
+            }
             TunnelState.traffic(Traffic.ZERO)
             announce()
             startInForeground(TunnelState.status.value)
@@ -1075,7 +1151,9 @@ class DPpassVpnService : VpnService() {
                         TunnelState.set(TunnelStatus.Idle)
                         announce()
                         stopSelf()
-                    } else candidateFailure("V2Fly: остановка не подтверждена; повторите остановку")
+                    } else {
+                        candidateFailure("V2Fly: остановка не подтверждена; повторите остановку")
+                    }
                 }
             }
         } else if (action == ACTION_START && fresh && !TunnelState.status.value.busy &&
@@ -1102,8 +1180,10 @@ class DPpassVpnService : VpnService() {
     }
 
     private suspend fun connectCandidate() {
-        if (processCandidateOwner != null || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                (isAlwaysOn || isLockdownEnabled)) || VpnService.prepare(this) != null
+        if (processCandidateOwner != null || (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    (isAlwaysOn || isLockdownEnabled)
+                ) || VpnService.prepare(this) != null
         ) {
             candidateFailure("V2Fly: требуется явное согласие VPN и свободный движок")
             return
@@ -1156,8 +1236,11 @@ class DPpassVpnService : VpnService() {
         }
         currentCoroutineContext().ensureActive()
         if (!started) {
-            if (stopCandidate(owner)) candidateFailure("V2Fly: запуск или DNS-проба отклонены")
-            else candidateFailure("V2Fly: очистка не подтверждена")
+            if (stopCandidate(owner)) {
+                candidateFailure("V2Fly: запуск или DNS-проба отклонены")
+            } else {
+                candidateFailure("V2Fly: очистка не подтверждена")
+            }
             return
         }
         progress(TunnelStatus.Connected(profile.id, profile.name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis()))
@@ -1177,8 +1260,11 @@ class DPpassVpnService : VpnService() {
                             // keep a live session under the old status.
                             val stopped = lease.stop()
                             candidateFailure(
-                                if (stopped) "V2Fly: worker или физическая сеть изменились; остановите тест"
-                                else "V2Fly: остановка worker не подтверждена; повторите остановку",
+                                if (stopped) {
+                                    "V2Fly: worker или физическая сеть изменились; остановите тест"
+                                } else {
+                                    "V2Fly: остановка worker не подтверждена; повторите остановку"
+                                },
                             )
                         }
                     }
@@ -2819,7 +2905,9 @@ class DPpassVpnService : VpnService() {
                         TunnelState.set(TunnelStatus.Idle)
                         announce()
                         stopSelf()
-                    } else candidateFailure("V2Fly: очистка после отзыва VPN не подтверждена")
+                    } else {
+                        candidateFailure("V2Fly: очистка после отзыва VPN не подтверждена")
+                    }
                 }
             }
             return
@@ -2857,10 +2945,12 @@ class DPpassVpnService : VpnService() {
                                 TunnelState.set(TunnelStatus.Idle)
                                 announce()
                             } else {
-                                TunnelState.set(TunnelStatus.Failed(
-                                    Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "V2Fly: повторите остановку"),
-                                    trafficBlocked = true,
-                                ))
+                                TunnelState.set(
+                                    TunnelStatus.Failed(
+                                        Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "V2Fly: повторите остановку"),
+                                        trafficBlocked = true,
+                                    ),
+                                )
                             }
                         }
                     }
@@ -2896,8 +2986,11 @@ class DPpassVpnService : VpnService() {
                 // including an equal-valued state published by another instance.
                 if (TunnelState.setIfCurrent(snapshot, next)) announce()
             } finally {
-                if (PersonalVpnAndroidService.enabled(this@DPpassVpnService)) AppGraph.storageRecovery.releasePersonalVpnClient()
-                else AppGraph.storageRecovery.releaseTunnel()
+                if (PersonalVpnAndroidService.enabled(this@DPpassVpnService)) {
+                    AppGraph.storageRecovery.releasePersonalVpnClient()
+                } else {
+                    AppGraph.storageRecovery.releaseTunnel()
+                }
             }
         }
         // Без туннеля вопрос о сбое сервера (D-58) ни к чему.
@@ -3015,6 +3108,7 @@ class DPpassVpnService : VpnService() {
 
     companion object {
         private val candidateLifecycle = Mutex()
+
         @Volatile private var processCandidateOwner: V2FlyTunOwner? = null
         private val personalClientTickets = PersonalVpnClientStartTickets(Clock.MONOTONIC::nowMillis)
         private const val ACTION_PERSONAL_CLIENT = "com.dpsmpx.dppass.action.PERSONAL_CLIENT"
@@ -3059,11 +3153,15 @@ class DPpassVpnService : VpnService() {
         internal fun startPersonalClient(context: Context, expected: PersonalVpnClientStartTickets.Confirmation): Boolean {
             if (!PersonalVpnAndroidService.enabled(context) || AppGraph.storageRecovery.blocked() ||
                 VpnService.prepare(context) != null
-            ) return false
+            ) {
+                return false
+            }
             val ticket = personalClientTickets.issue(expected, TunnelState.snapshot()) ?: return false
             return try {
-                context.startForegroundService(Intent(context, DPpassVpnService::class.java)
-                    .setAction(ACTION_PERSONAL_CLIENT).putExtra(EXTRA_PERSONAL_CLIENT, ticket))
+                context.startForegroundService(
+                    Intent(context, DPpassVpnService::class.java)
+                        .setAction(ACTION_PERSONAL_CLIENT).putExtra(EXTRA_PERSONAL_CLIENT, ticket),
+                )
                 true
             } catch (_: Exception) {
                 personalClientTickets.discard(ticket)

@@ -40,7 +40,8 @@ class PersonalVpnRecoveryCoordinatorTest {
     }
     private fun reply() = PersonalVpnRendezvousOwnerStep(manager).step(session(owner), next.endpoint, next.port, next.dnsIpv4)
     private fun coordinator(action: () -> Unit = {}) = PersonalVpnRecoveryCoordinator(
-        pairs, clock, PersonalVpnRendezvousCycle(pairs, clock) {
+        pairs, clock,
+        PersonalVpnRendezvousCycle(pairs, clock) {
             clock.advance(it)
             assertEquals(PersonalVpnRendezvousOwnerStep.Result.ANSWERED, reply())
             action()

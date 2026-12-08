@@ -10,7 +10,8 @@ import com.dpsmpx.dppass.routing.ServicePolicy
 /** Narrow, explicit coverage. Not a system firewall or a domain
  * identity guarantee for encrypted/multiplexed traffic. */
 enum class ServiceFirewallScope(internal val wire: String) {
-    TUN_IP("tun"), LOCAL_DESTINATION("local"),
+    TUN_IP("tun"),
+    LOCAL_DESTINATION("local"),
 }
 
 /** A session-local revision, not the persisted profile revision. */
@@ -80,13 +81,15 @@ object ServiceFirewallCompiler {
                     return if (values.isEmpty()) "-" else values.joinToString(",")
                 }
                 listOf(
-                    field(c.domains.map {
-                        when (it) {
-                            is DomainMatcher.Full -> "f:" + it.name
-                            is DomainMatcher.Suffix -> "s:" + it.suffix
-                            is DomainMatcher.Keyword -> error("unsupported")
-                        }
-                    }),
+                    field(
+                        c.domains.map {
+                            when (it) {
+                                is DomainMatcher.Full -> "f:" + it.name
+                                is DomainMatcher.Suffix -> "s:" + it.suffix
+                                is DomainMatcher.Keyword -> error("unsupported")
+                            }
+                        },
+                    ),
                     field(c.ipCidrs.map { it.toString() }),
                     field(c.protocols.map { it.name.lowercase() }.sorted()),
                     field(c.ports.map { it.toString() }),

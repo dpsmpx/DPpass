@@ -3,28 +3,27 @@ package com.dpsmpx.dppass.app.ui
 import android.app.AlertDialog
 import android.text.InputFilter
 import android.text.InputType
+import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.Spinner
-import android.widget.ArrayAdapter
 import com.dpsmpx.dppass.R
+import com.dpsmpx.dppass.connection.ServiceAutomaticState
 import com.dpsmpx.dppass.connection.ServiceFirewallStatus
-import com.dpsmpx.dppass.engine.ServiceFirewallScope
-import com.dpsmpx.dppass.connection.ServiceProfileEditor
-import com.dpsmpx.dppass.connection.ServiceProbeChoice
 import com.dpsmpx.dppass.connection.ServiceProbeBatch
 import com.dpsmpx.dppass.connection.ServiceProbeBatchStatus
-import com.dpsmpx.dppass.connection.ServiceRouteChoice
-import com.dpsmpx.dppass.connection.ServiceRouteApplyStatus
-import com.dpsmpx.dppass.connection.ServiceAutomaticState
+import com.dpsmpx.dppass.connection.ServiceProbeChoice
 import com.dpsmpx.dppass.connection.ServiceProbeRequestResult
-import com.dpsmpx.dppass.core.ProfileId
-import java.util.concurrent.atomic.AtomicBoolean
 import com.dpsmpx.dppass.connection.ServiceProbeRequestStatus
+import com.dpsmpx.dppass.connection.ServiceProfileEditor
 import com.dpsmpx.dppass.connection.ServiceProfileState
+import com.dpsmpx.dppass.connection.ServiceRouteApplyStatus
+import com.dpsmpx.dppass.connection.ServiceRouteChoice
 import com.dpsmpx.dppass.connection.ServiceSelectorText
+import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.routing.ServiceAccess
 import com.dpsmpx.dppass.routing.ServiceGroup
 import com.dpsmpx.dppass.routing.ServiceKind
@@ -32,6 +31,7 @@ import com.dpsmpx.dppass.routing.ServiceStrategy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Saved intent and explicit live apply. Never starts or reconnects the tunnel. */
 class ServiceProfilesDialog(private val host: Host) {
@@ -42,8 +42,10 @@ class ServiceProfilesDialog(private val host: Host) {
         val core = host.graph?.core ?: return
         host.scope.launch {
             val (state, live, automatic) = withContext(Dispatchers.IO) {
-                Triple(core.serviceProfiles.state(), core.serviceFirewall.current()?.status()?.valueOrNull(),
-                    core.serviceProbeController.automaticState())
+                Triple(
+                    core.serviceProfiles.state(), core.serviceFirewall.current()?.status()?.valueOrNull(),
+                    core.serviceProbeController.automaticState(),
+                )
             }
             when (state) {
                 is Outcome.Failure -> host.problem(label(R.string.service_title), state.errors.first())
@@ -84,19 +86,23 @@ class ServiceProfilesDialog(private val host: Host) {
         host.scope.launch {
             val choices = withContext(Dispatchers.IO) { core.serviceProbeController.choices(state.revision) }
             if (choices.isEmpty()) {
-                dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_title)
-                    .setMessage(R.string.service_probe_unavailable).setPositiveButton(android.R.string.ok) { _, _ -> show() })
+                dialog(
+                    AlertDialog.Builder(context).setTitle(R.string.service_probe_title)
+                        .setMessage(R.string.service_probe_unavailable).setPositiveButton(android.R.string.ok) { _, _ -> show() },
+                )
                 return@launch
             }
-            dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_title)
-                .setItems(choices.map { "${it.groupName} · ${it.host}" }.toTypedArray()) { _, i ->
-                    val choice = choices[i]
-                    if (compare) {
-                        showComparison(choice)
-                        return@setItems
-                    }
-                    chooseCandidate(choice)
-                }.setNegativeButton(android.R.string.cancel, null))
+            dialog(
+                AlertDialog.Builder(context).setTitle(R.string.service_probe_title)
+                    .setItems(choices.map { "${it.groupName} · ${it.host}" }.toTypedArray()) { _, i ->
+                        val choice = choices[i]
+                        if (compare) {
+                            showComparison(choice)
+                            return@setItems
+                        }
+                        chooseCandidate(choice)
+                    }.setNegativeButton(android.R.string.cancel, null),
+            )
         }
     }
 
@@ -104,45 +110,63 @@ class ServiceProfilesDialog(private val host: Host) {
         val core = host.graph?.core ?: return
         host.scope.launch {
             val (options, names, batch) = withContext(Dispatchers.IO) {
-                Triple(listOf(choice) + core.serviceProbeController.alternatives(choice),
+                Triple(
+                    listOf(choice) + core.serviceProbeController.alternatives(choice),
                     core.activation.state.activeConfig?.profiles.orEmpty().associate { it.id to it.name },
-                    core.serviceProbeController.prepareBatch(choice))
+                    core.serviceProbeController.prepareBatch(choice),
+                )
             }
             fun review(selected: ServiceProbeChoice) {
                 val name = names[selected.candidate] ?: selected.candidate.value
-                dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_title)
-                    .setMessage(context.getString(R.string.service_probe_confirm_candidate, selected.host, name))
-                    .setPositiveButton(android.R.string.ok) { _, _ -> runProbe(selected) }
-                    .setNegativeButton(android.R.string.cancel, null))
+                dialog(
+                    AlertDialog.Builder(context).setTitle(R.string.service_probe_title)
+                        .setMessage(context.getString(R.string.service_probe_confirm_candidate, selected.host, name))
+                        .setPositiveButton(android.R.string.ok) { _, _ -> runProbe(selected) }
+                        .setNegativeButton(android.R.string.cancel, null),
+                )
             }
             val labels = options.mapIndexed { i, option ->
                 (names[option.candidate] ?: option.candidate.value) + if (i == 0) label(R.string.service_compare_current) else ""
             } + if (batch != null) listOf(label(R.string.service_batch_title)) else emptyList()
-            if (labels.size == 1) review(choice)
-            else dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_candidate)
-                .setItems(labels.toTypedArray()) { _, i ->
-                    if (i < options.size) review(options[i])
-                    else if (batch != null) reviewBatch(batch, names)
-                }.setNegativeButton(android.R.string.cancel, null))
+            if (labels.size == 1) {
+                review(choice)
+            } else {
+                dialog(
+                    AlertDialog.Builder(context).setTitle(R.string.service_probe_candidate)
+                        .setItems(labels.toTypedArray()) { _, i ->
+                            if (i < options.size) {
+                                review(options[i])
+                            } else if (batch != null) {
+                                reviewBatch(batch, names)
+                            }
+                        }.setNegativeButton(android.R.string.cancel, null),
+                )
+            }
         }
     }
 
     private fun reviewBatch(batch: ServiceProbeBatch, names: Map<ProfileId, String>) {
         val listed = batch.candidates.joinToString("\n") { "• " + (names[it] ?: it.value) }
-        val message = context.getString(R.string.service_batch_confirm, batch.host, batch.maxStreamBytes / 1024,
-            batch.maxIoMillis / 1000) + "\n\n" + listed
-        dialog(AlertDialog.Builder(context).setTitle(R.string.service_batch_title).setMessage(message)
-            .setPositiveButton(android.R.string.ok) { _, _ -> runBatch(batch, names) }
-            .setNegativeButton(android.R.string.cancel, null))
+        val message = context.getString(
+            R.string.service_batch_confirm, batch.host, batch.maxStreamBytes / 1024,
+            batch.maxIoMillis / 1000,
+        ) + "\n\n" + listed
+        dialog(
+            AlertDialog.Builder(context).setTitle(R.string.service_batch_title).setMessage(message)
+                .setPositiveButton(android.R.string.ok) { _, _ -> runBatch(batch, names) }
+                .setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun runBatch(batch: ServiceProbeBatch, names: Map<ProfileId, String>) {
         val core = host.graph?.core ?: return
         val stop = AtomicBoolean(false)
         val total = batch.candidates.size
-        val progress = dialog(AlertDialog.Builder(context).setTitle(R.string.service_batch_title)
-            .setMessage(context.getString(R.string.service_batch_progress, 0, total))
-            .setCancelable(false).setNegativeButton(R.string.service_batch_stop, null))
+        val progress = dialog(
+            AlertDialog.Builder(context).setTitle(R.string.service_batch_title)
+                .setMessage(context.getString(R.string.service_batch_progress, 0, total))
+                .setCancelable(false).setNegativeButton(R.string.service_batch_stop, null),
+        )
         progress.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
             stop.set(true)
             progress.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = false
@@ -155,8 +179,12 @@ class ServiceProfilesDialog(private val host: Host) {
                     core.serviceProbeController.runBatch(batch, stop::get) { row ->
                         withContext(Dispatchers.Main) {
                             completed++
-                            if (!stop.get()) progress.setMessage(context.getString(R.string.service_batch_progress, completed, total) +
-                                "\n" + (names[row.candidate] ?: row.candidate.value) + ": " + probeMessage(row.result))
+                            if (!stop.get()) {
+                                progress.setMessage(
+                                    context.getString(R.string.service_batch_progress, completed, total) +
+                                        "\n" + (names[row.candidate] ?: row.candidate.value) + ": " + probeMessage(row.result),
+                                )
+                            }
                         }
                     }
                 }
@@ -170,9 +198,11 @@ class ServiceProfilesDialog(private val host: Host) {
                 ServiceProbeBatchStatus.BUSY -> label(R.string.service_probe_busy)
             }
             val rows = result.rows.map { (names[it.candidate] ?: it.candidate.value) + ": " + probeMessage(it.result) }
-            dialog(AlertDialog.Builder(context).setTitle(R.string.service_batch_title)
-                .setMessage((listOf(status) + rows).joinToString("\n\n"))
-                .setPositiveButton(android.R.string.ok) { _, _ -> show() })
+            dialog(
+                AlertDialog.Builder(context).setTitle(R.string.service_batch_title)
+                    .setMessage((listOf(status) + rows).joinToString("\n\n"))
+                    .setPositiveButton(android.R.string.ok) { _, _ -> show() },
+            )
         }
     }
 
@@ -180,9 +210,11 @@ class ServiceProfilesDialog(private val host: Host) {
         val core = host.graph?.core ?: return
         host.scope.launch {
             val (comparison, names, route) = withContext(Dispatchers.IO) {
-                Triple(core.serviceProbeController.compare(choice),
+                Triple(
+                    core.serviceProbeController.compare(choice),
                     core.activation.state.activeConfig?.profiles.orEmpty().associate { it.id to it.name },
-                    core.serviceProbeController.prepareRoute(choice))
+                    core.serviceProbeController.prepareRoute(choice),
+                )
             }
             val rows = comparison.candidates.map { row ->
                 val name = names[row.profileId] ?: row.profileId.value
@@ -192,12 +224,16 @@ class ServiceProfilesDialog(private val host: Host) {
             val advice = comparison.suggested?.let {
                 context.getString(R.string.service_compare_suggest, names[it] ?: it.value)
             } ?: label(R.string.service_compare_no_advice)
-            val message = (listOf(choice.host, label(R.string.service_compare_note)) +
-                rows.ifEmpty { listOf(label(R.string.service_compare_empty)) } + advice).joinToString("\n\n")
+            val message = (
+                listOf(choice.host, label(R.string.service_compare_note)) +
+                    rows.ifEmpty { listOf(label(R.string.service_compare_empty)) } + advice
+                ).joinToString("\n\n")
             val builder = AlertDialog.Builder(context).setTitle(R.string.service_compare_title).setMessage(message)
                 .setPositiveButton(android.R.string.ok) { _, _ -> show() }
-            if (route != null) builder.setNeutralButton(R.string.service_route_apply) { _, _ ->
-                reviewRoute(route, names[route.candidate] ?: route.candidate.value)
+            if (route != null) {
+                builder.setNeutralButton(R.string.service_route_apply) { _, _ ->
+                    reviewRoute(route, names[route.candidate] ?: route.candidate.value)
+                }
             }
             dialog(builder)
         }
@@ -206,20 +242,24 @@ class ServiceProfilesDialog(private val host: Host) {
     private fun reviewRoute(route: ServiceRouteChoice, name: String) {
         val core = host.graph?.core ?: return
         val message = context.getString(R.string.service_route_confirm, route.host, name, (route.maxMillis + 999) / 1000)
-        dialog(AlertDialog.Builder(context).setTitle(R.string.service_route_apply).setMessage(message)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                host.scope.launch {
-                    val result = withContext(Dispatchers.IO) { core.serviceProbeController.applyRoute(route) }
-                    val status = when (result.status) {
-                        ServiceRouteApplyStatus.APPLIED -> context.getString(R.string.service_route_applied, (result.ttlMillis + 999) / 1000)
-                        ServiceRouteApplyStatus.STALE -> label(R.string.service_probe_stale)
-                        ServiceRouteApplyStatus.BUSY -> label(R.string.service_probe_busy)
-                        ServiceRouteApplyStatus.UNAVAILABLE -> label(R.string.service_route_unavailable)
+        dialog(
+            AlertDialog.Builder(context).setTitle(R.string.service_route_apply).setMessage(message)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    host.scope.launch {
+                        val result = withContext(Dispatchers.IO) { core.serviceProbeController.applyRoute(route) }
+                        val status = when (result.status) {
+                            ServiceRouteApplyStatus.APPLIED -> context.getString(R.string.service_route_applied, (result.ttlMillis + 999) / 1000)
+                            ServiceRouteApplyStatus.STALE -> label(R.string.service_probe_stale)
+                            ServiceRouteApplyStatus.BUSY -> label(R.string.service_probe_busy)
+                            ServiceRouteApplyStatus.UNAVAILABLE -> label(R.string.service_route_unavailable)
+                        }
+                        dialog(
+                            AlertDialog.Builder(context).setTitle(R.string.service_route_title).setMessage(status)
+                                .setPositiveButton(android.R.string.ok) { _, _ -> show() },
+                        )
                     }
-                    dialog(AlertDialog.Builder(context).setTitle(R.string.service_route_title).setMessage(status)
-                        .setPositiveButton(android.R.string.ok) { _, _ -> show() })
-                }
-            }.setNegativeButton(android.R.string.cancel, null))
+                }.setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun showRoutes() {
@@ -230,21 +270,32 @@ class ServiceProfilesDialog(private val host: Host) {
                     core.activation.state.activeConfig?.profiles.orEmpty().associate { it.id to it.name }
             }
             val rows = routes.map {
-                context.getString(R.string.service_route_row, it.host, names[it.candidate] ?: it.candidate.value,
-                    (it.remainingMillis + 999) / 1000) +
+                context.getString(
+                    R.string.service_route_row, it.host, names[it.candidate] ?: it.candidate.value,
+                    (it.remainingMillis + 999) / 1000,
+                ) +
                     (if (it.automatic) " · " + label(R.string.service_auto_route) else "") +
                     (if (it.removalPending) " · " + label(R.string.service_route_pending) else "")
             }
             val builder = AlertDialog.Builder(context).setTitle(R.string.service_route_title)
                 .setMessage(rows.ifEmpty { listOf(label(R.string.service_route_empty)) }.joinToString("\n\n"))
                 .setPositiveButton(android.R.string.ok) { _, _ -> show() }
-            if (routes.isNotEmpty()) builder.setNeutralButton(R.string.service_route_clear) { _, _ ->
-                host.scope.launch {
-                    val ok = withContext(Dispatchers.IO) { core.serviceProbeController.clearRoutes() }
-                    if (!ok) dialog(AlertDialog.Builder(context).setTitle(R.string.service_route_title)
-                        .setMessage(R.string.service_route_pending).setPositiveButton(android.R.string.ok) { _, _ -> show() })
-                    else dialog(AlertDialog.Builder(context).setTitle(R.string.service_route_title)
-                        .setMessage(R.string.service_auto_cleared).setPositiveButton(android.R.string.ok) { _, _ -> show() })
+            if (routes.isNotEmpty()) {
+                builder.setNeutralButton(R.string.service_route_clear) { _, _ ->
+                    host.scope.launch {
+                        val ok = withContext(Dispatchers.IO) { core.serviceProbeController.clearRoutes() }
+                        if (!ok) {
+                            dialog(
+                                AlertDialog.Builder(context).setTitle(R.string.service_route_title)
+                                    .setMessage(R.string.service_route_pending).setPositiveButton(android.R.string.ok) { _, _ -> show() },
+                            )
+                        } else {
+                            dialog(
+                                AlertDialog.Builder(context).setTitle(R.string.service_route_title)
+                                    .setMessage(R.string.service_auto_cleared).setPositiveButton(android.R.string.ok) { _, _ -> show() },
+                            )
+                        }
+                    }
                 }
             }
             dialog(builder)
@@ -256,8 +307,10 @@ class ServiceProfilesDialog(private val host: Host) {
         host.scope.launch {
             val result = withContext(Dispatchers.IO) { core.serviceProbeController.run(choice) }
             val message = probeMessage(result)
-            dialog(AlertDialog.Builder(context).setTitle(R.string.service_probe_title).setMessage(message)
-                .setPositiveButton(android.R.string.ok) { _, _ -> show() })
+            dialog(
+                AlertDialog.Builder(context).setTitle(R.string.service_probe_title).setMessage(message)
+                    .setPositiveButton(android.R.string.ok) { _, _ -> show() },
+            )
         }
     }
 
@@ -285,8 +338,10 @@ class ServiceProfilesDialog(private val host: Host) {
         }
         actions += label(R.string.service_switch) to {
             val labels = state.profiles.map { "• " + it.name }.toTypedArray()
-            dialog(AlertDialog.Builder(context).setTitle(R.string.service_switch)
-                .setItems(labels) { _, i -> save { editor.select(state, state.profiles[i].id) } })
+            dialog(
+                AlertDialog.Builder(context).setTitle(R.string.service_switch)
+                    .setItems(labels) { _, i -> save { editor.select(state, state.profiles[i].id) } },
+            )
         }
         actions += label(R.string.service_create) to { nameDialog(R.string.service_create, "") { name -> save { editor.create(state, name) } } }
         if (state.profiles.size < com.dpsmpx.dppass.connection.ServiceProfileCodec.MAX_PROFILES) {
@@ -297,39 +352,55 @@ class ServiceProfilesDialog(private val host: Host) {
             }
         }
         actions += label(R.string.service_rename) to { nameDialog(R.string.service_rename, active.name) { name -> save { editor.rename(state, name) } } }
-        if (state.profiles.size > 1) actions += label(R.string.service_remove) to {
-            confirm(R.string.service_remove) { save { editor.remove(state) } }
+        if (state.profiles.size > 1) {
+            actions += label(R.string.service_remove) to {
+                confirm(R.string.service_remove) { save { editor.remove(state) } }
+            }
         }
         val inactive = state.profiles.filterNot { it.id == state.activeId }
-        if (inactive.isNotEmpty()) actions += label(R.string.service_remove_inactive) to {
-            val labels = inactive.mapIndexed { i, p -> "${i + 1}. ${p.name}" }.toTypedArray()
-            dialog(AlertDialog.Builder(context).setTitle(R.string.service_remove_inactive)
-                .setItems(labels) { _, i ->
-                    dialog(AlertDialog.Builder(context)
-                        .setMessage(context.getString(R.string.service_remove_inactive_note, inactive[i].name))
-                        .setPositiveButton(android.R.string.ok) { _, _ -> save { editor.removeInactive(state, inactive[i].id) } }
-                        .setNegativeButton(android.R.string.cancel, null))
-                }.setNegativeButton(android.R.string.cancel, null))
+        if (inactive.isNotEmpty()) {
+            actions += label(R.string.service_remove_inactive) to {
+                val labels = inactive.mapIndexed { i, p -> "${i + 1}. ${p.name}" }.toTypedArray()
+                dialog(
+                    AlertDialog.Builder(context).setTitle(R.string.service_remove_inactive)
+                        .setItems(labels) { _, i ->
+                            dialog(
+                                AlertDialog.Builder(context)
+                                    .setMessage(context.getString(R.string.service_remove_inactive_note, inactive[i].name))
+                                    .setPositiveButton(android.R.string.ok) { _, _ -> save { editor.removeInactive(state, inactive[i].id) } }
+                                    .setNegativeButton(android.R.string.cancel, null),
+                            )
+                        }.setNegativeButton(android.R.string.cancel, null),
+                )
+            }
         }
         actions += label(R.string.service_observation_window) to {
             val minutes = listOf(1L, 60L, 1440L, 4320L, 10080L, 20160L, 43200L)
             val labels = minutes.map { context.getString(R.string.service_window_minutes, it) }.toTypedArray()
-            dialog(AlertDialog.Builder(context).setTitle(R.string.service_observation_window)
-                .setSingleChoiceItems(labels, minutes.indexOfFirst { it * 60_000L == active.observationWindowMillis }) { d, i ->
-                    d.dismiss()
-                    if (minutes[i] * 60_000L != active.observationWindowMillis) {
-                        confirm(R.string.service_window_note) { save { editor.observationWindow(state, minutes[i] * 60_000L) } }
-                    }
-                }.setNegativeButton(android.R.string.cancel, null))
+            dialog(
+                AlertDialog.Builder(context).setTitle(R.string.service_observation_window)
+                    .setSingleChoiceItems(labels, minutes.indexOfFirst { it * 60_000L == active.observationWindowMillis }) { d, i ->
+                        d.dismiss()
+                        if (minutes[i] * 60_000L != active.observationWindowMillis) {
+                            confirm(R.string.service_window_note) { save { editor.observationWindow(state, minutes[i] * 60_000L) } }
+                        }
+                    }.setNegativeButton(android.R.string.cancel, null),
+            )
         }
         actions += label(if (state.learningEnabled) R.string.service_learning_off else R.string.service_learning_on) to {
-            if (state.learningEnabled) save { editor.learning(state, false) }
-            else confirm(R.string.service_learning_note) { save { editor.learning(state, true) } }
+            if (state.learningEnabled) {
+                save { editor.learning(state, false) }
+            } else {
+                confirm(R.string.service_learning_note) { save { editor.learning(state, true) } }
+            }
         }
         if (state.learningEnabled) {
             actions += label(if (state.alternativeProbesEnabled) R.string.service_alternative_off else R.string.service_alternative_on) to {
-                if (state.alternativeProbesEnabled) save { editor.alternatives(state, false) }
-                else confirm(R.string.service_alternative_note) { save { editor.alternatives(state, true) } }
+                if (state.alternativeProbesEnabled) {
+                    save { editor.alternatives(state, false) }
+                } else {
+                    confirm(R.string.service_alternative_note) { save { editor.alternatives(state, true) } }
+                }
             }
             if (state.alternativeProbesEnabled) {
                 val status = when (automatic) {
@@ -339,8 +410,11 @@ class ServiceProfilesDialog(private val host: Host) {
                     ServiceAutomaticState.ENABLED -> R.string.service_auto_enabled
                 }
                 actions += label(status) to {
-                    if (state.automaticAdaptationEnabled) save { editor.automatic(state, false) }
-                    else confirm(R.string.service_auto_consent) { save { editor.automatic(state, true) } }
+                    if (state.automaticAdaptationEnabled) {
+                        save { editor.automatic(state, false) }
+                    } else {
+                        confirm(R.string.service_auto_consent) { save { editor.automatic(state, true) } }
+                    }
                 }
             }
             actions += label(R.string.service_review_title) to { learningReview(state) }
@@ -378,11 +452,13 @@ class ServiceProfilesDialog(private val host: Host) {
             val access = if (group.access == ServiceAccess.BLOCK) label(R.string.service_pending_block) else label(R.string.service_base)
             actions += ("• ${group.name} · ${group.priority} · $access") to { editGroup(editor, state, group) }
         }
-        dialog(AlertDialog.Builder(context)
-            .setTitle(label(R.string.service_title) + " · " + active.name)
-            .setItems((listOf(firewallStatus(state, live) + "\n" + label(R.string.service_warning)) + actions.map { it.first }).toTypedArray()) { _, i ->
-                if (i == 0) show() else actions[i - 1].second()
-            }.setNegativeButton(android.R.string.cancel, null))
+        dialog(
+            AlertDialog.Builder(context)
+                .setTitle(label(R.string.service_title) + " · " + active.name)
+                .setItems((listOf(firewallStatus(state, live) + "\n" + label(R.string.service_warning)) + actions.map { it.first }).toTypedArray()) { _, i ->
+                    if (i == 0) show() else actions[i - 1].second()
+                }.setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun discovery(state: ServiceProfileState) {
@@ -402,24 +478,30 @@ class ServiceProfilesDialog(private val host: Host) {
                 return@launch
             }
             val rows = report.candidates.map { "${it.kind}: ${it.value} · ${it.observations} · ${it.network} · ${it.executor}" }
-            dialog(AlertDialog.Builder(context).setTitle(R.string.service_discovery_title)
-                .setItems((listOf(label(R.string.service_discovery_stop)) + rows).toTypedArray()) { _, i ->
-                    if (i == 0) toggle(false) else {
-                        val item = report.candidates[i - 1]
-                        dialog(AlertDialog.Builder(context).setTitle(R.string.service_discovery_title)
-                            .setMessage(rows[i - 1] + "\n\n" + label(R.string.service_discovery_accept_note))
-                            .setPositiveButton(R.string.action_save) { _, _ ->
-                                nameDialog(R.string.service_add_group, "") { name ->
-                                    save { core.serviceProfiles.acceptDiscovery(state.revision, item.id, name) }
-                                }
-                            }.setNeutralButton(R.string.service_review_dismiss) { _, _ ->
-                                host.scope.launch {
-                                    withContext(Dispatchers.IO) { core.serviceProfiles.dismissDiscovery(state.revision, item.id) }
-                                    discovery(state)
-                                }
-                            }.setNegativeButton(android.R.string.cancel, null))
-                    }
-                }.setNegativeButton(android.R.string.cancel, null))
+            dialog(
+                AlertDialog.Builder(context).setTitle(R.string.service_discovery_title)
+                    .setItems((listOf(label(R.string.service_discovery_stop)) + rows).toTypedArray()) { _, i ->
+                        if (i == 0) {
+                            toggle(false)
+                        } else {
+                            val item = report.candidates[i - 1]
+                            dialog(
+                                AlertDialog.Builder(context).setTitle(R.string.service_discovery_title)
+                                    .setMessage(rows[i - 1] + "\n\n" + label(R.string.service_discovery_accept_note))
+                                    .setPositiveButton(R.string.action_save) { _, _ ->
+                                        nameDialog(R.string.service_add_group, "") { name ->
+                                            save { core.serviceProfiles.acceptDiscovery(state.revision, item.id, name) }
+                                        }
+                                    }.setNeutralButton(R.string.service_review_dismiss) { _, _ ->
+                                        host.scope.launch {
+                                            withContext(Dispatchers.IO) { core.serviceProfiles.dismissDiscovery(state.revision, item.id) }
+                                            discovery(state)
+                                        }
+                                    }.setNegativeButton(android.R.string.cancel, null),
+                            )
+                        }
+                    }.setNegativeButton(android.R.string.cancel, null),
+            )
         }
     }
 
@@ -433,35 +515,45 @@ class ServiceProfilesDialog(private val host: Host) {
             }
             val reviews = result.valueOrNull()?.reviews.orEmpty()
             if (reviews.isEmpty()) {
-                dialog(AlertDialog.Builder(context).setTitle(R.string.service_review_title)
-                    .setMessage(R.string.service_review_empty).setPositiveButton(android.R.string.ok, null))
+                dialog(
+                    AlertDialog.Builder(context).setTitle(R.string.service_review_title)
+                        .setMessage(R.string.service_review_empty).setPositiveButton(android.R.string.ok, null),
+                )
                 return@launch
             }
             val rows = reviews.map { r ->
                 val m = r.summary
                 val latency = m.meanFirstByteMillis?.toLong()?.toString() ?: "—"
-                context.getString(R.string.service_review_row, r.groupName, m.key.network.toString(), m.key.executor.name,
-                    m.observations, m.responseSamples, latency) + if (r.suggested) "\n" + label(R.string.service_review_suggest) else ""
+                context.getString(
+                    R.string.service_review_row, r.groupName, m.key.network.toString(), m.key.executor.name,
+                    m.observations, m.responseSamples, latency,
+                ) + if (r.suggested) "\n" + label(R.string.service_review_suggest) else ""
             }
-            dialog(AlertDialog.Builder(context).setTitle(R.string.service_review_title)
-                .setItems(rows.toTypedArray()) { _, i ->
-                    val r = reviews[i]
-                    if (!r.suggested) {
-                        dialog(AlertDialog.Builder(context).setTitle(R.string.service_review_title).setMessage(rows[i])
-                            .setPositiveButton(android.R.string.ok, null))
-                    } else {
-                        dialog(AlertDialog.Builder(context).setTitle(R.string.service_review_title)
-                            .setMessage(rows[i] + "\n\n" + label(R.string.service_review_note))
-                            .setPositiveButton(R.string.service_review_accept) { _, _ ->
-                                save { core.serviceProfiles.acceptLearningReview(state.revision, r.summary.key) }
-                            }.setNeutralButton(R.string.service_review_dismiss) { _, _ ->
-                                host.scope.launch {
-                                    withContext(Dispatchers.IO) { core.serviceProfiles.dismissLearningReview(state.revision, r.summary.key) }
-                                    learningReview(state)
-                                }
-                            }.setNegativeButton(android.R.string.cancel, null))
-                    }
-                }.setNegativeButton(android.R.string.cancel, null))
+            dialog(
+                AlertDialog.Builder(context).setTitle(R.string.service_review_title)
+                    .setItems(rows.toTypedArray()) { _, i ->
+                        val r = reviews[i]
+                        if (!r.suggested) {
+                            dialog(
+                                AlertDialog.Builder(context).setTitle(R.string.service_review_title).setMessage(rows[i])
+                                    .setPositiveButton(android.R.string.ok, null),
+                            )
+                        } else {
+                            dialog(
+                                AlertDialog.Builder(context).setTitle(R.string.service_review_title)
+                                    .setMessage(rows[i] + "\n\n" + label(R.string.service_review_note))
+                                    .setPositiveButton(R.string.service_review_accept) { _, _ ->
+                                        save { core.serviceProfiles.acceptLearningReview(state.revision, r.summary.key) }
+                                    }.setNeutralButton(R.string.service_review_dismiss) { _, _ ->
+                                        host.scope.launch {
+                                            withContext(Dispatchers.IO) { core.serviceProfiles.dismissLearningReview(state.revision, r.summary.key) }
+                                            learningReview(state)
+                                        }
+                                    }.setNegativeButton(android.R.string.cancel, null),
+                            )
+                        }
+                    }.setNegativeButton(android.R.string.cancel, null),
+            )
         }
     }
 
@@ -493,13 +585,17 @@ class ServiceProfilesDialog(private val host: Host) {
                     appendLine(context.getString(R.string.service_preview_result, result.revision, selected, strategies[decision.strategy.ordinal], decision.confidence.name))
                     appendLine(label(reason))
                     for (g in result.groups) {
-                        appendLine("\n${g.name} · ${g.priority} · ${strategies[g.strategy.ordinal]} · " +
-                            label(if (g.access == ServiceAccess.BLOCK) R.string.service_pending_block else R.string.service_base))
+                        appendLine(
+                            "\n${g.name} · ${g.priority} · ${strategies[g.strategy.ordinal]} · " +
+                                label(if (g.access == ServiceAccess.BLOCK) R.string.service_pending_block else R.string.service_base),
+                        )
                         appendLine(ServiceSelectorText.format(g.selectors))
                     }
                 }
-                dialog(AlertDialog.Builder(context).setTitle(R.string.service_preview_title).setMessage(report)
-                    .setPositiveButton(android.R.string.ok) { _, _ -> show() })
+                dialog(
+                    AlertDialog.Builder(context).setTitle(R.string.service_preview_title).setMessage(report)
+                        .setPositiveButton(android.R.string.ok) { _, _ -> show() },
+                )
             }
         }
     }
@@ -507,32 +603,40 @@ class ServiceProfilesDialog(private val host: Host) {
     private fun splitGroup(editor: ServiceProfileEditor, state: ServiceProfileState) {
         val groups = editor.active(state)?.groups.orEmpty().filter { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }
         if (groups.isEmpty()) return
-        dialog(AlertDialog.Builder(context).setTitle(R.string.service_split_group)
-            .setItems(groups.map { it.name }.toTypedArray()) { _, index ->
-                val group = groups[index]
-                dialog(AlertDialog.Builder(context).setTitle(R.string.service_split_selector)
-                    .setItems(group.selectors.map { ServiceSelectorText.format(listOf(it)) }.toTypedArray()) { _, rule ->
-                        nameDialog(R.string.service_split_group, "") { name ->
-                            confirm(R.string.service_reorganize_note) {
-                                save { editor.splitGroup(state, group.id, setOf(group.selectors[rule].id), name) }
-                            }
-                        }
-                    }.setNegativeButton(android.R.string.cancel, null))
-            }.setNegativeButton(android.R.string.cancel, null))
+        dialog(
+            AlertDialog.Builder(context).setTitle(R.string.service_split_group)
+                .setItems(groups.map { it.name }.toTypedArray()) { _, index ->
+                    val group = groups[index]
+                    dialog(
+                        AlertDialog.Builder(context).setTitle(R.string.service_split_selector)
+                            .setItems(group.selectors.map { ServiceSelectorText.format(listOf(it)) }.toTypedArray()) { _, rule ->
+                                nameDialog(R.string.service_split_group, "") { name ->
+                                    confirm(R.string.service_reorganize_note) {
+                                        save { editor.splitGroup(state, group.id, setOf(group.selectors[rule].id), name) }
+                                    }
+                                }
+                            }.setNegativeButton(android.R.string.cancel, null),
+                    )
+                }.setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun mergeGroups(editor: ServiceProfileEditor, state: ServiceProfileState) {
         val sources = editor.active(state)?.groups.orEmpty().filter { editor.mergeTargets(state, it.id).isNotEmpty() }
         if (sources.isEmpty()) return
-        dialog(AlertDialog.Builder(context).setTitle(R.string.service_merge_group)
-            .setItems(sources.map { it.name }.toTypedArray()) { _, index ->
-                val source = sources[index]
-                val targets = editor.mergeTargets(state, source.id)
-                dialog(AlertDialog.Builder(context).setTitle(R.string.service_merge_target)
-                    .setItems(targets.map { it.name }.toTypedArray()) { _, target ->
-                        confirm(R.string.service_reorganize_note) { save { editor.mergeGroups(state, source.id, targets[target].id) } }
-                    }.setNegativeButton(android.R.string.cancel, null))
-            }.setNegativeButton(android.R.string.cancel, null))
+        dialog(
+            AlertDialog.Builder(context).setTitle(R.string.service_merge_group)
+                .setItems(sources.map { it.name }.toTypedArray()) { _, index ->
+                    val source = sources[index]
+                    val targets = editor.mergeTargets(state, source.id)
+                    dialog(
+                        AlertDialog.Builder(context).setTitle(R.string.service_merge_target)
+                            .setItems(targets.map { it.name }.toTypedArray()) { _, target ->
+                                confirm(R.string.service_reorganize_note) { save { editor.mergeGroups(state, source.id, targets[target].id) } }
+                            }.setNegativeButton(android.R.string.cancel, null),
+                    )
+                }.setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun changeRule(editor: ServiceProfileEditor, state: ServiceProfileState, move: Boolean) {
@@ -541,52 +645,70 @@ class ServiceProfilesDialog(private val host: Host) {
             g.kind != ServiceKind.UNKNOWN && g.selectors.any { !move || editor.moveTargets(state, g.id, setOf(it.id)).isNotEmpty() }
         }
         if (groups.isEmpty()) return
-        dialog(AlertDialog.Builder(context).setTitle(title)
-            .setItems(groups.map { it.name }.toTypedArray()) { _, index ->
-                val source = groups[index]
-                val rules = source.selectors.filter { !move || editor.moveTargets(state, source.id, setOf(it.id)).isNotEmpty() }
-                dialog(AlertDialog.Builder(context).setTitle(title)
-                    .setItems(rules.map { ServiceSelectorText.format(listOf(it)) }.toTypedArray()) { _, rule ->
-                        val id = rules[rule].id
-                        if (!move) {
-                            confirm(R.string.service_remove_rule_note) { save { editor.removeSelector(state, source.id, id) } }
-                        } else {
-                            val targets = editor.moveTargets(state, source.id, setOf(id))
-                            dialog(AlertDialog.Builder(context).setTitle(R.string.service_merge_target)
-                                .setItems(targets.map { "${it.name} · ${it.priority} · ${context.resources.getStringArray(R.array.service_strategies)[it.strategy.ordinal]}" }.toTypedArray()) { _, target ->
-                                    confirm(R.string.service_move_rule_note) { save { editor.moveSelectors(state, source.id, targets[target].id, setOf(id)) } }
-                                }.setNegativeButton(android.R.string.cancel, null))
-                        }
-                    }.setNegativeButton(android.R.string.cancel, null))
-            }.setNegativeButton(android.R.string.cancel, null))
+        dialog(
+            AlertDialog.Builder(context).setTitle(title)
+                .setItems(groups.map { it.name }.toTypedArray()) { _, index ->
+                    val source = groups[index]
+                    val rules = source.selectors.filter { !move || editor.moveTargets(state, source.id, setOf(it.id)).isNotEmpty() }
+                    dialog(
+                        AlertDialog.Builder(context).setTitle(title)
+                            .setItems(rules.map { ServiceSelectorText.format(listOf(it)) }.toTypedArray()) { _, rule ->
+                                val id = rules[rule].id
+                                if (!move) {
+                                    confirm(R.string.service_remove_rule_note) { save { editor.removeSelector(state, source.id, id) } }
+                                } else {
+                                    val targets = editor.moveTargets(state, source.id, setOf(id))
+                                    dialog(
+                                        AlertDialog.Builder(context).setTitle(R.string.service_merge_target)
+                                            .setItems(
+                                                targets.map {
+                                                    "${it.name} · ${it.priority} · ${context.resources.getStringArray(R.array.service_strategies)[it.strategy.ordinal]}"
+                                                }.toTypedArray(),
+                                            ) { _, target ->
+                                                confirm(R.string.service_move_rule_note) { save { editor.moveSelectors(state, source.id, targets[target].id, setOf(id)) } }
+                                            }.setNegativeButton(android.R.string.cancel, null),
+                                    )
+                                }
+                            }.setNegativeButton(android.R.string.cancel, null),
+                    )
+                }.setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun individualStrategy(editor: ServiceProfileEditor, state: ServiceProfileState) {
         val groups = editor.active(state)?.groups.orEmpty().filter { editor.individualRules(state, it.id).isNotEmpty() }
         if (groups.isEmpty()) return
-        dialog(AlertDialog.Builder(context).setTitle(R.string.service_individual_strategy)
-            .setItems(groups.map { it.name }.toTypedArray()) { _, index ->
-                val group = groups[index]
-                val rules = editor.individualRules(state, group.id)
-                dialog(AlertDialog.Builder(context).setTitle(R.string.service_individual_strategy)
-                    .setItems(rules.map { ServiceSelectorText.format(listOf(it)) }.toTypedArray()) { _, rule ->
-                        dialog(AlertDialog.Builder(context).setTitle(R.string.service_strategy)
-                            .setItems(context.resources.getStringArray(R.array.service_strategies)) { _, strategy ->
-                                nameDialog(R.string.service_individual_strategy, "") { name ->
-                                    confirm(R.string.service_individual_note) {
-                                        save { editor.individualStrategy(state, group.id, rules[rule].id, name, ServiceStrategy.entries[strategy]) }
-                                    }
-                                }
-                            }.setNegativeButton(android.R.string.cancel, null))
-                    }.setNegativeButton(android.R.string.cancel, null))
-            }.setNegativeButton(android.R.string.cancel, null))
+        dialog(
+            AlertDialog.Builder(context).setTitle(R.string.service_individual_strategy)
+                .setItems(groups.map { it.name }.toTypedArray()) { _, index ->
+                    val group = groups[index]
+                    val rules = editor.individualRules(state, group.id)
+                    dialog(
+                        AlertDialog.Builder(context).setTitle(R.string.service_individual_strategy)
+                            .setItems(rules.map { ServiceSelectorText.format(listOf(it)) }.toTypedArray()) { _, rule ->
+                                dialog(
+                                    AlertDialog.Builder(context).setTitle(R.string.service_strategy)
+                                        .setItems(context.resources.getStringArray(R.array.service_strategies)) { _, strategy ->
+                                            nameDialog(R.string.service_individual_strategy, "") { name ->
+                                                confirm(R.string.service_individual_note) {
+                                                    save { editor.individualStrategy(state, group.id, rules[rule].id, name, ServiceStrategy.entries[strategy]) }
+                                                }
+                                            }
+                                        }.setNegativeButton(android.R.string.cancel, null),
+                                )
+                            }.setNegativeButton(android.R.string.cancel, null),
+                    )
+                }.setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun editGroup(editor: ServiceProfileEditor, state: ServiceProfileState, group: ServiceGroup) {
         val name = field(R.string.service_name, group.name, 80)
         val priority = field(R.string.service_priority, group.priority.toString(), 3, InputType.TYPE_CLASS_NUMBER)
-        val rules = field(R.string.service_rules, ServiceSelectorText.format(group.selectors), ServiceSelectorText.MAX_CHARS,
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
+        val rules = field(
+            R.string.service_rules, ServiceSelectorText.format(group.selectors), ServiceSelectorText.MAX_CHARS,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+        ).apply {
             isSingleLine = false
             minLines = 4
             maxLines = 8
@@ -613,8 +735,10 @@ class ServiceProfilesDialog(private val host: Host) {
         val builder = AlertDialog.Builder(context).setTitle(group.name)
             .setView(ScrollView(context).apply { addView(body) })
             .setPositiveButton(R.string.action_save, null).setNegativeButton(android.R.string.cancel, null)
-        if (group.kind == ServiceKind.CUSTOM) builder.setNeutralButton(R.string.service_remove_group) { _, _ ->
-            confirm(R.string.service_remove_group) { save { editor.removeGroup(state, group.id) } }
+        if (group.kind == ServiceKind.CUSTOM) {
+            builder.setNeutralButton(R.string.service_remove_group) { _, _ ->
+                confirm(R.string.service_remove_group) { save { editor.removeGroup(state, group.id) } }
+            }
         }
         val d = dialog(builder)
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -640,14 +764,18 @@ class ServiceProfilesDialog(private val host: Host) {
 
     private fun nameDialog(title: Int, initial: String, action: (String) -> Unit) {
         val field = field(R.string.service_name, initial, 80)
-        dialog(AlertDialog.Builder(context).setTitle(title).setView(field)
-            .setPositiveButton(R.string.action_save) { _, _ -> action(field.text.toString()) }
-            .setNegativeButton(android.R.string.cancel, null))
+        dialog(
+            AlertDialog.Builder(context).setTitle(title).setView(field)
+                .setPositiveButton(R.string.action_save) { _, _ -> action(field.text.toString()) }
+                .setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun confirm(message: Int, action: () -> Unit) {
-        dialog(AlertDialog.Builder(context).setMessage(message).setPositiveButton(android.R.string.ok) { _, _ -> action() }
-            .setNegativeButton(android.R.string.cancel, null))
+        dialog(
+            AlertDialog.Builder(context).setMessage(message).setPositiveButton(android.R.string.ok) { _, _ -> action() }
+                .setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun dialog(builder: AlertDialog.Builder): AlertDialog = builder.show().also { Ui.secure(it) }

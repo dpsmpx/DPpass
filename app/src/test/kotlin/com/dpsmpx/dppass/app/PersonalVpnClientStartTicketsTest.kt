@@ -1,7 +1,7 @@
 package com.dpsmpx.dppass.app
 
-import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import com.dpsmpx.dppass.diagnostics.Secret
+import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -89,10 +89,8 @@ class PersonalVpnClientStartTicketsTest {
     @Test fun autoRouteRequiresExplicitFreshGrantAndConfirmedStoppedProbe() {
         val clock = com.dpsmpx.dppass.core.ManualClock()
         val token = Secret("A".repeat(42) + "E")
-        val auto = assertNotNull(PersonalVpnClientStartTickets.RelayOptions.create(
-            "https://relay.example.test", token, persistent = true, directFirst = true))
-        val ordinary = assertNotNull(PersonalVpnClientStartTickets.RelayOptions.create(
-            "https://relay.example.test", token))
+        val auto = assertNotNull(PersonalVpnClientStartTickets.RelayOptions.create("https://relay.example.test", token, persistent = true, directFirst = true))
+        val ordinary = assertNotNull(PersonalVpnClientStartTickets.RelayOptions.create("https://relay.example.test", token))
         val stalled = com.dpsmpx.dppass.diagnostics.DiagCode.PAYLOAD_STALLED
         val stopped = com.dpsmpx.dppass.engine.EngineState.STOPPED
         val running = com.dpsmpx.dppass.engine.EngineState.RUNNING
@@ -122,8 +120,12 @@ class PersonalVpnClientStartTicketsTest {
         val origin = "https://relay.example.test"
         assertNull(PersonalVpnClientStartTickets.RelayOptions.create(origin, token, recovery = token))
         assertNull(PersonalVpnClientStartTickets.RelayOptions.create(origin, token, recovery = Secret("invalid")))
-        val options = assertNotNull(PersonalVpnClientStartTickets.RelayOptions.create(origin, token,
-            persistent = true, directFirst = true, recovery = recovery))
+        val options = assertNotNull(
+            PersonalVpnClientStartTickets.RelayOptions.create(
+                origin, token,
+                persistent = true, directFirst = true, recovery = recovery,
+            ),
+        )
         val tickets = PersonalVpnClientStartTickets { 0 }
         val id = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Request(assignment, relay = options)))
         assertNull(tickets.take("wrong"))
@@ -138,8 +140,12 @@ class PersonalVpnClientStartTicketsTest {
         val recovery = Secret("B".repeat(42) + "E")
         val origin = "https://relay.example.test"
         assertNull(PersonalVpnClientStartTickets.RelayOptions.create(origin, token, returnDirect = true))
-        val options = assertNotNull(PersonalVpnClientStartTickets.RelayOptions.create(origin, token,
-            recovery = recovery, returnDirect = true))
+        val options = assertNotNull(
+            PersonalVpnClientStartTickets.RelayOptions.create(
+                origin, token,
+                recovery = recovery, returnDirect = true,
+            ),
+        )
         assertEquals(true, options.returnDirect)
         val clock = com.dpsmpx.dppass.core.ManualClock()
         val policy = PersonalVpnDirectReturn(true, clock)
@@ -160,8 +166,7 @@ class PersonalVpnClientStartTicketsTest {
         assertEquals(true, PersonalVpnDirectReturn.fallbackAllowed(stalled, stopped, true))
         assertEquals(false, PersonalVpnDirectReturn.fallbackAllowed(stalled, null, true))
         assertEquals(false, PersonalVpnDirectReturn.fallbackAllowed(stalled, stopped, false))
-        assertEquals(false, PersonalVpnDirectReturn.fallbackAllowed(
-            com.dpsmpx.dppass.diagnostics.DiagCode.AUTHENTICATION_FAILED, stopped, true))
+        assertEquals(false, PersonalVpnDirectReturn.fallbackAllowed(com.dpsmpx.dppass.diagnostics.DiagCode.AUTHENTICATION_FAILED, stopped, true))
     }
 
     @Test fun expiryClockRollbackAndStopRetirePendingTicket() {

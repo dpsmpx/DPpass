@@ -7,10 +7,10 @@ import com.dpsmpx.dppass.diagnostics.Secret
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.assertFalse
 
 class Socks4ImportTest {
     @Test
@@ -40,8 +40,12 @@ class Socks4ImportTest {
             assertEquals(Secret("test user"), assertIs<ProtocolSpec.PlainProxy>(p.protocol).user)
             assertNull(assertIs<ProtocolSpec.PlainProxy>(p.protocol).password)
             val bare = json.replace(""","username":"test user","network":"tcp","udp_over_tcp":false""", "")
-            assertNull(assertIs<ProtocolSpec.PlainProxy>(PayloadDecoder.decode(bare.toByteArray(), "s", 10)
-                .valueOrNull()!!.profiles.single().protocol).user)
+            assertNull(
+                assertIs<ProtocolSpec.PlainProxy>(
+                    PayloadDecoder.decode(bare.toByteArray(), "s", 10)
+                        .valueOrNull()!!.profiles.single().protocol,
+                ).user,
+            )
         }
     }
 
@@ -65,8 +69,10 @@ class Socks4ImportTest {
             assertFalse(result.diagnostics.toString().contains("secret-value"))
         }
         val domain = valid.replace("192.0.2.1", "proxy.example.test")
-        assertTrue(PayloadDecoder.decode("""{"outbounds":[$domain]}""".toByteArray(), "s", 10)
-            .valueOrNull()?.profiles.orEmpty().isEmpty())
+        assertTrue(
+            PayloadDecoder.decode("""{"outbounds":[$domain]}""".toByteArray(), "s", 10)
+                .valueOrNull()?.profiles.orEmpty().isEmpty(),
+        )
     }
 
     @Test
@@ -77,8 +83,10 @@ class Socks4ImportTest {
         val wrapped = PayloadDecoder.decode(Base64.getEncoder().encode(json.toByteArray()), "s", 10).valueOrNull()!!
         assertEquals(plain, wrapped)
         assertEquals(listOf("documents[0].outbounds[0]", "outbounds[1]"), plain.paths)
-        assertEquals(listOf(PlainProxyKind.SOCKS4, PlainProxyKind.SOCKS4A),
-            plain.profiles.map { assertIs<ProtocolSpec.PlainProxy>(it.protocol).variant })
+        assertEquals(
+            listOf(PlainProxyKind.SOCKS4, PlainProxyKind.SOCKS4A),
+            plain.profiles.map { assertIs<ProtocolSpec.PlainProxy>(it.protocol).variant },
+        )
         assertNull(plain.providerRouting)
         assertNull(plain.providerDns)
     }

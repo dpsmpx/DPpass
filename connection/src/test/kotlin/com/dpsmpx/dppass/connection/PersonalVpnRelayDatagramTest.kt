@@ -47,12 +47,16 @@ class PersonalVpnRelayDatagramTest {
                         udp().use { serverBridge ->
                             connect(client, clientBridge)
                             connect(server, serverBridge)
-                            val ca = assertNotNull(PersonalVpnRelayDatagram.create(clientBridge) { kind, payload ->
-                                PersonalVpnRelayFrames.decode(cx.exchange(PersonalVpnRelayFrames.encode(kind, payload)))
-                            })
-                            val sa = assertNotNull(PersonalVpnRelayDatagram.create(serverBridge) { kind, payload ->
-                                PersonalVpnRelayFrames.decode(sx.exchange(PersonalVpnRelayFrames.encode(kind, payload)))
-                            })
+                            val ca = assertNotNull(
+                                PersonalVpnRelayDatagram.create(clientBridge) { kind, payload ->
+                                    PersonalVpnRelayFrames.decode(cx.exchange(PersonalVpnRelayFrames.encode(kind, payload)))
+                                },
+                            )
+                            val sa = assertNotNull(
+                                PersonalVpnRelayDatagram.create(serverBridge) { kind, payload ->
+                                    PersonalVpnRelayFrames.decode(sx.exchange(PersonalVpnRelayFrames.encode(kind, payload)))
+                                },
+                            )
                             ca.use {
                                 sa.use {
                                     assertEquals(Result.IDLE, ca.upload())
@@ -117,9 +121,11 @@ class PersonalVpnRelayDatagramTest {
         udp().use { peer ->
             udp().use { bridge ->
                 connect(peer, bridge)
-                val adapter = assertNotNull(PersonalVpnRelayDatagram.create(bridge) { _, _ ->
-                    PersonalVpnRelayFrames.decode(PersonalVpnRelayFrames.encode(Kind.ACCEPTED))
-                })
+                val adapter = assertNotNull(
+                    PersonalVpnRelayDatagram.create(bridge) { _, _ ->
+                        PersonalVpnRelayFrames.decode(PersonalVpnRelayFrames.encode(Kind.ACCEPTED))
+                    },
+                )
                 assertEquals(Result.FAILED, adapter.download())
                 assertTrue(bridge.isClosed)
             }

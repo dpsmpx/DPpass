@@ -204,7 +204,8 @@ class SubscriptionService(
     ): Outcome<ByteArray> {
         val requestedProfiles = serviceProfileIds?.toSet()
         if ((requestedProfiles != null && (!includeServiceProfiles || requestedProfiles.isEmpty() || serviceProfileRevision == null)) ||
-            (requestedProfiles == null && serviceProfileRevision != null)) {
+            (requestedProfiles == null && serviceProfileRevision != null)
+        ) {
             return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "недопустимый выбор профилей для экспорта")
         }
         val ids = sourceIds?.toSet()
@@ -217,19 +218,24 @@ class SubscriptionService(
             val read = core.serviceProfiles.state()
             if (read is Outcome.Failure) return read
             val current = checkNotNull(read.valueOrNull())
-            if (requestedProfiles == null) current.profiles
-            else {
+            if (requestedProfiles == null) {
+                current.profiles
+            } else {
                 val chosen = current.profiles.filter { it.id in requestedProfiles }
                 if (current.revision != serviceProfileRevision || chosen.size != requestedProfiles.size) {
                     return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "выбор профилей изменился; повторите экспорт")
                 }
                 chosen
             }
-        } else null
+        } else {
+            null
+        }
         val advisor = if (includeAdvisor) {
             core.stability.portableAdvisor(clock.nowMillis())
                 ?: return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "нет свежей совместимой модели для экспорта")
-        } else null
+        } else {
+            null
+        }
         return PortableSubscriptionArchive.export(
             subscriptions, activation, selected, includeRegistration, password, ids, includeAcceptedConfig, serviceProfiles, preferences, advisor,
             serverPrior, clock.nowMillis(), contextPriors,
@@ -428,9 +434,13 @@ class SubscriptionService(
                 if (minutes != null && sub != null && needsManualRefresh(sub)) {
                     Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "сначала успешно обновите и примените подписку вручную")
                 } else {
-                    commit(current.value.copy(items = current.value.items.map {
-                        if (it.id == id) it.copy(updatePolicy = it.updatePolicy.copy(intervalMinutes = minutes)) else it
-                    }))
+                    commit(
+                        current.value.copy(
+                            items = current.value.items.map {
+                                if (it.id == id) it.copy(updatePolicy = it.updatePolicy.copy(intervalMinutes = minutes)) else it
+                            },
+                        ),
+                    )
                 }
             }
         }

@@ -49,13 +49,20 @@ class BackendBinding(private val compiler: BackendCompiler, private val engine: 
     }
 
     private fun mismatch(): Diagnostic? =
-        if (compiler.capabilities == engine.capabilities) null else Diagnostic.error(
-            DiagCode.BACKEND_REJECTED_CONFIG, "матрица компилятора не совпадает с матрицей выбранного ядра",
-        )
+        if (compiler.capabilities == engine.capabilities) {
+            null
+        } else {
+            Diagnostic.error(
+                DiagCode.BACKEND_REJECTED_CONFIG, "матрица компилятора не совпадает с матрицей выбранного ядра",
+            )
+        }
 
     private fun foreign(config: CompiledConfig): Diagnostic? =
-        if (config.backendId == capabilities.backendId && config.backendVersion == capabilities.backendVersion) null else
+        if (config.backendId == capabilities.backendId && config.backendVersion == capabilities.backendVersion) {
+            null
+        } else {
             Diagnostic.error(DiagCode.BACKEND_REJECTED_CONFIG, "конфигурация предназначена для другого ядра или версии")
+        }
 }
 
 /** Только явно зарегистрированные пары, без неявного fallback (D-130). */

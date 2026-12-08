@@ -19,9 +19,11 @@ import kotlin.test.assertTrue
 class PersonalVpnRendezvousOwnerLoopTest {
     @Test fun boundedSequentialBackoffAndRecovery() = runBlocking {
         val failed = PersonalVpnRendezvousOwnerStep.Result.TRANSPORT_FAILED
-        val results = listOf(failed, failed, failed, failed, failed,
+        val results = listOf(
+            failed, failed, failed, failed, failed,
             PersonalVpnRendezvousOwnerStep.Result.NO_REQUEST, PersonalVpnRendezvousOwnerStep.Result.REFUSED,
-            PersonalVpnRendezvousOwnerStep.Result.ANSWERED)
+            PersonalVpnRendezvousOwnerStep.Result.ANSWERED,
+        )
         val waits = mutableListOf<Long>()
         val reports = mutableListOf<PersonalVpnRendezvousOwnerStep.Result>()
         var index = 0
@@ -34,8 +36,12 @@ class PersonalVpnRendezvousOwnerLoopTest {
 
     @Test fun stalePollCannotRespondAndLiveOwnerCanAnswerNextChallenge() {
         val clock = ManualClock()
-        val manager = PersonalVpnManagement(EncryptingBlobStore(InMemoryBlobStore(),
-            KeyProvider { Outcome.Success(ByteArray(32) { 33 }) }))
+        val manager = PersonalVpnManagement(
+            EncryptingBlobStore(
+                InMemoryBlobStore(),
+                KeyProvider { Outcome.Success(ByteArray(32) { 33 }) },
+            ),
+        )
         val roster = assertNotNull(manager.initialize().valueOrNull())
         val client = assertNotNull(PersonalVpnIdentity.generate().valueOrNull())
         assertTrue(manager.approveLocal(client.publicKey).isSuccess)

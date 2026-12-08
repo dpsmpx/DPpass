@@ -6,13 +6,13 @@ import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.text.InputType
 import com.dpsmpx.dppass.R
+import com.dpsmpx.dppass.app.PersonalVpnAndroidService
 import com.dpsmpx.dppass.app.TunnelState
 import com.dpsmpx.dppass.app.TunnelStatus
 import com.dpsmpx.dppass.connection.ActivationResult
 import com.dpsmpx.dppass.connection.ImportClassifier
 import com.dpsmpx.dppass.connection.ImportKind
 import com.dpsmpx.dppass.connection.PersonalVpnBundleText
-import com.dpsmpx.dppass.app.PersonalVpnAndroidService
 import com.dpsmpx.dppass.connection.RelayLink
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
@@ -78,7 +78,8 @@ internal object ImportFlow {
             val wire = text.trim()
             val role = PersonalVpnBundleText.role(wire)
             if (role == null || !PersonalVpnAndroidService.enabled(c) ||
-                TunnelState.status.value != TunnelStatus.Idle) {
+                TunnelState.status.value != TunnelStatus.Idle
+            ) {
                 host.toast(c.getString(R.string.personal_vpn_bundle_failed))
                 return
             }

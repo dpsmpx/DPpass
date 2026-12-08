@@ -125,13 +125,15 @@ class PersonalVpnRendezvousProcessTest {
         val reader = Executors.newSingleThreadExecutor()
         try {
             DataOutputStream(child.outputStream).use { it.write(client.publicKey.encodeToByteArray()) }
-            val ready = reader.submit(Callable {
-                DataInputStream(child.inputStream).use { input ->
-                    val port = input.readInt()
-                    require(port in 1..65535)
-                    port to readPublicKey(input)
-                }
-            }).get(15, TimeUnit.SECONDS)
+            val ready = reader.submit(
+                Callable {
+                    DataInputStream(child.inputStream).use { input ->
+                        val port = input.readInt()
+                        require(port in 1..65535)
+                        port to readPublicKey(input)
+                    }
+                },
+            ).get(15, TimeUnit.SECONDS)
             val (port, serverKey) = ready
             val old = PersonalVpnClientConfig.Assignment(
                 serverKey, client.publicKey, 2, "8.8.4.4", 51820, "1.1.1.1",
@@ -149,8 +151,11 @@ class PersonalVpnRendezvousProcessTest {
                         output.flush()
                         val input = DataInputStream(socket.getInputStream())
                         val size = input.readInt()
-                        if (size !in 30..PersonalVpnRendezvous.MAX_RESPONSE) refused()
-                        else Outcome.Success(ByteArray(size).also(input::readFully))
+                        if (size !in 30..PersonalVpnRendezvous.MAX_RESPONSE) {
+                            refused()
+                        } else {
+                            Outcome.Success(ByteArray(size).also(input::readFully))
+                        }
                     }
                 } catch (_: IOException) {
                     refused()

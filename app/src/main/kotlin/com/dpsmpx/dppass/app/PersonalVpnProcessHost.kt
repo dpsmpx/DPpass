@@ -3,28 +3,28 @@ package com.dpsmpx.dppass.app
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.SystemClock
-import com.dpsmpx.dppass.engine.xray.PersonalVpnNative
-import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
-import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
-import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
-import com.dpsmpx.dppass.connection.PersonalVpnRelayRecoveryHttps
 import com.dpsmpx.dppass.connection.PersonalVpnRelay
-import com.dpsmpx.dppass.connection.PersonalVpnRelayPersistent
-import com.dpsmpx.dppass.connection.PersonalVpnServerRelay
-import com.dpsmpx.dppass.connection.PersonalVpnServerBundle
-import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
+import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelayPersistent
+import com.dpsmpx.dppass.connection.PersonalVpnRelayRecoveryHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
+import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousOwnerLoop
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousOwnerStep
-import kotlinx.coroutines.Job
+import com.dpsmpx.dppass.connection.PersonalVpnServerBundle
+import com.dpsmpx.dppass.connection.PersonalVpnServerRelay
+import com.dpsmpx.dppass.engine.xray.PersonalVpnNative
+import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Lifetime outlives Android Service destruction so uncertain native
  * cleanup cannot release the registry/storage lease prematurely. */
@@ -32,6 +32,7 @@ internal object PersonalVpnProcessHost {
     val owner = PersonalVpnRunOwner(SystemClock::elapsedRealtime)
     val state = owner.state
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     @Volatile private var appContext: Context? = null
 
     fun start(context: Context, r: PersonalVpnRunOwner.Request) {
@@ -68,8 +69,10 @@ internal object PersonalVpnProcessHost {
                     failed = true
                     return@launch
                 }
-                val plan = graph.personalVpn.protectedPlan(r.port, targets, r.listenIpv4,
-                    relayOnly = relayRequested && !r.dualIngress, dualIngress = r.dualIngress).valueOrNull()
+                val plan = graph.personalVpn.protectedPlan(
+                    r.port, targets, r.listenIpv4,
+                    relayOnly = relayRequested && !r.dualIngress, dualIngress = r.dualIngress,
+                ).valueOrNull()
                 val roster = graph.personalVpn.inspect().valueOrNull()
                 val expectedSlots = roster?.peers?.map { it.slot }?.sorted()
                 if (relayOptions?.assignment?.let { !PersonalVpnServerBundle.matches(it, roster) } == true) {
@@ -106,7 +109,9 @@ internal object PersonalVpnProcessHost {
                             val lan = r.listenIpv4
                             return if (r.dualIngress) {
                                 if (lan == null) null else PersonalVpnServerRelay.openLan(r.port, lan, transport, ::relayCurrent)
-                            } else PersonalVpnServerRelay.open(r.port, transport, ::relayCurrent)
+                            } else {
+                                PersonalVpnServerRelay.open(r.port, transport, ::relayCurrent)
+                            }
                         }
                         val attached = if (activeRelay.persistent) {
                             val transport = PersonalVpnRelayPersistent.createBound(
@@ -146,8 +151,9 @@ internal object PersonalVpnProcessHost {
                         val session = PersonalVpnRendezvousBrokerHttps.createBound(
                             options.origin, options.capability, physical::openHttps,
                         ).valueOrNull()?.session()
-                        if (session == null) owner.brokerStatus(r, PersonalVpnRunOwner.BrokerStatus.UNAVAILABLE)
-                        else {
+                        if (session == null) {
+                            owner.brokerStatus(r, PersonalVpnRunOwner.BrokerStatus.UNAVAILABLE)
+                        } else {
                             val step = PersonalVpnRendezvousOwnerStep(graph.personalVpn)
                             fun current() = !r.cancelled.get() && physical.current() &&
                                 owner.state.value.id == r.id && owner.state.value.phase == PersonalVpnRunOwner.Phase.READY &&
@@ -162,7 +168,8 @@ internal object PersonalVpnProcessHost {
                                             PersonalVpnRendezvousOwnerStep.Result.ANSWERED -> PersonalVpnRunOwner.BrokerStatus.ANSWERED
                                             PersonalVpnRendezvousOwnerStep.Result.REFUSED -> PersonalVpnRunOwner.BrokerStatus.REFUSED
                                             PersonalVpnRendezvousOwnerStep.Result.TRANSPORT_FAILED,
-                                            PersonalVpnRendezvousOwnerStep.Result.STALE -> PersonalVpnRunOwner.BrokerStatus.UNAVAILABLE
+                                            PersonalVpnRendezvousOwnerStep.Result.STALE,
+                                            -> PersonalVpnRunOwner.BrokerStatus.UNAVAILABLE
                                         }
                                         owner.brokerStatus(r, status)
                                     },
@@ -177,7 +184,8 @@ internal object PersonalVpnProcessHost {
                             break
                         }
                         if (!PersonalVpnNative.running() || TunnelState.status.value != TunnelStatus.Idle ||
-                            (relayRequested && (relayJob?.isActive != true || relaySession?.state != PersonalVpnRelaySession.State.ACTIVE))) {
+                            (relayRequested && (relayJob?.isActive != true || relaySession?.state != PersonalVpnRelaySession.State.ACTIVE))
+                        ) {
                             failed = true
                             break
                         }
@@ -207,8 +215,10 @@ internal object PersonalVpnProcessHost {
                         failed = !r.cancelled.get()
                         break
                     }
-                    val nextId = recoveryWindow.await({ selectNetwork()?.identity },
-                        { id -> selectNetwork()?.identity == id }, ::owned)
+                    val nextId = recoveryWindow.await(
+                        { selectNetwork()?.identity },
+                        { id -> selectNetwork()?.identity == id }, ::owned,
+                    )
                     val next = selectNetwork()
                     if (!owned()) break
                     if (nextId == null || next == null || next.identity != nextId) {

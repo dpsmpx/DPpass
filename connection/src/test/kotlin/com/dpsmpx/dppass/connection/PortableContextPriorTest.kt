@@ -1,11 +1,11 @@
 package com.dpsmpx.dppass.connection
 
+import com.dpsmpx.dppass.connection.PortableContextPrior.Executor
 import com.dpsmpx.dppass.core.Json
 import com.dpsmpx.dppass.core.JsonArray
 import com.dpsmpx.dppass.core.JsonNumber
 import com.dpsmpx.dppass.core.JsonObject
 import com.dpsmpx.dppass.core.JsonString
-import com.dpsmpx.dppass.connection.PortableContextPrior.Executor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -27,9 +27,19 @@ class PortableContextPriorTest {
         "sparse" to if (trained) Json.obj("0" to JsonNumber("0.5")) else Json.obj(),
         "observations" to Json.num(if (trained) 36 else 0),
     ).let { base ->
-        if (!trained) base else JsonObject(base.fields + ("context_trained_millis" to ints(listOf(
-            now, 999, now, now + 1, now, 0, 0, 0, 0,
-        ))))
+        if (!trained) {
+            base
+        } else {
+            JsonObject(
+                base.fields + (
+                    "context_trained_millis" to ints(
+                        listOf(
+                            now, 999, now, now + 1, now, 0, 0, 0, 0,
+                        ),
+                    )
+                    ),
+            )
+        }
     }
 
     private fun raw(model: JsonObject) = Json.write(model, pretty = false).encodeToByteArray()
@@ -40,8 +50,10 @@ class PortableContextPriorTest {
         for (executor in Executor.entries) {
             val prior = assertNotNull(PortableContextPrior.project(raw(model(executor, true)), executor, now))
             assertEquals(setOf("schema", "format", "heads"), prior.fields.keys)
-            assertEquals(if (executor == Executor.VPN) listOf(0, 2, 4) else listOf(0, 4),
-                heads(prior).map { (it["context"] as JsonNumber).toIntOrNull() })
+            assertEquals(
+                if (executor == Executor.VPN) listOf(0, 2, 4) else listOf(0, 4),
+                heads(prior).map { (it["context"] as JsonNumber).toIntOrNull() },
+            )
             val first = (heads(prior).first()["weights"] as JsonArray).items.map { (it as JsonNumber).text.toDouble() }
             assertEquals(2.0, first[9])
             assertEquals(0.0, first[9 + 4])
@@ -68,8 +80,12 @@ class PortableContextPriorTest {
         assertFalse("context_trained_millis" in result.fields)
         assertNull(PortableContextPrior.project(raw(result), executor, now))
         // Local evidence alone is transferable, never the imported residual.
-        val learned = JsonObject(result.fields + mapOf("context_observations" to ints(List(9) { 4L }),
-            "context_trained_millis" to ints(List(9) { now }), "observations" to Json.num(36)))
+        val learned = JsonObject(
+            result.fields + mapOf(
+                "context_observations" to ints(List(9) { 4L }),
+                "context_trained_millis" to ints(List(9) { now }), "observations" to Json.num(36),
+            ),
+        )
         assertNull(PortableContextPrior.project(raw(learned), executor, now))
         assertNull(PortableContextPrior.candidate(prior, executor, raw(model(executor, true)), now))
         assertNull(PortableContextPrior.candidate(prior, Executor.ROOT_SOCKET, raw(model(Executor.ROOT_SOCKET, false)), now))
@@ -92,7 +108,9 @@ class PortableContextPriorTest {
             JsonObject(prior.fields + ("seed" to JsonString("private"))),
             JsonObject(prior.fields + ("heads" to JsonArray(listOf(badHead) + others))),
             JsonObject(prior.fields + ("heads" to JsonArray(listOf(first, first)))),
-        )) assertNull(PortableContextPrior.candidate(bad, executor, baseline, now))
+        )) {
+            assertNull(PortableContextPrior.candidate(bad, executor, baseline, now))
+        }
         assertNull(PortableContextPrior.project(raw(JsonObject(local.fields - "context_trained_millis")), executor, now))
     }
 }

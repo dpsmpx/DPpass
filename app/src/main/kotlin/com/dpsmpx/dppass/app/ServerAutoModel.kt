@@ -1,7 +1,6 @@
 package com.dpsmpx.dppass.app
 
 import android.content.Context
-import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.config.TransportClass
 import com.dpsmpx.dppass.config.transportClass
 import com.dpsmpx.dppass.connection.ConnectionPlan
@@ -11,6 +10,7 @@ import com.dpsmpx.dppass.connection.HealthState
 import com.dpsmpx.dppass.connection.ServerAutoOrdering
 import com.dpsmpx.dppass.connection.ServerAutoScore
 import com.dpsmpx.dppass.connection.ServerLearningEvidence
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.Safe
 import com.dpsmpx.dppass.network.NetworkType
 import org.json.JSONArray

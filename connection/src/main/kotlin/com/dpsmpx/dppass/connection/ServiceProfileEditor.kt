@@ -3,21 +3,21 @@ package com.dpsmpx.dppass.connection
 import com.dpsmpx.dppass.core.Cidr
 import com.dpsmpx.dppass.core.Host
 import com.dpsmpx.dppass.core.IpAddress
-import com.dpsmpx.dppass.routing.AppEvidence
-import com.dpsmpx.dppass.routing.DomainEvidence
-import com.dpsmpx.dppass.routing.RouteQuery
-import com.dpsmpx.dppass.routing.RoutingValidator
-import com.dpsmpx.dppass.routing.ServiceDecision
-import com.dpsmpx.dppass.routing.ServiceObservation
 import com.dpsmpx.dppass.core.PortRange
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
+import com.dpsmpx.dppass.routing.AppEvidence
 import com.dpsmpx.dppass.routing.Conditions
+import com.dpsmpx.dppass.routing.DomainEvidence
 import com.dpsmpx.dppass.routing.DomainMatcher
+import com.dpsmpx.dppass.routing.RouteQuery
+import com.dpsmpx.dppass.routing.RoutingValidator
 import com.dpsmpx.dppass.routing.ServiceAccess
+import com.dpsmpx.dppass.routing.ServiceDecision
 import com.dpsmpx.dppass.routing.ServiceGroup
 import com.dpsmpx.dppass.routing.ServiceKind
+import com.dpsmpx.dppass.routing.ServiceObservation
 import com.dpsmpx.dppass.routing.ServicePolicy
 import com.dpsmpx.dppass.routing.ServiceSelector
 import com.dpsmpx.dppass.routing.ServiceStrategy
@@ -90,8 +90,10 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
         return update(s) { p -> p.copy(groups = p.groups.filterNot { it.id == groupId }) }
     }
 
-    fun editGroup(s: ServiceProfileState, groupId: String, name: String, access: ServiceAccess,
-                  strategy: ServiceStrategy, priority: Int, rules: String): Outcome<ServiceProfileState> {
+    fun editGroup(
+        s: ServiceProfileState, groupId: String, name: String, access: ServiceAccess,
+        strategy: ServiceStrategy, priority: Int, rules: String,
+    ): Outcome<ServiceProfileState> {
         val group = active(s)?.groups?.singleOrNull { it.id == groupId } ?: return bad()
         if (group.kind == ServiceKind.UNKNOWN) return bad()
         val selectors = ServiceSelectorText.parse(rules, group.selectors) ?: return bad()
@@ -105,7 +107,10 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
         val group = p.groups.singleOrNull { it.id == groupId } ?: return bad()
         if (group.kind == ServiceKind.UNKNOWN || p.groups.size >= ServicePolicy.MAX_GROUPS ||
             selectorIds.isEmpty() || selectorIds.size >= group.selectors.size ||
-            !group.selectors.map { it.id }.containsAll(selectorIds)) return bad()
+            !group.selectors.map { it.id }.containsAll(selectorIds)
+        ) {
+            return bad()
+        }
         val moved = group.selectors.filter { it.id in selectorIds }
         val remaining = group.copy(selectors = group.selectors.filterNot { it.id in selectorIds })
         val child = group.copy(id = id("g"), name = name.trim(), kind = ServiceKind.CUSTOM, selectors = moved)
@@ -127,9 +132,13 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
         val p = active(s) ?: return bad()
         val source = p.groups.singleOrNull { it.id == sourceId } ?: return bad()
         val target = mergeTargets(s, sourceId).singleOrNull { it.id == targetId } ?: return bad()
-        return update(s) { it.copy(groups = it.groups.filterNot { g -> g.id == sourceId }.map { g ->
-            if (g.id == targetId) target.copy(selectors = target.selectors + source.selectors) else g
-        }) }
+        return update(s) {
+            it.copy(
+                groups = it.groups.filterNot { g -> g.id == sourceId }.map { g ->
+                    if (g.id == targetId) target.copy(selectors = target.selectors + source.selectors) else g
+                },
+            )
+        }
     }
 
     /** Destination may change strategy/priority, never the explicit access setting. */
@@ -149,30 +158,40 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
         val p = active(s) ?: return bad()
         val source = p.groups.singleOrNull { it.id == sourceId } ?: return bad()
         val target = moveTargets(s, sourceId, selectorIds).singleOrNull { it.id == targetId } ?: return bad()
-        return update(s) { it.copy(groups = it.groups.map { g ->
-            when (g.id) {
-                source.id -> source.copy(selectors = source.selectors.filterNot { it.id in selectorIds })
-                target.id -> target.copy(selectors = target.selectors + source.selectors.filter { it.id in selectorIds })
-                else -> g
-            }
-        }) }
+        return update(s) {
+            it.copy(
+                groups = it.groups.map { g ->
+                    when (g.id) {
+                        source.id -> source.copy(selectors = source.selectors.filterNot { it.id in selectorIds })
+                        target.id -> target.copy(selectors = target.selectors + source.selectors.filter { it.id in selectorIds })
+                        else -> g
+                    }
+                },
+            )
+        }
     }
 
     /** Explicit removal of a selector, not an exemption from other matching rules. */
     fun removeSelector(s: ServiceProfileState, groupId: String, selectorId: String): Outcome<ServiceProfileState> {
         val group = active(s)?.groups?.singleOrNull { it.id == groupId && it.kind != ServiceKind.UNKNOWN } ?: return bad()
         if (group.selectors.none { it.id == selectorId }) return bad()
-        return update(s) { it.copy(groups = it.groups.map { g ->
-            if (g.id == groupId) g.copy(selectors = g.selectors.filterNot { rule -> rule.id == selectorId }) else g
-        }) }
+        return update(s) {
+            it.copy(
+                groups = it.groups.map { g ->
+                    if (g.id == groupId) g.copy(selectors = g.selectors.filterNot { rule -> rule.id == selectorId }) else g
+                },
+            )
+        }
     }
 
     /** Explicit single-service override using ordinary group priority, never an access grant. */
     fun individualRules(s: ServiceProfileState, groupId: String): List<ServiceSelector> {
         val p = active(s) ?: return emptyList()
         if (p.groups.size >= ServicePolicy.MAX_GROUPS) return emptyList()
-        val g = p.groups.singleOrNull { it.id == groupId && it.kind != ServiceKind.UNKNOWN &&
-            it.access == ServiceAccess.KEEP_BASE_POLICY } ?: return emptyList()
+        val g = p.groups.singleOrNull {
+            it.id == groupId && it.kind != ServiceKind.UNKNOWN &&
+                it.access == ServiceAccess.KEEP_BASE_POLICY
+        } ?: return emptyList()
         return g.selectors.filter { rule ->
             val c = rule.conditions
             // A single exact domain or app, not an entire suffix, address range or shared port.
@@ -184,14 +203,22 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
     }
 
     /** Move to a dedicated top-priority group; equal-priority overlap remains ambiguous. */
-    fun individualStrategy(s: ServiceProfileState, groupId: String, selectorId: String, name: String,
-                           strategy: ServiceStrategy): Outcome<ServiceProfileState> {
+    fun individualStrategy(
+        s: ServiceProfileState, groupId: String, selectorId: String, name: String,
+        strategy: ServiceStrategy,
+    ): Outcome<ServiceProfileState> {
         val rule = individualRules(s, groupId).singleOrNull { it.id == selectorId } ?: return bad()
-        val child = ServiceGroup(id("g"), name.trim(), ServiceKind.CUSTOM, ServiceAccess.KEEP_BASE_POLICY,
-            strategy, 100, listOf(rule))
-        return update(s) { p -> p.copy(groups = p.groups.map { g ->
-            if (g.id == groupId) g.copy(selectors = g.selectors.filterNot { it.id == selectorId }) else g
-        } + child) }
+        val child = ServiceGroup(
+            id("g"), name.trim(), ServiceKind.CUSTOM, ServiceAccess.KEEP_BASE_POLICY,
+            strategy, 100, listOf(rule),
+        )
+        return update(s) { p ->
+            p.copy(
+                groups = p.groups.map { g ->
+                    if (g.id == groupId) g.copy(selectors = g.selectors.filterNot { it.id == selectorId }) else g
+                } + child,
+            )
+        }
     }
 
     /** Pure simulation of the reviewed saved snapshot, not an actual flow or probe. */
@@ -238,14 +265,18 @@ object ServicePreviewQuery {
         val ip = fields["ip"]?.let { checkNotNull(IpAddress.parse(it)) }
         val app = fields["app"]?.also { require(RoutingValidator.isValidPackage(it)) }
         val port = fields["port"]?.let { checkNotNull(it.toIntOrNull()).also { n -> require(n in 1..65535 && n.toString() == it) } }
-        val protocol = fields["protocol"]?.let { when (it) {
-            "tcp" -> TransportProtocol.TCP
-            "udp" -> TransportProtocol.UDP
-            else -> error("protocol")
-        } }
-        ServiceObservation(RouteQuery(domain = domain, ip = ip, port = port, protocol = protocol, packageName = app),
+        val protocol = fields["protocol"]?.let {
+            when (it) {
+                "tcp" -> TransportProtocol.TCP
+                "udp" -> TransportProtocol.UDP
+                else -> error("protocol")
+            }
+        }
+        ServiceObservation(
+            RouteQuery(domain = domain, ip = ip, port = port, protocol = protocol, packageName = app),
             if (domain == null) DomainEvidence.NONE else DomainEvidence.FLOW_NAME,
-            if (app == null) AppEvidence.NONE else AppEvidence.FLOW_OWNER)
+            if (app == null) AppEvidence.NONE else AppEvidence.FLOW_OWNER,
+        )
     } catch (_: Exception) { null }
 }
 

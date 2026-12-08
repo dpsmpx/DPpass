@@ -54,8 +54,10 @@ class StabilityBook(
         val body = buildString {
             append(if (trained == null) HEADER else HEADER_V2).append('\n')
             append(weights.joinToString(",")).append('\n')
-            if (trained != null) append("advisor-training:").append(PortableAdvisor.SCHEMA)
-                .append(':').append(trained).append('\n')
+            if (trained != null) {
+                append("advisor-training:").append(PortableAdvisor.SCHEMA)
+                    .append(':').append(trained).append('\n')
+            }
             for ((key, s) in records.toSortedMap()) {
                 // Разделитель полей — табуляция: её нет ни в ключе (он на '|' и '~'),
                 // ни в числах, поэтому поля не сталкиваются с содержимым ключа.
@@ -90,7 +92,9 @@ class StabilityBook(
             if (!metadata.startsWith(prefix)) return null
             val timestamp = metadata.removePrefix(prefix).toLongOrNull()?.takeIf { it >= 0 } ?: return null
             timestamp.takeIf { validWeights }
-        } else null
+        } else {
+            null
+        }
         val records = LinkedHashMap<String, StabilityStats>()
         var n = 0
         for (line in lines) {

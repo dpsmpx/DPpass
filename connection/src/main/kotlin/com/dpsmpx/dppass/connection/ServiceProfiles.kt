@@ -3,27 +3,27 @@ package com.dpsmpx.dppass.connection
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.Host
 import com.dpsmpx.dppass.core.IpAddress
-import com.dpsmpx.dppass.routing.AppEvidence
-import com.dpsmpx.dppass.routing.Conditions
-import com.dpsmpx.dppass.routing.RoutingValidator
-import com.dpsmpx.dppass.routing.ServiceGroup
-import com.dpsmpx.dppass.routing.ServiceSelector
-import java.util.UUID
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
+import com.dpsmpx.dppass.routing.AppEvidence
 import com.dpsmpx.dppass.routing.ClassificationConfidence
+import com.dpsmpx.dppass.routing.Conditions
 import com.dpsmpx.dppass.routing.DomainEvidence
 import com.dpsmpx.dppass.routing.DomainMatcher
 import com.dpsmpx.dppass.routing.RouteQuery
-import com.dpsmpx.dppass.routing.TransportProtocol
+import com.dpsmpx.dppass.routing.RoutingValidator
 import com.dpsmpx.dppass.routing.ServiceAccess
 import com.dpsmpx.dppass.routing.ServiceDecision
+import com.dpsmpx.dppass.routing.ServiceGroup
+import com.dpsmpx.dppass.routing.ServiceKind
 import com.dpsmpx.dppass.routing.ServiceObservation
 import com.dpsmpx.dppass.routing.ServicePolicy
+import com.dpsmpx.dppass.routing.ServiceSelector
 import com.dpsmpx.dppass.routing.ServiceStrategy
-import com.dpsmpx.dppass.routing.ServiceKind
+import com.dpsmpx.dppass.routing.TransportProtocol
 import com.dpsmpx.dppass.storage.BlobStore
+import java.util.UUID
 
 /** Metadata aggregates only. Executor is a closed enum, never an arbitrary label. */
 enum class ServiceExecutor { XRAY, V2FLY, ROOT, LOCAL_PROXY, OTHER }
@@ -122,7 +122,9 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         val group = d.selectedGroup ?: return null
         if (d.access != ServiceAccess.KEEP_BASE_POLICY || d.confidence != ClassificationConfidence.CONFIRMED_SELECTOR ||
             d.strategy == ServiceStrategy.OFF || selectorId !in d.matchedSelectors
-        ) return null
+        ) {
+            return null
+        }
         val profile = s.state.profiles.single { it.id == s.state.activeId }
         val selected = profile.groups.single { it.id == group }.selectors.singleOrNull { it.id == selectorId } ?: return null
         // A port-only or IP-only selector is not a service identity.
@@ -251,7 +253,8 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
             val name = if (profile.name.length <= 71) profile.name + " (import)" else "Imported profile " + id.takeLast(8)
             val copy = profile.copy(id = id, name = name)
             if (id in incomingIds || additions.any { it.id == id } ||
-                existing[id]?.let { it != copy } == true) {
+                existing[id]?.let { it != copy } == true
+            ) {
                 return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "конфликт идентификатора копии профиля")
             }
             if (id !in existing) additions += copy
@@ -260,17 +263,21 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         if (current.profiles.size + additions.size > ServiceProfileCodec.MAX_PROFILES) {
             return Outcome.failure(DiagCode.LIMIT_EXCEEDED, "превышен предел профилей")
         }
-        return replace(expectedRevision, current.activeId, current.profiles + additions,
-            current.learningEnabled, current.firewallEnabled, current.alternativeProbesEnabled)
+        return replace(
+            expectedRevision, current.activeId, current.profiles + additions,
+            current.learningEnabled, current.firewallEnabled, current.alternativeProbesEnabled,
+        )
     }
 
     @Synchronized
     fun decide(observation: ServiceObservation): Outcome<VersionedServiceDecision> =
         when (val loaded = load()) {
             is Outcome.Failure -> loaded
-            is Outcome.Success -> Outcome.Success(VersionedServiceDecision(
-                loaded.value.state.revision, loaded.value.policy.decide(observation),
-            ))
+            is Outcome.Success -> Outcome.Success(
+                VersionedServiceDecision(
+                    loaded.value.state.revision, loaded.value.policy.decide(observation),
+                ),
+            )
         }
 
     /**
@@ -295,13 +302,16 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         val decision = s.policy.decide(observation)
         val group = decision.selectedGroup
         if (decision.confidence == ClassificationConfidence.UNKNOWN && decision.access == ServiceAccess.KEEP_BASE_POLICY &&
-            sampledDiscoveryEpoch != null && sampledDiscoveryEpoch == discoveryEpoch && discoveryActive()) {
+            sampledDiscoveryEpoch != null && sampledDiscoveryEpoch == discoveryEpoch && discoveryActive()
+        ) {
             val p = s.state.profiles.single { it.id == s.state.activeId }
             return Outcome.Success(discover(p, observation, network, executor))
         }
         if (group == null || decision.access == ServiceAccess.BLOCK ||
             decision.confidence != ClassificationConfidence.CONFIRMED_SELECTOR
-        ) return Outcome.Success(false)
+        ) {
+            return Outcome.Success(false)
+        }
         val now = clock.nowMillis()
         if (now < 0) return Outcome.Success(false)
         val window = s.state.profiles.single { it.id == s.state.activeId }.observationWindowMillis
@@ -316,7 +326,13 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         learning[key] = ServiceLearningSummary(
             key, ((previous?.observations ?: 0) + 1).coerceAtMost(MAX_COUNT), now,
             ((previous?.responseSamples ?: 0) + if (response != null) 1 else 0).coerceAtMost(MAX_COUNT),
-            if (response == null) mean else if (mean == null) response else mean + (response - mean) / 8.0,
+            if (response == null) {
+                mean
+            } else if (mean == null) {
+                response
+            } else {
+                mean + (response - mean) / 8.0
+            },
             if (response == null || mean == null) variation else variation + (kotlin.math.abs(response - mean) - variation) / 4.0,
         )
         return Outcome.Success(true)
@@ -360,8 +376,12 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         val s = checkNotNull(loaded.valueOrNull()).state
         if (s.revision != expectedRevision || !s.learningEnabled) return reviewUnavailable()
         val on = discoveryActive()
-        val candidates = if (on) discovery.values.filter { !it.dismissed && it.candidate.observations >= MIN_DISCOVERY_OBSERVATIONS }
-            .map { it.candidate }.sortedByDescending { it.observations } else emptyList()
+        val candidates = if (on) {
+            discovery.values.filter { !it.dismissed && it.candidate.observations >= MIN_DISCOVERY_OBSERVATIONS }
+                .map { it.candidate }.sortedByDescending { it.observations }
+        } else {
+            emptyList()
+        }
         return Outcome.Success(ServiceDiscoveryReport(on, candidates))
     }
 
@@ -383,20 +403,33 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         val s = checkNotNull(load().valueOrNull()).state
         val p = s.profiles.single { it.id == s.activeId }
         if (p.groups.size >= ServicePolicy.MAX_GROUPS || p.groups.sumOf { it.selectors.size } >= ServicePolicy.MAX_SELECTORS ||
-            knownIdentity(p, candidate.kind, candidate.value)) return reviewUnavailable()
-        val conditions = if (candidate.kind == DiscoveryKind.DOMAIN) Conditions(domains = listOf(DomainMatcher.Full(candidate.value)))
-            else Conditions(apps = listOf(candidate.value))
-        val group = ServiceGroup("g-${UUID.randomUUID()}", name.trim(), ServiceKind.CUSTOM,
-            selectors = listOf(ServiceSelector("s-${UUID.randomUUID()}", conditions)))
+            knownIdentity(p, candidate.kind, candidate.value)
+        ) {
+            return reviewUnavailable()
+        }
+        val conditions = if (candidate.kind == DiscoveryKind.DOMAIN) {
+            Conditions(domains = listOf(DomainMatcher.Full(candidate.value)))
+        } else {
+            Conditions(apps = listOf(candidate.value))
+        }
+        val group = ServiceGroup(
+            "g-${UUID.randomUUID()}", name.trim(), ServiceKind.CUSTOM,
+            selectors = listOf(ServiceSelector("s-${UUID.randomUUID()}", conditions)),
+        )
         val profiles = s.profiles.map { if (it.id == p.id) it.copy(groups = it.groups + group) else it }
         return replace(expectedRevision, s.activeId, profiles, s.learningEnabled)
     }
 
     private fun knownIdentity(p: AdaptiveConnectionProfile, kind: DiscoveryKind, value: String): Boolean =
-        p.groups.any { g -> g.selectors.any { s ->
-            if (kind == DiscoveryKind.DOMAIN) s.conditions.domains.any { it.matches(value) }
-            else value in s.conditions.apps
-        } }
+        p.groups.any { g ->
+            g.selectors.any { s ->
+                if (kind == DiscoveryKind.DOMAIN) {
+                    s.conditions.domains.any { it.matches(value) }
+                } else {
+                    value in s.conditions.apps
+                }
+            }
+        }
 
     private fun discover(p: AdaptiveConnectionProfile, observation: ServiceObservation, network: NetworkContext, executor: ServiceExecutor): Boolean {
         val q = observation.query
@@ -412,8 +445,10 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         val old = discovery[key]
         if (old?.dismissed == true || (old != null && now - old.candidate.lastMillis < MIN_SAMPLE_INTERVAL_MILLIS)) return false
         if (old == null && discovery.size >= MAX_DISCOVERY_RECORDS) return false
-        val candidate = ServiceDiscoveryCandidate(old?.candidate?.id ?: UUID.randomUUID().toString(), kind, value, network, executor,
-            ((old?.candidate?.observations ?: 0) + 1).coerceAtMost(MAX_COUNT), now)
+        val candidate = ServiceDiscoveryCandidate(
+            old?.candidate?.id ?: UUID.randomUUID().toString(), kind, value, network, executor,
+            ((old?.candidate?.observations ?: 0) + 1).coerceAtMost(MAX_COUNT), now,
+        )
         discovery[key] = DiscoveryEntry(candidate)
         return true
     }
@@ -461,9 +496,15 @@ class ServiceProfiles(private val blobs: BlobStore, private val clock: Clock) {
         if (report.valueOrNull()?.reviews?.any { it.summary.key == key && it.suggested } != true) return reviewUnavailable()
         val s = checkNotNull(load().valueOrNull()).state
         val profiles = s.profiles.map { p ->
-            if (p.id == s.activeId) p.copy(groups = p.groups.map { g ->
-                if (g.id == key.groupId) g.copy(strategy = ServiceStrategy.BALANCED) else g
-            }) else p
+            if (p.id == s.activeId) {
+                p.copy(
+                    groups = p.groups.map { g ->
+                        if (g.id == key.groupId) g.copy(strategy = ServiceStrategy.BALANCED) else g
+                    },
+                )
+            } else {
+                p
+            }
         }
         return replace(expectedRevision, s.activeId, profiles, s.learningEnabled)
     }

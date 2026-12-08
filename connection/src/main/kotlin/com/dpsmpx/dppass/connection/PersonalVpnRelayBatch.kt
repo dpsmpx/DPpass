@@ -28,9 +28,11 @@ internal object PersonalVpnRelayBatch {
     }
 
     private fun encode(prefix: ByteArray, packets: List<ByteArray>): ByteArray {
-        require(packets.size <= MAX_PACKETS && packets.all {
-            it.size in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
-        })
+        require(
+            packets.size <= MAX_PACKETS && packets.all {
+                it.size in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
+            },
+        )
         val result = ByteArray(prefix.size + packets.sumOf { 2 + it.size })
         prefix.copyInto(result)
         var at = prefix.size
@@ -52,7 +54,10 @@ internal object PersonalVpnRelayBatch {
             val size = ((wire[at].toInt() and 255) shl 8) or (wire[at + 1].toInt() and 255)
             at += 2
             if (size !in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES ||
-                wire.size - at < size) return null
+                wire.size - at < size
+            ) {
+                return null
+            }
             packets.add(wire.copyOfRange(at, at + size))
             at += size
         }

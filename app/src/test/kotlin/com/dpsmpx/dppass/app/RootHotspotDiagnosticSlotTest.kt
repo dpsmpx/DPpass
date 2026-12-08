@@ -8,10 +8,13 @@ import org.junit.jupiter.api.Test
 class RootHotspotDiagnosticSlotTest {
     @Test fun overlappingSurveyIsNotExecutedOrQueued() {
         val slot = RootHotspotDiagnosticSlot()
-        assertEquals("first", slot.runIfFree {
-            assertNull(slot.runIfFree<String> { error("second ROOT command") })
-            "first"
-        })
+        assertEquals(
+            "first",
+            slot.runIfFree {
+                assertNull(slot.runIfFree<String> { error("second ROOT command") })
+                "first"
+            },
+        )
         assertEquals("next", slot.runIfFree { "next" })
     }
 
@@ -38,7 +41,8 @@ class RootHotspotDiagnosticSlotTest {
             val snapshot = RootHotspotServiceOwner.Snapshot(state, request)
             val expected = when (state) {
                 RootHotspotServiceOwner.State.STARTING, RootHotspotServiceOwner.State.READY,
-                RootHotspotServiceOwner.State.CLEANUP_PENDING -> request
+                RootHotspotServiceOwner.State.CLEANUP_PENDING,
+                -> request
                 else -> null
             }
             assertEquals(expected, hotspotStopTarget(snapshot))

@@ -5,9 +5,9 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
+import com.dpsmpx.dppass.tunnel.Ipv6Mode
 import com.dpsmpx.dppass.tunnel.TunnelHandle
 import com.dpsmpx.dppass.tunnel.TunnelSpec
-import com.dpsmpx.dppass.tunnel.Ipv6Mode
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
@@ -62,8 +62,11 @@ class PersonalVpnClientRuntime(
         if (relay != null && !relay.runtimeCurrent()) return refused()
         if (relayOwner != null && !relayOwner.current()) return refused()
         val relayPort = relayOwner?.relayPort ?: relay?.localPort
-        val config = if (relayPort == null) PersonalVpnClientConfig.runtimeConfig(pair.identity, pair.assignment, expectedServerId)
-        else PersonalVpnClientConfig.relayRuntimeConfig(pair.identity, pair.assignment, expectedServerId, relayPort)
+        val config = if (relayPort == null) {
+            PersonalVpnClientConfig.runtimeConfig(pair.identity, pair.assignment, expectedServerId)
+        } else {
+            PersonalVpnClientConfig.relayRuntimeConfig(pair.identity, pair.assignment, expectedServerId, relayPort)
+        }
         val ir = when (val built = config) {
             is Outcome.Failure -> return built
             is Outcome.Success -> built.value
@@ -106,13 +109,17 @@ class PersonalVpnClientRuntime(
         val profile = prepared.ir.profiles.single()
         val plan = ConnectionPlan(listOf(PlannedAttempt(profile, listOf(if (prepared.relayOwner == null) "явная сохранённая пара личного VPN" else "явный локальный relay личного VPN"))), emptyList(), null, null)
         val checked = HealthChecker { session, selected ->
-            if (!current(prepared, physicalCurrent)) refused()
-            else {
+            if (!current(prepared, physicalCurrent)) {
+                refused()
+            } else {
                 val result = checker.check(session, selected)
-                if (!current(prepared, physicalCurrent) || prepared.relayOwner?.ready() == false) refused()
-                else if (result.diagnostics.any { it.code == DiagCode.HEALTH_CHECK_SKIPPED }) {
+                if (!current(prepared, physicalCurrent) || prepared.relayOwner?.ready() == false) {
+                    refused()
+                } else if (result.diagnostics.any { it.code == DiagCode.HEALTH_CHECK_SKIPPED }) {
                     Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "полезная нагрузка личного VPN не проверена")
-                } else result
+                } else {
+                    result
+                }
             }
         }
         val orchestrator = ConnectionOrchestrator(
@@ -121,23 +128,29 @@ class PersonalVpnClientRuntime(
         )
         val input = handle.toTunInput()
         val owner = prepared.relayOwner
-        val protector = if (owner == null) com.dpsmpx.dppass.engine.SocketProtector { fd ->
-            current(prepared, physicalCurrent) && input.protector.protect(fd) && current(prepared, physicalCurrent)
-        } else object : com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector {
-            override val relayPort: Int get() = owner.relayPort
-            override fun protect(socketFd: Int): Boolean =
-                current(prepared, physicalCurrent) && input.protector.protect(socketFd) && owner.protect(socketFd) && current(prepared, physicalCurrent)
-            override fun relaySocketBound(sourcePort: Int): Boolean =
-                current(prepared, physicalCurrent) && owner.relaySocketBound(sourcePort) && current(prepared, physicalCurrent)
+        val protector = if (owner == null) {
+            com.dpsmpx.dppass.engine.SocketProtector { fd ->
+                current(prepared, physicalCurrent) && input.protector.protect(fd) && current(prepared, physicalCurrent)
+            }
+        } else {
+            object : com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector {
+                override val relayPort: Int get() = owner.relayPort
+                override fun protect(socketFd: Int): Boolean =
+                    current(prepared, physicalCurrent) && input.protector.protect(socketFd) && owner.protect(socketFd) && current(prepared, physicalCurrent)
+                override fun relaySocketBound(sourcePort: Int): Boolean =
+                    current(prepared, physicalCurrent) && owner.relaySocketBound(sourcePort) && current(prepared, physicalCurrent)
+            }
         }
         val protected = input.copy(protector = protector)
         val result = orchestrator.connect(prepared.ir, plan, protected)
         if (result is ConnectionReport.Connected && !current(prepared, physicalCurrent)) {
             withContext(NonCancellable) { result.session.stop() }
-            return Outcome.Success(ConnectionReport.Failed(
-                Diagnostic.error(DiagCode.PAIRING_REFUSED, "поколение сети или клиентская пара изменились"),
-                result.attempts, plan,
-            ))
+            return Outcome.Success(
+                ConnectionReport.Failed(
+                    Diagnostic.error(DiagCode.PAIRING_REFUSED, "поколение сети или клиентская пара изменились"),
+                    result.attempts, plan,
+                ),
+            )
         }
         return Outcome.Success(result)
     }

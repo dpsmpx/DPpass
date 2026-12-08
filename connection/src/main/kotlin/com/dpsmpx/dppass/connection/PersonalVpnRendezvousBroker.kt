@@ -2,15 +2,15 @@ package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.config.WireGuardKeys
 import com.dpsmpx.dppass.core.Clock
-import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.diagnostics.Secret
+import com.dpsmpx.dppass.engine.xray.PersonalVpnRendezvous
 import com.dpsmpx.dppass.storage.EncryptingBlobStore
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
-import com.dpsmpx.dppass.engine.xray.PersonalVpnRendezvous
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -83,7 +83,9 @@ class PersonalVpnRendezvousBroker private constructor(
         val owner = owner(server, credential) ?: return null
         if (WireGuardKeys.canonical(client) != client || client == server ||
             owner.grants.containsKey(client) || owner.grants.size >= MAX_CLIENTS
-        ) return null
+        ) {
+            return null
+        }
         val secret = generate() ?: return null
         owner.grants[client] = Grant(tokenDigest(secret) ?: return null)
         return if (commitRegistry()) secret else null
@@ -117,7 +119,9 @@ class PersonalVpnRendezvousBroker private constructor(
         val now = clock.nowMillis()
         if (!grant.budget.take(now, MAX_SUBMISSIONS) ||
             pending.size >= MAX_PENDING || pending.values.any { it.server == server && it.client == client }
-        ) return null
+        ) {
+            return null
+        }
         val ticket = mailbox.submit(snapshot) ?: return null
         return Ticket(ticket.id).also { pending[it] = Pending(server, client, now, ticket) }
     }
@@ -285,9 +289,14 @@ class PersonalVpnRendezvousBroker private constructor(
             val candidate = Secret(Base64.getUrlEncoder().withoutPadding().encodeToString(raw))
             val digest = tokenDigest(candidate) ?: return null
             if (owners.values.any { owner ->
-                MessageDigest.isEqual(owner.digest, digest) ||
-                    owner.grants.values.any { MessageDigest.isEqual(it.digest, digest) }
-            }) null else candidate
+                    MessageDigest.isEqual(owner.digest, digest) ||
+                        owner.grants.values.any { MessageDigest.isEqual(it.digest, digest) }
+                }
+            ) {
+                null
+            } else {
+                candidate
+            }
         } finally { raw.fill(0) }
     }
 
@@ -324,8 +333,9 @@ class PersonalVpnRendezvousBroker private constructor(
                 is Outcome.Success -> read.value ?: return Outcome.Success(broker)
             }
             return try {
-                if (broker.restoreRegistry(raw)) Outcome.Success(broker)
-                else {
+                if (broker.restoreRegistry(raw)) {
+                    Outcome.Success(broker)
+                } else {
                     broker.stop()
                     Outcome.failure(DiagCode.STORAGE_CORRUPTED, "реестр rendezvous повреждён")
                 }

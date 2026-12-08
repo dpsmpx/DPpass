@@ -62,8 +62,11 @@ object ServiceProfileCodec {
             "profiles" to Json.arr(state.profiles.map(::profile)),
         )
         val bytes = Json.write(root, pretty = false).encodeToByteArray()
-        if (bytes.size > MAX_BYTES) Outcome.failure(DiagCode.LIMIT_EXCEEDED, "слишком большой набор профилей")
-        else Outcome.Success(bytes)
+        if (bytes.size > MAX_BYTES) {
+            Outcome.failure(DiagCode.LIMIT_EXCEEDED, "слишком большой набор профилей")
+        } else {
+            Outcome.Success(bytes)
+        }
     } catch (_: Exception) {
         invalid()
     }
@@ -107,27 +110,31 @@ object ServiceProfileCodec {
     private fun profile(p: AdaptiveConnectionProfile) = Json.obj(
         "id" to Json.str(p.id), "name" to Json.str(p.name),
         "window" to Json.num(p.observationWindowMillis),
-        "groups" to Json.arr(p.groups.map { g ->
-            Json.obj(
-                "id" to Json.str(g.id), "name" to Json.str(g.name),
-                "kind" to Json.str(g.kind.name), "access" to Json.str(g.access.name),
-                "strategy" to Json.str(g.strategy.name), "priority" to Json.num(g.priority),
-                "selectors" to Json.arr(g.selectors.map(::selector)),
-            )
-        }),
+        "groups" to Json.arr(
+            p.groups.map { g ->
+                Json.obj(
+                    "id" to Json.str(g.id), "name" to Json.str(g.name),
+                    "kind" to Json.str(g.kind.name), "access" to Json.str(g.access.name),
+                    "strategy" to Json.str(g.strategy.name), "priority" to Json.num(g.priority),
+                    "selectors" to Json.arr(g.selectors.map(::selector)),
+                )
+            },
+        ),
     )
 
     private fun selector(s: ServiceSelector): JsonObject {
         val c = s.conditions
         return Json.obj(
             "id" to Json.str(s.id),
-            "domains" to Json.strings(c.domains.map {
-                when (it) {
-                    is DomainMatcher.Full -> "full:" + it.name
-                    is DomainMatcher.Suffix -> "suffix:" + it.suffix
-                    is DomainMatcher.Keyword -> error("unsupported")
-                }
-            }),
+            "domains" to Json.strings(
+                c.domains.map {
+                    when (it) {
+                        is DomainMatcher.Full -> "full:" + it.name
+                        is DomainMatcher.Suffix -> "suffix:" + it.suffix
+                        is DomainMatcher.Keyword -> error("unsupported")
+                    }
+                },
+            ),
             "cidrs" to Json.strings(c.ipCidrs.map { it.toString() }),
             "apps" to Json.strings(c.apps),
             "protocols" to Json.strings(c.protocols.map { it.name }.sorted()),
@@ -158,19 +165,22 @@ object ServiceProfileCodec {
         fun values(key: String) = s.array(key, ServicePolicy.MAX_VALUES).map { (it as JsonString).value }.also {
             require(it.toSet().size == it.size)
         }
-        return ServiceSelector(s.string("id"), Conditions(
-            domains = values("domains").map {
-                when {
-                    it.startsWith("full:") -> DomainMatcher.Full(it.removePrefix("full:"))
-                    it.startsWith("suffix:") -> DomainMatcher.Suffix(it.removePrefix("suffix:"))
-                    else -> error("unsupported")
-                }
-            },
-            ipCidrs = values("cidrs").map { value -> checkNotNull(Cidr.parse(value)).cidr.also { require(it.toString() == value) } },
-            apps = values("apps"),
-            protocols = values("protocols").map(TransportProtocol::valueOf).toSet(),
-            ports = values("ports").map { value -> checkNotNull(PortRange.parse(value)).also { require(it.toString() == value) } },
-        ))
+        return ServiceSelector(
+            s.string("id"),
+            Conditions(
+                domains = values("domains").map {
+                    when {
+                        it.startsWith("full:") -> DomainMatcher.Full(it.removePrefix("full:"))
+                        it.startsWith("suffix:") -> DomainMatcher.Suffix(it.removePrefix("suffix:"))
+                        else -> error("unsupported")
+                    }
+                },
+                ipCidrs = values("cidrs").map { value -> checkNotNull(Cidr.parse(value)).cidr.also { require(it.toString() == value) } },
+                apps = values("apps"),
+                protocols = values("protocols").map(TransportProtocol::valueOf).toSet(),
+                ports = values("ports").map { value -> checkNotNull(PortRange.parse(value)).also { require(it.toString() == value) } },
+            ),
+        )
     }
 
     private fun JsonObject.exact(vararg keys: String) { require(fields.keys == keys.toSet()) }

@@ -71,9 +71,12 @@ class WireGuardExternalImportTest {
         val text = """{"outbounds":[],"endpoints":[${bad.joinToString(",")},$endpoint]}"""
         val result = PayloadDecoder.decode(text.toByteArray(), "s", 20)
         assertEquals(listOf("endpoints[5]"), result.valueOrNull()!!.paths)
-        assertEquals((0..4).map { "endpoints[$it]" }, result.diagnostics.filter {
-            it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED
-        }.map { it.path })
+        assertEquals(
+            (0..4).map { "endpoints[$it]" },
+            result.diagnostics.filter {
+                it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED
+            }.map { it.path },
+        )
         assertTrue(result.diagnostics.none { key in it.toString() })
         for (invalid in listOf(
             clash.replace("udp: true", "udp: false"),

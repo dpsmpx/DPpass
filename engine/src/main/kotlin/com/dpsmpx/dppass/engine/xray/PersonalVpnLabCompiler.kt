@@ -34,7 +34,9 @@ class PersonalVpnIdentity private constructor(val publicKey: String, private val
                 if (shared.size != 32 || shared.all { it == 0.toByte() }) {
                     shared.fill(0)
                     null
-                } else shared
+                } else {
+                    shared
+                }
             }
         } catch (_: GeneralSecurityException) {
             null
@@ -84,12 +86,16 @@ class PersonalVpnIdentity private constructor(val publicKey: String, private val
                 agreement.doPhase(factory.generatePublic(X509EncodedKeySpec(base)), true)
                 val publicBytes = agreement.generateSecret()
                 try {
-                    if (publicBytes.size != 32 || publicBytes.all { it == 0.toByte() }) invalid() else Outcome.Success(
-                        PersonalVpnIdentity(
-                            Base64.getEncoder().encodeToString(publicBytes),
-                            Secret(Base64.getEncoder().encodeToString(scalar)),
-                        ),
-                    )
+                    if (publicBytes.size != 32 || publicBytes.all { it == 0.toByte() }) {
+                        invalid()
+                    } else {
+                        Outcome.Success(
+                            PersonalVpnIdentity(
+                                Base64.getEncoder().encodeToString(publicBytes),
+                                Secret(Base64.getEncoder().encodeToString(scalar)),
+                            ),
+                        )
+                    }
                 } finally { publicBytes.fill(0) }
             } catch (_: GeneralSecurityException) {
                 Outcome.failure(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "провайдер X25519 недоступен")
@@ -116,7 +122,9 @@ object PersonalVpnLabCompiler {
             } ||
             snapshot.distinctBy { it.publicKey }.size != snapshot.size ||
             snapshot.distinctBy { it.slot }.size != snapshot.size
-        ) return Outcome.failure(DiagCode.PAIRING_REFUSED, "реестр WireGuard для стенда не подтверждён")
+        ) {
+            return Outcome.failure(DiagCode.PAIRING_REFUSED, "реестр WireGuard для стенда не подтверждён")
+        }
         val inbound = Json.obj(
             "tag" to Json.str("personal-vpn-lab"),
             "listen" to Json.str("127.0.0.1"),
@@ -127,13 +135,15 @@ object PersonalVpnLabCompiler {
                 "address" to Json.strings(listOf("10.214.128.1")),
                 "mtu" to Json.num(1420),
                 "noKernelTun" to Json.bool(true),
-                "peers" to Json.arr(snapshot.sortedBy { it.slot }.map {
-                    Json.obj(
-                        "publicKey" to Json.str(it.publicKey),
-                        "allowedIPs" to Json.strings(listOf("10.214.128.${it.slot}/32")),
-                        "email" to Json.str("peer-${it.slot}"),
-                    )
-                }),
+                "peers" to Json.arr(
+                    snapshot.sortedBy { it.slot }.map {
+                        Json.obj(
+                            "publicKey" to Json.str(it.publicKey),
+                            "allowedIPs" to Json.strings(listOf("10.214.128.${it.slot}/32")),
+                            "email" to Json.str("peer-${it.slot}"),
+                        )
+                    },
+                ),
             ),
         )
         // Block every packet (including DNS and IPv6); no freedom fallback.

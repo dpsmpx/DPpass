@@ -131,14 +131,18 @@ class XrayCompiler(
         }
         if (plan.systemTun != null && !plan.withTun) problems += systemTunWithoutTun()
         if (plan.serviceProbeCandidates.isNotEmpty() &&
-            (plan.local == null || plan.withTun || plan.share != null || plan.systemTun != null ||
-                plan.desync != null || plan.splitClientHello || !plan.splitSites.isEmpty ||
-                plan.serviceProbeCandidates.size > MAX_SERVICE_CANDIDATES ||
-                plan.profileId in plan.serviceProbeCandidates ||
-                plan.serviceProbeCandidates.distinct().size != plan.serviceProbeCandidates.size)
+            (
+                plan.local == null || plan.withTun || plan.share != null || plan.systemTun != null ||
+                    plan.desync != null || plan.splitClientHello || !plan.splitSites.isEmpty ||
+                    plan.serviceProbeCandidates.size > MAX_SERVICE_CANDIDATES ||
+                    plan.profileId in plan.serviceProbeCandidates ||
+                    plan.serviceProbeCandidates.distinct().size != plan.serviceProbeCandidates.size
+                )
         ) {
-            problems += Diagnostic.error(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED,
-                "изолированные кандидаты проб — только обычный локальный прокси без раздачи/разбиения", "$.outbounds")
+            problems += Diagnostic.error(
+                DiagCode.CAPABILITY_FEATURE_UNSUPPORTED,
+                "изолированные кандидаты проб — только обычный локальный прокси без раздачи/разбиения", "$.outbounds",
+            )
         }
         if (problems.any { it.isError }) return Outcome.Failure(problems)
         val index = ir.profiles.indexOfFirst { it.id == plan.profileId }
@@ -207,8 +211,10 @@ class XrayCompiler(
             // Restrict initial implementation to lazy dial-only proxy protocols.
             // No WireGuard keepalive, Hysteria worker or relay side effects.
             if (candidate == null || !supportsServiceCandidate(candidate)) {
-                problems += Diagnostic.error(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED,
-                    "кандидат пробы отсутствует или не поддерживается", "$.serviceProbeCandidates[$slot]")
+                problems += Diagnostic.error(
+                    DiagCode.CAPABILITY_FEATURE_UNSUPPORTED,
+                    "кандидат пробы отсутствует или не поддерживается", "$.serviceProbeCandidates[$slot]",
+                )
                 continue
             }
             problems += CapabilityChecker.check(ir, capabilities, plan.copy(profileId = id, serviceProbeCandidates = emptyList()))
@@ -400,7 +406,8 @@ class XrayCompiler(
     private fun supportsServiceCandidate(profile: ServerProfile): Boolean =
         profile.transport is TransportSpec.Tcp && when (val proto = profile.protocol) {
             is ProtocolSpec.Vless, is ProtocolSpec.Vmess, is ProtocolSpec.Trojan,
-            is ProtocolSpec.Shadowsocks, is ProtocolSpec.HttpsProxy -> true
+            is ProtocolSpec.Shadowsocks, is ProtocolSpec.HttpsProxy,
+            -> true
             is ProtocolSpec.PlainProxy -> !proto.variant.legacySocks
             else -> false
         }
@@ -503,26 +510,30 @@ class XrayCompiler(
                 )
                 is ProtocolSpec.PlainProxy -> {
                     problems += ConfigValidator.validateProfile(p, path)
-                    if (proto.variant.legacySocks) Json.obj(
-                        "tag" to Json.str(XrayBackend.TAG_PROXY),
-                        "protocol" to Json.str("dppass:socks4"),
-                        "settings" to Json.obj(
-                            "address" to address,
-                            "port" to port,
-                            "user_id" to Json.str(proto.user?.reveal().orEmpty()),
-                            "remote_dns" to Json.bool(proto.variant == PlainProxyKind.SOCKS4A),
-                        ),
-                    ) else Json.obj(
-                        "tag" to Json.str(XrayBackend.TAG_PROXY),
-                        "protocol" to Json.str(if (proto.variant == PlainProxyKind.SOCKS5) "socks" else "http"),
-                        "settings" to Json.obj(
-                            "address" to address,
-                            "port" to port,
-                            "user" to Json.str(proto.user?.reveal()),
-                            "pass" to Json.str(proto.password?.reveal()),
-                        ),
-                        "streamSettings" to stream(p, path),
-                    )
+                    if (proto.variant.legacySocks) {
+                        Json.obj(
+                            "tag" to Json.str(XrayBackend.TAG_PROXY),
+                            "protocol" to Json.str("dppass:socks4"),
+                            "settings" to Json.obj(
+                                "address" to address,
+                                "port" to port,
+                                "user_id" to Json.str(proto.user?.reveal().orEmpty()),
+                                "remote_dns" to Json.bool(proto.variant == PlainProxyKind.SOCKS4A),
+                            ),
+                        )
+                    } else {
+                        Json.obj(
+                            "tag" to Json.str(XrayBackend.TAG_PROXY),
+                            "protocol" to Json.str(if (proto.variant == PlainProxyKind.SOCKS5) "socks" else "http"),
+                            "settings" to Json.obj(
+                                "address" to address,
+                                "port" to port,
+                                "user" to Json.str(proto.user?.reveal()),
+                                "pass" to Json.str(proto.password?.reveal()),
+                            ),
+                            "streamSettings" to stream(p, path),
+                        )
+                    }
                 }
                 is ProtocolSpec.WireGuard -> Json.obj(
                     "tag" to Json.str(XrayBackend.TAG_PROXY),
@@ -1134,6 +1145,7 @@ class XrayCompiler(
 
     private companion object {
         const val MAX_SERVICE_CANDIDATES = 4
+
         /**
          * Есть ли у сервера ClientHello, который идёт по TCP (D-68): TLS или
          * REALITY. У Hysteria2 и XHTTP только по h3 — QUIC (`fragment` Xray

@@ -17,17 +17,26 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class ServiceFirewallCompilerTest {
-    private fun profile(vararg c: Conditions) = AdaptiveConnectionProfile("p1", "Profile", listOf(
-        ServiceGroup("deny", "Deny", ServiceKind.CUSTOM, access = ServiceAccess.BLOCK,
-            selectors = c.mapIndexed { i, conditions -> ServiceSelector("r$i", conditions) }),
-    ))
+    private fun profile(vararg c: Conditions) = AdaptiveConnectionProfile(
+        "p1", "Profile",
+        listOf(
+            ServiceGroup(
+                "deny", "Deny", ServiceKind.CUSTOM, access = ServiceAccess.BLOCK,
+                selectors = c.mapIndexed { i, conditions -> ServiceSelector("r$i", conditions) },
+            ),
+        ),
+    )
 
     @Test
     fun wireMatchesNativeContract() {
-        val c = Conditions(domains = listOf(DomainMatcher.Suffix("example.org")), protocols = setOf(TransportProtocol.TCP),
-            ports = listOf(PortRange(443, 443)))
-        val ip = Conditions(ipCidrs = listOf(Cidr.parse("203.0.113.0/24")!!.cidr), protocols = setOf(TransportProtocol.UDP),
-            ports = listOf(PortRange(1, 100)))
+        val c = Conditions(
+            domains = listOf(DomainMatcher.Suffix("example.org")), protocols = setOf(TransportProtocol.TCP),
+            ports = listOf(PortRange(443, 443)),
+        )
+        val ip = Conditions(
+            ipCidrs = listOf(Cidr.parse("203.0.113.0/24")!!.cidr), protocols = setOf(TransportProtocol.UDP),
+            ports = listOf(PortRange(1, 100)),
+        )
         val compiled = assertNotNull(ServiceFirewallCompiler.compile(profile(c, ip), ServiceFirewallScope.LOCAL_DESTINATION, 0, 1).valueOrNull())
         assertEquals(2, compiled.ruleCount)
         assertEquals("v1\t0\t1\tlocal\ns:example.org\t-\ttcp\t443\n-\t203.0.113.0/24\tudp\t1-100", compiled.bytes().decodeToString())

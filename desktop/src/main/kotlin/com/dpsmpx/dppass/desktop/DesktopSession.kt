@@ -5,15 +5,14 @@ import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.connection.ConnectionReport
 import com.dpsmpx.dppass.connection.Degradation
 import com.dpsmpx.dppass.connection.HealthChecker
+import com.dpsmpx.dppass.connection.NetworkContext
 import com.dpsmpx.dppass.connection.ServerlessSettings
+import com.dpsmpx.dppass.connection.ServiceExecutor
+import com.dpsmpx.dppass.connection.ServiceFlowSampler
+import com.dpsmpx.dppass.connection.ServiceProbeScope
 import com.dpsmpx.dppass.connection.SubscriptionRun
 import com.dpsmpx.dppass.connection.UsageAlert
 import com.dpsmpx.dppass.connection.UsageMeter
-import com.dpsmpx.dppass.connection.ServiceFlowSampler
-import com.dpsmpx.dppass.connection.ServiceExecutor
-import com.dpsmpx.dppass.connection.ServiceProbeScope
-import com.dpsmpx.dppass.connection.NetworkContext
-import com.dpsmpx.dppass.network.RestrictionClass
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.desktop.ui.UsageText
@@ -29,6 +28,7 @@ import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.network.NetworkAssessment
 import com.dpsmpx.dppass.network.NetworkChangeChecks
 import com.dpsmpx.dppass.network.NetworkType
+import com.dpsmpx.dppass.network.RestrictionClass
 import com.dpsmpx.dppass.routing.SplitSites
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

@@ -28,9 +28,11 @@ class ServiceProbeSchedulerTest {
     private val profiles = ServiceProfiles(InMemoryBlobStore(), clock)
     private val queue = ServiceProbeScheduler(profiles, clock)
     private val scope = ServiceProbeScope(NetworkContext(NetworkType.WIFI, RestrictionClass.UNKNOWN), 1, ServiceExecutor.XRAY)
-    private fun group(id: String, priority: Int) = ServiceGroup(id, id, ServiceKind.CUSTOM,
+    private fun group(id: String, priority: Int) = ServiceGroup(
+        id, id, ServiceKind.CUSTOM,
         strategy = ServiceStrategy.LOW_LATENCY, priority = priority,
-        selectors = listOf(ServiceSelector(id, Conditions(domains = listOf(DomainMatcher.Full("$id.example"))))))
+        selectors = listOf(ServiceSelector(id, Conditions(domains = listOf(DomainMatcher.Full("$id.example"))))),
+    )
     private val profile = AdaptiveConnectionProfile("p1", "Profile", listOf(group("low", 1), group("high", 100)))
     private fun observation(id: String) = ServiceObservation(RouteQuery(domain = "$id.example"), DomainEvidence.FLOW_NAME)
     private fun enable() { assertTrue(profiles.replace(0, "p1", listOf(profile), true).isSuccess) }
@@ -122,9 +124,19 @@ class ServiceProbeSchedulerTest {
         val t = assertNotNull(queue.next(scope))
         clock.advance(ServiceProbeScheduler.PROBE_DEADLINE_MILLIS)
         assertFalse(queue.complete(scope, t, success()))
-        assertTrue(profiles.replace(1, "p1", listOf(profile.copy(groups = profile.groups.map {
-            it.copy(access = ServiceAccess.BLOCK)
-        })), true).isSuccess)
+        assertTrue(
+            profiles.replace(
+                1, "p1",
+                listOf(
+                    profile.copy(
+                        groups = profile.groups.map {
+                            it.copy(access = ServiceAccess.BLOCK)
+                        },
+                    ),
+                ),
+                true,
+            ).isSuccess,
+        )
         assertFalse(queue.enqueue(scope, 2, observation("high"), "high", ProfileId("a")))
     }
 }

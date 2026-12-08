@@ -7,13 +7,13 @@ import android.os.ParcelFileDescriptor
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
 import com.dpsmpx.dppass.engine.xray.PersonalVpnStun
-import java.net.InetAddress
-import java.net.Inet4Address
-import java.net.DatagramSocket
-import java.net.InetSocketAddress
-import java.net.URL
-import java.net.Socket
 import java.io.IOException
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 /** A fixed validated physical default network. LAN ingress is an exact
@@ -30,8 +30,12 @@ internal class PersonalVpnPhysicalNetwork private constructor(
         val caps = manager.getNetworkCapabilities(network)
         val links = manager.getLinkProperties(network)
         manager.activeNetwork == network && allowed(caps) && links != null &&
-            (listener == null || (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
-                links.linkAddresses.any { it.address is Inet4Address && it.address.hostAddress == listener })) &&
+            (
+                listener == null || (
+                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+                        links.linkAddresses.any { it.address is Inet4Address && it.address.hostAddress == listener }
+                    )
+                ) &&
             targets.none { target ->
                 links.linkAddresses.any { it.address == target } ||
                     links.routes.any { !it.isDefaultRoute && it.destination.contains(target) }
@@ -64,13 +68,17 @@ internal class PersonalVpnPhysicalNetwork private constructor(
     }
 
     fun protector(): SocketProtector = SocketProtector { fd ->
-        if (fd < 0 || !current()) false else try {
-            ParcelFileDescriptor.fromFd(fd).use { copy ->
-                network.bindSocket(copy.fileDescriptor)
-                current()
-            }
-        } catch (_: Exception) {
+        if (fd < 0 || !current()) {
             false
+        } else {
+            try {
+                ParcelFileDescriptor.fromFd(fd).use { copy ->
+                    network.bindSocket(copy.fileDescriptor)
+                    current()
+                }
+            } catch (_: Exception) {
+                false
+            }
         }
     }
 
@@ -79,7 +87,9 @@ internal class PersonalVpnPhysicalNetwork private constructor(
     fun diagnoseStun(observers: List<PersonalVpnProtectedEgressCompiler.Target>): PersonalVpnStun.Result? {
         if (!current() || observers.size !in 1..3 ||
             observers.any { it.transport != PersonalVpnProtectedEgressCompiler.Transport.UDP || !PersonalVpnProtectedEgressCompiler.isPublicIpv4(it.ip) }
-        ) return null
+        ) {
+            return null
+        }
         return try {
             val addresses = observers.map {
                 InetAddress.getByAddress(it.ip.split('.').map { n -> n.toInt().toByte() }.toByteArray())
@@ -112,10 +122,13 @@ internal class PersonalVpnPhysicalNetwork private constructor(
         fun wifiAddress(manager: ConnectivityManager): String? = try {
             val network = manager.activeNetwork
             val caps = network?.let { manager.getNetworkCapabilities(it) }
-            if (network == null || !allowed(caps) || caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) null
-            else manager.getLinkProperties(network)?.linkAddresses
-                ?.mapNotNull { (it.address as? Inet4Address)?.hostAddress }
-                ?.filter(PersonalVpnProtectedEgressCompiler::isLanIpv4)?.distinct()?.singleOrNull()
+            if (network == null || !allowed(caps) || caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) {
+                null
+            } else {
+                manager.getLinkProperties(network)?.linkAddresses
+                    ?.mapNotNull { (it.address as? Inet4Address)?.hostAddress }
+                    ?.filter(PersonalVpnProtectedEgressCompiler::isLanIpv4)?.distinct()?.singleOrNull()
+            }
         } catch (_: Exception) {
             null
         }
@@ -128,7 +141,9 @@ internal class PersonalVpnPhysicalNetwork private constructor(
             if (network == null || !allowed(manager.getNetworkCapabilities(network)) ||
                 (listener != null && !PersonalVpnProtectedEgressCompiler.isLanIpv4(listener)) ||
                 targets.any { !PersonalVpnProtectedEgressCompiler.isPublicIpv4(it.ip) }
-            ) null else {
+            ) {
+                null
+            } else {
                 val addresses = targets.map { t ->
                     InetAddress.getByAddress(t.ip.split('.').map { it.toInt().toByte() }.toByteArray())
                 }.distinct()

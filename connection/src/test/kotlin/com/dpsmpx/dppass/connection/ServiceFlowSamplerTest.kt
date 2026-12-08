@@ -19,25 +19,36 @@ import com.dpsmpx.dppass.routing.ServiceStrategy
 import com.dpsmpx.dppass.storage.InMemoryBlobStore
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ServiceFlowSamplerTest {
     private val clock = ManualClock(1_000)
     private val profiles = ServiceProfiles(InMemoryBlobStore(), clock)
     private val sampler = ServiceFlowSampler(profiles)
     private val net = NetworkContext(NetworkType.WIFI, RestrictionClass.UNKNOWN)
-    private val profile = AdaptiveConnectionProfile("p1", "Profile", listOf(
-        ServiceGroup("game", "Game", ServiceKind.GAMES, strategy = ServiceStrategy.LOW_LATENCY,
-            selectors = listOf(ServiceSelector("domain", Conditions(domains = listOf(DomainMatcher.Full("game.example")))),
-                ServiceSelector("app", Conditions(apps = listOf("org.example.game"))))),
-    ))
+    private val profile = AdaptiveConnectionProfile(
+        "p1", "Profile",
+        listOf(
+            ServiceGroup(
+                "game", "Game", ServiceKind.GAMES, strategy = ServiceStrategy.LOW_LATENCY,
+                selectors = listOf(
+                    ServiceSelector("domain", Conditions(domains = listOf(DomainMatcher.Full("game.example")))),
+                    ServiceSelector("app", Conditions(apps = listOf("org.example.game"))),
+                ),
+            ),
+        ),
+    )
 
-    private fun conn(id: Long, age: Long = 100, target: String = "game.example:443",
-                     inbound: InboundKind = InboundKind.LOCAL, state: ConnState = ConnState.OPEN,
-                     route: RouteKind = RouteKind.PROXY, down: Long = 100) =
-        EngineConnection(id, ConnNetwork.TCP, "in", "192.0.2.1:1234", target, "game.example", "tls", "out", state,
-            age, age, 0, 50, 80, down, 1, 1, route, inbound)
+    private fun conn(
+        id: Long, age: Long = 100, target: String = "game.example:443",
+        inbound: InboundKind = InboundKind.LOCAL, state: ConnState = ConnState.OPEN,
+        route: RouteKind = RouteKind.PROXY, down: Long = 100,
+    ) =
+        EngineConnection(
+            id, ConnNetwork.TCP, "in", "192.0.2.1:1234", target, "game.example", "tls", "out", state,
+            age, age, 0, 50, 80, down, 1, 1, route, inbound,
+        )
 
     private fun sample(vararg c: EngineConnection, generation: Long = 1, owners: ConnectionOwners = ConnectionOwners.NONE): Int =
         sampler.sample(EngineConnections(true, 0, c.toList()), owners, net, generation, ServiceExecutor.XRAY, clock.nowMillis())

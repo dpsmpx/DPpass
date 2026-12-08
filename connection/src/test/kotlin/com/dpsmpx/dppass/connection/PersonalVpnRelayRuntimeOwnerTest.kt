@@ -2,16 +2,16 @@ package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
 import com.dpsmpx.dppass.engine.SocketProtector
-import java.net.DatagramSocket
-import java.net.DatagramPacket
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -32,8 +32,11 @@ class PersonalVpnRelayRuntimeOwnerTest {
             override fun attach(): Boolean { attaches.incrementAndGet(); return true }
             override fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? = when (kind) {
                 Kind.SEND -> { sent.add(payload.size); reply(Kind.ACCEPTED) }
-                Kind.RECEIVE -> if (sent.isNotEmpty() && received.compareAndSet(0, 1))
-                    reply(Kind.DATAGRAM, ByteArray(64) { 9 }) else reply(Kind.UNAVAILABLE)
+                Kind.RECEIVE -> if (sent.isNotEmpty() && received.compareAndSet(0, 1)) {
+                    reply(Kind.DATAGRAM, ByteArray(64) { 9 })
+                } else {
+                    reply(Kind.UNAVAILABLE)
+                }
                 Kind.DETACH -> { detach.incrementAndGet(); reply(Kind.ACCEPTED) }
                 else -> error("unexpected")
             }

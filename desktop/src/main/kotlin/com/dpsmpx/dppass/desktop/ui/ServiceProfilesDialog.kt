@@ -1,26 +1,23 @@
 package com.dpsmpx.dppass.desktop.ui
 
+import com.dpsmpx.dppass.connection.ServiceAutomaticState
 import com.dpsmpx.dppass.connection.ServiceFirewallController
 import com.dpsmpx.dppass.connection.ServiceFirewallStatus
-import com.dpsmpx.dppass.engine.ServiceFirewallScope
-import com.dpsmpx.dppass.connection.ServiceProfileEditor
-import com.dpsmpx.dppass.connection.ServiceProbeController
-import com.dpsmpx.dppass.core.ProfileId
-import com.dpsmpx.dppass.connection.ServiceProbeChoice
 import com.dpsmpx.dppass.connection.ServiceProbeBatch
 import com.dpsmpx.dppass.connection.ServiceProbeBatchStatus
-import com.dpsmpx.dppass.connection.ServiceRouteChoice
-import com.dpsmpx.dppass.connection.ServiceRouteApplyStatus
-import com.dpsmpx.dppass.connection.ServiceAutomaticState
+import com.dpsmpx.dppass.connection.ServiceProbeChoice
+import com.dpsmpx.dppass.connection.ServiceProbeController
 import com.dpsmpx.dppass.connection.ServiceProbeRequestResult
-import java.util.concurrent.atomic.AtomicBoolean
-import javax.swing.JButton
-import javax.swing.WindowConstants
 import com.dpsmpx.dppass.connection.ServiceProbeRequestStatus
+import com.dpsmpx.dppass.connection.ServiceProfileEditor
 import com.dpsmpx.dppass.connection.ServiceProfileState
 import com.dpsmpx.dppass.connection.ServiceProfiles
+import com.dpsmpx.dppass.connection.ServiceRouteApplyStatus
+import com.dpsmpx.dppass.connection.ServiceRouteChoice
 import com.dpsmpx.dppass.connection.ServiceSelectorText
+import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.routing.ServiceAccess
 import com.dpsmpx.dppass.routing.ServiceGroup
 import com.dpsmpx.dppass.routing.ServiceKind
@@ -30,7 +27,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.Component
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.BoxLayout
+import javax.swing.JButton
 import javax.swing.JCheckBox
 import javax.swing.JComboBox
 import javax.swing.JLabel
@@ -38,9 +37,10 @@ import javax.swing.JOptionPane
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JSpinner
-import javax.swing.SpinnerNumberModel
 import javax.swing.JTextArea
 import javax.swing.JTextField
+import javax.swing.SpinnerNumberModel
+import javax.swing.WindowConstants
 
 /** Saved intent and explicit apply to a confirmed ordinary session. */
 class ServiceProfilesDialog(
@@ -111,8 +111,10 @@ class ServiceProfilesDialog(
                 show()
                 return@launch
             }
-            val i = choose("Проба сервиса", choices.map { "${it.groupName} · ${it.host}" },
-                "Выберите явно настроенный точный домен.")
+            val i = choose(
+                "Проба сервиса", choices.map { "${it.groupName} · ${it.host}" },
+                "Выберите явно настроенный точный домен.",
+            )
             if (i < 0) return@launch
             val choice = choices[i]
             if (compare) {
@@ -134,8 +136,14 @@ class ServiceProfilesDialog(
             val labels = options.mapIndexed { i, option ->
                 (names[option.candidate] ?: option.candidate.value) + if (i == 0) " (текущий)" else ""
             } + if (batch != null) listOf("Измерить все подготовленные серверы") else emptyList()
-            val selected = if (labels.size == 1) 0 else choose("Сервер для пробы", labels,
-                "Выберите сервер или серию измерений. Действующее подключение не изменится.")
+            val selected = if (labels.size == 1) {
+                0
+            } else {
+                choose(
+                    "Сервер для пробы", labels,
+                    "Выберите сервер или серию измерений. Действующее подключение не изменится.",
+                )
+            }
             if (selected < 0) return@launch
             if (selected == options.size && batch != null) {
                 reviewBatch(batch, names)
@@ -163,8 +171,10 @@ class ServiceProfilesDialog(
             val total = batch.candidates.size
             val progressText = JLabel("Обработано 0 из $total")
             val cancel = JButton("Остановить после текущей пробы")
-            val pane = JOptionPane(progressText, JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION,
-                null, arrayOf(cancel), cancel)
+            val pane = JOptionPane(
+                progressText, JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION,
+                null, arrayOf(cancel), cancel,
+            )
             val progress = pane.createDialog(parent, "Серия сервисных проб").apply {
                 isModal = false
                 defaultCloseOperation = WindowConstants.DO_NOTHING_ON_CLOSE
@@ -196,8 +206,10 @@ class ServiceProfilesDialog(
                 ServiceProbeBatchStatus.BUSY -> "Другая проба уже выполняется."
             }
             val rows = result.rows.map { (names[it.candidate] ?: it.candidate.value) + ": " + probeMessage(it.result) }
-            JOptionPane.showMessageDialog(parent, (listOf(status) + rows).joinToString("\n\n"),
-                "Серия сервисных проб", JOptionPane.INFORMATION_MESSAGE)
+            JOptionPane.showMessageDialog(
+                parent, (listOf(status) + rows).joinToString("\n\n"),
+                "Серия сервисных проб", JOptionPane.INFORMATION_MESSAGE,
+            )
             show()
         }
     }
@@ -224,9 +236,11 @@ class ServiceProfilesDialog(
                 JOptionPane.showMessageDialog(parent, message, "Сравнение сервисных задержек", JOptionPane.INFORMATION_MESSAGE)
                 show()
             } else {
-                val selected = JOptionPane.showOptionDialog(parent, message, "Сравнение сервисных задержек",
+                val selected = JOptionPane.showOptionDialog(
+                    parent, message, "Сравнение сервисных задержек",
                     JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null,
-                    arrayOf("Закрыть", "Временно применить"), "Закрыть")
+                    arrayOf("Закрыть", "Временно применить"), "Закрыть",
+                )
                 if (selected == 1) reviewRoute(route, names[route.candidate] ?: route.candidate.value) else show()
             }
         }
@@ -234,8 +248,13 @@ class ServiceProfilesDialog(
 
     private fun reviewRoute(route: ServiceRouteChoice, name: String) {
         if (busy) return
-        if (!confirm("Временно направлять новые TLS TCP/443 соединения к ${route.host} через «$name» до ${(route.maxMillis + 999) / 1000} сек? " +
-                "Только точное доменное назначение с совпадающим TLS SNI. DIRECT/BLOCK имеют приоритет. Существующие потоки и основной сервер не меняются.")) return
+        if (!confirm(
+                "Временно направлять новые TLS TCP/443 соединения к ${route.host} через «$name» до ${(route.maxMillis + 999) / 1000} сек? " +
+                    "Только точное доменное назначение с совпадающим TLS SNI. DIRECT/BLOCK имеют приоритет. Существующие потоки и основной сервер не меняются.",
+            )
+        ) {
+            return
+        }
         busy = true
         scope.launch(Edt) {
             val result = withContext(Dispatchers.IO) { probes.applyRoute(route) }
@@ -268,15 +287,20 @@ class ServiceProfilesDialog(
                 show()
                 return@launch
             }
-            val selected = JOptionPane.showOptionDialog(parent, message, "Временные маршруты",
+            val selected = JOptionPane.showOptionDialog(
+                parent, message, "Временные маршруты",
                 JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null,
-                arrayOf("Закрыть", "Вернуть базовые маршруты"), "Закрыть")
+                arrayOf("Закрыть", "Вернуть базовые маршруты"), "Закрыть",
+            )
             if (selected == 1) {
                 busy = true
                 val ok = withContext(Dispatchers.IO) { probes.clearRoutes() }
                 busy = false
-                if (!ok) JOptionPane.showMessageDialog(parent, "Снятие не подтверждено; правила истекут по нативному сроку.")
-                else JOptionPane.showMessageDialog(parent, "Базовые маршруты восстановлены. Автоадаптация приостановлена до повторного согласия или перезапуска процесса.")
+                if (!ok) {
+                    JOptionPane.showMessageDialog(parent, "Снятие не подтверждено; правила истекут по нативному сроку.")
+                } else {
+                    JOptionPane.showMessageDialog(parent, "Базовые маршруты восстановлены. Автоадаптация приостановлена до повторного согласия или перезапуска процесса.")
+                }
             }
             show()
         }
@@ -330,14 +354,18 @@ class ServiceProfilesDialog(
             }
         }
         actions += "Переименовать профиль" to { name("Переименовать профиль", active.name)?.let { save { editor.rename(s, it) } } }
-        if (s.profiles.size > 1) actions += "Удалить профиль" to {
-            if (confirm("Удалить текущий профиль?")) save { editor.remove(s) }
+        if (s.profiles.size > 1) {
+            actions += "Удалить профиль" to {
+                if (confirm("Удалить текущий профиль?")) save { editor.remove(s) }
+            }
         }
         val inactive = s.profiles.filterNot { it.id == s.activeId }
-        if (inactive.isNotEmpty()) actions += "Удалить неактивный профиль" to {
-            val i = choose("Удалить неактивный профиль", inactive.mapIndexed { n, p -> "${n + 1}. ${p.name}" })
-            if (i >= 0 && confirm("Удалить «${inactive[i].name}»? Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена.")) {
-                save { editor.removeInactive(s, inactive[i].id) }
+        if (inactive.isNotEmpty()) {
+            actions += "Удалить неактивный профиль" to {
+                val i = choose("Удалить неактивный профиль", inactive.mapIndexed { n, p -> "${n + 1}. ${p.name}" })
+                if (i >= 0 && confirm("Удалить «${inactive[i].name}»? Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена.")) {
+                    save { editor.removeInactive(s, inactive[i].id) }
+                }
             }
         }
         actions += "Срок хранения наблюдений" to {
@@ -345,7 +373,8 @@ class ServiceProfilesDialog(
             val labels = minutes.map { "$it мин" + if (it * 60_000L == active.observationWindowMillis) " (текущий)" else "" }
             val i = choose("Срок хранения наблюдений", labels, "Окно локальных агрегатов, не интервал сетевых проб.")
             if (i >= 0 && minutes[i] * 60_000L != active.observationWindowMillis &&
-                confirm("Изменить срок хранения? Наблюдения будут сброшены, автоматическая адаптация отключена.")) {
+                confirm("Изменить срок хранения? Наблюдения будут сброшены, автоматическая адаптация отключена.")
+            ) {
                 save { editor.observationWindow(s, minutes[i] * 60_000L) }
             }
         }
@@ -391,8 +420,20 @@ class ServiceProfilesDialog(
         actions += "Добавить группу" to { name("Добавить группу", "")?.let { save { editor.addGroup(s, it) } } }
         if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }) actions += "Разделить группу" to { splitGroup(s) }
         if (active.groups.any { editor.mergeTargets(s, it.id).isNotEmpty() }) actions += "Объединить группы" to { mergeGroups(s) }
-        if (active.groups.any { g -> g.selectors.any { editor.moveTargets(s, g.id, setOf(it.id)).isNotEmpty() } }) actions += "Перенести правило" to { changeRule(s, move = true) }
-        if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.isNotEmpty() }) actions += "Исключить правило из группы" to { changeRule(s, move = false) }
+        if (active.groups.any { g ->
+                g.selectors.any {
+                    editor.moveTargets(s, g.id, setOf(it.id)).isNotEmpty()
+                }
+            }
+        ) {
+            actions += "Перенести правило" to { changeRule(s, move = true) }
+        }
+        if (active.groups.any {
+                it.kind != ServiceKind.UNKNOWN && it.selectors.isNotEmpty()
+            }
+        ) {
+            actions += "Исключить правило из группы" to { changeRule(s, move = false) }
+        }
         if (active.groups.any { editor.individualRules(s, it.id).isNotEmpty() }) actions += "Индивидуальная стратегия сервиса" to { individualStrategy(s) }
         active.groups.filter { it.kind != ServiceKind.UNKNOWN }.forEach { g ->
             actions += ("Группа: ${g.name} · ${g.priority} · " + if (g.access == ServiceAccess.BLOCK) "сохранённый запрет" else "базовый доступ") to { group(s, g) }
@@ -426,8 +467,10 @@ class ServiceProfilesDialog(
             val rows = report.candidates.mapIndexed { i, item ->
                 "${i + 1}. ${item.kind}: ${item.value} · ${item.observations} · ${item.network} · ${item.executor}"
             }
-            val i = choose("Обнаружение сервисов", listOf("Остановить и очистить") + rows,
-                "Предложения после 5 наблюдений. Сбор ограничен 30 минутами.")
+            val i = choose(
+                "Обнаружение сервисов", listOf("Остановить и очистить") + rows,
+                "Предложения после 5 наблюдений. Сбор ограничен 30 минутами.",
+            )
             if (i < 0) return@launch
             if (i == 0) {
                 busy = true
@@ -438,8 +481,12 @@ class ServiceProfilesDialog(
             }
             val item = report.candidates[i - 1]
             val choices = arrayOf("Создать группу", "Отклонить", "Отмена")
-            when (JOptionPane.showOptionDialog(parent, rows[i - 1] + "\nСохранится точное правило новой группы без адаптации и блокировки.",
-                "Обнаружение сервисов", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, choices, choices[2])) {
+            when (
+                JOptionPane.showOptionDialog(
+                    parent, rows[i - 1] + "\nСохранится точное правило новой группы без адаптации и блокировки.",
+                    "Обнаружение сервисов", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, choices, choices[2],
+                )
+            ) {
                 0 -> name("Название новой группы", "")?.let { save { service.acceptDiscovery(s.revision, item.id, it) } }
                 1 -> {
                     busy = true
@@ -479,8 +526,12 @@ class ServiceProfilesDialog(
                 return@launch
             }
             val choices = arrayOf("Сохранить баланс", "Отклонить", "Отмена")
-            when (JOptionPane.showOptionDialog(parent, detail + "\n\nПредложение по частоте наблюдений, не доказательство ускорения. Изменится только сохранённая стратегия группы.", "Предложение", JOptionPane.DEFAULT_OPTION,
-                JOptionPane.INFORMATION_MESSAGE, null, choices, choices[2])) {
+            when (
+                JOptionPane.showOptionDialog(
+                    parent, detail + "\n\nПредложение по частоте наблюдений, не доказательство ускорения. Изменится только сохранённая стратегия группы.", "Предложение", JOptionPane.DEFAULT_OPTION,
+                    JOptionPane.INFORMATION_MESSAGE, null, choices, choices[2],
+                )
+            ) {
                 0 -> save { service.acceptLearningReview(s.revision, m.key) }
                 1 -> {
                     busy = true
@@ -493,9 +544,11 @@ class ServiceProfilesDialog(
     }
 
     private fun preview(s: ServiceProfileState) {
-        val text = JOptionPane.showInputDialog(parent,
+        val text = JOptionPane.showInputDialog(
+            parent,
             "Офлайн-проверка сохранённой ревизии, не живой фаервол. Например domain=example.org; port=443; protocol=tcp. Поля: domain, ip, app, port, protocol.",
-            "Предпросмотр классификации", JOptionPane.PLAIN_MESSAGE) ?: return
+            "Предпросмотр классификации", JOptionPane.PLAIN_MESSAGE,
+        ) ?: return
         val result = editor.preview(s, text)
         if (result == null) { error("Некорректные поля предпросмотра"); return }
         val d = result.decision
@@ -515,11 +568,17 @@ class ServiceProfilesDialog(
                 appendLine(ServiceSelectorText.format(g.selectors))
             }
         }
-        JOptionPane.showMessageDialog(parent, JScrollPane(JTextArea(report, 15, 55).apply {
-            isEditable = false
-            lineWrap = true
-            wrapStyleWord = true
-        }), "Предпросмотр классификации", JOptionPane.INFORMATION_MESSAGE)
+        JOptionPane.showMessageDialog(
+            parent,
+            JScrollPane(
+                JTextArea(report, 15, 55).apply {
+                    isEditable = false
+                    lineWrap = true
+                    wrapStyleWord = true
+                },
+            ),
+            "Предпросмотр классификации", JOptionPane.INFORMATION_MESSAGE,
+        )
     }
 
     private fun splitGroup(s: ServiceProfileState) {
@@ -527,9 +586,12 @@ class ServiceProfilesDialog(
         val i = choose("Разделить группу", groups.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
         if (i < 0) return
         val group = groups[i]
-        val rule = choose("Правило в новую группу", group.selectors.mapIndexed { n, selector ->
-            "${n + 1}. ${ServiceSelectorText.format(listOf(selector))}"
-        })
+        val rule = choose(
+            "Правило в новую группу",
+            group.selectors.mapIndexed { n, selector ->
+                "${n + 1}. ${ServiceSelectorText.format(listOf(selector))}"
+            },
+        )
         if (rule < 0) return
         val name = name("Название новой группы", "") ?: return
         if (confirm(REORGANIZE)) save { editor.splitGroup(s, group.id, setOf(group.selectors[rule].id), name) }
@@ -608,8 +670,12 @@ class ServiceProfilesDialog(
             add(JScrollPane(rules))
         }
         val choices = if (g.kind == ServiceKind.CUSTOM) arrayOf("Сохранить", "Отмена", "Удалить группу") else arrayOf("Сохранить", "Отмена")
-        when (JOptionPane.showOptionDialog(parent, form, "Группа: " + g.name, JOptionPane.DEFAULT_OPTION,
-            JOptionPane.PLAIN_MESSAGE, null, choices, choices[0])) {
+        when (
+            JOptionPane.showOptionDialog(
+                parent, form, "Группа: " + g.name, JOptionPane.DEFAULT_OPTION,
+                JOptionPane.PLAIN_MESSAGE, null, choices, choices[0],
+            )
+        ) {
             0 -> {
                 val n = name.text
                 val p = priority.value as Int

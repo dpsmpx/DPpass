@@ -48,7 +48,9 @@ class PersonalVpnPeerStore(private val blobs: BlobStore) {
             (root["format"] as? JsonString)?.value != FORMAT ||
             (root["format_version"] as? JsonNumber)?.toIntOrNull() != 1 ||
             (root["server_public_key"] as? JsonString)?.value != key
-        ) return invalid()
+        ) {
+            return invalid()
+        }
         val items = (root["peers"] as? JsonArray)?.items ?: return invalid()
         if (items.size > MAX_PEERS) return invalid()
         val peers = ArrayList<PersonalVpnPeer>()
@@ -65,14 +67,22 @@ class PersonalVpnPeerStore(private val blobs: BlobStore) {
 
     internal fun save(roster: PersonalVpnRoster): Outcome<Unit> {
         if (!valid(roster)) return invalid()
-        return blobs.write(KEY, Json.write(Json.obj(
-            "format" to Json.str(FORMAT),
-            "format_version" to Json.num(1),
-            "server_public_key" to Json.str(roster.serverPublicKey),
-            "peers" to Json.arr(roster.peers.map {
-                Json.obj("public_key" to Json.str(it.publicKey), "slot" to Json.num(it.slot))
-            }),
-        ), pretty = false).encodeToByteArray())
+        return blobs.write(
+            KEY,
+            Json.write(
+                Json.obj(
+                    "format" to Json.str(FORMAT),
+                    "format_version" to Json.num(1),
+                    "server_public_key" to Json.str(roster.serverPublicKey),
+                    "peers" to Json.arr(
+                        roster.peers.map {
+                            Json.obj("public_key" to Json.str(it.publicKey), "slot" to Json.num(it.slot))
+                        },
+                    ),
+                ),
+                pretty = false,
+            ).encodeToByteArray(),
+        )
     }
 
     private fun valid(roster: PersonalVpnRoster): Boolean =
@@ -120,7 +130,9 @@ class PersonalVpnEnrollment(
         val key = WireGuardKeys.canonical(clientPublicKey) ?: return refused()
         if (key == roster.serverPublicKey || roster.peers.any { it.publicKey == key } ||
             lifetimeMillis !in 1_000..300_000
-        ) return refused()
+        ) {
+            return refused()
+        }
         if (roster.peers.size >= PersonalVpnPeerStore.MAX_PEERS) return limit()
         val now = clock.nowMillis()
         if (live(now) != null) return refused()

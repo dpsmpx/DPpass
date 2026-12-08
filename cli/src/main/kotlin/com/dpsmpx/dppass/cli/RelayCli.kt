@@ -1,12 +1,12 @@
 package com.dpsmpx.dppass.cli
 
+import com.dpsmpx.dppass.connection.PersonalVpnClientBundle
 import com.dpsmpx.dppass.connection.PersonalVpnRelay
 import com.dpsmpx.dppass.connection.PersonalVpnRelayApi
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
 import com.dpsmpx.dppass.connection.PersonalVpnRelayProbe
-import com.dpsmpx.dppass.diagnostics.Secret
-import com.dpsmpx.dppass.connection.PersonalVpnClientBundle
 import com.dpsmpx.dppass.connection.PersonalVpnServerBundle
+import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import com.sun.net.httpserver.Headers
 import java.io.File
@@ -19,7 +19,8 @@ internal class RelayOperator(private val relay: PersonalVpnRelay) : AutoCloseabl
     private val handles = LinkedHashMap<Int, PersonalVpnRelay.PairHandle>()
     private var next = 1
 
-    @Synchronized fun issue(server: String, client: String, recoverable: Boolean = false,
+    @Synchronized fun issue(
+        server: String, client: String, recoverable: Boolean = false,
         lifetimeMillis: Long = PersonalVpnRelay.PAIR_TTL_MS,
     ): Pair<Int, PersonalVpnRelay.Provision>? {
         handles.entries.removeAll { !relay.contains(it.value) }
@@ -55,14 +56,19 @@ internal fun relayHttpRequest(method: String, uri: URI, headers: Headers): Broke
     } else if (uri.rawPath == PersonalVpnRelayApi.RENEW) {
         boundedHttpRequest(method, uri, headers, setOf(PersonalVpnRelayApi.RENEW), 1)
     } else {
-        boundedHttpRequest(method, uri, headers, setOf(PersonalVpnRelayApi.ATTACH, PersonalVpnRelayApi.EXCHANGE),
-            PersonalVpnRelayFrames.MAX_FRAME_BYTES)
+        boundedHttpRequest(
+            method, uri, headers, setOf(PersonalVpnRelayApi.ATTACH, PersonalVpnRelayApi.EXCHANGE),
+            PersonalVpnRelayFrames.MAX_FRAME_BYTES,
+        )
     }
 
 /** Strict local CLI duration; default 10 minutes, maximum 8 hours. */
 internal fun relayLifetime(minutes: String?): Long? =
-    if (minutes == null) PersonalVpnRelay.PAIR_TTL_MS
-    else minutes.toLongOrNull()?.takeIf { it in 10..480 && it.toString() == minutes }?.times(60_000L)
+    if (minutes == null) {
+        PersonalVpnRelay.PAIR_TTL_MS
+    } else {
+        minutes.toLongOrNull()?.takeIf { it in 10..480 && it.toString() == minutes }?.times(60_000L)
+    }
 
 /** Explicit operator-owned candidate. No remote administration or autostart. */
 internal object RelayCli {
@@ -90,21 +96,27 @@ internal object RelayCli {
             console.printf("RELAY не подтверждён: TLS, сеть, токен, версия или лимит запросов.%n")
             return 1
         }
-        console.printf("HTTPS %d мс; токен=%s; второй участник=%s. Передача VPN-данных не проверялась.%n",
+        console.printf(
+            "HTTPS %d мс; токен=%s; второй участник=%s. Передача VPN-данных не проверялась.%n",
             result.elapsedMillis, if (result.attached) "ATTACHED" else "WAITING",
-            if (result.peerAttached) "ATTACHED" else "NOT ATTACHED")
+            if (result.peerAttached) "ATTACHED" else "NOT ATTACHED",
+        )
         return 0
     }
 
     fun run(args: List<String>): Int {
         if (args.firstOrNull() == "probe") return probe(args)
         if (args.firstOrNull() == "qr") return exportQr(args)
-        if (args.size !in setOf(3, 5) || args[0] != "serve" || (args.size == 5 && args[3] != "--bind"))
+        if (args.size !in setOf(3, 5) || args[0] != "serve" || (args.size == 5 && args[3] != "--bind")) {
             throw UsageError("relay serve <tls.p12> <port> [--bind <owned-ipv4>]")
+        }
         val port = args[2].toIntOrNull()?.takeIf { it in 1024..65535 }
             ?: throw UsageError("порт relay: 1024..65535")
-        val bindAddress = if (args.size == 3) RelayListenAddress.loopback else
+        val bindAddress = if (args.size == 3) {
+            RelayListenAddress.loopback
+        } else {
             RelayListenAddress.external(args[4]) ?: throw UsageError("relay: требуется точный IPv4 активного локального интерфейса")
+        }
         val console = System.console() ?: run {
             System.err.println("relay требуется интерактивный терминал")
             return 1
@@ -119,8 +131,10 @@ internal object RelayCli {
             val relay = PersonalVpnRelay()
             RelayOperator(relay).use { operator ->
                 RelayTlsServer.start(port, tls, PersonalVpnRelayApi(relay), bindAddress = bindAddress).use { listener ->
-                    console.printf("Relay HTTPS: %s:%d (%s)%n", bindAddress.hostAddress, listener.port,
-                        if (bindAddress == RelayListenAddress.loopback) "loopback" else "явный внешний listener")
+                    console.printf(
+                        "Relay HTTPS: %s:%d (%s)%n", bindAddress.hostAddress, listener.port,
+                        if (bindAddress == RelayListenAddress.loopback) "loopback" else "явный внешний listener",
+                    )
                     console.printf("Команды: issue|issue-recoverable <server-public-key> <client-public-key> [10..480 min], issue-bundle [10..480 min], list, revoke <id>, quit%n")
                     while (true) {
                         val line = console.readLine("relay> ") ?: break
@@ -130,14 +144,17 @@ internal object RelayCli {
                             fields.size in 3..4 && fields[0] in setOf("issue", "issue-recoverable") -> {
                                 val lifetime = relayLifetime(fields.getOrNull(3))
                                 val issued = lifetime?.let { operator.issue(fields[1], fields[2], fields[0] == "issue-recoverable", it) }
-                                if (issued == null) console.printf("Пара не создана.%n")
-                                else {
+                                if (issued == null) {
+                                    console.printf("Пара не создана.%n")
+                                } else {
                                     val (id, pair) = issued
                                     console.printf("Пара %d; срок %d мин. Подключение токена в течение 10 мин. Передайте токены отдельно защищённым способом.%n", id, pair.lifetimeMillis / 60_000L)
                                     console.printf("CLIENT: %s%nSERVER: %s%n", pair.clientCapability.reveal(), pair.serverCapability.reveal())
                                     if (pair.clientRecovery != null && pair.serverRecovery != null) {
-                                        console.printf("RECOVERY CLIENT: %s%nRECOVERY SERVER: %s%n",
-                                            checkNotNull(pair.clientRecovery).reveal(), checkNotNull(pair.serverRecovery).reveal())
+                                        console.printf(
+                                            "RECOVERY CLIENT: %s%nRECOVERY SERVER: %s%n",
+                                            checkNotNull(pair.clientRecovery).reveal(), checkNotNull(pair.serverRecovery).reveal(),
+                                        )
                                     }
                                 }
                             }
@@ -161,12 +178,16 @@ internal object RelayCli {
                                 val issued = operator.issue(assignment.serverPublicKey, assignment.clientPublicKey, true, lifetime)
                                 try {
                                     val encrypted = issued?.let { (_, pair) ->
-                                        PersonalVpnClientBundle.seal(assignment, origin, pair.clientCapability,
-                                            pair.clientRecovery, bundlePassword).valueOrNull()
+                                        PersonalVpnClientBundle.seal(
+                                            assignment, origin, pair.clientCapability,
+                                            pair.clientRecovery, bundlePassword,
+                                        ).valueOrNull()
                                     }
                                     val serverEncrypted = issued?.let { (_, pair) ->
-                                        PersonalVpnServerBundle.seal(assignment, origin, pair.serverCapability,
-                                            pair.serverRecovery, serverPassword).valueOrNull()
+                                        PersonalVpnServerBundle.seal(
+                                            assignment, origin, pair.serverCapability,
+                                            pair.serverRecovery, serverPassword,
+                                        ).valueOrNull()
                                     }
                                     if (issued == null || encrypted == null || serverEncrypted == null) {
                                         issued?.let { operator.revoke(it.first) }
@@ -183,9 +204,11 @@ internal object RelayCli {
                                 val rows = operator.statuses()
                                 if (rows.isEmpty()) console.printf("Нет активных пар.%n")
                                 for ((id, status) in rows) {
-                                    console.printf("Пара %d: осталось %d сек.; CLIENT=%s (%d), SERVER=%s (%d)%n",
+                                    console.printf(
+                                        "Пара %d: осталось %d сек.; CLIENT=%s (%d), SERVER=%s (%d)%n",
                                         id, (status.remainingMillis + 999) / 1000, status.client, status.clientRenewals,
-                                        status.server, status.serverRenewals)
+                                        status.server, status.serverRenewals,
+                                    )
                                 }
                             }
                             fields.size == 2 && fields[0] == "revoke" -> {

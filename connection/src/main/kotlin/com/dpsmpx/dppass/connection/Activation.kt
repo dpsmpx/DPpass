@@ -16,8 +16,8 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Logger
 import com.dpsmpx.dppass.diagnostics.Outcome
-import com.dpsmpx.dppass.engine.BackendCompiler
 import com.dpsmpx.dppass.engine.BackendBinding
+import com.dpsmpx.dppass.engine.BackendCompiler
 import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.ProxyEngine
@@ -213,11 +213,13 @@ class ActivationService(
         }
         restored = true
         unreadable = null
-        when (val result = activateLocked(
-            ir, source, ActivationStore.checksumOf(ir), profileId,
-            relatedCommit = relatedCommit, relatedBookBytes = bookBytes,
-            portableRestore = true,
-        )) {
+        when (
+            val result = activateLocked(
+                ir, source, ActivationStore.checksumOf(ir), profileId,
+                relatedCommit = relatedCommit, relatedBookBytes = bookBytes,
+                portableRestore = true,
+            )
+        ) {
             is ActivationResult.Activated -> Outcome.Success(result.record, result.diagnostics)
             is ActivationResult.Rejected -> Outcome.Failure(result.diagnostics)
         }
@@ -253,8 +255,10 @@ class ActivationService(
             )
             val top = Diagnostic.error(DiagCode.ACTIVATION_REJECTED, "конфигурация не активирована на шаге $step; действующая сохранена")
                 .copy(causes = diags.filter { it.isError })
-            if (!portableRestore) timing.measure(ActivationTiming.Phase.REJECTION_HISTORY) {
-                commit(state.copy(history = trim(state.history + record), nextRevision = revision + 1))
+            if (!portableRestore) {
+                timing.measure(ActivationTiming.Phase.REJECTION_HISTORY) {
+                    commit(state.copy(history = trim(state.history + record), nextRevision = revision + 1))
+                }
             }
             return ActivationResult.Rejected(record, listOf(top) + restoreNotes + diags.filter { !it.isError })
         }

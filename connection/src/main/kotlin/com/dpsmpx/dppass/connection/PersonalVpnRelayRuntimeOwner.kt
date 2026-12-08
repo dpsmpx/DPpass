@@ -1,15 +1,15 @@
 package com.dpsmpx.dppass.connection
 
+import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
 import com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector
 import com.dpsmpx.dppass.engine.SocketProtector
-import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
-import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One explicit client relay attempt. Attach on a worker before core start;
@@ -26,12 +26,14 @@ class PersonalVpnRelayRuntimeOwner private constructor(
     private val claimed = AtomicBoolean(false)
     private val pumping = AtomicBoolean(false)
     private val stopRequested = AtomicBoolean(false)
+
     @Volatile private var session: PersonalVpnRelaySession? = null
     override val relayPort: Int get() = handoff.relayPort
 
     internal fun current(): Boolean = !retired.get() && !stopRequested.get() && physicalCurrent()
     internal fun claimRuntime(): Boolean = current() && claimed.compareAndSet(false, true) && current()
     internal fun ready(): Boolean = current() && session?.runtimeCurrent() == true
+
     /** Local transport liveness only; never a WireGuard authentication proof. */
     fun isReady(): Boolean = ready()
     override fun protect(socketFd: Int): Boolean = current() && handoff.protect(socketFd) && current()
@@ -73,8 +75,11 @@ class PersonalVpnRelayRuntimeOwner private constructor(
                 // possible, because ATTACH was confirmed before startup.
                 if (stopRequested.get() && !retired.get() && physicalCurrent()) {
                     val reply = try { transport.exchange(Kind.DETACH, ByteArray(0)) } catch (_: IOException) { null }
-                    return@withContext if (!retired.get() && physicalCurrent() && reply?.kind == Kind.ACCEPTED)
-                        PersonalVpnRelaySession.Cleanup.CONFIRMED else PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+                    return@withContext if (!retired.get() && physicalCurrent() && reply?.kind == Kind.ACCEPTED) {
+                        PersonalVpnRelaySession.Cleanup.CONFIRMED
+                    } else {
+                        PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+                    }
                 }
                 return@withContext PersonalVpnRelaySession.Cleanup.UNCONFIRMED
             }
@@ -82,8 +87,11 @@ class PersonalVpnRelayRuntimeOwner private constructor(
                 currentCoroutineContext().ensureActive()
                 if (active.step().state != PersonalVpnRelaySession.State.ACTIVE) break
             }
-            if (stopRequested.get() && !retired.get() && physicalCurrent()) active.stop()
-            else PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+            if (stopRequested.get() && !retired.get() && physicalCurrent()) {
+                active.stop()
+            } else {
+                PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+            }
         } finally {
             close()
         }
@@ -119,10 +127,13 @@ class PersonalVpnRelayRuntimeOwner private constructor(
         }
 
         fun create(transport: PersonalVpnRelayHttps, protection: SocketProtector, physicalCurrent: () -> Boolean): PersonalVpnRelayRuntimeOwner? =
-            create(object : PersonalVpnRelaySession.Transport {
-                override val duplex = true
-                override fun attach() = transport.attach()
-                override fun exchange(kind: Kind, payload: ByteArray) = transport.exchange(kind, payload)
-            }, protection, physicalCurrent)
+            create(
+                object : PersonalVpnRelaySession.Transport {
+                    override val duplex = true
+                    override fun attach() = transport.attach()
+                    override fun exchange(kind: Kind, payload: ByteArray) = transport.exchange(kind, payload)
+                },
+                protection, physicalCurrent,
+            )
     }
 }

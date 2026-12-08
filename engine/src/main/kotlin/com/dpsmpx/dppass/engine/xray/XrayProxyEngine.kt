@@ -1,40 +1,40 @@
 package com.dpsmpx.dppass.engine.xray
 
+import com.dpsmpx.dppass.config.ConfigIr
+import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
-import com.dpsmpx.dppass.engine.CompiledConfig
-import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.engine.CompilePlan
-import com.dpsmpx.dppass.engine.v2fly.V2FlyArtifact
-import com.dpsmpx.dppass.engine.v2fly.V2FlyCandidateCompiler
+import com.dpsmpx.dppass.engine.CompiledConfig
+import com.dpsmpx.dppass.engine.CompiledServiceCandidate
 import com.dpsmpx.dppass.engine.DesyncCounters
 import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.EngineSession
+import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.NewFlowFirewallSession
-import com.dpsmpx.dppass.engine.ServiceFirewallApplied
+import com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector
+import com.dpsmpx.dppass.engine.ProxyEngine
 import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
-import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
-import com.dpsmpx.dppass.engine.ServiceRouteEngineSession
-import com.dpsmpx.dppass.core.Host
-import com.dpsmpx.dppass.core.ProfileId
-import com.dpsmpx.dppass.engine.CompiledServiceCandidate
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.dpsmpx.dppass.engine.ServiceFirewallApplied
 import com.dpsmpx.dppass.engine.ServiceFirewallStarter
 import com.dpsmpx.dppass.engine.ServiceFirewallUpdate
-import com.dpsmpx.dppass.engine.EngineState
-import com.dpsmpx.dppass.engine.ProxyEngine
-import com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector
+import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
+import com.dpsmpx.dppass.engine.ServiceRouteEngineSession
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.engine.TunInput
 import com.dpsmpx.dppass.engine.Zapret2Stages
+import com.dpsmpx.dppass.engine.v2fly.V2FlyArtifact
+import com.dpsmpx.dppass.engine.v2fly.V2FlyCandidateCompiler
 import com.dpsmpx.dppass.routing.DnsPolicy
 import com.dpsmpx.dppass.routing.RouteDecision
 import com.dpsmpx.dppass.routing.RouteEvaluator
 import com.dpsmpx.dppass.routing.RouteQuery
 import com.dpsmpx.dppass.routing.RoutingPolicy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * [ProxyEngine] поверх моста Xray (D-25). Как и мост, держит одну сессию:
@@ -142,8 +142,11 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
     /** Explicit experimental reservation, exclusive with ordinary VPN and ROOT. */
     fun reserveV2FlyCandidate(): V2FlyLease? = synchronized(lock) {
         val rt = (runtime as? Outcome.Success)?.value as? JniXrayRuntime
-        if (current != null || hotspot != null || candidate != null || rt == null) null
-        else V2FlyLease(rt).also { candidate = it }
+        if (current != null || hotspot != null || candidate != null || rt == null) {
+            null
+        } else {
+            V2FlyLease(rt).also { candidate = it }
+        }
     }
 
     inner class V2FlyLease internal constructor(private val rt: JniXrayRuntime) {
@@ -303,11 +306,6 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
     }
 
     /**
-     * Проверка здоровья запущенной сессии (D-15, D-32): запрос DNS через
-     * сервер профиля к DNS-серверу [dns], идущему через туннель
-     * ([XrayHealth]). Блокирует поток не дольше [timeoutMillis].
-     */
-    /**
      * D-189: mandatory payload evidence for the exact caller-owned session.
      * Hold the engine ownership lock through the bounded native DNS probe:
      * neither stop nor a replacement start can redirect it to another
@@ -324,10 +322,17 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         val evidence = rt.probeDns(target, timeoutMillis)
         if (current !== session || session.state() != EngineState.RUNNING ||
             (evidence.outcome == DnsProbeOutcome.OK && evidence.receivedBytes <= 0)
-        ) return@synchronized Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "ответ активной сессии не подтверждён")
+        ) {
+            return@synchronized Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "ответ активной сессии не подтверждён")
+        }
         XrayHealth.outcome(server, evidence)
     }
 
+    /**
+     * Проверка здоровья запущенной сессии (D-15, D-32): запрос DNS через
+     * сервер профиля к DNS-серверу [dns], идущему через туннель
+     * ([XrayHealth]). Блокирует поток не дольше [timeoutMillis].
+     */
     fun probeHealth(dns: DnsPolicy, timeoutMillis: Int): Outcome<Unit> {
         val rt = when (runtime) {
             is Outcome.Failure -> return unavailable()
@@ -449,7 +454,10 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
 
         override fun setServiceRoute(host: String, candidate: ProfileId, ttlMillis: Long): Boolean = synchronized(lock) {
             if (!serviceProbeAvailable() || !validRouteHost(host) ||
-                ttlMillis !in 1..ServiceRouteEngineSession.MAX_LEASE_MILLIS) return@synchronized false
+                ttlMillis !in 1..ServiceRouteEngineSession.MAX_LEASE_MILLIS
+            ) {
+                return@synchronized false
+            }
             val slot = compiled.serviceProbeCandidates.indexOfFirst { it.profileId == candidate }
             if (slot !in 0..3 || compiled.serviceProbeCandidates[slot].tag != "dppass:service-probe:$slot") return@synchronized false
             rt.setServiceRoute(probeToken, host, slot, ttlMillis.toInt())
@@ -480,11 +488,16 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         private suspend fun measureService(host: String, maxBytes: Int, timeoutMillis: Long, slot: Int?): ServiceEndpointMeasurement? {
             if (host.length !in 1..253 || '.' !in host || Host.normalizeDomain(host) != host ||
                 maxBytes !in 1..ServiceProbeEngineSession.MAX_BYTES || timeoutMillis !in 1..ServiceProbeEngineSession.MAX_TIME_MILLIS
-            ) return null
+            ) {
+                return null
+            }
             return withContext(Dispatchers.IO) {
                 if (!serviceProbeAvailable()) return@withContext null
-                val result = if (slot == null) rt.measureServiceEndpoint(probeToken, host, maxBytes, timeoutMillis.toInt())
-                else rt.measureServiceCandidate(probeToken, slot, host, maxBytes, timeoutMillis.toInt())
+                val result = if (slot == null) {
+                    rt.measureServiceEndpoint(probeToken, host, maxBytes, timeoutMillis.toInt())
+                } else {
+                    rt.measureServiceCandidate(probeToken, slot, host, maxBytes, timeoutMillis.toInt())
+                }
                 result?.takeIf {
                     serviceProbeAvailable() && it.elapsedMillis in 1..timeoutMillis && it.streamBytes in 1..maxBytes
                 }

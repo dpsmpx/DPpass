@@ -121,11 +121,17 @@ object PortableContextPrior {
     internal fun freshOnly(prior: JsonObject, executor: Executor, nowMillis: Long): JsonObject {
         val heads = parse(prior, executor).filter { fresh(it.trained, nowMillis) }
         require(heads.isNotEmpty())
-        return Json.obj("schema" to Json.num(SCHEMA), "format" to Json.str(executor.format),
-            "heads" to JsonArray(heads.map { head ->
-                Json.obj("context" to Json.num(head.index), "trained_millis" to Json.num(head.trained),
-                    "weights" to vector(head.weights))
-            })).also { parse(it, executor) }
+        return Json.obj(
+            "schema" to Json.num(SCHEMA), "format" to Json.str(executor.format),
+            "heads" to JsonArray(
+                heads.map { head ->
+                    Json.obj(
+                        "context" to Json.num(head.index), "trained_millis" to Json.num(head.trained),
+                        "weights" to vector(head.weights),
+                    )
+                },
+            ),
+        ).also { parse(it, executor) }
     }
 
     fun freshHeadCount(prior: JsonObject, executor: Executor, nowMillis: Long): Int =
@@ -143,25 +149,40 @@ object PortableContextPrior {
         require(baseline.size in 1..PortableServerPrior.MAX_BYTES)
         val local = Json.parse(baseline.decodeToString(throwOnInvalidSequence = true), maxDepth = 8) as JsonObject
         require(local["format"] == JsonString(executor.format) && integer(local["observations"]) == 0L)
-        require(local.fields.keys == setOf("format", "parameters", "seed", "hidden", "bias", "deep_hidden", "deep_bias",
-            "output", "output_bias", "context_bias", "context_observations", "sparse", "observations"))
+        require(
+            local.fields.keys == setOf(
+                "format", "parameters", "seed", "hidden", "bias", "deep_hidden", "deep_bias",
+                "output", "output_bias", "context_bias", "context_observations", "sparse", "observations",
+            ),
+        )
         val counts = array(local["context_observations"])
         require(counts.size == CONTEXTS && counts.all { integer(it) == 0L })
         require((local["sparse"] as JsonObject).fields.isEmpty())
         val rows = array(local["context_bias"])
-        require(rows.size == CONTEXTS && rows.all { row ->
-            val weights = array(row)
-            weights.size == WIDTH && weights.all { number(it) == 0.0 }
-        })
+        require(
+            rows.size == CONTEXTS && rows.all { row ->
+                val weights = array(row)
+                weights.size == WIDTH && weights.all { number(it) == 0.0 }
+            },
+        )
         val byContext = heads.filter { head -> head.weights.any { it * PortableServerPrior.WARM_START_FACTOR != 0.0 } }.associateBy { it.index }
         require(byContext.isNotEmpty())
-        val result = JsonArray(List(CONTEXTS) { index ->
-            val head = byContext[index]
-            vector(head?.weights?.map { it * PortableServerPrior.WARM_START_FACTOR } ?: List(WIDTH) { 0.0 })
-        })
+        val result = JsonArray(
+            List(CONTEXTS) { index ->
+                val head = byContext[index]
+                vector(head?.weights?.map { it * PortableServerPrior.WARM_START_FACTOR } ?: List(WIDTH) { 0.0 })
+            },
+        )
         val timestamps = JsonArray(List(CONTEXTS) { Json.num(byContext[it]?.trained ?: 0L) })
-        Json.write(JsonObject(local.fields + mapOf("portable_context_bias" to result,
-            "portable_context_trained_millis" to timestamps)), pretty = false).encodeToByteArray()
+        Json.write(
+            JsonObject(
+                local.fields + mapOf(
+                    "portable_context_bias" to result,
+                    "portable_context_trained_millis" to timestamps,
+                ),
+            ),
+            pretty = false,
+        ).encodeToByteArray()
             .also { require(it.size <= PortableServerPrior.MAX_BYTES) }
     }.getOrNull()
 }

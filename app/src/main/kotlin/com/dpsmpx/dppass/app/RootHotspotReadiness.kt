@@ -6,6 +6,7 @@ internal class RootHotspotReadiness(private val root: RootHotspotRootAccess) {
     enum class Check { ROOT_BASELINE, CLAIM_ABSENT, TETHER_IDLE, INVENTORY, OFFLOAD_DISABLED }
     enum class ClaimStatus { ABSENT, PRESENT, UNKNOWN }
     enum class TetherActivity { IDLE, LOCAL_ONLY, TETHERED, OTHER, UNKNOWN }
+
     /** Coarse evidence only. No interface names, addresses or raw dumps. */
     data class Report(
         val passed: Set<Check>, val failed: Set<Check>, val claim: ClaimStatus,
@@ -57,9 +58,11 @@ internal class RootHotspotReadiness(private val root: RootHotspotRootAccess) {
             if (topology != null) {
                 passed += Check.INVENTORY
                 if (tether != null && tether.isolatedLocalOnly != null) {
-                    neighborCounts = RootHotspotNeighborEvidence.observe(tether, topology,
+                    neighborCounts = RootHotspotNeighborEvidence.observe(
+                        tether, topology,
                         { root.read(listOf("ip", "-4", "neigh", "show")) },
-                        inventory::stableInventory, root.tethering()::stable)
+                        inventory::stableInventory, root.tethering()::stable,
+                    )
                 }
             }
         }

@@ -30,10 +30,16 @@ class ServiceProfilesTest {
     private val clock = ManualClock(1_000)
     private val network = NetworkContext(NetworkType.OTHER, RestrictionClass.UNKNOWN)
     private val observed = ServiceObservation(RouteQuery(domain = "game.example"), DomainEvidence.FLOW_NAME)
-    private val profile = AdaptiveConnectionProfile("games", "Games", listOf(
-        ServiceGroup("game", "Game", ServiceKind.GAMES, strategy = ServiceStrategy.LOW_LATENCY,
-            selectors = listOf(ServiceSelector("rule-game", Conditions(domains = listOf(DomainMatcher.Full("game.example")))))),
-    ), 60_000)
+    private val profile = AdaptiveConnectionProfile(
+        "games", "Games",
+        listOf(
+            ServiceGroup(
+                "game", "Game", ServiceKind.GAMES, strategy = ServiceStrategy.LOW_LATENCY,
+                selectors = listOf(ServiceSelector("rule-game", Conditions(domains = listOf(DomainMatcher.Full("game.example"))))),
+            ),
+        ),
+        60_000,
+    )
 
     @Test
     fun codecAndRevisionSurviveReopen() {

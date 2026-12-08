@@ -5,25 +5,25 @@ import com.dpsmpx.dppass.connection.PersonalVpnRelayApi
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
 import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
 import com.dpsmpx.dppass.connection.PersonalVpnRelayRecoveryHttps
-import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
 import com.dpsmpx.dppass.connection.PersonalVpnServerRelay
+import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.diagnostics.Secret
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.net.Socket
-import java.net.DatagramSocket
 import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.SocketException
 import java.nio.file.Files
 import java.security.KeyStore
 import java.util.Base64
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
-import org.junit.jupiter.api.Assumptions.assumeTrue
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -46,9 +46,13 @@ class RelayTlsServerTest {
     @Test fun parserRejectsAmbiguousAndOverlongHeaders() {
         fun parse(wire: String) = readRelayRequest(ByteArrayInputStream(wire.encodeToByteArray()))
         assertEquals(1, assertNotNull(parse(head())).length)
-        for (extra in listOf("Content-Length: 1\r\n", "Authorization: Bearer $token\r\n", "Host: x\r\n",
+        for (extra in listOf(
+            "Content-Length: 1\r\n", "Authorization: Bearer $token\r\n", "Host: x\r\n",
             "Transfer-Encoding: chunked\r\n", "Expect: 100-continue\r\n", "Upgrade: websocket\r\n",
-            " folded: x\r\n", "X: " + "x".repeat(8192) + "\r\n")) assertNull(parse(head(extra)))
+            " folded: x\r\n", "X: " + "x".repeat(8192) + "\r\n",
+        )) {
+            assertNull(parse(head(extra)))
+        }
         for (length in listOf("0", "+1", "01", "2053", "999999999")) assertNull(parse(head(length = length)))
         assertNull(parse(head().replace("\r\n", "\n")))
         assertNull(parse(head().replace("HTTP/1.1", "HTTP/1.0")))
@@ -59,9 +63,11 @@ class RelayTlsServerTest {
             val pair = assertNotNull(relay.provision(key(1), key(2)))
             RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay)).use { server ->
                 val origin = "https://127.0.0.1:${server.port}"
-                fun transport(secret: Secret) = assertNotNull(PersonalVpnRelayHttps.createBound(origin, secret) {
-                    (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
-                })
+                fun transport(secret: Secret) = assertNotNull(
+                    PersonalVpnRelayHttps.createBound(origin, secret) {
+                        (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
+                    },
+                )
                 val client = transport(pair.clientCapability)
                 val peer = transport(pair.serverCapability)
                 assertFalse(transport(Secret(token)).attach())
@@ -91,9 +97,11 @@ class RelayTlsServerTest {
                 // The fixture certificate only covers 127.0.0.1; verify
                 // normal hostname checks reject the external address.
                 val origin = "https://${bind.hostAddress}:${server.port}"
-                val transport = assertNotNull(PersonalVpnRelayHttps.createBound(origin, pair.clientCapability) {
-                    (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
-                })
+                val transport = assertNotNull(
+                    PersonalVpnRelayHttps.createBound(origin, pair.clientCapability) {
+                        (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
+                    },
+                )
                 assertFalse(transport.attach())
                 assertEquals(PersonalVpnRelay.Admission.WAITING, relay.status(pair.pair)?.client)
             }
@@ -147,9 +155,11 @@ class RelayTlsServerTest {
                 // The listener still accepts an independent new connection.
                 val pair = assertNotNull(relay.provision(key(1), key(2)))
                 val origin = "https://127.0.0.1:${server.port}"
-                val transport = assertNotNull(PersonalVpnRelayHttps.createBound(origin, pair.clientCapability) {
-                    (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
-                })
+                val transport = assertNotNull(
+                    PersonalVpnRelayHttps.createBound(origin, pair.clientCapability) {
+                        (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
+                    },
+                )
                 assertTrue(transport.attach())
             }
         }
@@ -170,9 +180,11 @@ class RelayTlsServerTest {
                     val persistentOwners = ArrayList<RelayPersistentTransport>()
                     fun transport(secret: Secret): PersonalVpnRelaySession.Transport {
                         if (persistent) return RelayPersistentTransport(listener.port, secret, clientContext).also { persistentOwners.add(it) }
-                        val https = assertNotNull(PersonalVpnRelayHttps.createBound(origin, secret) {
-                            (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
-                        })
+                        val https = assertNotNull(
+                            PersonalVpnRelayHttps.createBound(origin, secret) {
+                                (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
+                            },
+                        )
                         return object : PersonalVpnRelaySession.Transport {
                             override val duplex = true
                             override fun attach() = https.attach()
@@ -249,9 +261,11 @@ class RelayTlsServerTest {
             val pair = assertNotNull(relay.provision(key(3), key(4)))
             RelayTlsServer.start(0, serverContext, PersonalVpnRelayApi(relay)).use { listener ->
                 val origin = "https://127.0.0.1:${listener.port}"
-                fun transport(secret: Secret) = assertNotNull(PersonalVpnRelayHttps.createBound(origin, secret) {
-                    (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
-                })
+                fun transport(secret: Secret) = assertNotNull(
+                    PersonalVpnRelayHttps.createBound(origin, secret) {
+                        (it.openConnection() as HttpsURLConnection).apply { sslSocketFactory = clientContext.socketFactory }
+                    },
+                )
                 val a = transport(pair.clientCapability)
                 val b = transport(pair.serverCapability)
                 assertTrue(a.attach())
@@ -351,48 +365,56 @@ class RelayTlsServerTest {
                                 }
                                 val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
                                 fun udp() = DatagramSocket(InetSocketAddress(loop, 0)).apply { soTimeout = 2_000 }
-                                udp().use { ap -> udp().use { bp -> udp().use { ab -> udp().use { bb ->
-                                    ap.connect(loop, ab.localPort); ab.connect(loop, ap.localPort)
-                                    bp.connect(loop, bb.localPort); bb.connect(loop, bp.localPort)
-                                    val client = assertNotNull(PersonalVpnRelaySession.start(ab, mode(a)) { true })
-                                    val server = assertNotNull(PersonalVpnRelaySession.start(bb, mode(b)) { true })
-                                    client.use { server.use {
-                                        val samples = ArrayList<Long>()
-                                        repeat(4) { sample ->
-                                            val outbound = List(4) { n -> ByteArray(size) { (it + n + sample).toByte() } }
-                                            val inbound = List(4) { n -> ByteArray(size) { (it + n + sample + 19).toByte() } }
-                                            for (wire in outbound) ap.send(DatagramPacket(wire, wire.size, ap.remoteSocketAddress))
-                                            for (wire in inbound) bp.send(DatagramPacket(wire, wire.size, bp.remoteSocketAddress))
-                                            var sent = 0
-                                            var received = 0
-                                            val start = System.nanoTime()
-                                            for (iteration in 0 until 8) {
-                                                for (session in listOf(client, server)) {
-                                                    val step = session.step()
-                                                    assertEquals(PersonalVpnRelaySession.State.ACTIVE, step.state)
-                                                    assertEquals(0, step.droppedPackets)
-                                                    sent += step.sentPackets
-                                                    received += step.receivedPackets
+                                udp().use { ap ->
+                                    udp().use { bp ->
+                                        udp().use { ab ->
+                                            udp().use { bb ->
+                                                ap.connect(loop, ab.localPort); ab.connect(loop, ap.localPort)
+                                                bp.connect(loop, bb.localPort); bb.connect(loop, bp.localPort)
+                                                val client = assertNotNull(PersonalVpnRelaySession.start(ab, mode(a)) { true })
+                                                val server = assertNotNull(PersonalVpnRelaySession.start(bb, mode(b)) { true })
+                                                client.use {
+                                                    server.use {
+                                                        val samples = ArrayList<Long>()
+                                                        repeat(4) { sample ->
+                                                            val outbound = List(4) { n -> ByteArray(size) { (it + n + sample).toByte() } }
+                                                            val inbound = List(4) { n -> ByteArray(size) { (it + n + sample + 19).toByte() } }
+                                                            for (wire in outbound) ap.send(DatagramPacket(wire, wire.size, ap.remoteSocketAddress))
+                                                            for (wire in inbound) bp.send(DatagramPacket(wire, wire.size, bp.remoteSocketAddress))
+                                                            var sent = 0
+                                                            var received = 0
+                                                            val start = System.nanoTime()
+                                                            for (iteration in 0 until 8) {
+                                                                for (session in listOf(client, server)) {
+                                                                    val step = session.step()
+                                                                    assertEquals(PersonalVpnRelaySession.State.ACTIVE, step.state)
+                                                                    assertEquals(0, step.droppedPackets)
+                                                                    sent += step.sentPackets
+                                                                    received += step.receivedPackets
+                                                                }
+                                                                if (received == 8) break
+                                                            }
+                                                            assertEquals(8, sent)
+                                                            assertEquals(8, received)
+                                                            samples.add(TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - start))
+                                                            fun verify(socket: DatagramSocket, expected: List<ByteArray>) {
+                                                                for (wire in expected) {
+                                                                    val packet = DatagramPacket(ByteArray(2048), 2048)
+                                                                    socket.receive(packet)
+                                                                    assertContentEquals(wire, packet.data.copyOf(packet.length))
+                                                                }
+                                                            }
+                                                            verify(bp, outbound)
+                                                            verify(ap, inbound)
+                                                        }
+                                                        samples.sort()
+                                                        println("CLI_RELAY_BURST batch=$batch bytes=$size samples=4 packets=32 requests=$requests median_us=${(samples[1] + samples[2]) / 2} max_us=${samples.last()}")
+                                                    }
                                                 }
-                                                if (received == 8) break
                                             }
-                                            assertEquals(8, sent)
-                                            assertEquals(8, received)
-                                            samples.add(TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - start))
-                                            fun verify(socket: DatagramSocket, expected: List<ByteArray>) {
-                                                for (wire in expected) {
-                                                    val packet = DatagramPacket(ByteArray(2048), 2048)
-                                                    socket.receive(packet)
-                                                    assertContentEquals(wire, packet.data.copyOf(packet.length))
-                                                }
-                                            }
-                                            verify(bp, outbound)
-                                            verify(ap, inbound)
                                         }
-                                        samples.sort()
-                                        println("CLI_RELAY_BURST batch=$batch bytes=$size samples=4 packets=32 requests=$requests median_us=${(samples[1] + samples[2]) / 2} max_us=${samples.last()}")
-                                    } }
-                                } } } }
+                                    }
+                                }
                             }
                         }
                     }
@@ -475,12 +497,13 @@ class RelayTlsServerTest {
             val path = File(directory, "fixture.p12")
             val bin = File(System.getProperty("java.home"), "bin")
             val keytool = File(bin, if (File.separatorChar == '\\') "keytool.exe" else "keytool")
-            val process = ProcessBuilder(keytool.path, "-genkeypair", "-alias", "fixture", "-keyalg", "RSA", "-keysize", "2048",
+            val process = ProcessBuilder(
+                keytool.path, "-genkeypair", "-alias", "fixture", "-keyalg", "RSA", "-keysize", "2048",
                 "-validity", "2", "-dname", "CN=127.0.0.1", "-ext", "SAN=ip:127.0.0.1",
-                "-storetype", "PKCS12", "-keystore", path.path, "-storepass", String(password), "-noprompt")
+                "-storetype", "PKCS12", "-keystore", path.path, "-storepass", String(password), "-noprompt",
+            )
                 .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-            try { assertTrue(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) }
-            finally { if (process.isAlive) process.destroyForcibly() }
+            try { assertTrue(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) } finally { if (process.isAlive) process.destroyForcibly() }
             val keys = KeyStore.getInstance("PKCS12").apply { path.inputStream().use { load(it, password) } }
             val trust = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
                 load(null, null)

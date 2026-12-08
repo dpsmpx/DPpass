@@ -129,8 +129,9 @@ class PersonalVpnRendezvousTlsTest {
                             calls.incrementAndGet()
                             answer(it)
                         }.valueOrNull()
-                        if (reply == null) http.sendResponseHeaders(403, -1)
-                        else {
+                        if (reply == null) {
+                            http.sendResponseHeaders(403, -1)
+                        } else {
                             http.responseHeaders.set("Content-Type", PersonalVpnRendezvousHttps.MEDIA_TYPE)
                             http.sendResponseHeaders(200, reply.size.toLong())
                             http.responseBody.write(reply)
@@ -163,8 +164,9 @@ class PersonalVpnRendezvousTlsTest {
                         } else {
                             val reply = brokerApi.post(http.requestURI.rawPath, Secret(auth.removePrefix("Bearer ")), body)
                             val bytes = reply.body()
-                            if (bytes.isEmpty()) http.sendResponseHeaders(reply.status, -1)
-                            else {
+                            if (bytes.isEmpty()) {
+                                http.sendResponseHeaders(reply.status, -1)
+                            } else {
                                 http.responseHeaders.set("Content-Type", PersonalVpnRendezvousHttps.MEDIA_TYPE)
                                 http.sendResponseHeaders(reply.status, bytes.size.toLong())
                                 http.responseBody.write(bytes)
@@ -192,12 +194,14 @@ class PersonalVpnRendezvousTlsTest {
                         http.sendResponseHeaders(400, -1)
                     } else {
                         val body = http.requestBody.readNBytes(length + 1)
-                        if (body.size != length) http.sendResponseHeaders(400, -1)
-                        else {
+                        if (body.size != length) {
+                            http.sendResponseHeaders(400, -1)
+                        } else {
                             val reply = relayApi.post(http.requestURI.rawPath, Secret(auth.removePrefix("Bearer ")), body)
                             val bytes = reply.body()
-                            if (bytes.isEmpty()) http.sendResponseHeaders(reply.status, -1)
-                            else {
+                            if (bytes.isEmpty()) {
+                                http.sendResponseHeaders(reply.status, -1)
+                            } else {
                                 http.responseHeaders.set("Content-Type", PersonalVpnRendezvousHttps.MEDIA_TYPE)
                                 http.sendResponseHeaders(200, bytes.size.toLong())
                                 http.responseBody.write(bytes)

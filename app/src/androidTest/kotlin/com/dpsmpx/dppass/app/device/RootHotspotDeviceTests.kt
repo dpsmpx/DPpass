@@ -64,29 +64,32 @@ object RootHotspotDeviceTests : DeviceSuite {
         val stopped = java.util.concurrent.atomic.AtomicBoolean()
         val serviceIntent = android.content.Intent(activity, com.dpsmpx.dppass.app.RootHotspotAndroidService::class.java)
         try {
-            expect(device.main {
-                com.dpsmpx.dppass.app.RootHotspotAndroidService.launch(activity,
-                    com.dpsmpx.dppass.app.RootHotspotServiceLaunch.Command(mode) { request ->
-                        object : com.dpsmpx.dppass.app.RootHotspotServiceOwner.Runtime {
-                            private var ready = false
-                            override fun start(): com.dpsmpx.dppass.app.RootHotspotLifecycle.StartResult {
-                                ready = true
-                                return com.dpsmpx.dppass.app.RootHotspotLifecycle.StartResult.READY
+            expect(
+                device.main {
+                    com.dpsmpx.dppass.app.RootHotspotAndroidService.launch(
+                        activity,
+                        com.dpsmpx.dppass.app.RootHotspotServiceLaunch.Command(mode) { request ->
+                            object : com.dpsmpx.dppass.app.RootHotspotServiceOwner.Runtime {
+                                private var ready = false
+                                override fun start(): com.dpsmpx.dppass.app.RootHotspotLifecycle.StartResult {
+                                    ready = true
+                                    return com.dpsmpx.dppass.app.RootHotspotLifecycle.StartResult.READY
+                                }
+                                override fun snapshot() = com.dpsmpx.dppass.app.RootHotspotLifecycle.Snapshot(
+                                    if (ready) com.dpsmpx.dppass.app.RootHotspotLifecycle.State.READY else com.dpsmpx.dppass.app.RootHotspotLifecycle.State.IDLE,
+                                    if (ready) com.dpsmpx.dppass.app.RootHotspotAdmission.Session(request.generation, 1, mode) else null,
+                                )
+                                override fun verifyReady() = ready
+                                override fun stop(): com.dpsmpx.dppass.app.RootHotspotLifecycle.StopResult {
+                                    ready = false
+                                    stopped.set(true)
+                                    return com.dpsmpx.dppass.app.RootHotspotLifecycle.StopResult.STOPPED
+                                }
                             }
-                            override fun snapshot() = com.dpsmpx.dppass.app.RootHotspotLifecycle.Snapshot(
-                                if (ready) com.dpsmpx.dppass.app.RootHotspotLifecycle.State.READY else com.dpsmpx.dppass.app.RootHotspotLifecycle.State.IDLE,
-                                if (ready) com.dpsmpx.dppass.app.RootHotspotAdmission.Session(request.generation, 1, mode) else null,
-                            )
-                            override fun verifyReady() = ready
-                            override fun stop(): com.dpsmpx.dppass.app.RootHotspotLifecycle.StopResult {
-                                ready = false
-                                stopped.set(true)
-                                return com.dpsmpx.dppass.app.RootHotspotLifecycle.StopResult.STOPPED
-                            }
-                        }
-                    },
-                )
-            }) { "Debug service launch refused" }
+                        },
+                    )
+                },
+            ) { "Debug service launch refused" }
             device.waitUntil("synthetic READY", 15_000) {
                 host.status.value.state == com.dpsmpx.dppass.app.RootHotspotServiceOwner.State.READY
             }

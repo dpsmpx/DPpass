@@ -312,12 +312,18 @@ class SettingsScreen(host: Host) : Screen(host) {
             Ui.matchWidth(),
         )
 
-        body.addView(Ui.listCard(context).apply {
-            addView(Ui.ListRow(context, R.drawable.ic_route, context.getString(R.string.service_title))
-                .subtitle(context.getString(R.string.service_warning))
-                .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
-                .onClick { ServiceProfilesDialog(host).show() }, Ui.matchWidth())
-        }, Ui.matchWidth())
+        body.addView(
+            Ui.listCard(context).apply {
+                addView(
+                    Ui.ListRow(context, R.drawable.ic_route, context.getString(R.string.service_title))
+                        .subtitle(context.getString(R.string.service_warning))
+                        .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
+                        .onClick { ServiceProfilesDialog(host).show() },
+                    Ui.matchWidth(),
+                )
+            },
+            Ui.matchWidth(),
+        )
 
         // ---- локальный Zapret2: opt-in ----
         body.addView(Ui.section(context, context.getString(R.string.zapret2_mode_title)))

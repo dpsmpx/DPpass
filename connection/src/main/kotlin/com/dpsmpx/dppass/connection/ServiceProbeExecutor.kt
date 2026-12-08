@@ -63,16 +63,22 @@ class ServiceProbeExecutor(
     private val running = Mutex()
 
     /** Called only after explicit user review of this HTTPS host. */
-    fun approve(current: ServiceProbeSession, revision: Long, selectorId: String, host: String,
-                candidate: ProfileId = current.session.compiled.profileId): ServiceProbeApproval? {
+    fun approve(
+        current: ServiceProbeSession, revision: Long, selectorId: String, host: String,
+        candidate: ProfileId = current.session.compiled.profileId,
+    ): ServiceProbeApproval? {
         if (current.session.state() != EngineState.RUNNING || current.scope.executor != ServiceExecutor.XRAY ||
             current.scope.generation < 0
-        ) return null
+        ) {
+            return null
+        }
         val intent = profiles.approvedProbeIntent(revision, host, selectorId) ?: return null
         if (candidate != current.session.compiled.profileId && !profiles.alternativesAllowed(revision)) return null
         val checksum = candidateChecksum(current.session, candidate) ?: return null
-        return ServiceProbeApproval(current.session, current.scope, revision,
-            ServiceProbeKey(intent.profile, intent.group, intent.selector, candidate), host, checksum)
+        return ServiceProbeApproval(
+            current.session, current.scope, revision,
+            ServiceProbeKey(intent.profile, intent.group, intent.selector, candidate), host, checksum,
+        )
     }
 
     suspend fun execute(
@@ -85,17 +91,22 @@ class ServiceProbeExecutor(
         try {
             if (ticket.key != approval.key || ticket.scope != approval.scope || ticket.revision != approval.revision ||
                 ticket.maxBytes !in 1..ServiceProbeScheduler.MAX_PROBE_BYTES
-            ) return ServiceProbeExecution.REJECTED
+            ) {
+                return ServiceProbeExecution.REJECTED
+            }
             val before = current() ?: return ServiceProbeExecution.REJECTED
             if (!matches(before, approval) || !scheduler.isCurrent(before.scope, ticket)) return ServiceProbeExecution.REJECTED
             val now = clock.nowMillis()
             if (now < 0 || ticket.deadlineMillis <= now) return ServiceProbeExecution.REJECTED
             val remaining = (ticket.deadlineMillis - now).coerceAtMost(ServiceProbeScheduler.PROBE_DEADLINE_MILLIS)
             val result = withTimeoutOrNull(remaining) {
-                if (transport != null) transport.measure(before.session, approval.host, ticket.maxBytes, remaining)
-                else if (approval.key.candidate == before.session.compiled.profileId)
+                if (transport != null) {
+                    transport.measure(before.session, approval.host, ticket.maxBytes, remaining)
+                } else if (approval.key.candidate == before.session.compiled.profileId) {
                     EngineServiceProbeTransport.measure(before.session, approval.host, ticket.maxBytes, remaining)
-                else EngineServiceProbeTransport.measureCandidate(before.session, approval.key.candidate, approval.host, ticket.maxBytes, remaining)
+                } else {
+                    EngineServiceProbeTransport.measureCandidate(before.session, approval.key.candidate, approval.host, ticket.maxBytes, remaining)
+                }
             } ?: return ServiceProbeExecution.REJECTED
             val after = current() ?: return ServiceProbeExecution.REJECTED
             if (!matches(after, approval) || !scheduler.isCurrent(after.scope, ticket)) return ServiceProbeExecution.REJECTED
@@ -117,7 +128,9 @@ class ServiceProbeExecutor(
     private fun matches(current: ServiceProbeSession, approved: ServiceProbeApproval): Boolean {
         if (current.session !== approved.session || current.session.state() != EngineState.RUNNING ||
             current.scope != approved.scope || candidateChecksum(current.session, approved.key.candidate) != approved.candidateChecksum
-        ) return false
+        ) {
+            return false
+        }
         if (approved.key.candidate != current.session.compiled.profileId && !profiles.alternativesAllowed(approved.revision)) return false
         val intent = profiles.approvedProbeIntent(approved.revision, approved.host, approved.key.selector) ?: return false
         return intent.profile == approved.key.profile && intent.group == approved.key.group

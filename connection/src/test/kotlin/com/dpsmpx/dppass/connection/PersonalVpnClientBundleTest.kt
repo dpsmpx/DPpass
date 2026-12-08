@@ -1,7 +1,7 @@
 package com.dpsmpx.dppass.connection
 
-import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import com.dpsmpx.dppass.engine.xray.PersonalVpnIdentity
 import kotlin.test.Test
@@ -13,8 +13,10 @@ import kotlin.test.assertTrue
 class PersonalVpnClientBundleTest {
     private val server = assertNotNull(PersonalVpnIdentity.generate().valueOrNull())
     private val client = assertNotNull(PersonalVpnIdentity.generate().valueOrNull())
-    private val assignment = PersonalVpnClientConfig.Assignment(server.publicKey, client.publicKey,
-        2, "192.168.1.12", 51820, "1.1.1.1")
+    private val assignment = PersonalVpnClientConfig.Assignment(
+        server.publicKey, client.publicKey,
+        2, "192.168.1.12", 51820, "1.1.1.1",
+    )
     private val token = Secret("A".repeat(42) + "E")
     private val recovery = Secret("B".repeat(42) + "E")
     private val origin = "https://relay.example.test"

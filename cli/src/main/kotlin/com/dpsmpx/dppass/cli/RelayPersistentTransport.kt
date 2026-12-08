@@ -1,23 +1,27 @@
 package com.dpsmpx.dppass.cli
 
+import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
 import com.dpsmpx.dppass.connection.PersonalVpnRelayPersistent
 import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
-import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
 import com.dpsmpx.dppass.diagnostics.Secret
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.Socket
 import javax.net.ssl.SSLContext
-import java.io.ByteArrayOutputStream
-import java.io.InputStream
 
 /** Loopback adapter for CLI regression and A/B controls. */
 internal class RelayPersistentTransport private constructor(
     private val delegate: PersonalVpnRelayPersistent,
 ) : PersonalVpnRelaySession.Transport by delegate, AutoCloseable {
     constructor(port: Int, credential: Secret, context: SSLContext, lowLatency: Boolean = true) : this(
-        checkNotNull(PersonalVpnRelayPersistent.createBound("https://127.0.0.1:$port", credential,
-            { InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)) }, { Socket() }, { true },
-            context.socketFactory, lowLatency))
+        checkNotNull(
+            PersonalVpnRelayPersistent.createBound(
+                "https://127.0.0.1:$port", credential,
+                { InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)) }, { Socket() }, { true },
+                context.socketFactory, lowLatency,
+            ),
+        ),
     )
     override fun close() = delegate.close()
 }
@@ -51,7 +55,9 @@ internal fun readPersistentReply(input: InputStream): PersistentReply? {
             if (length !in PersonalVpnRelayFrames.HEADER_BYTES..PersonalVpnRelayFrames.MAX_FRAME_BYTES ||
                 headers["content-type"] != "application/octet-stream" ||
                 headers["transfer-encoding"] != null || headers["content-encoding"] != null
-            ) return null
+            ) {
+                return null
+            }
             val connection = headers["connection"]
             if (connection != "close" && connection != "keep-alive") return null
             val wire = ByteArray(length)
