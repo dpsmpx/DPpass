@@ -415,14 +415,18 @@ class DPpassVpnService : VpnService() {
                 }
             }
             ACTION_PERSONAL_CLIENT -> {
-                val expected = if (fresh) personalClientTickets.take(intent.getStringExtra(EXTRA_PERSONAL_CLIENT)) else null
-                if (expected == null || TunnelState.status.value != TunnelStatus.Idle) {
-                    if (!TunnelState.status.value.busy && !tunnel.present) stopSelf(startId)
+                val before = TunnelState.snapshot()
+                val expected = if (fresh) personalClientTickets.take(intent.getStringExtra(EXTRA_PERSONAL_CLIENT), before) else null
+                if (expected == null || before.status != TunnelStatus.Idle) {
+                    if (!TunnelState.status.value.busy && TunnelState.status.value != TunnelStatus.Stopping && !tunnel.present) stopSelf(startId)
                     return START_NOT_STICKY
                 }
                 personalStopping = false
                 if (!startInForeground(TunnelStatus.Connecting(null))) return START_NOT_STICKY
-                TunnelState.set(TunnelStatus.Connecting(null))
+                if (!TunnelState.setIfCurrent(before, TunnelStatus.Connecting(null))) {
+                    if (!TunnelState.status.value.busy && TunnelState.status.value != TunnelStatus.Stopping && !tunnel.present) stopSelf(startId)
+                    return START_NOT_STICKY
+                }
                 announce()
                 scope.launch {
                     lifecycle.withLock {
@@ -3057,11 +3061,11 @@ class DPpassVpnService : VpnService() {
         /** Между двумя снимками интерфейсов раздачи при подключении (D-51): короче опроса — подключение не ждёт 5 с. */
         private const val SHARE_CONFIRM_MILLIS = 1_500L
 
-        internal fun startPersonalClient(context: Context, expected: PersonalVpnClientStartTickets.Request): Boolean {
+        internal fun startPersonalClient(context: Context, expected: PersonalVpnClientStartTickets.Confirmation): Boolean {
             if (!PersonalVpnAndroidService.enabled(context) || AppGraph.storageRecovery.blocked() ||
-                TunnelState.status.value != TunnelStatus.Idle || VpnService.prepare(context) != null
+                VpnService.prepare(context) != null
             ) return false
-            val ticket = personalClientTickets.issue(expected) ?: return false
+            val ticket = personalClientTickets.issue(expected, TunnelState.snapshot()) ?: return false
             return try {
                 context.startForegroundService(Intent(context, DPpassVpnService::class.java)
                     .setAction(ACTION_PERSONAL_CLIENT).putExtra(EXTRA_PERSONAL_CLIENT, ticket))

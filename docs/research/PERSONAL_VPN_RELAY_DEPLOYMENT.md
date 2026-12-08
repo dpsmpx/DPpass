@@ -157,3 +157,12 @@ state even before loading a local pair. DIRECT and RELAY are runtime
 labels, not field-acceptance evidence. Verify status during recovery
 and explicit stop, including blocked failure; connect/import controls
 are disabled outside Idle without recreating the draft fields.
+
+## Personal client consent lifetime (B5.38)
+
+The confirmed client start remains valid for 30 seconds from opening
+the Android VPN consent flow, including service dispatch. If the
+dialog expires or the tunnel changes, repeat the explicit Connect
+action. Stop cancels pending consent; a delayed result is not reused
+for another request. On-device consent, stop and foreground lifecycle
+still require physical acceptance.

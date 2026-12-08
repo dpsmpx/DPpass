@@ -35,21 +35,31 @@ internal class PersonalVpnClientStartTickets(private val now: () -> Long) {
         init { require(broker == null || relay == null) }
     }
 
-    private class Ticket(val id: String, val issued: Long, val request: Request)
-    private var pending: Ticket? = null
-
-    @Synchronized fun issue(request: Request): String? {
-        expire()
-        if (pending != null) return null
-        return UUID.randomUUID().toString().also { pending = Ticket(it, now(), request) }
+    /** Confirmation starts before the Android consent dialog, not after it.
+     * Returning to an equal-valued Idle state does not renew confirmation. */
+    class Confirmation(val request: Request, val snapshot: TunnelState.StatusSnapshot, val issued: Long) {
+        fun current(snapshot: TunnelState.StatusSnapshot, now: Long): Boolean =
+            this.snapshot.status == TunnelStatus.Idle && this.snapshot == snapshot &&
+                validAge(issued, now)
     }
 
-    @Synchronized fun take(id: String?): Request? {
+    private class Ticket(val id: String, val issued: Long, val revision: Long, val request: Request)
+    private var pending: Ticket? = null
+
+    @Synchronized fun issue(confirmation: Confirmation, current: TunnelState.StatusSnapshot): String? {
+        expire()
+        if (pending != null || !confirmation.current(current, now())) return null
+        return UUID.randomUUID().toString().also {
+            pending = Ticket(it, confirmation.issued, current.revision, confirmation.request)
+        }
+    }
+
+    @Synchronized fun take(id: String?, current: TunnelState.StatusSnapshot): Request? {
         expire()
         val ticket = pending ?: return null
         if (ticket.id != id) return null
         pending = null
-        return ticket.request
+        return ticket.request.takeIf { current.status == TunnelStatus.Idle && current.revision == ticket.revision }
     }
 
     @Synchronized fun discard(id: String?) {
@@ -60,7 +70,12 @@ internal class PersonalVpnClientStartTickets(private val now: () -> Long) {
 
     private fun expire() {
         val ticket = pending ?: return
-        val time = now()
-        if (time < ticket.issued || time - ticket.issued >= 30_000L) pending = null
+        if (!validAge(ticket.issued, now())) pending = null
+    }
+
+    companion object {
+        const val CONFIRMATION_TTL_MS = 30_000L
+        private fun validAge(issued: Long, now: Long): Boolean =
+            issued >= 0 && now >= issued && now - issued < CONFIRMATION_TTL_MS
     }
 }

@@ -84,7 +84,8 @@ class MainActivity : Activity(), Host {
     private var tab = Host.TAB_CONNECT
     private var askedNotifications = false
     private var pendingVpnReconnect = false
-    private var pendingPersonalClient: PersonalVpnClientStartTickets.Request? = null
+    private var pendingPersonalClient: PersonalVpnClientStartTickets.Confirmation? = null
+    private var pendingPersonalClientCancelled = false
     private var pendingImport: String? = null
 
     /** Документ экспорта до выбора файла (D-11): только в памяти, после записи — забыт. */
@@ -463,12 +464,17 @@ class MainActivity : Activity(), Host {
         if (!PersonalVpnAndroidService.enabled(this) || AppGraph.storageRecovery.blocked() ||
             TunnelState.status.value != TunnelStatus.Idle || pendingPersonalClient != null
         ) return
+        val confirmed = PersonalVpnClientStartTickets.Confirmation(
+            expected, TunnelState.snapshot(), Clock.MONOTONIC.nowMillis(),
+        )
+        if (!confirmed.current(TunnelState.snapshot(), Clock.MONOTONIC.nowMillis())) return
         askNotifications()
         val consent = VpnService.prepare(this)
         if (consent == null) {
-            if (!DPpassVpnService.startPersonalClient(this, expected)) toast(getString(R.string.personal_vpn_client_start_failed))
+            if (!DPpassVpnService.startPersonalClient(this, confirmed)) toast(getString(R.string.personal_vpn_client_start_failed))
         } else {
-            pendingPersonalClient = expected
+            pendingPersonalClientCancelled = false
+            pendingPersonalClient = confirmed
             try {
                 @Suppress("DEPRECATION")
                 startActivityForResult(consent, REQUEST_PERSONAL_CLIENT)
@@ -503,6 +509,9 @@ class MainActivity : Activity(), Host {
     }
 
     override fun disconnect() {
+        // Keep the dialog slot until its result arrives; otherwise an old
+        // result with the same request code could approve a new confirmation.
+        if (pendingPersonalClient != null) pendingPersonalClientCancelled = true
         DPpassVpnService.stop(this)
     }
 
@@ -736,7 +745,10 @@ class MainActivity : Activity(), Host {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_PERSONAL_CLIENT) {
             val expected = pendingPersonalClient
+            val cancelled = pendingPersonalClientCancelled
             pendingPersonalClient = null
+            pendingPersonalClientCancelled = false
+            if (cancelled) return
             if (resultCode == RESULT_OK && expected != null) {
                 if (!DPpassVpnService.startPersonalClient(this, expected)) toast(getString(R.string.personal_vpn_client_start_failed))
             } else if (expected != null) vpnConsentRefused()

@@ -9,6 +9,39 @@ import kotlin.test.assertNull
 
 class PersonalVpnClientStartTicketsTest {
     private val assignment = PersonalVpnClientConfig.Assignment("server", "client", 2, "192.168.1.12", 51820, "1.1.1.1")
+    private val idle = TunnelState.StatusSnapshot(TunnelStatus.Idle, 1)
+    private fun PersonalVpnClientStartTickets.issue(request: PersonalVpnClientStartTickets.Request, time: Long = 0) =
+        issue(PersonalVpnClientStartTickets.Confirmation(request, idle, time), idle)
+    private fun PersonalVpnClientStartTickets.take(id: String?) = take(id, idle)
+
+    @Test fun consentAndServiceShareOriginalDeadlineAndRevision() {
+        var time = 10L
+        val tickets = PersonalVpnClientStartTickets { time }
+        val request = PersonalVpnClientStartTickets.Request(assignment)
+        val confirmation = PersonalVpnClientStartTickets.Confirmation(request, idle, time)
+        time = 20_000
+        val id = assertNotNull(tickets.issue(confirmation, idle))
+        time = 30_010
+        assertNull(tickets.take(id, idle))
+        assertNull(tickets.issue(confirmation, idle))
+        val fresh = PersonalVpnClientStartTickets.Confirmation(request, idle, time)
+        val replacement = idle.copy(revision = 2)
+        assertNull(tickets.issue(fresh, replacement))
+        val accepted = assertNotNull(tickets.issue(fresh, idle))
+        assertNull(tickets.take(accepted, replacement))
+        assertNull(tickets.take(accepted, idle))
+        val next = assertNotNull(tickets.issue(fresh, idle))
+        assertEquals(request, tickets.take(next, idle))
+    }
+
+    @Test fun confirmationRequiresIdleAndRejectsClockRollback() {
+        val request = PersonalVpnClientStartTickets.Request(assignment)
+        val confirmation = PersonalVpnClientStartTickets.Confirmation(request, idle, 100)
+        kotlin.test.assertFalse(confirmation.current(idle, 99))
+        kotlin.test.assertFalse(confirmation.current(idle.copy(status = TunnelStatus.Stopping), 100))
+        val busy = idle.copy(status = TunnelStatus.Connecting(null))
+        kotlin.test.assertFalse(PersonalVpnClientStartTickets.Confirmation(request, busy, 100).current(busy, 100))
+    }
 
     @Test fun matchingTicketIsOneShotAndWrongIdCannotConsumeIt() {
         val tickets = PersonalVpnClientStartTickets { 0 }
@@ -134,13 +167,13 @@ class PersonalVpnClientStartTicketsTest {
     @Test fun expiryClockRollbackAndStopRetirePendingTicket() {
         var time = 10L
         val tickets = PersonalVpnClientStartTickets { time }
-        val first = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Request(assignment)))
+        val first = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Request(assignment), time))
         time += 30_000
         assertNull(tickets.take(first))
-        val second = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Request(assignment)))
+        val second = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Request(assignment), time))
         time--
         assertNull(tickets.take(second))
-        val third = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Request(assignment)))
+        val third = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Request(assignment), time))
         tickets.clear()
         assertNull(tickets.take(third))
     }
