@@ -1353,6 +1353,7 @@
     <string name="service_review_accept">Save Balanced</string>
     <string name="service_review_dismiss">Dismiss</string>
     <string name="service_preview_title">Classification preview</string>
+    <string name="service_preview_all">Compare all profiles</string>
     <string name="service_preview_input">domain=example.org; port=443; protocol=tcp</string>
     <string name="service_preview_note">Offline simulation of the saved revision, not the live firewall. Fields: domain, ip, app, port, protocol. Omitted values remain unknown.</string>
     <string name="service_preview_result">Saved revision: %1$d; group: %2$s\nStrategy: %3$s; confidence: %4$s</string>

@@ -438,12 +438,12 @@ class ServiceProfilesDialog(private val host: Host) {
             } else {
                 val labels = state.profiles.map { p ->
                     p.name + if (p.id == state.activeId) " •" else ""
-                }.toTypedArray()
+                } + label(R.string.service_preview_all)
                 dialog(
                     AlertDialog.Builder(context).setTitle(R.string.service_preview_title)
-                        .setItems(labels) { _, i ->
-                            val p = state.profiles[i]
-                            preview(editor, state, p.id, p.name)
+                        .setItems(labels.toTypedArray()) { _, i ->
+                            val p = state.profiles.getOrNull(i)
+                            preview(editor, state, p?.id, p?.name ?: label(R.string.service_preview_all))
                         }.setNegativeButton(android.R.string.cancel, null),
                 )
             }
@@ -573,7 +573,7 @@ class ServiceProfilesDialog(private val host: Host) {
         }
     }
 
-    private fun preview(editor: ServiceProfileEditor, state: ServiceProfileState, profileId: String, profileName: String) {
+    private fun preview(editor: ServiceProfileEditor, state: ServiceProfileState, profileId: String?, profileName: String) {
         val input = field(R.string.service_preview_input, "", 1024)
         val builder = AlertDialog.Builder(context).setTitle(R.string.service_preview_title)
             .setMessage(R.string.service_preview_note).setView(input)
@@ -587,6 +587,25 @@ class ServiceProfilesDialog(private val host: Host) {
             }
             d.dismiss()
             host.scope.launch {
+                if (profileId == null) {
+                    val results = withContext(Dispatchers.Default) { editor.previewAll(state, text) } ?: return@launch
+                    val strategies = context.resources.getStringArray(R.array.service_strategies)
+                    val report = results.joinToString("\n\n") { result ->
+                        val decision = result.decision
+                        val profile = state.profiles.first { it.id == decision.profileId }
+                        val selected = result.groups.firstOrNull { it.id == decision.selectedGroup }?.name ?: "—"
+                        val access = label(if (decision.access == ServiceAccess.BLOCK) R.string.service_pending_block else R.string.service_base)
+                        val details = context.getString(
+                            R.string.service_preview_result, result.revision, selected, strategies[decision.strategy.ordinal], decision.confidence.name,
+                        )
+                        "${profile.name}${if (profile.id == state.activeId) " •" else ""}\n$access\n$details"
+                    }
+                    dialog(
+                        AlertDialog.Builder(context).setTitle(R.string.service_preview_all).setMessage(report)
+                            .setPositiveButton(android.R.string.ok) { _, _ -> show() },
+                    )
+                    return@launch
+                }
                 val result = withContext(Dispatchers.Default) { editor.preview(state, profileId, text) } ?: return@launch
                 val decision = result.decision
                 val strategies = context.resources.getStringArray(R.array.service_strategies)

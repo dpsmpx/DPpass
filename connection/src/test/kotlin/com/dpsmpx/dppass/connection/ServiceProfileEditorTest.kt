@@ -349,6 +349,37 @@ class ServiceProfileEditorTest {
     }
 
     @Test
+    fun comparesAllSavedProfilesWithTheSameHypotheticalObservation() {
+        val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val allowed = assertNotNull(
+            e.editGroup(
+                start, "games", "Game", ServiceAccess.KEEP_BASE_POLICY,
+                ServiceStrategy.LOW_LATENCY, 70, "domain=a.example",
+            ).valueOrNull(),
+        )
+        val copied = assertNotNull(e.duplicate(allowed, "Other").valueOrNull())
+        val selected = assertNotNull(e.select(copied, copied.profiles.last().id).valueOrNull())
+        val blocked = assertNotNull(
+            e.editGroup(
+                selected, "games", "Block", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 0, "domain=a.example",
+            ).valueOrNull(),
+        )
+        val text = "domain=a.example; protocol=tcp; port=443"
+        val results = assertNotNull(e.previewAll(blocked, text))
+        assertEquals(blocked.profiles.map { it.id }, results.map { it.decision.profileId })
+        assertTrue(results.all { it.revision == blocked.revision })
+        assertEquals(listOf(ServiceAccess.KEEP_BASE_POLICY, ServiceAccess.BLOCK), results.map { it.decision.access })
+        assertEquals(listOf(ServiceStrategy.LOW_LATENCY, ServiceStrategy.OFF), results.map { it.decision.strategy })
+        assertEquals(blocked.profiles.map { e.preview(blocked, it.id, text) }, results)
+        assertNull(e.previewAll(blocked, "port=0"))
+        assertEquals(blocked, service.state().valueOrNull())
+        assertEquals(selected.activeId, service.state().valueOrNull()?.activeId)
+    }
+
+    @Test
     fun invalidSelectorsDoNotSilentlyNormalize() {
         for (text in listOf(
             "ip=203.0.113.4/24", "domain=Example.org", "port=0", "protocol=icmp",

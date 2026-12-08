@@ -48,7 +48,7 @@ jobs:
         id: jvm
         if: ${{ !cancelled() && steps.identity.outcome == 'success' && steps.checkout.outcome == 'success' && steps.java.outcome == 'success' }}
         run: |
-          & .\gradlew.bat --no-daemon --console=plain --continue :diagnostics:test :core:test :routing:test :config:test :engine:test :network:test :storage:test :subscriptions:test :tunnel:test :connection:test :cli:test :tests:integration:test :tests:regression:test :tests:fuzz:test :cli:installDist :build-logic:test
+          & .\gradlew.bat --no-daemon --console=plain --continue :diagnostics:test :core:test :routing:test :config:test :engine:test :network:test :storage:test :subscriptions:test :tunnel:test :connection:test :cli:test :desktop:compileKotlin :desktop:compileTestKotlin :tests:integration:test :tests:regression:test :tests:fuzz:test :cli:installDist :build-logic:test
           exit $LASTEXITCODE
       - name: WSL full hostcheck (Linux and Android)
         id: wsl

@@ -228,13 +228,24 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
     fun preview(s: ServiceProfileState, profileId: String, text: String): ServiceClassificationPreview? {
         val p = s.profiles.singleOrNull { it.id == profileId } ?: return null
         val observation = ServicePreviewQuery.parse(text) ?: return null
+        return previewProfile(s.revision, p, observation)
+    }
+
+    /** Compare one hypothetical flow in every saved profile, in saved order. */
+    fun previewAll(s: ServiceProfileState, text: String): List<ServiceClassificationPreview>? {
+        if (s.profiles.size !in 1..ServiceProfileCodec.MAX_PROFILES) return null
+        val observation = ServicePreviewQuery.parse(text) ?: return null
+        return s.profiles.map { previewProfile(s.revision, it, observation) }
+    }
+
+    private fun previewProfile(revision: Long, p: AdaptiveConnectionProfile, observation: ServiceObservation): ServiceClassificationPreview {
         val decision = ServicePolicy.compile(p).decide(observation)
         val groups = decision.matchedGroups.mapNotNull { id ->
             p.groups.singleOrNull { it.id == id }?.let { g ->
                 g.copy(selectors = g.selectors.filter { it.id in decision.matchedSelectors })
             }
         }
-        return ServiceClassificationPreview(s.revision, decision, groups)
+        return ServiceClassificationPreview(revision, decision, groups)
     }
 
     fun active(s: ServiceProfileState): AdaptiveConnectionProfile? = s.profiles.singleOrNull { it.id == s.activeId }

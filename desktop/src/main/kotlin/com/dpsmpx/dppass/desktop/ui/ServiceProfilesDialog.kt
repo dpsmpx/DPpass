@@ -468,9 +468,13 @@ class ServiceProfilesDialog(
             val i = if (profiles.size == 1) {
                 0
             } else {
-                choose("Профиль для предпросмотра", profiles.map { p -> p.name + if (p.id == s.activeId) " (текущий)" else "" })
+                val labels = profiles.map { p -> p.name + if (p.id == s.activeId) " (текущий)" else "" }
+                choose("Профиль для предпросмотра", labels + "Сравнить все профили")
             }
-            if (i >= 0) preview(s, profiles[i].id, profiles[i].name)
+            if (i >= 0) {
+                val p = profiles.getOrNull(i)
+                preview(s, p?.id, p?.name ?: "Сравнить все профили")
+            }
         }
         actions += "Добавить группу" to { name("Добавить группу", "")?.let { save { editor.addGroup(s, it) } } }
         if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }) actions += "Разделить группу" to { splitGroup(s) }
@@ -607,12 +611,30 @@ class ServiceProfilesDialog(
         }
     }
 
-    private fun preview(s: ServiceProfileState, profileId: String, profileName: String) {
+    private fun preview(s: ServiceProfileState, profileId: String?, profileName: String) {
         val text = JOptionPane.showInputDialog(
             parent,
             "Офлайн-проверка сохранённой ревизии, не живой фаервол. Например domain=example.org; port=443; protocol=tcp. Поля: domain, ip, app, port, protocol.",
             "Предпросмотр классификации", JOptionPane.PLAIN_MESSAGE,
         ) ?: return
+        if (profileId == null) {
+            val results = editor.previewAll(s, text)
+            if (results == null) { error("Некорректные поля предпросмотра"); return }
+            val report = results.joinToString("\n\n") { result ->
+                val d = result.decision
+                val p = s.profiles.first { it.id == d.profileId }
+                val selected = result.groups.firstOrNull { it.id == d.selectedGroup }?.name ?: "—"
+                val current = if (p.id == s.activeId) " (текущий)" else ""
+                "${p.name}$current\nРевизия: ${result.revision}; группа: $selected\n" +
+                    "${d.access} · ${d.strategy} · ${d.confidence}"
+            }
+            JOptionPane.showMessageDialog(
+                parent,
+                JScrollPane(JTextArea(report, 15, 55).apply { isEditable = false; lineWrap = true; wrapStyleWord = true }),
+                "Сравнить все профили", JOptionPane.INFORMATION_MESSAGE,
+            )
+            return
+        }
         val result = editor.preview(s, profileId, text)
         if (result == null) { error("Некорректные поля предпросмотра"); return }
         val d = result.decision

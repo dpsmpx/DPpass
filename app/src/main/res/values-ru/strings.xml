@@ -1382,6 +1382,7 @@
     <string name="service_review_accept">Сохранить баланс</string>
     <string name="service_review_dismiss">Отклонить</string>
     <string name="service_preview_title">Предпросмотр классификации</string>
+    <string name="service_preview_all">Сравнить все профили</string>
     <string name="service_preview_input">domain=example.org; port=443; protocol=tcp</string>
     <string name="service_preview_note">Офлайн-проверка сохранённой ревизии, не живой фаервол. Поля: domain, ip, app, port, protocol. Пропущенные значения неизвестны.</string>
     <string name="service_preview_result">Сохранённая ревизия: %1$d; группа: %2$s\nСтратегия: %3$s; достоверность: %4$s</string>
