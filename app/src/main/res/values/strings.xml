@@ -1254,6 +1254,13 @@
     <string name="portable_preferences_failed">Settings were not confirmed saved. Check current settings and retry.</string>
     <string name="portable_export_advisor">Include TransportAdvisor model (without server history)</string>
     <string name="portable_import_advisor">Import TransportAdvisor model</string>
+    <string name="portable_export_server_prior">Include server model starting weights (no server history)</string>
+    <string name="portable_import_server_prior">Import server model starting weights</string>
+    <string name="portable_server_prior_unavailable">No compatible server model with recent local training is available.</string>
+    <string name="portable_server_prior_export_failed">Archive not saved. Check server model freshness and selected data.</string>
+    <string name="portable_server_prior_review">Last training: %1$s.\nOnly dense parameters are imported, with output weights reduced to 25 percent and local counters reset. Existing model files are never replaced. Network experience may not generalize. Disconnect VPN before importing. Import does not start VPN or change the selected server.</string>
+    <string name="portable_server_prior_done">Server model starting weights saved. Local learning starts from zero observations.</string>
+    <string name="portable_server_prior_failed">Server model not imported. Check freshness and whether a local model file already exists.</string>
     <string name="portable_advisor_unavailable">No model with confirmed recent local training is available for export.</string>
     <string name="portable_advisor_stale">The model is too old or its training date is in the future.</string>
     <string name="portable_advisor_review">Last training: %1$s.\nOnly nine weights are imported, with a starting factor of 0.25. Both the local model and its stored record must be empty. Experience may not generalize to another network. Stop VPN before importing. Import does not start VPN.</string>

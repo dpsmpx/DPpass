@@ -1283,6 +1283,13 @@
     <string name="portable_preferences_failed">Сохранение настроек не подтверждено. Проверьте текущие настройки и повторите импорт.</string>
     <string name="portable_export_advisor">Включить модель TransportAdvisor (без истории серверов)</string>
     <string name="portable_import_advisor">Импорт модели TransportAdvisor</string>
+    <string name="portable_export_server_prior">Включить стартовые веса серверной модели (без истории серверов)</string>
+    <string name="portable_import_server_prior">Импорт стартовых весов серверной модели</string>
+    <string name="portable_server_prior_unavailable">Нет совместимой серверной модели с недавним локальным обучением.</string>
+    <string name="portable_server_prior_export_failed">Архив не сохранён. Проверьте свежесть серверной модели и выбранные данные.</string>
+    <string name="portable_server_prior_review">Последнее обучение: %1$s.\nПереносятся только плотные параметры, выходные веса ослабляются до 25 процентов, локальные счётчики обнуляются. Существующая модель не заменяется. Опыт другой сети может не подойти. Остановите VPN перед импортом. Импорт не запускает VPN и не меняет выбранный сервер.</string>
+    <string name="portable_server_prior_done">Стартовые веса серверной модели сохранены. Локальное обучение начинается с нуля наблюдений.</string>
+    <string name="portable_server_prior_failed">Серверная модель не импортирована. Проверьте срок пригодности и наличие локального файла модели.</string>
     <string name="portable_advisor_unavailable">Нет модели с подтверждённым недавним локальным обучением.</string>
     <string name="portable_advisor_stale">Модель устарела или дата обучения находится в будущем.</string>
     <string name="portable_advisor_review">Последнее обучение: %1$s.\nПереносятся только девять весов с начальным коэффициентом 0,25. Требуется пустая локальная модель и отсутствие её записи на диске. Опыт другой сети может не подойти. Остановите VPN перед импортом. Импорт не запускает VPN.</string>

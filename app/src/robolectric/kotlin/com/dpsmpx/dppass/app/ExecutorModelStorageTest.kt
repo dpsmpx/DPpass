@@ -93,6 +93,48 @@ class ExecutorModelStorageTest {
         assertNull(com.dpsmpx.dppass.connection.PortableServerPrior.project(cold, 1000))
     }
 
+    @Test fun portableServerArchiveInstallsOnlyIntoAbsentModel() = withDirectory { directory ->
+        val kind = Kind.SERVER
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val local = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString()).apply {
+                put("observations", 4)
+                put("trained_millis", 1000)
+                getJSONArray("context_observations").put(0, 4)
+            }.toString().encodeToByteArray()
+            val prior = requireNotNull(com.dpsmpx.dppass.connection.PortableServerPrior.project(local, 1000))
+            val source = com.dpsmpx.dppass.subscriptions.Subscription(
+                com.dpsmpx.dppass.core.SubscriptionId("s-test"), "Test",
+                com.dpsmpx.dppass.subscriptions.SubscriptionSource.Url(
+                    com.dpsmpx.dppass.diagnostics.Secret("https://example.test/token")),
+            )
+            val archive = requireNotNull(com.dpsmpx.dppass.connection.PortableSubscriptionArchive.export(
+                com.dpsmpx.dppass.subscriptions.SubscriptionsState(listOf(source), null),
+                com.dpsmpx.dppass.connection.ActivationState.EMPTY, null, false, password,
+                serverPrior = prior, nowMillis = 1000,
+            ).valueOrNull())
+            val preview = requireNotNull(com.dpsmpx.dppass.connection.PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
+            assertFalse(Zapret2NeuralModel.installPortableServerPrior(directory, preview, 999))
+            assertFalse(Zapret2NeuralModel.installPortableServerPrior(directory, preview,
+                1001 + com.dpsmpx.dppass.connection.PortableServerPrior.MAX_AGE_MILLIS))
+            val path = File(directory, kind.filename)
+            path.writeBytes(byteArrayOf(1))
+            assertFalse(Zapret2NeuralModel.installPortableServerPrior(directory, preview, 1000))
+            assertContentEquals(byteArrayOf(1), path.readBytes())
+            assertTrue(path.delete())
+            assertTrue(Zapret2NeuralModel.installPortableServerPrior(directory, preview, 1000))
+            val installed = requireNotNull(Zapret2NeuralModel.readVerified(directory, kind))
+            val decoded = JSONObject(installed.decodeToString())
+            assertEquals(0, decoded.getInt("observations"))
+            assertFalse(decoded.has("trained_millis"))
+            assertEquals(0, decoded.getJSONObject("sparse").length())
+            assertFalse(Zapret2NeuralModel.installPortableServerPrior(directory, preview, 1000))
+            assertContentEquals(installed, Zapret2NeuralModel.readVerified(directory, kind))
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
     @Test fun staleEditCannotReplaceOrDeleteNewGeneration() = withDirectory { directory ->
         val kind = Kind.ROOT_SOCKET
         val first = Zapret2NeuralModel.build(kind, 32)

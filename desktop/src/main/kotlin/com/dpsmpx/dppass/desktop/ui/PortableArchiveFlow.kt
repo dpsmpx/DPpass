@@ -193,7 +193,7 @@ internal class PortableArchiveFlow(
     }
 
     private suspend fun chooseImport(preview: PortableSubscriptionPreview) {
-        if (preview.serviceProfileCount == 0 && preview.preferences == null && preview.advisorTrainedMillis == null) {
+        if (preview.serviceProfileCount == 0 && preview.preferences == null && preview.advisorTrainedMillis == null && preview.serverPriorTrainedMillis == null) {
             preview(preview)
             return
         }
@@ -201,6 +201,7 @@ internal class PortableArchiveFlow(
         if (preview.serviceProfileCount > 0) choices += "Профили сервисов"
         if (preview.preferences != null) choices += "Общие настройки"
         if (preview.advisorTrainedMillis != null) choices += "Модель TransportAdvisor"
+        if (preview.serverPriorTrainedMillis != null) choices += "Серверная модель (только Android)"
         choices += "Отмена"
         val choice = JOptionPane.showOptionDialog(parent,
             "Выберите отдельную операцию восстановления.", TITLE,
@@ -211,6 +212,7 @@ internal class PortableArchiveFlow(
             "Профили сервисов" -> previewServiceProfiles(preview)
             "Общие настройки" -> previewPreferences(preview)
             "Модель TransportAdvisor" -> previewAdvisor(preview)
+            "Серверная модель (только Android)" -> info("Этот раздел предназначен для серверной MLP Android. Остальные разделы архива можно импортировать на Desktop отдельно.")
         }
     }
 
