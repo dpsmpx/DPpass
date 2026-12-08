@@ -74,6 +74,41 @@ class ExecutorModelStorageTest {
         }
     }
 
+    @Test fun persistedServerTrainingProvenanceEnablesVerifiedExportOnly() = withDirectory { directory ->
+        val kind = Kind.SERVER
+        val initial = Zapret2NeuralModel.build(kind, 32)
+        assertTrue(Zapret2NeuralModel.store(directory, kind, initial))
+        assertNull(Zapret2NeuralModel.portableServerPrior(directory, 1000))
+        val trained = JSONObject(initial.decodeToString()).apply {
+            put("observations", 4)
+            put("trained_millis", 1000L)
+            getJSONArray("context_observations").put(0, 4)
+        }
+        val raw = trained.toString().encodeToByteArray()
+        assertTrue(Zapret2NeuralModel.store(directory, kind, raw))
+        val prior = requireNotNull(Zapret2NeuralModel.portableServerPrior(directory, 1000))
+        assertFalse("seed" in prior.fields)
+        assertFalse("sparse" in prior.fields)
+        assertNull(Zapret2NeuralModel.portableServerPrior(directory, 999))
+        assertNull(Zapret2NeuralModel.portableServerPrior(directory,
+            1001L + com.dpsmpx.dppass.connection.PortableServerPrior.MAX_AGE_MILLIS))
+        for (invalid in listOf<Any>(0, -1, "1000", 1.5, JSONObject.NULL)) {
+            val bad = JSONObject(raw.decodeToString()).put("trained_millis", invalid).toString().encodeToByteArray()
+            assertFalse(Zapret2NeuralModel.store(directory, kind, bad))
+            assertContentEquals(raw, Zapret2NeuralModel.readVerified(directory, kind))
+        }
+        val noEvidence = JSONObject(raw.decodeToString()).put("observations", 0).toString().encodeToByteArray()
+        assertFalse(Zapret2NeuralModel.store(directory, kind, noEvidence))
+        for (other in Kind.entries.filter { it != kind }) {
+            val foreign = JSONObject(Zapret2NeuralModel.build(other, 32).decodeToString()).apply {
+                put("observations", 4)
+                put("trained_millis", 1000L)
+            }.toString().encodeToByteArray()
+            assertFalse(Zapret2NeuralModel.verify(foreign, other))
+        }
+        assertContentEquals(raw, Zapret2NeuralModel.readVerified(directory, kind))
+    }
+
     @Test fun portableServerCandidatePassesNativeStorageValidationWithoutLocalEvidence() = withDirectory { directory ->
         val kind = Kind.SERVER
         val local = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString()).apply {
@@ -102,7 +137,10 @@ class ExecutorModelStorageTest {
                 put("trained_millis", 1000)
                 getJSONArray("context_observations").put(0, 4)
             }.toString().encodeToByteArray()
-            val prior = requireNotNull(com.dpsmpx.dppass.connection.PortableServerPrior.project(local, 1000))
+            // Exercise the same verified file projection used by the UI.
+            val sourceDirectory = File(directory, "source")
+            assertTrue(Zapret2NeuralModel.store(sourceDirectory, kind, local))
+            val prior = requireNotNull(Zapret2NeuralModel.portableServerPrior(sourceDirectory, 1000))
             val source = com.dpsmpx.dppass.subscriptions.Subscription(
                 com.dpsmpx.dppass.core.SubscriptionId("s-test"), "Test",
                 com.dpsmpx.dppass.subscriptions.SubscriptionSource.Url(

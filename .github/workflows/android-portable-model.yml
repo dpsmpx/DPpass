@@ -5,6 +5,8 @@ on:
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PortableArchiveFlow.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ServerAutoModel.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/Zapret2NeuralModel.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ModelJsonPreflight.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/ModelJsonPreflightTest.kt'
       - 'app/src/robolectric/kotlin/com/dpsmpx/dppass/app/ExecutorModelStorageTest.kt'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Portable*.kt'
       - '.github/workflows/android-portable-model.yml'
@@ -38,7 +40,7 @@ jobs:
           sed -i 's@services.gradle.org/distributions@downloads.gradle.org/distributions@' gradle/wrapper/gradle-wrapper.properties
       - name: Compile Android and run portable model storage regression
         run: |
-          bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest -Pdppass.robolectric -Pdppass.robolectric.sdk=29 -Pdppass.nativeAbis=arm64-v8a --tests '*ExecutorModelStorageTest'
+          bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest -Pdppass.robolectric -Pdppass.robolectric.sdk=29 -Pdppass.nativeAbis=arm64-v8a --tests '*ExecutorModelStorageTest' --tests '*ModelJsonPreflightTest'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

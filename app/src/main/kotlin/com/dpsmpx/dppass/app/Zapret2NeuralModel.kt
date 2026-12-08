@@ -268,7 +268,10 @@ object Zapret2NeuralModel {
 
     /** Projection only: no export, file write, install or network activity. */
     internal fun portableServerPrior(context: Context, nowMillis: Long): com.dpsmpx.dppass.core.JsonObject? =
-        readVerified(context, Kind.SERVER)?.let { raw ->
+        portableServerPrior(directory(context), nowMillis)
+
+    internal fun portableServerPrior(directory: File, nowMillis: Long): com.dpsmpx.dppass.core.JsonObject? =
+        readVerified(directory, Kind.SERVER)?.let { raw ->
             try {
                 com.dpsmpx.dppass.connection.PortableServerPrior.project(raw, nowMillis)
             } finally {
