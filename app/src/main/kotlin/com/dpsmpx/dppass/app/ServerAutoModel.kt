@@ -317,6 +317,10 @@ object ServerAutoModel {
                 model.put("sparse", weights).put("sparse_recency", recency)
             }
             model.put("observations", ModelNumericFields.addObservations(model.optLong("observations", 0), learned))
+            // Persist provenance with the exact trained snapshot, not with a
+            // regenerated model or a failed/stale training transaction.
+            val trainedMillis = System.currentTimeMillis()
+            if (trainedMillis > 0) model.put("trained_millis", trainedMillis) else model.remove("trained_millis")
             // Revalidate and atomically persist only the numeric model,
             // not the server IDs or training examples.
             val updated = model.toString().encodeToByteArray()

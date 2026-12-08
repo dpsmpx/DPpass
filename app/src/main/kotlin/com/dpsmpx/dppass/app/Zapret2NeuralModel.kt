@@ -190,6 +190,10 @@ object Zapret2NeuralModel {
             if (obj.has("observations") && !ModelNumericFields.observation(obj.get("observations"))) {
                 return@runCatching false
             }
+            if (obj.has("trained_millis")) {
+                if (kind != Kind.SERVER || (ModelNumericFields.integer(obj.get("trained_millis")) ?: 0L) <= 0L ||
+                    (ModelNumericFields.integer(obj.opt("observations")) ?: 0L) <= 0L) return@runCatching false
+            }
             val budget = ModelNumericFields.integer(obj.get("parameters")) ?: return@runCatching false
             val used = denseCount(kind, h.length(), deep.length())
             if (budget !in used..MAX_PARAMETERS ||
@@ -260,6 +264,16 @@ object Zapret2NeuralModel {
     internal fun readVerified(directory: File, kind: Kind): ByteArray? =
         synchronized(storageGuard) {
             ModelSnapshotFile.readBounded(file(directory, kind), MAX_BYTES)?.takeIf { verify(it, kind) }
+        }
+
+    /** Projection only: no export, file write, install or network activity. */
+    internal fun portableServerPrior(context: Context, nowMillis: Long): com.dpsmpx.dppass.core.JsonObject? =
+        readVerified(context, Kind.SERVER)?.let { raw ->
+            try {
+                com.dpsmpx.dppass.connection.PortableServerPrior.project(raw, nowMillis)
+            } finally {
+                raw.fill(0)
+            }
         }
 
     internal data class StrategyStatus(
