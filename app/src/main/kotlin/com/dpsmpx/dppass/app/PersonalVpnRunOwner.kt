@@ -59,7 +59,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
                 PersonalVpnClientConfig.encode(it).valueOrNull() == null ||
                 (listenIpv4 != null && it.endpoint != listenIpv4) } == true ||
             broker != null || PersonalVpnRelayHttps.create(relay.origin, relay.capability) == null ||
-            relay.recovery?.let { it.reveal() == relay.capability.reveal() ||
+            relay.recovery?.let { it == relay.capability ||
                 !PersonalVpnRendezvousBrokerHttps.validConfiguration(relay.origin, it) } == true)) return null
         return Request(UUID.randomUUID().toString(), port, dns, now(), listenIpv4, additionalTargets.toList(), broker, relay).also {
             current = it

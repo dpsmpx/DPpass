@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.connection
 
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.config.ConfigLoader
 import com.dpsmpx.dppass.config.ConfigWriter
@@ -194,7 +195,7 @@ object PortableSubscriptionArchive {
         preferences: PortablePreferences? = null,
         advisor: PortableAdvisor? = null,
         serverPrior: JsonObject? = null,
-        nowMillis: Long = System.currentTimeMillis(),
+        nowMillis: Long = Clock.SYSTEM.nowMillis(),
         contextPriors: Map<PortableContextPrior.Executor, JsonObject> = emptyMap(),
     ): Outcome<ByteArray> {
         return try {

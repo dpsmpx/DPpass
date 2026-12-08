@@ -117,10 +117,7 @@ internal class RelayTlsServer private constructor(
                 }
                 // Connection reuse is explicitly requested and bound to
                 // the first role; every operation still authenticates.
-                if (role != null && !java.security.MessageDigest.isEqual(
-                        checkNotNull(role).reveal().encodeToByteArray(), request.credential.reveal().encodeToByteArray(),
-                    )
-                ) {
+                if (role != null && !checkNotNull(role).matchesCredential(request.credential)) {
                     respond(ssl, 403, ByteArray(0))
                     return
                 }

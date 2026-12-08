@@ -8,6 +8,7 @@ import android.text.InputType
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ScrollView
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.ui.Ui
 import com.dpsmpx.dppass.connection.PortableContextPrior
@@ -94,7 +95,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         host.scope.launch {
             val available = try {
                 withContext(Dispatchers.IO) {
-                    val now = System.currentTimeMillis()
+                    val now = Clock.SYSTEM.nowMillis()
                     ModelAvailability(Zapret2NeuralModel.portableServerPrior(host, now) != null,
                         contextModels.filter { Zapret2NeuralModel.portableContextPrior(host, it.kind, now) != null }
                             .map { it.executor }.toSet())
@@ -205,7 +206,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         host.scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val now = System.currentTimeMillis()
+                    val now = Clock.SYSTEM.nowMillis()
                     val prior = if (includeServerPrior) {
                         Zapret2NeuralModel.portableServerPrior(host, now)
                             ?: return@withContext Outcome.failure(com.dpsmpx.dppass.diagnostics.DiagCode.STORAGE_WRITE_FAILED,
@@ -381,7 +382,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
             val counts = try {
                 withContext(Dispatchers.IO) {
                     preview.contextPriorHeadCount(model.executor) to
-                        preview.contextPriorFreshHeadCount(model.executor, System.currentTimeMillis())
+                        preview.contextPriorFreshHeadCount(model.executor, Clock.SYSTEM.nowMillis())
                 }
             } finally {
                 busy = false
@@ -403,7 +404,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
                             try {
                                 val ok = withContext(NonCancellable + Dispatchers.IO) {
                                     try {
-                                        Zapret2NeuralModel.installPortableContextPrior(host, model.kind, preview, System.currentTimeMillis())
+                                        Zapret2NeuralModel.installPortableContextPrior(host, model.kind, preview, Clock.SYSTEM.nowMillis())
                                     } finally {
                                         AppGraph.storageRecovery.releaseArchiveImport()
                                     }
@@ -425,7 +426,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
     private fun previewServerPrior(preview: PortableSubscriptionPreview) {
         val graph = host.graph ?: return failure()
         val trained = preview.serverPriorTrainedMillis ?: return failure()
-        if (!preview.serverPriorIsFresh(System.currentTimeMillis())) {
+        if (!preview.serverPriorIsFresh(Clock.SYSTEM.nowMillis())) {
             host.toast(host.getString(R.string.portable_advisor_stale))
             return
         }
@@ -442,7 +443,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
                         try {
                             val ok = withContext(NonCancellable + Dispatchers.IO) {
                                 try {
-                                    Zapret2NeuralModel.installPortableServerPrior(host, preview, System.currentTimeMillis())
+                                    Zapret2NeuralModel.installPortableServerPrior(host, preview, Clock.SYSTEM.nowMillis())
                                 } finally {
                                     AppGraph.storageRecovery.releaseArchiveImport()
                                 }

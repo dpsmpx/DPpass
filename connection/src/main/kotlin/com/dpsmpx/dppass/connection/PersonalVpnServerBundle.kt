@@ -85,7 +85,7 @@ object PersonalVpnServerBundle {
 
     private fun valid(origin: String, capability: Secret, recovery: Secret?): Boolean =
         PersonalVpnRelayHttps.create(origin, capability) != null &&
-            (recovery == null || (recovery.reveal() != capability.reveal() &&
+            (recovery == null || (recovery != capability &&
                 PersonalVpnRendezvousBrokerHttps.validConfiguration(origin, recovery)))
 
     private fun refused() = Outcome.failure(DiagCode.PAIRING_REFUSED, "пакет сервера личного VPN не подтверждён")

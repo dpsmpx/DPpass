@@ -21,7 +21,7 @@ internal class PersonalVpnClientStartTickets(private val now: () -> Long) {
                 recovery: Secret? = null, returnDirect: Boolean = false,
             ): RelayOptions? =
                 if (PersonalVpnRelayHttps.create(origin, capability) != null && (!returnDirect || recovery != null) &&
-                    (recovery == null || (recovery.reveal() != capability.reveal() &&
+                    (recovery == null || (recovery != capability &&
                         PersonalVpnRendezvousBrokerHttps.validConfiguration(origin, recovery))))
                     RelayOptions(origin, capability, persistent, directFirst, recovery, returnDirect) else null
         }

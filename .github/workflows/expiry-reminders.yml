@@ -22,5 +22,11 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # Isolate the Android/JVM dependency set from partial caches of other jobs.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            **/libs.versions.toml
+            .github/workflows/expiry-reminders.yml
       - name: Verify reminder and snooze ownership
         run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test --tests 'com.dpsmpx.dppass.subscriptions.Expiry*Test' :app:testDebugUnitTest --tests com.dpsmpx.dppass.app.SubscriptionJobOwnershipTest

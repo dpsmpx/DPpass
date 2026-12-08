@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.connection
 
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
 import com.dpsmpx.dppass.diagnostics.Secret
 import java.io.BufferedInputStream
@@ -84,7 +85,7 @@ class PersonalVpnRelayPersistent private constructor(
             throw IOException("relay socket already owned")
         }
         if (!live() || socket.isConnected || socket.isClosed) throw IOException("invalid relay socket")
-        openedAt = System.nanoTime()
+        openedAt = Clock.MONOTONIC.nowMillis()
         socket.connect(InetSocketAddress(address, port), 3_000)
         socket.tcpNoDelay = lowLatency
         socket.soTimeout = 12_000
@@ -102,7 +103,7 @@ class PersonalVpnRelayPersistent private constructor(
         if (!live()) { close(); return null }
         // Rotate at a confirmed operation boundary before the server's 10s
         // hard connection lifetime, not after a failed in-flight operation.
-        if (tls != null && System.nanoTime() - openedAt >= TimeUnit.SECONDS.toNanos(6)) disconnect()
+        if (tls != null && Clock.MONOTONIC.nowMillis() - openedAt >= TimeUnit.SECONDS.toMillis(6)) disconnect()
         val expired = AtomicBoolean(false)
         val timer = deadlines.schedule({
             expired.set(true)
