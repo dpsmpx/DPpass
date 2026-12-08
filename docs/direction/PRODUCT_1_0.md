@@ -723,6 +723,15 @@ clear/reset приостанавливает авто в текущем проц
 
 ## B4 — прозрачная раздача VPN через Wi-Fi
 
+B4.8: привязка полевого журнала к локальному APK и заявленному SDK.
+CLI формирует валидный v1 шаблон с SHA-256 и всеми not_tested,
+проверяет файл повторно при сводке, MATCH/NOT_CHECKED раздельно,
+несовпадение блокирует отчёт. Общий bounded regular-file hash helper
+из B5 без распаковки или запуска. Тесты CLI и отказов, device-resources
+CI. Это не проверка установленного APK, подписи, сетевого трафика или
+подтверждение готовности B4. 6346396 — 5/5 PASS; физическая приёмка
+B2/B4 открыта.
+
 B4.1 (сверка PR #201): существующий D-120 содержит ROOT claim/interlock,
 local-only AP, TUN handoff, ingress, DNS, IPv6/forward guards, egress,
 health/cleanup и RootHotspotManual device suite. Read-only наблюдения
