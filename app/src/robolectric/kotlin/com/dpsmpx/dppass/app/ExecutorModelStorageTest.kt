@@ -74,6 +74,33 @@ class ExecutorModelStorageTest {
         }
     }
 
+    @Test fun strategyContextProvenanceIsOptionalStrictAndExecutorScoped() = withDirectory { directory ->
+        for (kind in listOf(Kind.STRATEGY, Kind.ROOT_SOCKET)) {
+            val initial = Zapret2NeuralModel.build(kind, 32)
+            assertTrue(Zapret2NeuralModel.store(directory, kind, initial))
+            val local = JSONObject(initial.decodeToString()).apply {
+                put("observations", 1)
+                getJSONArray("context_observations").put(0, 1)
+                put("context_trained_millis", JSONArray("[1000,0,0,0,0,0,0,0,0]"))
+            }
+            val raw = local.toString().encodeToByteArray()
+            assertTrue(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, raw, initial))
+            val legacy = JSONObject(raw.decodeToString()).apply { remove("context_trained_millis") }.toString().encodeToByteArray()
+            assertFalse(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, legacy, raw))
+            for (bad in listOf("[]", "[1000,1,0,0,0,0,0,0,0]", "[-1,0,0,0,0,0,0,0,0]",
+                "[1.5,0,0,0,0,0,0,0,0]", "[null,0,0,0,0,0,0,0,0]", "[\"1000\",0,0,0,0,0,0,0,0]")) {
+                val changed = JSONObject(raw.decodeToString()).put("context_trained_millis", JSONArray(bad))
+                assertFalse(Zapret2NeuralModel.verify(changed.toString().encodeToByteArray(), kind))
+            }
+            assertContentEquals(raw, Zapret2NeuralModel.readVerified(directory, kind))
+        }
+        for (kind in listOf(Kind.SERVER, Kind.ROOT_PACKET)) {
+            val raw = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString())
+                .put("context_trained_millis", JSONArray("[0,0,0,0,0,0,0,0,0]")).toString().encodeToByteArray()
+            assertFalse(Zapret2NeuralModel.verify(raw, kind))
+        }
+    }
+
     @Test fun persistedServerTrainingProvenanceEnablesVerifiedExportOnly() = withDirectory { directory ->
         val kind = Kind.SERVER
         val initial = Zapret2NeuralModel.build(kind, 32)

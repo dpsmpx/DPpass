@@ -18,13 +18,13 @@ func checkModelJSON(raw []byte, allowHTML bool) error {
     if len(raw)==0 || len(raw)>adaptiveNNMaxBytes || !utf8.Valid(raw) {return invalid}
     d:=json.NewDecoder(bytes.NewReader(raw))
     d.UseNumber()
-    var value func(int) error
-    value=func(depth int) error {
+    var value func(int, bool) error
+    value=func(depth int, allowNull bool) error {
         if depth>4 {return invalid}
         tok,err:=d.Token()
         if err!=nil {return invalid}
         if depth==0 && tok!=json.Delim('{') {return invalid}
-        if tok==nil && depth!=1 {return invalid}
+        if tok==nil && (depth!=1 || !allowNull) {return invalid}
         switch tok {
         case json.Delim('{'):
             seen:=make(map[string]struct{})
@@ -35,18 +35,18 @@ func checkModelJSON(raw []byte, allowHTML bool) error {
                 if _,ok:=seen[name];ok {return invalid}
                 seen[name]=struct{}{}
                 if depth==0 && !modelJSONField(name, allowHTML) {return invalid}
-                if err:=value(depth+1);err!=nil {return err}
+                if err:=value(depth+1, name != "context_trained_millis");err!=nil {return err}
             }
             close,err:=d.Token()
             if err!=nil || close!=json.Delim('}') {return invalid}
         case json.Delim('['):
-            for d.More() {if err:=value(depth+1);err!=nil {return err}}
+            for d.More() {if err:=value(depth+1, false);err!=nil {return err}}
             close,err:=d.Token()
             if err!=nil || close!=json.Delim(']') {return invalid}
         }
         return nil
     }
-    if err:=value(0);err!=nil {return err}
+    if err:=value(0, false);err!=nil {return err}
     if _,err:=d.Token();err!=io.EOF {return invalid}
     return nil
 }
@@ -54,7 +54,7 @@ func checkModelJSON(raw []byte, allowHTML bool) error {
 func modelJSONField(s string, allowHTML bool) bool {
     switch s {
     case "format","parameters","seed","hidden","bias","deep_hidden","deep_bias",
-        "output","output_bias","context_bias","context_observations","sparse","observations":
+        "output","output_bias","context_bias","context_observations","context_trained_millis","sparse","observations":
         return true
     case "verified_html_bias", "verified_html_observations":
         return allowHTML

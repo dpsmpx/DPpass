@@ -19,6 +19,7 @@ import (
     "strconv"
     "strings"
     "sync"
+    "time"
 )
 
 const (
@@ -47,6 +48,8 @@ type adaptiveNNWeights struct {
     OutputBias []float64 `json:"output_bias"`
     ContextBias [][]float64 `json:"context_bias,omitempty"`
     ContextObservations []int `json:"context_observations,omitempty"`
+    // Optional per-head wall-clock provenance; old snapshots have no timestamps.
+    ContextTrainedMillis []int64 `json:"context_trained_millis,omitempty"`
     // Optional fixed-size verified HTML calibration, separate from the
     // historically mixed passive transport MLP and its sparse parameter budget.
     VerifiedHTMLBias [][]float64 `json:"verified_html_bias,omitempty"`
@@ -149,6 +152,17 @@ func parseExecutorAdaptiveNN(raw []byte, executor localdpi.ExecutorKind) (*adapt
         }
         for _, n := range row {
             if !validNNNumber(n) { return nil, errors.New("invalid contextual weight") }
+        }
+    }
+    if w.ContextTrainedMillis != nil {
+        if (executor != localdpi.VPNSocket && executor != localdpi.RootSocket) ||
+            len(w.ContextTrainedMillis) != adaptiveNNContexts {
+            return nil, errors.New("invalid contextual training provenance")
+        }
+        for i, stamp := range w.ContextTrainedMillis {
+            if stamp < 0 || stamp > 0 && w.ContextObservations[i] == 0 {
+                return nil, errors.New("invalid contextual training timestamp")
+            }
         }
     }
     if len(w.VerifiedHTMLBias) != 0 || len(w.VerifiedHTMLObservations) != 0 {
@@ -454,6 +468,12 @@ func (n *adaptiveNeural) learnObservationAtIndex(host string, idx int, downstrea
         w.ContextObservations[context]++
     }
     if w.Observations < 1_000_000_000 { w.Observations++ }
+    if w.ContextTrainedMillis == nil {
+        w.ContextTrainedMillis = make([]int64, adaptiveNNContexts)
+    }
+    // A wall-clock correction must not make a stale prior appear fresh.
+    // Replace only this head's timestamp; do not extend other contexts.
+    w.ContextTrainedMillis[context] = max(int64(0), time.Now().UnixMilli())
     nnLearnSparse(w,context,keys,delta*0.2)
     n.dirty = true
 }

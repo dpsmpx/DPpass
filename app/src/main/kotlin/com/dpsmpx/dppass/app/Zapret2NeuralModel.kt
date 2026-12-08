@@ -210,6 +210,15 @@ object Zapret2NeuralModel {
             ) {
                 return@runCatching false
             }
+            if (obj.has("context_trained_millis")) {
+                if (kind != Kind.STRATEGY && kind != Kind.ROOT_SOCKET) return@runCatching false
+                val timestamps = obj.getJSONArray("context_trained_millis")
+                if (timestamps.length() != kind.contexts) return@runCatching false
+                for (i in 0 until kind.contexts) {
+                    val trained = ModelNumericFields.integer(timestamps.get(i)) ?: return@runCatching false
+                    if (trained < 0 || (trained > 0 && counts.getLong(i) == 0L)) return@runCatching false
+                }
+            }
             // The optional, fixed 3×6 HTML calibration is separate from the
             // MLP parameter budget.
             if (obj.has("verified_html_bias") || obj.has("verified_html_observations")) {
@@ -370,6 +379,7 @@ object Zapret2NeuralModel {
             observations = model.optLong("observations", 0),
             contextCounts = counts("context_observations"),
             calibrationCounts = counts("verified_html_observations"),
+            contextualProvenance = model.has("context_trained_millis"),
         )
     }
 
