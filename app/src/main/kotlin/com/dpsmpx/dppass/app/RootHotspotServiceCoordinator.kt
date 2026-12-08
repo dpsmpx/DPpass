@@ -32,15 +32,23 @@ internal class RootHotspotServiceCoordinator(
         mode: RootHotspotAdmission.Mode,
         completed: () -> Unit,
         factory: (RootHotspotLifecycle.Request) -> RootHotspotServiceOwner.Runtime,
+    ): Boolean = startAtEpoch(mode, null, completed, factory)
+
+    fun startAtEpoch(
+        mode: RootHotspotAdmission.Mode,
+        expectedIdleEpoch: Long?,
+        completed: () -> Unit,
+        factory: (RootHotspotLifecycle.Request) -> RootHotspotServiceOwner.Runtime,
     ): Boolean {
         synchronized(monitor) {
-            if (queuedStart || owner.snapshot().state != RootHotspotServiceOwner.State.IDLE) return false
+            val epoch = owner.idleEpoch() ?: return false
+            if (queuedStart || (expectedIdleEpoch != null && expectedIdleEpoch != epoch)) return false
             queuedStart = true
         }
         return try {
             worker.execute {
                 try {
-                    val result = owner.start(mode) { request ->
+                    val result = owner.startAtEpoch(mode, expectedIdleEpoch) { request ->
                         report() // STARTING, before runtime construction or AP dispatch
                         factory(request)
                     }

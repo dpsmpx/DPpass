@@ -114,6 +114,24 @@ class RootHotspotServiceCoordinatorTest {
         assertTrue(f.worker.timers.isEmpty())
     }
 
+    @Test fun queuedStartCannotCrossAnInterveningOwnerGeneration() {
+        val f = Fixture()
+        var completed = false
+        assertTrue(f.host.startAtEpoch(RootHotspotAdmission.Mode.VPN, 0, { completed = true }) {
+            error("stale factory")
+        })
+        assertEquals(RootHotspotServiceOwner.Result.REFUSED,
+            f.owner.start(RootHotspotAdmission.Mode.VPN) { RootHotspotUnstartedRuntime })
+        assertEquals(1L, f.owner.idleEpoch())
+        f.worker.next()
+        assertTrue(completed)
+        assertTrue(f.worker.timers.isEmpty())
+        assertFalse(f.host.startAtEpoch(RootHotspotAdmission.Mode.VPN, 0, {}) { error("stale epoch") })
+        assertTrue(f.start())
+        f.worker.next()
+        assertEquals(1, f.runtime.starts)
+    }
+
     @Test fun schedulerFailureNeverPublishesReady() {
         val f = Fixture()
         f.worker.rejectTimers = true

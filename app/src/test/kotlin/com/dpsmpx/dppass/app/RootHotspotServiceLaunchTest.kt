@@ -13,28 +13,53 @@ class RootHotspotServiceLaunchTest {
         error("ticket store must not invoke factory")
     }
 
+    private val fence = RootHotspotServiceLaunch.Fence(TunnelState.StatusSnapshot(TunnelStatus.Idle, 1), 0)
+
     @Test fun ticketIsSingleUseAndWrongIdCannotConsumeIt() {
         val tickets = RootHotspotServiceLaunch { 10L }
-        val id = checkNotNull(tickets.offer(command))
-        assertNull(tickets.offer(command))
-        assertNull(tickets.take("wrong"))
-        assertSame(command, tickets.take(id))
-        assertNull(tickets.take(id))
-        assertNotNull(tickets.offer(command))
+        val id = checkNotNull(tickets.offer(command, fence))
+        assertNull(tickets.offer(command, fence))
+        assertNull(tickets.take("wrong", fence))
+        assertSame(command, tickets.take(id, fence)?.command)
+        assertNull(tickets.take(id, fence))
+        assertNotNull(tickets.offer(command, fence))
     }
 
     @Test fun expirationAndRevocationDoNotAffectReplacement() {
         var time = 0L
         val tickets = RootHotspotServiceLaunch { time }
-        val old = checkNotNull(tickets.offer(command))
+        val old = checkNotNull(tickets.offer(command, fence))
         time = 30_000L
-        val fresh = checkNotNull(tickets.offer(command))
+        val fresh = checkNotNull(tickets.offer(command, fence))
         tickets.revoke(old)
-        assertNull(tickets.take(old))
-        assertSame(command, tickets.take(fresh))
-        val revoked = checkNotNull(tickets.offer(command))
+        assertNull(tickets.take(old, fence))
+        assertSame(command, tickets.take(fresh, fence)?.command)
+        val revoked = checkNotNull(tickets.offer(command, fence))
         tickets.revoke(revoked)
-        assertNull(tickets.take(revoked))
+        assertNull(tickets.take(revoked, fence))
+    }
+
+    @Test fun tunnelOrOwnerAbaConsumesStaleTicketWithoutFactory() {
+        val tickets = RootHotspotServiceLaunch { 10L }
+        val id = checkNotNull(tickets.offer(command, fence))
+        val changedTunnel = fence.copy(tunnel = fence.tunnel.copy(revision = 2))
+        assertNull(tickets.take(id, changedTunnel))
+        assertNull(tickets.take(id, fence))
+        val next = checkNotNull(tickets.offer(command, fence))
+        assertNull(tickets.take(next, fence.copy(ownerEpoch = 1)))
+        assertNull(tickets.take(next, fence))
+    }
+
+    @Test fun acceptedTicketRetainsOriginalDeadlineWhileQueued() {
+        var time = 10L
+        val tickets = RootHotspotServiceLaunch { time }
+        val id = checkNotNull(tickets.offer(command, fence))
+        time = 20_000L
+        val accepted = checkNotNull(tickets.take(id, fence))
+        assertTrue(accepted.current(fence.tunnel, 30_009L))
+        assertFalse(accepted.current(fence.tunnel, 30_010L))
+        assertFalse(accepted.current(fence.tunnel, 9L))
+        assertFalse(accepted.current(fence.tunnel.copy(revision = 2), 20_000L))
     }
 
     @Test fun destroyedBeforeWorkerBindingCannotAcquireSession() {

@@ -38,9 +38,18 @@ internal class RootHotspotServiceOwner {
     fun start(
         mode: RootHotspotAdmission.Mode,
         factory: (RootHotspotLifecycle.Request) -> Runtime,
+    ): Result = startAtEpoch(mode, null, factory)
+
+    /** Atomically reject stale queued commands, even after an intervening
+     * session returned to IDLE. No factory is constructed on refusal. */
+    fun startAtEpoch(
+        mode: RootHotspotAdmission.Mode,
+        expectedIdleEpoch: Long?,
+        factory: (RootHotspotLifecycle.Request) -> Runtime,
     ): Result {
         val operation = synchronized(monitor) {
             if (owner != null) return Result.BUSY
+            if (expectedIdleEpoch != null && expectedIdleEpoch != generation) return Result.STALE
             check(generation < Long.MAX_VALUE)
             Owner(RootHotspotLifecycle.Request(++generation, mode)).also {
                 owner = it
