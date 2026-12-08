@@ -137,6 +137,50 @@ class ExternalOutboundsTest {
     }
 
     @Test
+    fun xrayDefaultAccountMetadataKeepsCanonicalIdentityAcrossSupportedShapes() {
+        val accountLabel = "private-label@example.test"
+        val plain = listOf(
+            """{"protocol":"vless","settings":{"address":"192.0.2.10","port":443,"id":"00000000-0000-4000-8000-000000000011","encryption":"none"},"streamSettings":{"security":"tls","tlsSettings":{"serverName":"example.com"}}}""",
+            """{"protocol":"trojan","settings":{"address":"192.0.2.11","port":443,"password":"test-password"},"streamSettings":{"security":"tls","tlsSettings":{"serverName":"example.com"}}}""",
+            """{"protocol":"shadowsocks","settings":{"address":"192.0.2.12","port":8388,"method":"aes-256-gcm","password":"test-password"}}""",
+            """{"protocol":"socks","settings":{"address":"192.0.2.13","port":1080,"user":"test-user","pass":"test-password"}}""",
+            """{"protocol":"http","settings":{"address":"192.0.2.14","port":8080,"user":"test-user","pass":"test-password"}}""",
+            """{"protocol":"http","settings":{"address":"192.0.2.15","port":443,"user":"test-user","pass":"test-password"},"streamSettings":{"security":"tls","tlsSettings":{"serverName":"example.com"}}}""",
+        )
+        val withMetadata = plain.mapIndexed { index, text ->
+            val extras = if (index == 0) ""","level":0""" else ",\"level\":0,\"email\":\"$accountLabel\""
+            val end = text.indexOf('}', text.indexOf("\"settings\""))
+            text.substring(0, end) + extras + text.substring(end)
+        }
+        val baseline = PayloadDecoder.decode(document(*plain.toTypedArray()).toByteArray(), "s", 10).valueOrNull()!!
+        assertEquals(plain.size, baseline.profiles.size)
+        val decoded = PayloadDecoder.decode(document(*withMetadata.toTypedArray()).toByteArray(), "s", 10)
+        assertEquals(baseline, decoded.valueOrNull())
+        assertFalse(decoded.toString().contains(accountLabel))
+        val legacy = """{"protocol":"socks","settings":{"servers":[{"address":"192.0.2.13","port":1080,"users":[{"user":"test-user","pass":"test-password","level":0,"email":"$accountLabel"}]}]}}"""
+        assertEquals(baseline.profiles[3], PayloadDecoder.decode(document(legacy).toByteArray(), "s", 10).valueOrNull()!!.profiles.single())
+    }
+
+    @Test
+    fun xrayAccountMetadataNeverImportsNonDefaultPolicyOrUnknownOptions() {
+        val valid = """{"protocol":"socks","settings":{"address":"192.0.2.13","port":1080,"user":"test-user","pass":"test-password"}}"""
+        val invalid = listOf(
+            ""","level":1""",
+            ""","level":"0"""",
+            ""","level":null""",
+            ""","email":42""",
+            ""","email":"private\u0000label"""",
+            ""","headers":{"X-Test":"private-value"}""",
+            ""","version":"4a"""",
+        ).map { extra -> valid.dropLast(2) + extra + "}}" }
+        val result = PayloadDecoder.decode(document(*(invalid + valid).toTypedArray()).toByteArray(), "s", 20)
+        assertEquals(listOf("outbounds[${invalid.size}]"), result.valueOrNull()!!.paths)
+        assertEquals(invalid.size, result.diagnostics.count { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED })
+        assertFalse(result.diagnostics.toString().contains("private-value"))
+        assertFalse(result.diagnostics.toString().contains("private"))
+    }
+
+    @Test
     fun classicShadowsocksFromBothJsonDialectsAndClash() {
         val xray = """{"protocol":"shadowsocks","settings":{"address":"192.0.2.13","port":8388,"method":"aes-256-gcm","password":"test-password:with-colon"}}"""
         val sing = """{"type":"shadowsocks","server":"192.0.2.13","server_port":8388,"method":"aes-256-gcm","password":"test-password:with-colon"}"""

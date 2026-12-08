@@ -223,7 +223,8 @@ internal object ExternalOutbounds {
                     require(user.required("encryption") == "none")
                     user.string("flow")?.let { q["flow"] = it }
                 } else {
-                    settings.only("address", "port", "id", "encryption", "flow")
+                    settings.only("address", "port", "id", "encryption", "flow", "level")
+                    require(settings["level"] in setOf(null, JsonNumber("0")))
                     server = settings
                     password = settings.required("id")
                     require(settings.required("encryption") == "none")
@@ -238,10 +239,12 @@ internal object ExternalOutbounds {
                     settings
                 }
                 if (protocol == "trojan") {
-                    server.only("address", "port", "password")
+                    server.only("address", "port", "password", "level", "email")
+                    server.defaultAccountMetadata()
                     password = server.required("password")
                 } else {
-                    server.only("address", "port", "password", "method")
+                    server.only("address", "port", "password", "method", "level", "email")
+                    server.defaultAccountMetadata()
                     password = server.required("method") + ":" + server.required("password")
                 }
             }
@@ -356,7 +359,8 @@ internal object ExternalOutbounds {
         val server: JsonObject
         val account: JsonObject
         if (settings["servers"] == null) {
-            settings.only("address", "port", "user", "pass")
+            settings.only("address", "port", "user", "pass", "level", "email")
+            settings.defaultAccountMetadata()
             server = settings
             account = settings
         } else {
@@ -367,8 +371,8 @@ internal object ExternalOutbounds {
                 Json.obj()
             } else {
                 server.single("users").also {
-                    it.only("user", "pass", "level")
-                    require(it["level"] in setOf(null, JsonNumber("0")))
+                    it.only("user", "pass", "level", "email")
+                    it.defaultAccountMetadata()
                     it.required("user")
                     it.required("pass")
                 }
@@ -677,6 +681,14 @@ internal object ExternalOutbounds {
 
     private fun JsonObject.string(key: String): String? =
         this[key]?.let { requireNotNull(it as? JsonString).value.also { value -> require(value.length <= 4096) } }
+
+    /** Only the upstream default local policy is representable. Email is
+     * an optional local account label, not a credential or profile identity;
+     * validate its shape and never transfer it into the canonical URI. */
+    private fun JsonObject.defaultAccountMetadata() {
+        require(this["level"] in setOf(null, JsonNumber("0")))
+        string("email")?.let { require(it.none { char -> char.isISOControl() }) }
+    }
 
     private fun JsonObject.required(key: String): String = requireNotNull(string(key)).also { require(it.isNotEmpty()) }
 
