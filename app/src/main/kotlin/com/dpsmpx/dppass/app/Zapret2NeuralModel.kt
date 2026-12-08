@@ -219,6 +219,29 @@ object Zapret2NeuralModel {
                     if (trained < 0 || (trained > 0 && counts.getLong(i) == 0L)) return@runCatching false
                 }
             }
+            if (obj.has("portable_context_bias") || obj.has("portable_context_trained_millis")) {
+                val executor = portableContextExecutor(kind) ?: return@runCatching false
+                val imported = obj.getJSONArray("portable_context_bias")
+                val timestamps = obj.getJSONArray("portable_context_trained_millis")
+                if (imported.length() != kind.contexts || timestamps.length() != kind.contexts) return@runCatching false
+                var any = false
+                for (i in 0 until kind.contexts) {
+                    val trained = ModelNumericFields.integer(timestamps.get(i)) ?: return@runCatching false
+                    val row = imported.getJSONArray(i)
+                    if (trained < 0 || !valid(row, kind.contextHeadWidth)) return@runCatching false
+                    var nonzero = false
+                    for (j in 0 until row.length()) {
+                        val value = row.getDouble(j)
+                        if (kotlin.math.abs(value) > 1.0 ||
+                            (value != 0.0 && !com.dpsmpx.dppass.connection.PortableContextPrior.allowedCoefficient(executor, i, j))
+                        ) return@runCatching false
+                        nonzero = nonzero || value != 0.0
+                    }
+                    if (nonzero != (trained > 0)) return@runCatching false
+                    any = any || nonzero
+                }
+                if (!any) return@runCatching false
+            }
             // The optional, fixed 3×6 HTML calibration is separate from the
             // MLP parameter budget.
             if (obj.has("verified_html_bias") || obj.has("verified_html_observations")) {
@@ -417,6 +440,22 @@ object Zapret2NeuralModel {
         )
     }
 
+    /** Compare immutable imported residuals numerically (Go may reformat JSON). */
+    private fun samePortableContext(before: JSONObject, after: JSONObject): Boolean {
+        val key = "portable_context_bias"
+        if (before.has(key) != after.has(key)) return false
+        if (!before.has(key)) return true
+        val a = before.getJSONArray(key)
+        val b = after.getJSONArray(key)
+        val ta = before.getJSONArray("portable_context_trained_millis")
+        val tb = after.getJSONArray("portable_context_trained_millis")
+        return (0 until a.length()).all { i ->
+            val x = a.getJSONArray(i)
+            val y = b.getJSONArray(i)
+            ta.getLong(i) == tb.getLong(i) && (0 until x.length()).all { j -> x.getDouble(j) == y.getDouble(j) }
+        }
+    }
+
     /**
      * JNI snapshots must not overwrite a user-regenerated model. The seed
      * identifies the immutable architecture, whereas learned weights differ.
@@ -435,7 +474,7 @@ object Zapret2NeuralModel {
         val snapshot = JSONObject(raw.decodeToString())
         if (latest.optString("format") != kind.format ||
             snapshot.optString("format") != kind.format ||
-            !stamp(latest).canReplaceWith(stamp(snapshot))
+            !stamp(latest).canReplaceWith(stamp(snapshot)) || !samePortableContext(latest, snapshot)
         ) {
             return@synchronized false
         }

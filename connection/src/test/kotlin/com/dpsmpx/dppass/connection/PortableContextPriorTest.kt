@@ -60,12 +60,17 @@ class PortableContextPriorTest {
         val prior = assertNotNull(PortableContextPrior.project(raw(model(executor, true)), executor, now))
         val baseline = model(executor, false)
         val result = Json.parse(assertNotNull(PortableContextPrior.candidate(prior, executor, raw(baseline), now)).decodeToString()) as JsonObject
-        assertEquals(baseline.fields - "context_bias", result.fields - "context_bias")
-        val rows = (result["context_bias"] as JsonArray).items
+        assertEquals(baseline.fields, result.fields - setOf("portable_context_bias", "portable_context_trained_millis"))
+        val rows = (result["portable_context_bias"] as JsonArray).items
+        assertEquals(ints(listOf(now, 0, now, 0, now, 0, 0, 0, 0)), result["portable_context_trained_millis"])
         assertEquals(JsonNumber("0.5"), (rows[0] as JsonArray).items[9])
         assertEquals(vector(81, 0.0), rows[1])
         assertFalse("context_trained_millis" in result.fields)
         assertNull(PortableContextPrior.project(raw(result), executor, now))
+        // Local evidence alone is transferable, never the imported residual.
+        val learned = JsonObject(result.fields + mapOf("context_observations" to ints(List(9) { 4L }),
+            "context_trained_millis" to ints(List(9) { now }), "observations" to Json.num(36)))
+        assertNull(PortableContextPrior.project(raw(learned), executor, now))
         assertNull(PortableContextPrior.candidate(prior, executor, raw(model(executor, true)), now))
         assertNull(PortableContextPrior.candidate(prior, Executor.ROOT_SOCKET, raw(model(Executor.ROOT_SOCKET, false)), now))
         assertNull(PortableContextPrior.candidate(prior, executor, raw(baseline), now + PortableContextPrior.MAX_AGE_MILLIS + 1))

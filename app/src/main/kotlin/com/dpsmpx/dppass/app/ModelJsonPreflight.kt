@@ -9,7 +9,7 @@ internal object ModelJsonPreflight {
         "format", "parameters", "seed", "hidden", "bias", "deep_hidden", "deep_bias",
         "output", "output_bias", "context_bias", "context_observations",
         "verified_html_bias", "verified_html_observations", "sparse", "sparse_recency", "observations",
-        "trained_millis", "context_trained_millis",
+        "trained_millis", "context_trained_millis", "portable_context_bias", "portable_context_trained_millis",
     )
 
     fun accepts(raw: ByteArray, maxBytes: Int, topLevelFields: Set<String> = fields): Boolean {

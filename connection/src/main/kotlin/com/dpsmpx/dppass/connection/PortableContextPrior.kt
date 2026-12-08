@@ -39,7 +39,8 @@ object PortableContextPrior {
 
     // Slot ordering is part of the schema, not inferred from vector length.
     // Context order MOBILE/WIFI/OTHER, each TLS/HTTP/QUIC.
-    private fun allowed(executor: Executor, context: Int, offset: Int): Boolean {
+    fun allowedCoefficient(executor: Executor, context: Int, offset: Int): Boolean {
+        if (context !in 0 until CONTEXTS || offset !in 0 until WIDTH) return false
         val slot = offset / TERMS
         val term = offset % TERMS
         // Exclude IPv6, hostname-shape and service-specific feature terms.
@@ -79,7 +80,7 @@ object PortableContextPrior {
             require(trained > 0)
             val weights = array(row["weights"]).map(::number)
             require(weights.size == WIDTH && weights.any { it != 0.0 })
-            require(weights.indices.all { allowed(executor, previous, it) || weights[it] == 0.0 })
+            require(weights.indices.all { allowedCoefficient(executor, previous, it) || weights[it] == 0.0 })
             Head(previous, trained, weights)
         }
         require(Json.write(prior, pretty = false).encodeToByteArray().size <= MAX_BYTES)
@@ -102,7 +103,7 @@ object PortableContextPrior {
             val weights = array(row).map(::number)
             require(weights.size == WIDTH)
             if (!fresh(stamps[context], nowMillis)) return@mapIndexedNotNull null
-            val clean = weights.mapIndexed { i, value -> if (allowed(executor, context, i)) value else 0.0 }
+            val clean = weights.mapIndexed { i, value -> if (allowedCoefficient(executor, context, i)) value else 0.0 }
             if (clean.all { it == 0.0 }) return@mapIndexedNotNull null
             Json.obj("context" to Json.num(context), "trained_millis" to Json.num(stamps[context]), "weights" to vector(clean))
         }
@@ -116,8 +117,8 @@ object PortableContextPrior {
     /**
      * Candidate only. A caller supplies a freshly generated, independently
      * verified baseline of the exact executor. No model file is modified.
-     * VPN ranking may use a cold prior before local evidence; the eventual
-     * installation policy must explicitly address that behavior.
+     * Separate immutable residuals are admitted at inference only after
+     * four local observations in the same context and before expiry.
      */
     fun candidate(prior: JsonObject, executor: Executor, baseline: ByteArray, nowMillis: Long): ByteArray? = runCatching {
         val heads = parse(prior, executor).filter { fresh(it.trained, nowMillis) }
@@ -135,12 +136,15 @@ object PortableContextPrior {
             val weights = array(row)
             weights.size == WIDTH && weights.all { number(it) == 0.0 }
         })
-        val byContext = heads.associateBy { it.index }
+        val byContext = heads.filter { head -> head.weights.any { it * PortableServerPrior.WARM_START_FACTOR != 0.0 } }.associateBy { it.index }
+        require(byContext.isNotEmpty())
         val result = JsonArray(List(CONTEXTS) { index ->
             val head = byContext[index]
             vector(head?.weights?.map { it * PortableServerPrior.WARM_START_FACTOR } ?: List(WIDTH) { 0.0 })
         })
-        Json.write(JsonObject(local.fields + ("context_bias" to result)), pretty = false).encodeToByteArray()
+        val timestamps = JsonArray(List(CONTEXTS) { Json.num(byContext[it]?.trained ?: 0L) })
+        Json.write(JsonObject(local.fields + mapOf("portable_context_bias" to result,
+            "portable_context_trained_millis" to timestamps)), pretty = false).encodeToByteArray()
             .also { require(it.size <= PortableServerPrior.MAX_BYTES) }
     }.getOrNull()
 }

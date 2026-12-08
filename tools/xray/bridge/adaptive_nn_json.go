@@ -35,7 +35,7 @@ func checkModelJSON(raw []byte, allowHTML bool) error {
                 if _,ok:=seen[name];ok {return invalid}
                 seen[name]=struct{}{}
                 if depth==0 && !modelJSONField(name, allowHTML) {return invalid}
-                if err:=value(depth+1, name != "context_trained_millis");err!=nil {return err}
+                if err:=value(depth+1, name != "context_trained_millis" && name != "portable_context_bias" && name != "portable_context_trained_millis");err!=nil {return err}
             }
             close,err:=d.Token()
             if err!=nil || close!=json.Delim('}') {return invalid}
@@ -54,7 +54,7 @@ func checkModelJSON(raw []byte, allowHTML bool) error {
 func modelJSONField(s string, allowHTML bool) bool {
     switch s {
     case "format","parameters","seed","hidden","bias","deep_hidden","deep_bias",
-        "output","output_bias","context_bias","context_observations","context_trained_millis","sparse","observations":
+        "output","output_bias","context_bias","context_observations","context_trained_millis","portable_context_bias","portable_context_trained_millis","sparse","observations":
         return true
     case "verified_html_bias", "verified_html_observations":
         return allowHTML

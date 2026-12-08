@@ -50,6 +50,9 @@ type adaptiveNNWeights struct {
     ContextObservations []int `json:"context_observations,omitempty"`
     // Optional per-head wall-clock provenance; old snapshots have no timestamps.
     ContextTrainedMillis []int64 `json:"context_trained_millis,omitempty"`
+    // Immutable imported residuals, separate from local training and budget.
+    PortableContextBias [][]float64 `json:"portable_context_bias,omitempty"`
+    PortableContextTrainedMillis []int64 `json:"portable_context_trained_millis,omitempty"`
     // Optional fixed-size verified HTML calibration, separate from the
     // historically mixed passive transport MLP and its sparse parameter budget.
     VerifiedHTMLBias [][]float64 `json:"verified_html_bias,omitempty"`
@@ -165,6 +168,7 @@ func parseExecutorAdaptiveNN(raw []byte, executor localdpi.ExecutorKind) (*adapt
             }
         }
     }
+    if err := validatePortableContext(&w, executor); err != nil { return nil, err }
     if len(w.VerifiedHTMLBias) != 0 || len(w.VerifiedHTMLObservations) != 0 {
         if len(w.VerifiedHTMLBias) != 3 || len(w.VerifiedHTMLObservations) != 3 {
             return nil, errors.New("invalid HTML calibration dimensions")
@@ -410,10 +414,12 @@ func (n *adaptiveNeural) rank(host string, candidates []string, usage map[string
     if n.weights == nil { return "", false }
     best := ""
     bestScore := math.Inf(-1)
+    nowMillis := time.Now().UnixMilli()
     for _, tag := range candidates {
         idx := localdpi.NeuralIndex(tag,nnHostTransport(host))
         if idx < 0 { continue }
         score, _ := nnForward(n.weights, host, idx, quic, n.network)
+        score += portableContextScore(n.weights, host, idx, quic, n.network, nowMillis)
         // This signal proves only a bounded HTML GET for this exact service.
         // It cannot bias unrelated sites, QUIC, plain HTTP or API responses.
         if host == "www.youtube.com" && !quic && idx < localdpi.TCPOutputCount() && len(n.weights.VerifiedHTMLBias) == 3 {

@@ -90,13 +90,44 @@ class ExecutorModelStorageTest {
             val json = JSONObject(candidate.decodeToString())
             assertEquals(0, json.getInt("observations"))
             assertFalse(json.has("context_trained_millis"))
-            assertEquals(0.5, json.getJSONArray("context_bias").getJSONArray(0).getDouble(9))
-            assertEquals(0.0, json.getJSONArray("context_bias").getJSONArray(0).getDouble(13))
+            assertEquals(0.0, json.getJSONArray("context_bias").getJSONArray(0).getDouble(9))
+            assertEquals(0.5, json.getJSONArray("portable_context_bias").getJSONArray(0).getDouble(9))
+            assertEquals(0.0, json.getJSONArray("portable_context_bias").getJSONArray(0).getDouble(13))
+            assertEquals(1000L, json.getJSONArray("portable_context_trained_millis").getLong(0))
             val other = if (kind == Kind.STRATEGY) Kind.ROOT_SOCKET else Kind.STRATEGY
             assertNull(Zapret2NeuralModel.portableContextCandidate(other, prior, 1000))
             assertNull(Zapret2NeuralModel.portableContextCandidate(Kind.ROOT_PACKET, prior, 1000))
             assertContentEquals(trained, Zapret2NeuralModel.readVerified(directory, kind))
         }
+    }
+
+    @Test fun portableResidualCannotBeRewrittenByLearningSnapshot() = withDirectory { directory ->
+        val kind = Kind.STRATEGY
+        val baseline = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString())
+        val weights = JSONArray().apply {
+            repeat(9) { i -> put(JSONArray().apply { repeat(81) { j -> put(if (i == 0 && j == 9) 0.5 else 0.0) } }) }
+        }
+        baseline.put("portable_context_bias", weights)
+        baseline.put("portable_context_trained_millis", JSONArray("[1000,0,0,0,0,0,0,0,0]"))
+        val raw = baseline.toString().encodeToByteArray()
+        assertTrue(Zapret2NeuralModel.store(directory, kind, raw))
+        val learned = JSONObject(raw.decodeToString()).apply {
+            put("observations", 4)
+            getJSONArray("context_observations").put(0, 4)
+        }.toString().encodeToByteArray()
+        assertTrue(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, learned, raw))
+        for (invalid in listOf(
+            JSONObject(learned.decodeToString()).apply { remove("portable_context_bias"); remove("portable_context_trained_millis") },
+            JSONObject(learned.decodeToString()).apply { getJSONArray("portable_context_trained_millis").put(0, 2000) },
+            JSONObject(learned.decodeToString()).apply { getJSONArray("portable_context_bias").getJSONArray(0).put(9, 0.25) },
+        )) assertFalse(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, invalid.toString().encodeToByteArray(), learned))
+        for (invalid in listOf(
+            JSONObject(raw.decodeToString()).apply { remove("portable_context_trained_millis") },
+            JSONObject(raw.decodeToString()).apply { getJSONArray("portable_context_bias").getJSONArray(0).put(13, 0.5) },
+            JSONObject(raw.decodeToString()).apply { getJSONArray("portable_context_bias").getJSONArray(0).put(9, 1.5) },
+            JSONObject(raw.decodeToString()).apply { getJSONArray("portable_context_trained_millis").put(0, 0) },
+        )) assertFalse(Zapret2NeuralModel.verify(invalid.toString().encodeToByteArray(), kind))
+        assertContentEquals(learned, Zapret2NeuralModel.readVerified(directory, kind))
     }
 
     @Test fun strategyContextProvenanceIsOptionalStrictAndExecutorScoped() = withDirectory { directory ->
