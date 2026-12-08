@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Require DP runner before checkout
+        id: identity
         env:
           EXPECTED_RUNNER: DP
           ACTUAL_RUNNER: ${{ runner.name }}
@@ -30,36 +31,46 @@ jobs:
             throw 'This workflow must execute on DP only'
           }
       - uses: actions/checkout@v4
+        id: checkout
         with:
           persist-credentials: false
       - uses: actions/setup-java@v4
+        id: java
         with:
           distribution: temurin
           java-version: '21'
       - name: Kotlin formatting gate
+        id: formatting
         run: |
           & .\gradlew.bat --no-daemon --console=plain ktlintCheck
           exit $LASTEXITCODE
       - name: Portable JVM regression suite
+        id: jvm
         run: |
-          & .\gradlew.bat --no-daemon --console=plain :diagnostics:test :core:test :routing:test :config:test :engine:test :network:test :storage:test :subscriptions:test :tunnel:test :connection:test :cli:test :desktop:test :tests:integration:test :tests:regression:test :tests:fuzz:test :cli:installDist :build-logic:test
+          & .\gradlew.bat --no-daemon --console=plain --continue :diagnostics:test :core:test :routing:test :config:test :engine:test :network:test :storage:test :subscriptions:test :tunnel:test :connection:test :cli:test :desktop:test :tests:integration:test :tests:regression:test :tests:fuzz:test :cli:installDist :build-logic:test
           exit $LASTEXITCODE
       - name: Android SDK preflight
         id: android
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && steps.checkout.outcome == 'success' && steps.java.outcome == 'success' }}
         run: |
-          $sdk = $env:ANDROID_HOME
-          if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
-          if (-not $sdk -or -not (Test-Path -LiteralPath $sdk -PathType Container)) {
-            throw 'Android SDK not available to the DP runner service. Android checks are incomplete.'
+          $candidates = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT)
+          if ($env:LOCALAPPDATA) {
+            $candidates += Join-Path $env:LOCALAPPDATA 'Android/Sdk'
           }
-          if (-not (Test-Path -LiteralPath (Join-Path $sdk 'platforms/android-36'))) {
+          $sdk = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -First 1
+          if (-not $sdk) {
+            throw 'Android SDK not available to DP. Set ANDROID_HOME for the runner account, or install SDK in the standard Android Studio location.'
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $sdk 'platforms/android-36/android.jar'))) {
             throw 'Android platform 36 is missing'
           }
           if (-not (Test-Path -LiteralPath (Join-Path $sdk 'build-tools/36.0.0'))) {
             throw 'Android build-tools 36.0.0 is missing'
           }
           "ANDROID_HOME=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ANDROID_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Android JVM and Lint checks
+        if: ${{ !cancelled() && steps.android.outcome == 'success' }}
         run: |
           & .\gradlew.bat --no-daemon --console=plain :app:testDebugUnitTest :app:lint
           exit $LASTEXITCODE
