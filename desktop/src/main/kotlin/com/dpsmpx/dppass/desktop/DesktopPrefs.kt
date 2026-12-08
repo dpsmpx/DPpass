@@ -1,7 +1,7 @@
 package com.dpsmpx.dppass.desktop
 
-import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.connection.PortablePreferences
+import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.desktop.ui.ThemeChoice
 import com.dpsmpx.dppass.routing.SplitSites

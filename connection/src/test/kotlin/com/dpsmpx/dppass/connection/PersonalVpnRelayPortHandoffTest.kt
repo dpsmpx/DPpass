@@ -1,8 +1,8 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.engine.SocketProtector
-import java.net.DatagramSocket
 import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import kotlin.test.Test

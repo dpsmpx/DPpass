@@ -73,7 +73,9 @@ object PersonalVpnStun {
             observers.size !in 1..3 || observers.distinct().size != observers.size ||
             observers.any { it.isUnresolved || it.port == 0 || it.address.isAnyLocalAddress || it.address.isMulticastAddress } ||
             timeoutMillis !in 100..1500
-        ) return null
+        ) {
+            return null
+        }
         val oldTimeout = socket.soTimeout
         val results = ArrayList<Observation>()
         val local = socket.localAddress

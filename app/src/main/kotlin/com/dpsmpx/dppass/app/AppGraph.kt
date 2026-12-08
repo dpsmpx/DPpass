@@ -4,8 +4,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import com.dpsmpx.dppass.connection.DPpassCore
-import com.dpsmpx.dppass.connection.PersonalVpnManagement
 import com.dpsmpx.dppass.connection.PersonalVpnClientPairStore
+import com.dpsmpx.dppass.connection.PersonalVpnManagement
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe

@@ -27,8 +27,7 @@ object PersonalVpnBrokerLeaseProbe {
         require(args.size == 2)
         FileChannel.open(Paths.get(args[0]), StandardOpenOption.WRITE).use { channel ->
             val lock = channel.tryLock()
-            try { check((lock != null) == args[1].toBooleanStrict()) }
-            finally { lock?.release() }
+            try { check((lock != null) == args[1].toBooleanStrict()) } finally { lock?.release() }
         }
     }
 }

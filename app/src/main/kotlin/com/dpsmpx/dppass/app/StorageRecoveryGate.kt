@@ -60,7 +60,9 @@ internal class StorageRecoveryGate {
     @Synchronized fun acquireRootHotspot(status: TunnelStatus): AutoCloseable? {
         if (blocked() || archiveImport || personalServer || personalClient ||
             hotspotOwner != null || owners != 0 || status != TunnelStatus.Idle
-        ) return null
+        ) {
+            return null
+        }
         val token = Any()
         hotspotOwner = token
         return AutoCloseable { releaseRootHotspot(token) }

@@ -1335,7 +1335,6 @@
     <string name="service_route_clear">Вернуть базовые маршруты</string>
     <string name="service_probe_title">Проба сервиса</string>
     <string name="service_probe_unavailable">Нужны обычное подключение Xray в режиме локального прокси, включённое обучение и точный разрешённый домен в активном профиле.</string>
-    <string name="service_probe_confirm">Отправить один HTTPS HEAD-запрос к %1$s:443? До 10 секунд и 16 КиБ TLS-потока. DNS и накладные расходы туннеля не входят в лимит. Штатная маршрутизация; без смены сервера.</string>
     <string name="service_probe_success">Подтверждённый HTTPS-ответ: %1$d мс, %2$d байт TLS. Наблюдение записано локально.</string>
     <string name="service_probe_limit">Лимит проб, интервал или активная резервация. Повторите позднее.</string>
     <string name="service_probe_busy">Другая проба уже выполняется.</string>

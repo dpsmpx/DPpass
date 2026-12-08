@@ -1,10 +1,10 @@
 package com.dpsmpx.dppass.desktop
 
-import java.nio.file.Files
 import com.dpsmpx.dppass.connection.PortablePreferences
-import kotlin.test.assertEquals
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue

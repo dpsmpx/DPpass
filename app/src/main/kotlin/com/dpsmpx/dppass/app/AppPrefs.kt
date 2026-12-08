@@ -2,8 +2,8 @@ package com.dpsmpx.dppass.app
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.connection.PortablePreferences
+import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.core.Ids
 import com.dpsmpx.dppass.core.ProfileId

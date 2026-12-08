@@ -14,6 +14,7 @@ internal class PersonalVpnDirectReturn(
     private val clock: Clock = Clock.MONOTONIC,
 ) {
     private var used = false
+
     @Synchronized fun due(connectedAt: Long): Boolean =
         enabled && !used && clock.nowMillis() - connectedAt >= MIN_RELAY_MS
 

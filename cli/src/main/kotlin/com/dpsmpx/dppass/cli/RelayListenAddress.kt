@@ -22,7 +22,10 @@ internal object RelayListenAddress {
         val address = InetAddress.getByAddress(bytes)
         val first = bytes[0].toInt() and 255
         if (first !in 1..223 || first == 127 || address.isLinkLocalAddress ||
-            address.isAnyLocalAddress || address.isMulticastAddress) return null
+            address.isAnyLocalAddress || address.isMulticastAddress
+        ) {
+            return null
+        }
         return address
     }
 

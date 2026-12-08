@@ -5,8 +5,8 @@ import com.dpsmpx.dppass.diagnostics.Outcome
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 
 class V2FlyArtifactTest {
     @Test

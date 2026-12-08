@@ -11,6 +11,7 @@ class PersonalVpnQrTest {
         assertEquals(512 * 512, pixels.size)
         assertEquals(text, QrImage.decode(pixels, 512, 512).valueOrNull())
     }
+
     @Test fun rejectsOversizedInput() {
         assertFailsWith<IllegalArgumentException> { PersonalVpnQr.pixels("x".repeat(2049)) }
     }

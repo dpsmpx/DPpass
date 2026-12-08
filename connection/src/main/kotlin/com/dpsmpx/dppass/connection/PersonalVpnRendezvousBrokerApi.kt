@@ -142,7 +142,9 @@ class PersonalVpnRendezvousBrokerSession(
             bytes.copyOfRange(n + 1, n + 33).contentEquals(key)
         ) {
             PollResult.Delivered(Request(bytes.copyOfRange(0, n), bytes.copyOfRange(n, bytes.size)))
-        } else PollResult.Refused
+        } else {
+            PollResult.Refused
+        }
     }
 
     fun respond(server: String, request: Request, response: ByteArray): Boolean {

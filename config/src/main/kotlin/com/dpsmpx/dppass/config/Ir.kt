@@ -52,7 +52,8 @@ enum class PlainProxyKind(val wire: String, val protocol: ProtocolKind) {
     SOCKS5("socks5", ProtocolKind.SOCKS5),
     HTTP_CONNECT("http-proxy", ProtocolKind.HTTP_PROXY),
     SOCKS4("socks4", ProtocolKind.SOCKS4),
-    SOCKS4A("socks4a", ProtocolKind.SOCKS4A);
+    SOCKS4A("socks4a", ProtocolKind.SOCKS4A),
+    ;
 
     val legacySocks: Boolean get() = this == SOCKS4 || this == SOCKS4A
 }

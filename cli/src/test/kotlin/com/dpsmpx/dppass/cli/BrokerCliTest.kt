@@ -35,6 +35,8 @@ class BrokerCliTest {
             headers().apply { set("Content-Length", (PersonalVpnRendezvousBrokerApi.MAX_BODY + 1).toString()) },
             headers().apply { set("Content-Length", "0") },
             headers().apply { set("Authorization", "Bearer invalid") },
-        )) assertNull(brokerHttpRequest("POST", URI("/v1/receive"), h))
+        )) {
+            assertNull(brokerHttpRequest("POST", URI("/v1/receive"), h))
+        }
     }
 }

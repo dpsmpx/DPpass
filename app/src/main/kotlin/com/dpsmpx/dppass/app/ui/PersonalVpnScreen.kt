@@ -373,12 +373,14 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
             advertise.isEnabled = false
             lan.isEnabled = wifi != null && wifi == imported.assignment.endpoint
             brokerOrigin.setText(imported.origin)
-            brokerToken.setText(imported.capability.reveal())
-            recovery.setText(imported.recovery?.reveal().orEmpty())
+            // Keep the imported credentials in their Secret wrappers; never populate editable views.
+            brokerToken.visibility = View.GONE
+            recovery.visibility = View.GONE
             brokerOrigin.isEnabled = false
             brokerToken.isEnabled = false
             recovery.isEnabled = false
         }
+        fun relayCredential(): Secret = imported?.capability ?: Secret(brokerToken.text.toString())
         val body = Ui.column(context, 12).apply {
             addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_lab_confirm)))
             addView(lan, Ui.matchWidth())
@@ -396,7 +398,7 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
             addView(brokerToken, Ui.matchWidth())
             addView(recovery, Ui.matchWidth())
             addView(PersonalVpnRelayDiagnostic.controls(context, host.scope,
-                { brokerOrigin.text.toString().trim() }, { brokerToken.text.toString() },
+                { brokerOrigin.text.toString().trim() }, ::relayCredential,
                 { shown && !working && relay.isChecked && !advertise.isChecked && PersonalVpnProcessHost.state.value.id == null }), Ui.matchWidth())
         }
         bundleDialog?.dismiss()
@@ -405,7 +407,8 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
             .setView(android.widget.ScrollView(context).apply { addView(body) })
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                val recoveryRaw = recovery.text.toString()
+                val recoveryCredential = if (imported != null) imported.recovery else
+                    recovery.text.toString().takeIf { it.isNotEmpty() }?.let(::Secret)
                 recovery.text.clear()
                 if (!shown || working || (imported != null && !PersonalVpnServerBundle.matches(imported.assignment, roster))) { brokerToken.text.clear(); return@setPositiveButton }
                 val p = port.text.toString().toIntOrNull()
@@ -413,8 +416,8 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
                     brokerOrigin.text.toString().trim(), Secret(brokerToken.text.toString()),
                 ) else null
                 val relayOptions = if (relay.isChecked) PersonalVpnRunOwner.RelayOptions(
-                    brokerOrigin.text.toString().trim(), Secret(brokerToken.text.toString()), persistent.isChecked,
-                    recoveryRaw.takeIf { it.isNotEmpty() }?.let(::Secret), dualIngress = dual.isChecked, assignment = imported?.assignment,
+                    brokerOrigin.text.toString().trim(), relayCredential(), persistent.isChecked,
+                    recoveryCredential, dualIngress = dual.isChecked, assignment = imported?.assignment,
                 ) else null
                 brokerToken.text.clear()
                 if ((relay.isChecked && (advertise.isChecked || (lan.isChecked != dual.isChecked))) || p == null || !PersonalVpnAndroidService.launch(context, p, dns.text.toString().trim(), if (lan.isChecked) wifi else null, targets.text.toString(), broker, relayOptions)) {

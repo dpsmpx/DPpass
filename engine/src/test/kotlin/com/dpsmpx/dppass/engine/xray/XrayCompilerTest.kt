@@ -167,7 +167,9 @@ class XrayCompilerTest {
             plan.copy(serviceProbeCandidates = listOf(ProfileId("absent"))),
             plan.copy(local = null, withTun = true, serviceProbeCandidates = listOf(second.id)),
             plan.copy(splitClientHello = true, serviceProbeCandidates = listOf(second.id)),
-        )) assertTrue(XrayCompiler().compile(input, invalid) is Outcome.Failure)
+        )) {
+            assertTrue(XrayCompiler().compile(input, invalid) is Outcome.Failure)
+        }
     }
 
     @Test

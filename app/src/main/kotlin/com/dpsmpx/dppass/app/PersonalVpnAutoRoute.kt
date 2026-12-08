@@ -24,7 +24,9 @@ internal class PersonalVpnAutoRoute(
         grant = null
         if (!current || engine != EngineState.STOPPED ||
             clock.nowMillis() - started !in 0L until MAX_LOCAL_AGE_MS
-        ) return null
+        ) {
+            return null
+        }
         return candidate?.takeIf {
             failure == DiagCode.ENDPOINT_UNREACHABLE ||
                 failure == DiagCode.PAYLOAD_STALLED || failure == DiagCode.HEALTH_CHECK_FAILED

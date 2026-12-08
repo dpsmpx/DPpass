@@ -1306,7 +1306,6 @@
     <string name="service_route_clear">Restore base routes</string>
     <string name="service_probe_title">Measure service</string>
     <string name="service_probe_unavailable">Requires an ordinary Xray local proxy session, learning enabled, and an exact allowed domain in the active profile.</string>
-    <string name="service_probe_confirm">Send one HTTPS HEAD request to %1$s:443? Up to 10 seconds and 16 KiB of TLS stream data. DNS and tunnel overhead are excluded. Normal routing is used; no server switching.</string>
     <string name="service_probe_success">Verified HTTPS response: %1$d ms; TLS bytes: %2$d. Observation recorded locally.</string>
     <string name="service_probe_limit">Probe budget, interval or active reservation prevents this request. Try later.</string>
     <string name="service_probe_busy">Another probe is running.</string>

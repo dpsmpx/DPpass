@@ -28,8 +28,12 @@ object PersonalVpnBundleText {
         return try {
             if (bytes.size !in 53..4148 ||
                 !bytes.copyOfRange(0, 8).contentEquals("DPPSUB01".encodeToByteArray()) ||
-                Base64.getUrlEncoder().withoutPadding().encodeToString(bytes) != payload) null
-            else role
+                Base64.getUrlEncoder().withoutPadding().encodeToString(bytes) != payload
+            ) {
+                null
+            } else {
+                role
+            }
         } finally { bytes.fill(0) }
     }
 }

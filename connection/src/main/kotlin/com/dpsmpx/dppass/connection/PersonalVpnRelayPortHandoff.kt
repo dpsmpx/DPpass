@@ -66,7 +66,9 @@ class PersonalVpnRelayPortHandoff private constructor(
                 if (socket.localPort < 1024 || !current()) {
                     socket.close()
                     null
-                } else PersonalVpnRelayPortHandoff(socket, protection, current)
+                } else {
+                    PersonalVpnRelayPortHandoff(socket, protection, current)
+                }
             } catch (_: SocketException) {
                 null
             }

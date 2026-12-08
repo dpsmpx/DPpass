@@ -51,6 +51,7 @@ on:
       - 'tools/xray/check_cgo_exports.py'
       - 'app/build.gradle.kts'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PortableArchive*.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/PersonalVpn*.kt'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/PortableArchiveDocumentTest.kt'
       - 'app/src/androidTest/kotlin/com/dpsmpx/dppass/app/device/PortableArchiveDeviceTests.kt'
       - 'app/src/androidTest/kotlin/com/dpsmpx/dppass/app/device/DeviceTests.kt'
