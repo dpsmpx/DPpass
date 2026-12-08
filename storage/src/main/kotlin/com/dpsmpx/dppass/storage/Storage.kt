@@ -77,6 +77,7 @@ class InMemoryBlobStore : BlobStore {
  */
 class FileBlobStore(private val root: File) : BlobStore {
     private val rootPath = root.toPath().toAbsolutePath().normalize()
+
     // Windows may refuse atomic replacement while another writer or reader
     // has the destination open. Coordinate independent instances in this
     // process without retaining unbounded per-path locks.

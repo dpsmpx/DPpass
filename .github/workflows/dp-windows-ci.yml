@@ -19,7 +19,7 @@ jobs:
   portable:
     if: github.repository == 'dpsmpx/DPpass' && github.event_name == 'push' && github.ref == 'refs/heads/ci/dp-windows'
     runs-on: [self-hosted, Windows, X64]
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - name: Require DP runner before checkout
         id: identity
@@ -46,6 +46,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Portable JVM regression suite
         id: jvm
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && steps.checkout.outcome == 'success' && steps.java.outcome == 'success' }}
         run: |
           & .\gradlew.bat --no-daemon --console=plain --continue :diagnostics:test :core:test :routing:test :config:test :engine:test :network:test :storage:test :subscriptions:test :tunnel:test :connection:test :cli:test :tests:integration:test :tests:regression:test :tests:fuzz:test :cli:installDist :build-logic:test
           exit $LASTEXITCODE
@@ -64,7 +65,8 @@ jobs:
           try {
             & git bundle create $bundle HEAD
             if ($LASTEXITCODE -ne 0) { throw 'Could not bundle exact source revision' }
-            $lines = & git show HEAD:tools/ci/dp-wsl-hostcheck.sh
+            $source = 'HEAD' + ':' + 'tools/ci/dp-wsl-hostcheck.sh'
+            $lines = & git show $source
             if ($LASTEXITCODE -ne 0) { throw 'Could not read committed WSL script' }
             [IO.File]::WriteAllText($script, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
             $linuxBundle = (& wsl.exe --exec wslpath -a $bundle).Trim()

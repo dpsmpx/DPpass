@@ -16,6 +16,10 @@ for attempt in 1 2 3 4; do
   set -e
   if (( status == 0 )); then exit 0; fi
   if (( attempt == 4 )); then exit "$status"; fi
+  # A missing local compiler/toolchain cannot be repaired by repository retries.
+  if grep -Eiq 'does not provide the required capabilities:.*JAVA_COMPILER|No matching toolchains found|Cannot find a Java installation' "$log"; then
+    exit "$status"
+  fi
   # A dependency error elsewhere in the log cannot make a verification,
   # compilation, or test failure safe to retry.
   if grep -Eiq 'Dependency verification failed|^e: |There were failing tests| > .* FAILED$|[0-9]+ tests? completed, [1-9][0-9]* failed' "$log"; then
