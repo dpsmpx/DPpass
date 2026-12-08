@@ -12,6 +12,7 @@ internal class RootHotspotReadiness(private val root: RootHotspotRootAccess) {
         val activity: TetherActivity = TetherActivity.UNKNOWN,
         val hardware: RootHotspotOffloadEvidence.Hardware = RootHotspotOffloadEvidence.Hardware.UNKNOWN,
         val bpf: RootHotspotOffloadEvidence.Bpf = RootHotspotOffloadEvidence.Bpf.UNKNOWN,
+        val neighborCounts: RootHotspotNeighborEvidence.Counts? = null,
     ) {
         val observationsReady: Boolean get() = failed.isEmpty()
 
@@ -26,6 +27,7 @@ internal class RootHotspotReadiness(private val root: RootHotspotRootAccess) {
         var activity = TetherActivity.UNKNOWN
         var hardware = RootHotspotOffloadEvidence.Hardware.UNKNOWN
         var bpf = RootHotspotOffloadEvidence.Bpf.UNKNOWN
+        var neighborCounts: RootHotspotNeighborEvidence.Counts? = null
         if (root.baseline()) {
             passed += Check.ROOT_BASELINE
             claim = when (root.inspect()) {
@@ -50,8 +52,17 @@ internal class RootHotspotReadiness(private val root: RootHotspotRootAccess) {
                 else -> TetherActivity.OTHER
             }
             if (activity == TetherActivity.IDLE) passed += Check.TETHER_IDLE
-            if (root.inventory().stableInventory() != null) passed += Check.INVENTORY
+            val inventory = root.inventory()
+            val topology = inventory.stableInventory()
+            if (topology != null) {
+                passed += Check.INVENTORY
+                if (tether != null && tether.isolatedLocalOnly != null) {
+                    neighborCounts = RootHotspotNeighborEvidence.observe(tether, topology,
+                        { root.read(listOf("ip", "-4", "neigh", "show")) },
+                        inventory::stableInventory, root.tethering()::stable)
+                }
+            }
         }
-        return Report(passed.toSet(), Check.entries.toSet() - passed, claim, activity, hardware, bpf)
+        return Report(passed.toSet(), Check.entries.toSet() - passed, claim, activity, hardware, bpf, neighborCounts)
     }
 }

@@ -87,6 +87,20 @@ class ImportClassifierTest {
     }
 
     @Test
+    fun partialUriListPreviewPreservesSourceIndexesAndCounts() {
+        val raw = "trojan://synthetic-password@example.com:443#First\n" +
+            "broken-record-secret\n" +
+            "trojan://synthetic-password@example.org:443#Second"
+        val preview = assertIs<ImportKind.Links>(ImportClassifier.classify(raw))
+        assertEquals(2 to 3, preview.usable to preview.total)
+        assertTrue(preview.problems.any { it.path == "entry[1]" })
+        assertTrue("broken-record-secret" !in preview.problems.toString())
+        assertEquals(preview, ImportClassifier.classify(Base64.getEncoder().encodeToString(raw.toByteArray())))
+        assertIs<ImportKind.Unrecognized>(ImportClassifier.classify("https://example.com/sub\nnot a profile"))
+        assertIs<ImportKind.Unrecognized>(ImportClassifier.classify("arbitrary text\n$raw"))
+    }
+
+    @Test
     fun knownUnsupportedFilesHaveExplicitReason() {
         val wg = assertIs<ImportKind.Unrecognized>(ImportClassifier.classify("[Interface]\nPrivateKey = synthetic\n[Peer]"))
         assertTrue("WireGuard" in wg.reason!!.message)

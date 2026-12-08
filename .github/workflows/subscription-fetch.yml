@@ -5,6 +5,10 @@ on:
       - 'subscriptions/**'
       - 'storage/**'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/PortableSubscriptionArchive.kt'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/PortableServerPrior.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PortableServerPriorTest.kt'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/PortableContextPrior.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PortableContextPriorTest.kt'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Subscriptions.kt'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/ServiceProfile*.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ServiceProfilesTest.kt'
@@ -42,7 +46,7 @@ jobs:
       - name: Verify encrypted portable subscription archives
         run: |
           bash tools/ci/gradle-resolution-retry.sh :storage:test --tests '*PortableArchiveCipherTest'
-          bash tools/ci/gradle-resolution-retry.sh :connection:test --tests '*PortableSubscriptionArchiveTest'
+          bash tools/ci/gradle-resolution-retry.sh :connection:test --tests '*PortableSubscriptionArchiveTest' --tests '*PortableServerPriorTest' --tests '*PortableContextPriorTest'
       - name: Verify revisioned service profiles and opt-in learning
         run: bash tools/ci/gradle-resolution-retry.sh :connection:test --tests '*ServiceProfilesTest' --tests '*ServiceFlowSamplerTest' --tests '*AnalyzerTest' --tests '*ServiceProbeSchedulerTest' --tests '*ServiceProfileEditorTest'
       - name: Verify manual import classification

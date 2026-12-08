@@ -322,9 +322,32 @@ class ServiceProfilesDialog(
             if (selected >= 0) save { editor.select(s, s.profiles[selected].id) }
         }
         actions += "Создать профиль" to { name("Создать профиль", "")?.let { save { editor.create(s, it) } } }
+        if (s.profiles.size < com.dpsmpx.dppass.connection.ServiceProfileCodec.MAX_PROFILES) {
+            actions += "Копировать профиль" to {
+                if (confirm("Создать независимую копию правил и групп? Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена.")) {
+                    name("Копировать профиль", "")?.let { save { editor.duplicate(s, it) } }
+                }
+            }
+        }
         actions += "Переименовать профиль" to { name("Переименовать профиль", active.name)?.let { save { editor.rename(s, it) } } }
         if (s.profiles.size > 1) actions += "Удалить профиль" to {
             if (confirm("Удалить текущий профиль?")) save { editor.remove(s) }
+        }
+        val inactive = s.profiles.filterNot { it.id == s.activeId }
+        if (inactive.isNotEmpty()) actions += "Удалить неактивный профиль" to {
+            val i = choose("Удалить неактивный профиль", inactive.mapIndexed { n, p -> "${n + 1}. ${p.name}" })
+            if (i >= 0 && confirm("Удалить «${inactive[i].name}»? Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена.")) {
+                save { editor.removeInactive(s, inactive[i].id) }
+            }
+        }
+        actions += "Срок хранения наблюдений" to {
+            val minutes = listOf(1L, 60L, 1440L, 4320L, 10080L, 20160L, 43200L)
+            val labels = minutes.map { "$it мин" + if (it * 60_000L == active.observationWindowMillis) " (текущий)" else "" }
+            val i = choose("Срок хранения наблюдений", labels, "Окно локальных агрегатов, не интервал сетевых проб.")
+            if (i >= 0 && minutes[i] * 60_000L != active.observationWindowMillis &&
+                confirm("Изменить срок хранения? Наблюдения будут сброшены, автоматическая адаптация отключена.")) {
+                save { editor.observationWindow(s, minutes[i] * 60_000L) }
+            }
         }
         actions += (if (s.learningEnabled) "Выключить обучение" else "Включить обучение") to {
             if (s.learningEnabled || confirm(LEARNING)) save { editor.learning(s, !s.learningEnabled) }

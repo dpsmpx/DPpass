@@ -66,7 +66,10 @@ internal class PortableArchiveFlow(
             subscription.id to JCheckBox("${index + 1}. ${subscription.name}", true)
         }.toMap()
         val snapshot = JCheckBox("Включить принятые профили выбранного источника и их маршрутизацию/DNS", true)
-        val serviceProfiles = JCheckBox("Включить пользовательские профили сервисов (без обучения и согласий)")
+        val profileState = graph.core.serviceProfiles.state().valueOrNull()
+        val serviceProfiles = profileState?.profiles.orEmpty().mapIndexed { index, profile ->
+            profile.id to JCheckBox("${index + 1}. ${profile.name}", false)
+        }.toMap()
         val preferences = JCheckBox("Включить общие пользовательские настройки")
         val advisor = JCheckBox("Включить модель TransportAdvisor (без истории серверов)").apply {
             isEnabled = graph.core.portableAdvisorExportAvailable()
@@ -91,7 +94,13 @@ internal class PortableArchiveFlow(
             add(JScrollPane(sourcePanel).apply { preferredSize = Dimension(440, minOf(200, 36 * sources.size + 8)) })
             add(include)
             add(snapshot)
-            add(serviceProfiles)
+            add(note("Выберите профили сервисов для экспорта (без обучения и согласий)."))
+            if (serviceProfiles.isNotEmpty()) {
+                val profilePanel = JPanel(GridLayout(0, 1, 0, Widgets.STEP)).apply {
+                    serviceProfiles.values.forEach { add(it) }
+                }
+                add(JScrollPane(profilePanel).apply { preferredSize = Dimension(440, minOf(160, 36 * serviceProfiles.size + 8)) })
+            }
             add(preferences)
             add(advisor)
             if (!advisor.isEnabled) add(note("Нет модели с подтверждённым недавним локальным обучением."))
@@ -117,14 +126,17 @@ internal class PortableArchiveFlow(
         val preferred = prefs.selectedServer
         val includeRegistration = include.isSelected
         val includeSnapshot = snapshot.isSelected
-        val includeServiceProfiles = serviceProfiles.isSelected
+        val profileIds = serviceProfiles.filterValues { it.isSelected }.keys.toSet()
+        val profileRevision = profileState?.revision?.takeIf { profileIds.isNotEmpty() }
         val portablePreferences = prefs.portablePreferences().takeIf { preferences.isSelected }
         val includeAdvisor = advisor.isSelected
         busy = true
         scope.launch(Edt, start = CoroutineStart.UNDISPATCHED) {
             try {
                 val ok = withContext(Dispatchers.IO) {
-                    val result = graph.core.subscriptions.exportPortable(password, includeRegistration, preferred, ids, includeSnapshot, includeServiceProfiles, portablePreferences, includeAdvisor)
+                    val result = graph.core.subscriptions.exportPortable(password, includeRegistration, preferred, ids, includeSnapshot,
+                        profileIds.isNotEmpty(), portablePreferences, includeAdvisor,
+                        profileIds.takeIf { it.isNotEmpty() }, profileRevision)
                     val bytes = result.valueOrNull() ?: return@withContext false
                     try {
                         PortableArchiveFile.writeNew(target.toPath(), bytes)
@@ -181,7 +193,7 @@ internal class PortableArchiveFlow(
     }
 
     private suspend fun chooseImport(preview: PortableSubscriptionPreview) {
-        if (preview.serviceProfileCount == 0 && preview.preferences == null && preview.advisorTrainedMillis == null) {
+        if (preview.serviceProfileCount == 0 && preview.preferences == null && preview.advisorTrainedMillis == null && preview.serverPriorTrainedMillis == null && preview.contextPriorExecutors.isEmpty()) {
             preview(preview)
             return
         }
@@ -189,6 +201,8 @@ internal class PortableArchiveFlow(
         if (preview.serviceProfileCount > 0) choices += "Профили сервисов"
         if (preview.preferences != null) choices += "Общие настройки"
         if (preview.advisorTrainedMillis != null) choices += "Модель TransportAdvisor"
+        if (preview.serverPriorTrainedMillis != null) choices += "Серверная модель (только Android)"
+        if (preview.contextPriorExecutors.isNotEmpty()) choices += "Контекстные модели (только Android)"
         choices += "Отмена"
         val choice = JOptionPane.showOptionDialog(parent,
             "Выберите отдельную операцию восстановления.", TITLE,
@@ -199,6 +213,8 @@ internal class PortableArchiveFlow(
             "Профили сервисов" -> previewServiceProfiles(preview)
             "Общие настройки" -> previewPreferences(preview)
             "Модель TransportAdvisor" -> previewAdvisor(preview)
+            "Контекстные модели (только Android)" -> info("Контекстные модели VPN и ROOT Socket предназначены для Android. Остальные разделы можно импортировать отдельно.")
+            "Серверная модель (только Android)" -> info("Этот раздел предназначен для серверной MLP Android. Остальные разделы архива можно импортировать на Desktop отдельно.")
         }
     }
 

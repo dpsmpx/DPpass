@@ -92,6 +92,10 @@ object ShareLinkParser {
 
     fun isLink(line: String): Boolean = SCHEME.find(line.trim())?.range?.first == 0
 
+    /** Structural evidence for a profile list, not validation of a profile. */
+    internal fun hasSupportedScheme(line: String): Boolean =
+        SCHEME.find(line.trim())?.groupValues?.get(1)?.lowercase() in SUPPORTED
+
     /** [idPrefix] — префикс устойчивых id (обычно id подписки). */
     fun parse(link: String, idPrefix: String): Outcome<ServerProfile> {
         val text = link.trim()

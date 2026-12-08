@@ -1,4 +1,7 @@
+import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -63,6 +66,62 @@ class HotspotFieldTest(unittest.TestCase):
         value["observations"]["vpn_wifi"]["unknown"] = "pass"
         with self.assertRaises(ValueError):
             field.validate(value)
+
+    def test_candidate_preparation_and_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "candidate.apk"
+            apk.write_bytes(b"synthetic APK bytes, not a package")
+            value = field.prepared_template(apk, 35)
+            self.assertEqual(hashlib.sha256(apk.read_bytes()).hexdigest(), value["candidate_sha256"])
+            self.assertTrue(all(status == "not_tested"
+                                for row in value["observations"].values() for status in row.values()))
+            field.check_candidate(value, apk, 35)
+            self.assertIn("Локальный файл APK: MATCH", field.summarize(value, candidate_checked=True))
+            self.assertIn("Локальный файл APK: NOT_CHECKED", field.summarize(value))
+            with self.assertRaises(ValueError):
+                field.check_candidate(value, apk, 34)
+            apk.write_bytes(b"another build")
+            with self.assertRaises(ValueError):
+                field.check_candidate(value, apk)
+            for invalid in (Path(tmp), apk):
+                if invalid == apk:
+                    apk.write_bytes(b"")
+                with self.assertRaises(ValueError):
+                    field.prepared_template(invalid, 35)
+
+    def test_candidate_cli_never_prints_a_report_on_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "candidate.apk"
+            apk.write_bytes(b"fixture")
+            script = Path(field.__file__)
+            def run(*args):
+                return subprocess.run([sys.executable, str(script), *map(str, args)],
+                                      capture_output=True, text=True, timeout=10)
+            legacy = run("--template")
+            self.assertEqual(0, legacy.returncode)
+            self.assertEqual(field.template(), json.loads(legacy.stdout))
+            created = run("--template", "--apk", apk, "--sdk", 35)
+            self.assertEqual(0, created.returncode, created.stderr)
+            journal = Path(tmp) / "journal.json"
+            journal.write_text(created.stdout, encoding="utf-8")
+            unverified = run("--journal", journal)
+            self.assertEqual(0, unverified.returncode)
+            self.assertIn("NOT_CHECKED", unverified.stdout)
+            checked = run("--journal", journal, "--apk", apk, "--sdk", 35)
+            self.assertEqual(0, checked.returncode, checked.stderr)
+            self.assertIn("Локальный файл APK: MATCH", checked.stdout)
+            self.assertIn("Указанный SDK: MATCH", checked.stdout)
+            self.assertIn("INCOMPLETE", checked.stdout)
+            for args in (("--template", "--apk", apk), ("--template", "--sdk", 35),
+                         ("--journal", journal, "--sdk", 35),
+                         ("--journal", journal, "--apk", apk, "--sdk", 34)):
+                bad = run(*args)
+                self.assertEqual(2, bad.returncode)
+                self.assertEqual("", bad.stdout)
+            apk.write_bytes(b"changed")
+            bad = run("--journal", journal, "--apk", apk)
+            self.assertEqual(2, bad.returncode)
+            self.assertEqual("", bad.stdout)
 
     def test_bounded_strict_json(self):
         with tempfile.TemporaryDirectory() as tmp:

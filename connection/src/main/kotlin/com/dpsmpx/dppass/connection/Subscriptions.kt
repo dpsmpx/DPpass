@@ -197,7 +197,16 @@ class SubscriptionService(
         includeServiceProfiles: Boolean = false,
         preferences: PortablePreferences? = null,
         includeAdvisor: Boolean = false,
+        serviceProfileIds: Set<String>? = null,
+        serviceProfileRevision: Long? = null,
+        serverPrior: com.dpsmpx.dppass.core.JsonObject? = null,
+        contextPriors: Map<PortableContextPrior.Executor, com.dpsmpx.dppass.core.JsonObject> = emptyMap(),
     ): Outcome<ByteArray> {
+        val requestedProfiles = serviceProfileIds?.toSet()
+        if ((requestedProfiles != null && (!includeServiceProfiles || requestedProfiles.isEmpty() || serviceProfileRevision == null)) ||
+            (requestedProfiles == null && serviceProfileRevision != null)) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "недопустимый выбор профилей для экспорта")
+        }
         val ids = sourceIds?.toSet()
         val snapshot = mutate {
             state().map { it to core.activation.state }
@@ -207,7 +216,15 @@ class SubscriptionService(
         val serviceProfiles = if (includeServiceProfiles) {
             val read = core.serviceProfiles.state()
             if (read is Outcome.Failure) return read
-            checkNotNull(read.valueOrNull()).profiles
+            val current = checkNotNull(read.valueOrNull())
+            if (requestedProfiles == null) current.profiles
+            else {
+                val chosen = current.profiles.filter { it.id in requestedProfiles }
+                if (current.revision != serviceProfileRevision || chosen.size != requestedProfiles.size) {
+                    return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "выбор профилей изменился; повторите экспорт")
+                }
+                chosen
+            }
         } else null
         val advisor = if (includeAdvisor) {
             core.stability.portableAdvisor(clock.nowMillis())
@@ -215,6 +232,7 @@ class SubscriptionService(
         } else null
         return PortableSubscriptionArchive.export(
             subscriptions, activation, selected, includeRegistration, password, ids, includeAcceptedConfig, serviceProfiles, preferences, advisor,
+            serverPrior, clock.nowMillis(), contextPriors,
         )
     }
 

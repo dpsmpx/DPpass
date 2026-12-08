@@ -48,12 +48,36 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
         return service.replace(s.revision, p.id, s.profiles + p, s.learningEnabled)
     }
 
+    /** Copy authored policy only. Group and rule IDs are scoped to a profile.
+     * Keep the original selected; the ordinary revision gate resets observations
+     * and automatic adaptation consent rather than transferring learned state. */
+    fun duplicate(s: ServiceProfileState, name: String): Outcome<ServiceProfileState> {
+        val source = active(s) ?: return bad()
+        if (s.profiles.size >= ServiceProfileCodec.MAX_PROFILES) {
+            return Outcome.failure(DiagCode.LIMIT_EXCEEDED, "превышен предел профилей")
+        }
+        val copy = source.copy(id = id("p"), name = name.trim())
+        return service.replace(s.revision, s.activeId, s.profiles + copy, s.learningEnabled)
+    }
+
     fun rename(s: ServiceProfileState, name: String) = update(s) { it.copy(name = name.trim()) }
 
     fun remove(s: ServiceProfileState): Outcome<ServiceProfileState> {
         val remaining = s.profiles.filterNot { it.id == s.activeId }
         val next = remaining.firstOrNull() ?: return bad()
         return service.replace(s.revision, next.id, remaining, s.learningEnabled)
+    }
+
+    /** Delete only an explicitly chosen inactive profile; never select another. */
+    fun removeInactive(s: ServiceProfileState, profileId: String): Outcome<ServiceProfileState> {
+        if (profileId == s.activeId || s.profiles.none { it.id == profileId }) return bad()
+        return service.replace(s.revision, s.activeId, s.profiles.filterNot { it.id == profileId }, s.learningEnabled)
+    }
+
+    /** The observation retention window is authored policy, not a probe interval. */
+    fun observationWindow(s: ServiceProfileState, millis: Long): Outcome<ServiceProfileState> {
+        if (millis !in 60_000L..ServicePolicy.MAX_WINDOW_MILLIS) return bad()
+        return update(s) { it.copy(observationWindowMillis = millis) }
     }
 
     fun addGroup(s: ServiceProfileState, name: String) = update(s) {

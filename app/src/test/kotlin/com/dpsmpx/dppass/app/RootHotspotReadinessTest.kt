@@ -70,6 +70,36 @@ class RootHotspotReadinessTest {
         assertFalse(report.activationAllowed)
     }
 
+    @Test fun localOnlyNeighborCacheIsReadOnlyAndNeverClaimsClients() {
+        var reads = 0
+        val root = RootHotspotRootAccess({ args, _ ->
+            val script = args.last()
+            val output = when {
+                "baseline_available" in script -> "baseline_available\n"
+                "printf 'present" in script -> "absent\n"
+                "dumpsys tethering --short" in script ->
+                    "Tethering:\nTether state:\nwlan7 - LocalHotspotState - lastError = 0\nUpstream wanted: false\n" +
+                        "Current upstream interface(s): null\nHardware offload:\nOffload disabled\n" +
+                        "BPF offload:\nmIsBpfEnabled: false\nPolling not started\nLog:\n<log removed for brevity>\n"
+                "ip -o link show" in script -> "1: lo: <LOOPBACK> mtu 65536\n7: wlan7: <UP> mtu 1500\n"
+                "ip -4 -o addr show" in script -> "1: lo inet 127.0.0.1/8 scope host lo\n7: wlan7 inet 192.168.43.1/24 scope global wlan7\n"
+                "ip -4 neigh show" in script -> {
+                    reads++
+                    "192.168.43.2 dev wlan7 lladdr 02:00:00:00:00:02 REACHABLE\n"
+                }
+                else -> error("unexpected mutation")
+            }
+            RootCommandRunner.CompleteResult(0, output)
+        })
+        val report = RootHotspotReadiness(root).inspect()
+        assertEquals(2, reads)
+        assertEquals(RootHotspotNeighborEvidence.Counts(1, 1), report.neighborCounts)
+        assertFalse(report.toString().contains("192.168"))
+        assertFalse(report.toString().contains("02:00"))
+        assertFalse(report.observationsReady)
+        assertFalse(report.activationAllowed)
+    }
+
     @Test fun activeTetheringAndBpfVetoAreVisibleWithoutRawNetworkDetails() {
         val root = RootHotspotRootAccess({ args, _ ->
             val script = args.last()

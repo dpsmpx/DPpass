@@ -10,6 +10,7 @@ import android.widget.EditText
 import android.widget.ScrollView
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.ui.Ui
+import com.dpsmpx.dppass.connection.PortableContextPrior
 import com.dpsmpx.dppass.connection.PortablePreferences
 import com.dpsmpx.dppass.connection.PortableRegistrationMode
 import com.dpsmpx.dppass.connection.PortableSubscriptionArchive
@@ -70,7 +71,42 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         isSaveEnabled = false
     }
 
+    private data class ContextModel(
+        val executor: PortableContextPrior.Executor,
+        val kind: Zapret2NeuralModel.Kind,
+        val exportLabel: Int,
+        val importLabel: Int,
+    )
+
+    private val contextModels = listOf(
+        ContextModel(PortableContextPrior.Executor.VPN, Zapret2NeuralModel.Kind.STRATEGY,
+            R.string.portable_export_vpn_prior, R.string.portable_import_vpn_prior),
+        ContextModel(PortableContextPrior.Executor.ROOT_SOCKET, Zapret2NeuralModel.Kind.ROOT_SOCKET,
+            R.string.portable_export_root_prior, R.string.portable_import_root_prior),
+    )
+
+    private data class ModelAvailability(val server: Boolean, val contexts: Set<PortableContextPrior.Executor>)
+
     private fun exportPassword() {
+        val graph = host.graph ?: return failure()
+        if (closed || busy || AppGraph.storageRecovery.blocked()) return
+        busy = true
+        host.scope.launch {
+            val available = try {
+                withContext(Dispatchers.IO) {
+                    val now = System.currentTimeMillis()
+                    ModelAvailability(Zapret2NeuralModel.portableServerPrior(host, now) != null,
+                        contextModels.filter { Zapret2NeuralModel.portableContextPrior(host, it.kind, now) != null }
+                            .map { it.executor }.toSet())
+                }
+            } finally {
+                busy = false
+            }
+            if (!closed && host.graph === graph && !AppGraph.storageRecovery.blocked()) exportPassword(available)
+        }
+    }
+
+    private fun exportPassword(available: ModelAvailability) {
         val items = host.graph?.core?.subscriptions?.state()?.valueOrNull()?.items
         if (items.isNullOrEmpty()) {
             host.toast(host.getString(R.string.portable_select_at_least_one))
@@ -83,10 +119,20 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
             }
         }.toMap()
         val snapshot = check(R.string.portable_export_snapshot).apply { isChecked = true }
-        val serviceProfiles = check(R.string.portable_export_service_profiles)
+        val profileState = host.graph?.core?.serviceProfiles?.state()?.valueOrNull()
+        val serviceProfiles = profileState?.profiles.orEmpty().mapIndexed { index, profile ->
+            profile.id to check(R.string.portable_export_service_profiles).apply {
+                text = "${index + 1}. ${profile.name}"
+                isChecked = false
+            }
+        }.toMap()
         val preferences = check(R.string.portable_export_preferences)
         val advisor = check(R.string.portable_export_advisor).apply {
             isEnabled = host.graph?.core?.portableAdvisorExportAvailable() == true
+        }
+        val serverPrior = check(R.string.portable_export_server_prior).apply { isEnabled = available.server }
+        val contexts = contextModels.associateWith { model ->
+            check(model.exportLabel).apply { isEnabled = model.executor in available.contexts }
         }
         val first = passwordField(R.string.portable_password)
         val second = passwordField(R.string.portable_repeat)
@@ -100,9 +146,18 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
             sources.values.forEach { addView(it) }
             addView(include)
             addView(snapshot)
-            addView(serviceProfiles)
+            addView(Ui.text(host, R.style.Text_DPpass_Secondary, host.getString(R.string.portable_export_service_profiles)))
+            serviceProfiles.values.forEach { addView(it) }
             addView(preferences)
             addView(advisor)
+            addView(serverPrior)
+            contexts.forEach { (_, box) ->
+                addView(box)
+                if (!box.isEnabled) addView(Ui.text(host, R.style.Text_DPpass_Secondary,
+                    host.getString(R.string.portable_context_prior_unavailable)))
+            }
+            if (!serverPrior.isEnabled) addView(Ui.text(host, R.style.Text_DPpass_Secondary,
+                host.getString(R.string.portable_server_prior_unavailable)))
             if (!advisor.isEnabled) addView(Ui.text(host, R.style.Text_DPpass_Secondary,
                 host.getString(R.string.portable_advisor_unavailable)))
         }
@@ -122,16 +177,23 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
                     if (ids.isEmpty()) {
                         p.fill('\u0000')
                         host.toast(host.getString(R.string.portable_select_at_least_one))
-                    } else createExport(p, include.isChecked, ids, snapshot.isChecked, serviceProfiles.isChecked,
-                        host.prefs.portablePreferences().takeIf { preferences.isChecked }, advisor.isChecked)
+                    } else {
+                        val profileIds = serviceProfiles.filterValues { it.isChecked }.keys.toSet()
+                        createExport(p, include.isChecked, ids, snapshot.isChecked, profileIds,
+                            profileState?.revision?.takeIf { profileIds.isNotEmpty() },
+                            host.prefs.portablePreferences().takeIf { preferences.isChecked }, advisor.isChecked, serverPrior.isChecked,
+                            contexts.filterValues { it.isChecked }.keys.map { it.executor }.toSet())
+                    }
                 }
             }.setNegativeButton(android.R.string.cancel, null))
         dialog?.setOnDismissListener { first.text.clear(); second.text.clear() }
     }
 
     private fun createExport(
-        password: CharArray, include: Boolean, ids: Set<SubscriptionId>, snapshot: Boolean, serviceProfiles: Boolean,
-        preferences: PortablePreferences?, advisor: Boolean,
+        password: CharArray, include: Boolean, ids: Set<SubscriptionId>, snapshot: Boolean,
+        serviceProfileIds: Set<String>, serviceProfileRevision: Long?,
+        preferences: PortablePreferences?, advisor: Boolean, includeServerPrior: Boolean,
+        includeContexts: Set<PortableContextPrior.Executor>,
     ) {
         val graph = host.graph
         if (graph == null || busy || closed || AppGraph.storageRecovery.blocked()) {
@@ -143,12 +205,31 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         host.scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    graph.core.subscriptions.exportPortable(password, include, selected, ids, snapshot, serviceProfiles, preferences, advisor)
+                    val now = System.currentTimeMillis()
+                    val prior = if (includeServerPrior) {
+                        Zapret2NeuralModel.portableServerPrior(host, now)
+                            ?: return@withContext Outcome.failure(com.dpsmpx.dppass.diagnostics.DiagCode.STORAGE_WRITE_FAILED,
+                                "server prior unavailable")
+                    } else null
+                    val contextPriors = mutableMapOf<PortableContextPrior.Executor, com.dpsmpx.dppass.core.JsonObject>()
+                    for (model in contextModels.filter { it.executor in includeContexts }) {
+                        val contextPrior = Zapret2NeuralModel.portableContextPrior(host, model.kind, now)
+                            ?: return@withContext Outcome.failure(com.dpsmpx.dppass.diagnostics.DiagCode.STORAGE_WRITE_FAILED,
+                                "context prior unavailable")
+                        contextPriors[model.executor] = contextPrior
+                    }
+                    graph.core.subscriptions.exportPortable(password, include, selected, ids, snapshot,
+                        serviceProfileIds.isNotEmpty(), preferences, advisor,
+                        serviceProfileIds.takeIf { it.isNotEmpty() }, serviceProfileRevision, prior, contextPriors)
                 }
                 if (closed || AppGraph.storageRecovery.blocked() || host.graph !== graph) return@launch
                 when (result) {
                     is Outcome.Failure -> {
-                        if (advisor && !graph.core.portableAdvisorExportAvailable()) {
+                        if (includeContexts.isNotEmpty()) {
+                            host.toast(host.getString(R.string.portable_context_prior_export_failed))
+                        } else if (includeServerPrior) {
+                            host.toast(host.getString(R.string.portable_server_prior_export_failed))
+                        } else if (advisor && !graph.core.portableAdvisorExportAvailable()) {
                             host.toast(host.getString(R.string.portable_advisor_unavailable))
                         } else failure()
                     }
@@ -269,7 +350,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
 
     /** Independent transactions: importing profiles never writes the subscription book. */
     private fun chooseImport(preview: PortableSubscriptionPreview) {
-        if (preview.serviceProfileCount == 0 && preview.preferences == null && preview.advisorTrainedMillis == null) {
+        if (preview.serviceProfileCount == 0 && preview.preferences == null && preview.advisorTrainedMillis == null && preview.serverPriorTrainedMillis == null && preview.contextPriorExecutors.isEmpty()) {
             preview(preview)
             return
         }
@@ -277,6 +358,8 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         if (preview.serviceProfileCount > 0) choices += R.string.portable_import_service_profiles
         if (preview.preferences != null) choices += R.string.portable_import_preferences
         if (preview.advisorTrainedMillis != null) choices += R.string.portable_import_advisor
+        if (preview.serverPriorTrainedMillis != null) choices += R.string.portable_import_server_prior
+        choices += contextModels.filter { it.executor in preview.contextPriorExecutors }.map { it.importLabel }
         show(AlertDialog.Builder(host).setTitle(R.string.portable_import_kind)
             .setItems(choices.map { host.getString(it) }.toTypedArray()) { _, i ->
                 when (choices[i]) {
@@ -284,6 +367,95 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
                     R.string.portable_import_service_profiles -> previewServiceProfiles(preview)
                     R.string.portable_import_preferences -> previewPreferences(preview)
                     R.string.portable_import_advisor -> previewAdvisor(preview)
+                    R.string.portable_import_server_prior -> previewServerPrior(preview)
+                    else -> contextModels.firstOrNull { it.importLabel == choices[i] }?.let { previewContextPrior(preview, it) }
+                }
+            }.setNegativeButton(android.R.string.cancel, null))
+    }
+
+    private fun previewContextPrior(preview: PortableSubscriptionPreview, model: ContextModel) {
+        val graph = host.graph ?: return failure()
+        if (closed || busy || AppGraph.storageRecovery.blocked()) return
+        busy = true
+        host.scope.launch {
+            val counts = try {
+                withContext(Dispatchers.IO) {
+                    preview.contextPriorHeadCount(model.executor) to
+                        preview.contextPriorFreshHeadCount(model.executor, System.currentTimeMillis())
+                }
+            } finally {
+                busy = false
+            }
+            if (closed || host.graph !== graph || AppGraph.storageRecovery.blocked()) return@launch
+            if (counts.second == 0) {
+                host.toast(host.getString(R.string.portable_advisor_stale))
+                return@launch
+            }
+            show(AlertDialog.Builder(host).setTitle(model.importLabel)
+                .setMessage(host.getString(R.string.portable_context_prior_review, counts.second, counts.first))
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    if (closed || busy || host.graph !== graph ||
+                        !AppGraph.storageRecovery.acquireArchiveImport(TunnelState.status.value)) {
+                        host.toast(host.getString(R.string.portable_busy))
+                    } else {
+                        busy = true
+                        host.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            try {
+                                val ok = withContext(NonCancellable + Dispatchers.IO) {
+                                    try {
+                                        Zapret2NeuralModel.installPortableContextPrior(host, model.kind, preview, System.currentTimeMillis())
+                                    } finally {
+                                        AppGraph.storageRecovery.releaseArchiveImport()
+                                    }
+                                }
+                                if (!closed) {
+                                    host.toast(host.getString(if (ok) R.string.portable_context_prior_done
+                                        else R.string.portable_context_prior_failed))
+                                    host.changed()
+                                }
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                }.setNegativeButton(android.R.string.cancel, null))
+        }
+    }
+
+    private fun previewServerPrior(preview: PortableSubscriptionPreview) {
+        val graph = host.graph ?: return failure()
+        val trained = preview.serverPriorTrainedMillis ?: return failure()
+        if (!preview.serverPriorIsFresh(System.currentTimeMillis())) {
+            host.toast(host.getString(R.string.portable_advisor_stale))
+            return
+        }
+        val date = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(trained))
+        show(AlertDialog.Builder(host).setTitle(R.string.portable_import_server_prior)
+            .setMessage(host.getString(R.string.portable_server_prior_review, date))
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                if (closed || busy || host.graph !== graph ||
+                    !AppGraph.storageRecovery.acquireArchiveImport(TunnelState.status.value)) {
+                    host.toast(host.getString(R.string.portable_busy))
+                } else {
+                    busy = true
+                    host.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            val ok = withContext(NonCancellable + Dispatchers.IO) {
+                                try {
+                                    Zapret2NeuralModel.installPortableServerPrior(host, preview, System.currentTimeMillis())
+                                } finally {
+                                    AppGraph.storageRecovery.releaseArchiveImport()
+                                }
+                            }
+                            if (!closed) {
+                                host.toast(host.getString(if (ok) R.string.portable_server_prior_done
+                                    else R.string.portable_server_prior_failed))
+                                host.changed()
+                            }
+                        } finally {
+                            busy = false
+                        }
+                    }
                 }
             }.setNegativeButton(android.R.string.cancel, null))
     }
