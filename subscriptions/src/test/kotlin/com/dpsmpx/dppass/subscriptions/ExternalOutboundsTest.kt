@@ -166,6 +166,54 @@ class ExternalOutboundsTest {
     }
 
     @Test
+    fun xrayVlessAndVmessAccountLabelsDoNotChangeImportedProfiles() {
+        val label = "private-account@example.test"
+        val uuid = "00000000-0000-4000-8000-000000000011"
+        val entries = listOf("vless" to """"encryption":"none"""", "vmess" to """"security":"auto","alterId":0""")
+        for ((protocol, fields) in entries) {
+            val account = """"id":"$uuid",$fields"""
+            val stream = """"streamSettings":{"security":"tls","tlsSettings":{"serverName":"example.com"}}"""
+            fun profile(legacy: Boolean, metadata: String): String {
+                val user = "$account$metadata"
+                val address = """"address":"192.0.2.10","port":443"""
+                val settings = if (legacy) {
+                    """{"vnext":[{$address,"users":[{$user}]}]}"""
+                } else {
+                    """{$address,$user}"""
+                }
+                return """{"protocol":"$protocol","settings":$settings,$stream}"""
+            }
+            for (legacy in listOf(false, true)) {
+                val baseline = PayloadDecoder.decode(document(profile(legacy, "")).toByteArray(), "s", 10).valueOrNull()!!
+                assertEquals(1, baseline.profiles.size)
+                val raw = document(profile(legacy, ""","level":0,"email":"$label""""))
+                val decoded = PayloadDecoder.decode(raw.toByteArray(), "s", 10)
+                assertEquals(baseline, decoded.valueOrNull())
+                assertEquals(baseline, PayloadDecoder.decode(Base64.getEncoder().encode(raw.toByteArray()), "s", 10).valueOrNull())
+                assertFalse(decoded.toString().contains(label))
+                val invalid = listOf(
+                    ""","level":1""",
+                    ""","level":"0"""",
+                    ""","email":null""",
+                    ""","email":7""",
+                    ""","email":"private\u0000label"""",
+                    ""","email":"$label","unexpected":true""",
+                ).map { profile(legacy, it) }
+                val rejected = PayloadDecoder.decode(document(*(invalid + profile(legacy, "")).toTypedArray()).toByteArray(), "s", 20)
+                assertEquals(listOf("outbounds[${invalid.size}]"), rejected.valueOrNull()!!.paths)
+                assertEquals(baseline.profiles, rejected.valueOrNull()!!.profiles)
+                assertEquals(invalid.size, rejected.diagnostics.count { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED })
+                assertFalse(rejected.diagnostics.toString().contains("private"))
+                if (protocol == "vmess") {
+                    val obsolete = profile(legacy, "").replace("\"alterId\":0", "\"alterId\":1")
+                    val result = PayloadDecoder.decode(document(obsolete, profile(legacy, "")).toByteArray(), "s", 10)
+                    assertEquals(listOf("outbounds[1]"), result.valueOrNull()!!.paths)
+                }
+            }
+        }
+    }
+
+    @Test
     fun xrayAccountMetadataNeverImportsNonDefaultPolicyOrUnknownOptions() {
         val valid = """{"protocol":"socks","settings":{"address":"192.0.2.13","port":1080,"user":"test-user","pass":"test-password"}}"""
         val invalid = listOf(

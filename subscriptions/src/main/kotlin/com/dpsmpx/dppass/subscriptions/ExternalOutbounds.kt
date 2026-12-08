@@ -206,13 +206,14 @@ internal object ExternalOutbounds {
                     server = settings.single("vnext")
                     server.only("address", "port", "users")
                     user = server.single("users")
-                    user.only("id", "security", "alterId", "level")
+                    user.only("id", "security", "alterId", "level", "email")
                 } else {
-                    settings.only("address", "port", "id", "security", "alterId", "level")
+                    settings.only("address", "port", "id", "security", "alterId", "level", "email")
                     server = settings
                     user = settings
                 }
-                require(user["alterId"] in setOf(null, JsonNumber("0")) && user["level"] in setOf(null, JsonNumber("0")))
+                require(user["alterId"] in setOf(null, JsonNumber("0")))
+                user.defaultAccountMetadata()
                 password = user.required("id")
                 q["encryption"] = user.string("security") ?: "auto"
             }
@@ -222,14 +223,14 @@ internal object ExternalOutbounds {
                     server = settings.single("vnext")
                     server.only("address", "port", "users")
                     val user = server.single("users")
-                    user.only("id", "encryption", "flow", "level")
-                    require(user["level"] == null || user["level"] == JsonNumber("0"))
+                    user.only("id", "encryption", "flow", "level", "email")
+                    user.defaultAccountMetadata()
                     password = user.required("id")
                     require(user.required("encryption") == "none")
                     user.string("flow")?.let { q["flow"] = it }
                 } else {
-                    settings.only("address", "port", "id", "encryption", "flow", "level")
-                    require(settings["level"] in setOf(null, JsonNumber("0")))
+                    settings.only("address", "port", "id", "encryption", "flow", "level", "email")
+                    settings.defaultAccountMetadata()
                     server = settings
                     password = settings.required("id")
                     require(settings.required("encryption") == "none")

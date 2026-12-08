@@ -351,3 +351,8 @@ profile identity or diagnostics. Non-default policy levels and unknown
 fields remain refused. Sources: Xray official outbound documentation
 (https://xtls.github.io/en/config/outbounds/). No added protocol or
 new transport support; TLS and UDP restrictions remain unchanged.
+
+Xray VLESS и VMess AEAD: в плоских accounts и `vnext/users` допускаются
+метка email и числовой level=0 без переноса метки в IR. Иные уровни,
+ненулевой alterId VMess и неизвестные параметры отвергаются. Это
+расширение формата импорта, не новое транспортное свойство.
