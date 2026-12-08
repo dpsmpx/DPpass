@@ -56,6 +56,31 @@ class ExternalOutboundsTest {
     }
 
     @Test
+    fun invalidNestedDocumentsKeepOneIndexAndNeverBecomeStandaloneRecords() {
+        val clash = """{"type":"ss","name":"Example","server":"192.0.2.2","port":8388,"cipher":"aes-128-gcm","password":"test"}"""
+        val malformed = listOf(
+            """{"outbounds":{}}""",
+            """{"endpoints":null}""",
+            """{"proxies":"private-value"}""",
+            """{"proxies":[]}""",
+            """{"outbounds":[],"endpoints":[]}""",
+            """{"format":"foreign","proxies":[$clash]}""",
+            """{"format":"foreign","outbounds":[$vless]}""",
+            clash.dropLast(1) + ""","proxies":null}""",
+        )
+        val raw = "[${(malformed + vless + clash).joinToString(",")}]"
+        val result = PayloadDecoder.decode(raw.toByteArray(), "s", 20)
+        val decoded = result.valueOrNull()!!
+        assertEquals(listOf("outbounds[8]", "proxies[9]"), decoded.paths)
+        assertEquals(malformed.indices.map { "documents[$it]" }, result.diagnostics.mapNotNull { it.path })
+        assertFalse(result.diagnostics.toString().contains("private-value"))
+        assertEquals(decoded, PayloadDecoder.decode(Base64.getEncoder().encode(raw.toByteArray()), "s", 20).valueOrNull())
+        val limited = PayloadDecoder.decode(raw.toByteArray(), "s", 8)
+        assertTrue(limited.valueOrNull()!!.profiles.isEmpty())
+        assertTrue(limited.diagnostics.any { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED && it.path == null })
+    }
+
+    @Test
     fun uriStringsInMixedArraysAreImportedWithoutProviderPolicy() {
         val uri = "socks5://192.0.2.1:1080#Example"
         val unsupported = "tuic://secret-example@192.0.2.2:443"

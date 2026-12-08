@@ -145,6 +145,25 @@ class ClashYamlTest {
     }
 
     @Test
+    fun yamlSip008MixIsRejectedInBlockFlowAndBase64() {
+        val proxy = "{name: T, type: trojan, server: 192.0.2.20, port: 443, password: test-password-1}"
+        val valid = "proxies: [$proxy]"
+        for (text in listOf(
+            "$valid\nversion: 1\nservers: []",
+            "{proxies: [$proxy], version: 1, servers: []}",
+            "--- # provider\n{version: 1, servers: null, proxies: [$proxy]}",
+        )) {
+            assertFalse(PayloadDecoder.decode(text.toByteArray(), "s", 10).isSuccess)
+            assertFalse(PayloadDecoder.decode(Base64.getEncoder().encode(text.toByteArray()), "s", 10).isSuccess)
+        }
+        // A single extra metadata field is not a SIP008 document marker.
+        assertEquals(
+            PayloadDecoder.decode(valid.toByteArray(), "s", 10).valueOrNull(),
+            PayloadDecoder.decode("$valid\nversion: 1".toByteArray(), "s", 10).valueOrNull(),
+        )
+    }
+
+    @Test
     fun jsonClashAndXrayHysteriaUseSamePipeline() {
         val clash = """{"proxies":[{"type":"trojan","name":"T","server":"192.0.2.20","port":443,"password":"test-password-1","sni":"example.com"}]}"""
         assertIs<ProtocolSpec.Trojan>(PayloadDecoder.decode(clash.toByteArray(), "s", 10).valueOrNull()!!.profiles.single().protocol)
