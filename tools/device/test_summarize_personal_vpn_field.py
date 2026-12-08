@@ -1,9 +1,15 @@
+import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from summarize_personal_vpn_field import CASES, RECOVERY, load, summarize, template
+from summarize_personal_vpn_field import (
+    ARTIFACT_KEYS, CASES, RECOVERY, artifact_digest, check_artifacts,
+    load, prepared_template, summarize, template,
+)
 
 
 class PersonalVpnFieldTest(unittest.TestCase):
@@ -68,6 +74,65 @@ class PersonalVpnFieldTest(unittest.TestCase):
         del self.value["observations"]["lan_direct"]["tcp"]
         with self.assertRaises(ValueError):
             summarize(self.value)
+
+    def test_prepared_template_hashes_each_role_without_claiming_acceptance(self):
+        with tempfile.TemporaryDirectory() as temp:
+            paths = [Path(temp) / name for name in ("client.apk", "server.apk", "relay.zip")]
+            for index, path in enumerate(paths):
+                path.write_bytes(bytes([index + 1]) * (1024 * 1024 + index + 1))
+            value = prepared_template(paths, 35, 31)
+            for key, path in zip(ARTIFACT_KEYS, paths):
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), value[key])
+            self.assertEqual("INCOMPLETE", summarize(value)["result"])
+            check_artifacts(value, paths)
+            with self.assertRaises(ValueError):
+                check_artifacts(value, [paths[1], paths[0], paths[2]])
+            paths[2].write_bytes(b"replacement")
+            with self.assertRaises(ValueError):
+                check_artifacts(value, paths)
+
+    def test_invalid_artifact_and_partial_roles(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            empty = directory / "empty"
+            empty.touch()
+            with self.assertRaises(ValueError):
+                artifact_digest(empty)
+            with self.assertRaises(ValueError):
+                artifact_digest(directory)
+            with self.assertRaises(ValueError):
+                prepared_template([empty], 35, 31)
+
+    def test_cli_preparation_and_mismatch_have_explicit_result(self):
+        script = Path(__file__).with_name("summarize_personal_vpn_field.py")
+        with tempfile.TemporaryDirectory() as temp:
+            paths = [Path(temp) / name for name in ("client.apk", "server.apk", "relay.zip")]
+            for index, path in enumerate(paths):
+                path.write_bytes(bytes([index + 1]))
+            artifacts = ["--artifacts", *map(str, paths)]
+            def cli(*args):
+                return subprocess.run([sys.executable, str(script), *args],
+                                      capture_output=True, text=True, check=False)
+            prepared = cli("--template", *artifacts, "--client-sdk", "35", "--server-sdk", "31")
+            self.assertEqual(0, prepared.returncode, prepared.stderr)
+            journal = Path(temp) / "journal.json"
+            journal.write_text(prepared.stdout, encoding="utf-8")
+            self.assertNotIn(temp, prepared.stdout)
+            self.assertEqual(2, cli("--template", *artifacts).returncode)
+            unchecked = cli("--journal", str(journal))
+            self.assertEqual(1, unchecked.returncode)
+            self.assertEqual("NOT_CHECKED", json.loads(unchecked.stdout)["local_artifact_bytes"])
+            checked = cli("--journal", str(journal), *artifacts)
+            self.assertEqual(1, checked.returncode)
+            report = json.loads(checked.stdout)
+            self.assertEqual("MATCH", report["local_artifact_bytes"])
+            self.assertFalse(report["release_ready"])
+            self.assertEqual("INCOMPLETE", report["result"])
+            paths[0].write_bytes(b"new")
+            mismatch = cli("--journal", str(journal), *artifacts)
+            self.assertEqual(2, mismatch.returncode)
+            self.assertEqual("", mismatch.stdout)
+            self.assertNotIn(temp, mismatch.stderr)
 
     def test_file_bounds_and_duplicate_keys(self):
         with tempfile.TemporaryDirectory() as temp:

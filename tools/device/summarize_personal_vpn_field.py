@@ -3,8 +3,11 @@
 Не подключается к сети, не принимает адреса, ключи или произвольные заметки.
 """
 import argparse
+import hashlib
 import json
+import os
 import re
+import stat
 from pathlib import Path
 
 SCHEMA = "dppass-personal-vpn-field-v1"
@@ -28,6 +31,9 @@ CASES = {
                   "battery_observed", "load_observed"),
 }
 RECOVERY = ("wifi_to_mobile", "mobile_to_wifi", "direct_to_relay", "relay_to_direct")
+ARTIFACT_KEYS = ("client_apk_sha256", "server_apk_sha256", "relay_distribution_sha256")
+MAX_ARTIFACT_BYTES = 4 * 1024 ** 3
+HASH_BLOCK_BYTES = 1024 * 1024
 
 
 def template():
@@ -43,6 +49,57 @@ def template():
         "recovery_ms": dict.fromkeys(RECOVERY),
         "soak_minutes": None,
     }
+
+
+def artifact_digest(path):
+    """Hash a local regular file, never unpack or run it.
+    Check basic file identity/metadata before and after the bounded read.
+    This is not a signature check or proof of the installed package.
+    """
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_ARTIFACT_BYTES:
+            raise ValueError("invalid artifact file")
+        digest = hashlib.sha256()
+        remaining = before.st_size
+        while remaining:
+            block = stream.read(min(HASH_BLOCK_BYTES, remaining))
+            if not block:
+                raise ValueError("artifact shortened during read")
+            digest.update(block)
+            remaining -= len(block)
+        if stream.read(1):
+            raise ValueError("artifact grew during read")
+        after = os.fstat(stream.fileno())
+        current = os.stat(path)
+        def identity(info):
+            return (info.st_dev, info.st_ino, info.st_size,
+                    info.st_mtime_ns, info.st_ctime_ns)
+        if identity(before) != identity(after) or identity(after) != identity(current):
+            raise ValueError("artifact changed during read")
+        return digest.hexdigest()
+
+
+def artifact_digests(paths):
+    if len(paths) != len(ARTIFACT_KEYS):
+        raise ValueError("all three artifact roles required")
+    return dict(zip(ARTIFACT_KEYS, map(artifact_digest, paths)))
+
+
+def prepared_template(paths, client_sdk, server_sdk):
+    value = template()
+    value.update(artifact_digests(paths))
+    value["client_android_sdk"] = client_sdk
+    value["server_android_sdk"] = server_sdk
+    return validate(value)
+
+
+def check_artifacts(value, paths):
+    validate(value)
+    actual = artifact_digests(paths)
+    if any(value[key] != actual[key] for key in ARTIFACT_KEYS):
+        raise ValueError("artifact SHA-256 mismatch")
 
 
 def unique_object(pairs):
@@ -67,7 +124,7 @@ def validate(value):
     exact_keys(value, template())
     if value["schema"] != SCHEMA:
         raise ValueError("unsupported schema")
-    for key in ("client_apk_sha256", "server_apk_sha256", "relay_distribution_sha256"):
+    for key in ARTIFACT_KEYS:
         digest = value[key]
         if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
             raise ValueError("artifact SHA-256 required")
@@ -137,14 +194,33 @@ def main():
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--template", action="store_true")
     modes.add_argument("--journal", type=Path)
+    parser.add_argument("--artifacts", nargs=3, type=Path,
+                        metavar=("CLIENT_APK", "SERVER_APK", "RELAY_DISTRIBUTION"))
+    parser.add_argument("--client-sdk", type=int)
+    parser.add_argument("--server-sdk", type=int)
     args = parser.parse_args()
+    sdk_given = args.client_sdk is not None or args.server_sdk is not None
     if args.template:
-        print(json.dumps(template(), indent=2))
+        if bool(args.artifacts) != sdk_given or (
+                args.artifacts and (args.client_sdk is None or args.server_sdk is None)):
+            parser.error("prepared template requires all artifacts and both SDKs")
+        try:
+            value = (prepared_template(args.artifacts, args.client_sdk, args.server_sdk)
+                     if args.artifacts else template())
+        except (OSError, ValueError, RecursionError):
+            parser.exit(2, "invalid or unreadable B5 candidate artifacts\n")
+        print(json.dumps(value, indent=2))
         return 0
+    if sdk_given:
+        parser.error("SDK options belong to --template; journal SDKs are not overwritten")
     try:
-        report = summarize(load(args.journal))
+        value = load(args.journal)
+        if args.artifacts:
+            check_artifacts(value, args.artifacts)
+        report = summarize(value)
     except (OSError, ValueError, RecursionError):
-        parser.exit(2, "invalid or unreadable B5 field journal\n")
+        parser.exit(2, "invalid or unreadable B5 journal/artifacts, or SHA-256 mismatch\n")
+    report["local_artifact_bytes"] = "MATCH" if args.artifacts else "NOT_CHECKED"
     print(json.dumps(report, indent=2))
     return 0 if report["result"] == "ALL_REPORTED_PASS" else 1
 

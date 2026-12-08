@@ -127,3 +127,25 @@ failure or incomplete matrix, 2 means invalid input. The report is
 self-reported, not cryptographic or independent network evidence.
 Neither an ALL_REPORTED_PASS result nor the host artifact authorizes
 release; full hostcheck and independent review remain required.
+
+## Artifact-bound field preparation (B5.36)
+
+When the actual candidate files are available, prepare the same v1 journal
+without copying hashes manually. Supply the client APK, server APK and
+relay distribution file in that order (the same APK may be used for both
+roles). SDK values describe the actual test devices.
+
+    python3 tools/device/summarize_personal_vpn_field.py --template --artifacts client.apk server.apk relay.zip --client-sdk 35 --server-sdk 31 > b5-field.json
+
+All observations still begin as not_tested. After the field checks:
+
+    python3 tools/device/summarize_personal_vpn_field.py --journal b5-field.json --artifacts client.apk server.apk relay.zip
+
+A mismatch is exit 2, no report. MATCH means only the supplied local file
+bytes match the recorded SHA-256 identities. NOT_CHECKED means no file
+comparison was requested. Neither verifies signatures, installed bytes,
+the deployed relay, provenance, network observations or release readiness.
+Files must be nonempty regular files (up to 4 GiB each); read in bounded
+blocks, with metadata checked across the read. No archive extraction,
+execution, network access or paths in the output. The original manual
+template and journal commands remain supported.
