@@ -74,6 +74,31 @@ class ExecutorModelStorageTest {
         }
     }
 
+    @Test fun portableContextCandidateKeepsExecutorIsolationAndDoesNotInstall() = withDirectory { directory ->
+        for (kind in listOf(Kind.STRATEGY, Kind.ROOT_SOCKET)) {
+            val trained = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString()).apply {
+                put("observations", 4)
+                getJSONArray("context_observations").put(0, 4)
+                put("context_trained_millis", JSONArray("[1000,0,0,0,0,0,0,0,0]"))
+                getJSONArray("context_bias").getJSONArray(0).put(9, 2.0)
+                getJSONArray("context_bias").getJSONArray(0).put(13, 3.0)
+            }.toString().encodeToByteArray()
+            assertTrue(Zapret2NeuralModel.store(directory, kind, trained))
+            val prior = requireNotNull(Zapret2NeuralModel.portableContextPrior(directory, kind, 1000))
+            val candidate = requireNotNull(Zapret2NeuralModel.portableContextCandidate(kind, prior, 1000))
+            assertTrue(Zapret2NeuralModel.verify(candidate, kind))
+            val json = JSONObject(candidate.decodeToString())
+            assertEquals(0, json.getInt("observations"))
+            assertFalse(json.has("context_trained_millis"))
+            assertEquals(0.5, json.getJSONArray("context_bias").getJSONArray(0).getDouble(9))
+            assertEquals(0.0, json.getJSONArray("context_bias").getJSONArray(0).getDouble(13))
+            val other = if (kind == Kind.STRATEGY) Kind.ROOT_SOCKET else Kind.STRATEGY
+            assertNull(Zapret2NeuralModel.portableContextCandidate(other, prior, 1000))
+            assertNull(Zapret2NeuralModel.portableContextCandidate(Kind.ROOT_PACKET, prior, 1000))
+            assertContentEquals(trained, Zapret2NeuralModel.readVerified(directory, kind))
+        }
+    }
+
     @Test fun strategyContextProvenanceIsOptionalStrictAndExecutorScoped() = withDirectory { directory ->
         for (kind in listOf(Kind.STRATEGY, Kind.ROOT_SOCKET)) {
             val initial = Zapret2NeuralModel.build(kind, 32)

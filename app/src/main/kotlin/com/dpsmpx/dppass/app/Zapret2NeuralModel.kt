@@ -288,6 +288,40 @@ object Zapret2NeuralModel {
             }
         }
 
+    private fun portableContextExecutor(kind: Kind): com.dpsmpx.dppass.connection.PortableContextPrior.Executor? =
+        when (kind) {
+            Kind.STRATEGY -> com.dpsmpx.dppass.connection.PortableContextPrior.Executor.VPN
+            Kind.ROOT_SOCKET -> com.dpsmpx.dppass.connection.PortableContextPrior.Executor.ROOT_SOCKET
+            else -> null
+        }
+
+    internal fun portableContextPrior(directory: File, kind: Kind, nowMillis: Long): com.dpsmpx.dppass.core.JsonObject? {
+        val executor = portableContextExecutor(kind) ?: return null
+        val raw = readVerified(directory, kind) ?: return null
+        return try {
+            com.dpsmpx.dppass.connection.PortableContextPrior.project(raw, executor, nowMillis)
+        } finally {
+            raw.fill(0)
+        }
+    }
+
+    /** Generate a new candidate only; never publish it to the runtime or disk. */
+    internal fun portableContextCandidate(kind: Kind, prior: com.dpsmpx.dppass.core.JsonObject, nowMillis: Long): ByteArray? {
+        val executor = portableContextExecutor(kind) ?: return null
+        val baseline = build(kind, DEFAULT_HIDDEN)
+        return try {
+            if (!verify(baseline, kind)) return null
+            val candidate = com.dpsmpx.dppass.connection.PortableContextPrior.candidate(prior, executor, baseline, nowMillis)
+                ?: return null
+            if (verify(candidate, kind)) candidate else {
+                candidate.fill(0)
+                null
+            }
+        } finally {
+            baseline.fill(0)
+        }
+    }
+
     /** Requires a caller-held disconnected-session/storage recovery gate.
      * Never overwrite even a corrupt file or a different model generation. */
     internal fun installPortableServerPrior(
