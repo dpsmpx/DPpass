@@ -273,9 +273,14 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
         if (imported != null) {
             if (!relayOnly || imported.assignment != expected) return
             origin.setText(imported.origin)
-            token.setText(imported.capability.reveal())
-            recovery.setText(imported.recovery?.reveal().orEmpty())
+            origin.isEnabled = false
+            token.visibility = View.GONE
+            recovery.visibility = View.GONE
         }
+        // Keep imported credentials in their typed wrappers, never in editable views.
+        fun relayCredential(): Secret = imported?.capability ?: Secret(token.text.toString())
+        fun recoveryCredential(): Secret? = if (imported != null) imported.recovery else
+            recovery.text.toString().takeIf { it.isNotEmpty() }?.let(::Secret)
         val fields = Ui.column(context, 8)
         fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_connect_note, expected.endpoint, expected.port)))
         val persistent = android.widget.CheckBox(context).apply {
@@ -302,7 +307,7 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
         if (relayOnly) {
             fields.addView(recovery, Ui.matchWidth())
             fields.addView(PersonalVpnRelayDiagnostic.controls(context, host.scope,
-                { origin.text.toString().trim() }, { Secret(token.text.toString()) },
+                { origin.text.toString().trim() }, ::relayCredential,
                 { visible && epoch == before && identity === client }), Ui.matchWidth())
         }
         refreshDialog?.dismiss()
@@ -312,16 +317,18 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val address = origin.text.toString().trim()
-                val raw = token.text.toString()
-                val recoveryRaw = recovery.text.toString()
+                val credential = relayCredential()
+                val recoveryToken = recoveryCredential()
                 recovery.text.clear()
                 token.text.clear()
                 if (!visible || generating || epoch != before || identity !== client ||
                     !PersonalVpnClientControls.forStatus(TunnelState.status.value).canConnect
                 ) return@setPositiveButton
                 if (relayOnly) {
-                    val options = PersonalVpnClientStartTickets.RelayOptions.create(address, Secret(raw), persistent.isChecked, directFirst.isChecked,
-                        recoveryRaw.takeIf { it.isNotEmpty() }?.let(::Secret), returnDirect = returnDirect.isChecked)
+                    val options = PersonalVpnClientStartTickets.RelayOptions.create(
+                        address, credential, persistent.isChecked, directFirst.isChecked,
+                        recoveryToken, returnDirect = returnDirect.isChecked,
+                    )
                     if (options == null) {
                         host.toast(context.getString(R.string.personal_vpn_relay_failed))
                         return@setPositiveButton
@@ -329,8 +336,8 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
                     (host.activity as? MainActivity)?.connectPersonalClient(PersonalVpnClientStartTickets.Request(expected, relay = options))
                     return@setPositiveButton
                 }
-                val broker = if (address.isEmpty() && raw.isEmpty()) null else {
-                    val options = PersonalVpnClientStartTickets.BrokerOptions.create(address, Secret(raw))
+                val broker = if (address.isEmpty() && credential.isEmpty) null else {
+                    val options = PersonalVpnClientStartTickets.BrokerOptions.create(address, credential)
                     if (options == null) {
                         host.toast(context.getString(R.string.personal_vpn_refresh_failed))
                         return@setPositiveButton
