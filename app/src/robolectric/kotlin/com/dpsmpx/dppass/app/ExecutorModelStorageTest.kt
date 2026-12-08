@@ -74,6 +74,25 @@ class ExecutorModelStorageTest {
         }
     }
 
+    @Test fun portableServerCandidatePassesNativeStorageValidationWithoutLocalEvidence() = withDirectory { directory ->
+        val kind = Kind.SERVER
+        val local = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString()).apply {
+            put("observations", 4)
+            put("trained_millis", 1000)
+            getJSONArray("context_observations").put(0, 4)
+        }.toString().encodeToByteArray()
+        assertTrue(Zapret2NeuralModel.verify(local, kind))
+        val prior = requireNotNull(com.dpsmpx.dppass.connection.PortableServerPrior.project(local, 1000))
+        val cold = requireNotNull(com.dpsmpx.dppass.connection.PortableServerPrior.coldStart(prior, "fedcba9876543210", 1000))
+        assertTrue(Zapret2NeuralModel.verify(cold, kind))
+        val token = requireNotNull(Zapret2NeuralModel.editToken(directory, kind))
+        assertFalse(token.present)
+        assertTrue(Zapret2NeuralModel.replaceForEdit(directory, token, cold))
+        assertFalse(Zapret2NeuralModel.replaceForEdit(directory, token, local))
+        assertContentEquals(cold, Zapret2NeuralModel.readVerified(directory, kind))
+        assertNull(com.dpsmpx.dppass.connection.PortableServerPrior.project(cold, 1000))
+    }
+
     @Test fun staleEditCannotReplaceOrDeleteNewGeneration() = withDirectory { directory ->
         val kind = Kind.ROOT_SOCKET
         val first = Zapret2NeuralModel.build(kind, 32)

@@ -199,6 +199,7 @@ class SubscriptionService(
         includeAdvisor: Boolean = false,
         serviceProfileIds: Set<String>? = null,
         serviceProfileRevision: Long? = null,
+        serverPrior: com.dpsmpx.dppass.core.JsonObject? = null,
     ): Outcome<ByteArray> {
         val requestedProfiles = serviceProfileIds?.toSet()
         if ((requestedProfiles != null && (!includeServiceProfiles || requestedProfiles.isEmpty() || serviceProfileRevision == null)) ||
@@ -230,6 +231,7 @@ class SubscriptionService(
         } else null
         return PortableSubscriptionArchive.export(
             subscriptions, activation, selected, includeRegistration, password, ids, includeAcceptedConfig, serviceProfiles, preferences, advisor,
+            serverPrior, clock.nowMillis(),
         )
     }
 

@@ -89,6 +89,67 @@ class PortableSubscriptionArchiveTest {
     }
 
     @Test
+    fun portableServerPriorV5IsOptionalStrictAndIndependentlyFresh() {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val source = core(1)
+            val sub = assertNotNull(source.subscriptions.add("https://a.example.test/token", "A").valueOrNull())
+            fun vector(n: Int) = com.dpsmpx.dppass.core.JsonArray(List(n) { com.dpsmpx.dppass.core.JsonNumber("0.5") })
+            fun matrix(n: Int, m: Int) = com.dpsmpx.dppass.core.JsonArray(List(n) { vector(m) })
+            val prior = Json.obj(
+                "schema" to Json.num(1), "format" to Json.str(PortableServerPrior.FORMAT),
+                "trained_millis" to Json.num(1_000), "hidden" to matrix(8, 8), "bias" to vector(8),
+                "deep_hidden" to Json.arr(emptyList()), "deep_bias" to Json.arr(emptyList()),
+                "output" to matrix(6, 8), "output_bias" to vector(6),
+            )
+            val before = source.subscriptions.state().valueOrNull()
+            val old = assertNotNull(source.subscriptions.exportPortable(password, false, null).valueOrNull())
+            assertNull(PortableSubscriptionArchive.inspect(old, password).valueOrNull()?.serverPriorTrainedMillis)
+            val bytes = assertNotNull(source.subscriptions.exportPortable(password, false, null,
+                serverPrior = prior, preferences = PortablePreferences(false, true, false), includeServiceProfiles = true).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
+            assertEquals(1_000L, preview.serverPriorTrainedMillis)
+            assertTrue(preview.serverPriorIsFresh(1_000))
+            assertFalse(preview.serverPriorIsFresh(999))
+            val expired = 1_000L + PortableServerPrior.MAX_AGE_MILLIS + 1
+            assertFalse(preview.serverPriorIsFresh(expired))
+            assertNull(preview.serverPriorCandidate("fedcba9876543210", expired))
+            assertNotNull(preview.serverPriorCandidate("fedcba9876543210", 1_000))
+            assertEquals(1, preview.serviceProfileCount)
+            assertNotNull(preview.preferences)
+            assertEquals(1_000L, preview.selectSources(setOf(sub.id)).valueOrNull()?.serverPriorTrainedMillis)
+            assertEquals(before, source.subscriptions.state().valueOrNull())
+            val dest = core(2)
+            assertTrue(dest.subscriptions.restorePortableSources(preview, PortableRegistrationMode.NEW_REGISTRATION).isSuccess)
+            val plain = assertNotNull(PortableArchiveCipher.open(bytes, password).valueOrNull())
+            try {
+                val root = Json.parse(plain.decodeToString()) as com.dpsmpx.dppass.core.JsonObject
+                assertEquals(Json.num(5), root["version"])
+                fun reseal(fields: Map<String, com.dpsmpx.dppass.core.JsonValue>) =
+                    assertNotNull(PortableArchiveCipher.seal(Json.write(com.dpsmpx.dppass.core.JsonObject(fields), pretty = false).encodeToByteArray(), password).valueOrNull())
+                for (bad in listOf(
+                    root.fields - "server_prior",
+                    root.fields + ("version" to Json.num(4)),
+                    root.fields + ("server_prior" to com.dpsmpx.dppass.core.JsonObject(prior.fields + ("seed" to com.dpsmpx.dppass.core.JsonString("local")))),
+                    root.fields + ("server_prior" to com.dpsmpx.dppass.core.JsonObject(prior.fields + ("schema" to Json.num(2)))),
+                )) assertIs<Outcome.Failure>(PortableSubscriptionArchive.inspect(reseal(bad), password))
+                // Even if a valid archive's model is expired or dated in the future,
+                // structural inspection leaves the other sections recoverable.
+                val future = com.dpsmpx.dppass.core.JsonObject(prior.fields + ("trained_millis" to Json.num(expired)))
+                val futurePreview = assertNotNull(PortableSubscriptionArchive.inspect(
+                    reseal(root.fields + ("server_prior" to future)), password).valueOrNull())
+                assertFalse(futurePreview.serverPriorIsFresh(1_000))
+                assertEquals(1, futurePreview.subscriptionCount)
+                assertIs<Outcome.Failure>(source.subscriptions.exportPortable(password, false, null, serverPrior = future))
+            } finally {
+                plain.fill(0)
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
     fun portablePreferencesAreOptionalAndStrictlyTyped() {
         val password = "synthetic archive password".toCharArray()
         try {

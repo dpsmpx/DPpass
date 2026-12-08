@@ -276,6 +276,26 @@ object Zapret2NeuralModel {
             }
         }
 
+    /** Requires a caller-held disconnected-session/storage recovery gate.
+     * Never overwrite even a corrupt file or a different model generation. */
+    internal fun installPortableServerPrior(
+        context: Context, preview: com.dpsmpx.dppass.connection.PortableSubscriptionPreview, nowMillis: Long,
+    ): Boolean = installPortableServerPrior(directory(context), preview, nowMillis)
+
+    internal fun installPortableServerPrior(
+        directory: File, preview: com.dpsmpx.dppass.connection.PortableSubscriptionPreview, nowMillis: Long,
+    ): Boolean = synchronized(storageGuard) {
+        val token = editToken(directory, Kind.SERVER) ?: return@synchronized false
+        if (token.present) return@synchronized false
+        val seed = java.lang.Long.toHexString(random.nextLong()).padStart(16, '0')
+        val candidate = preview.serverPriorCandidate(seed, nowMillis) ?: return@synchronized false
+        try {
+            replaceForEdit(directory, token, candidate)
+        } finally {
+            candidate.fill(0)
+        }
+    }
+
     internal data class StrategyStatus(
         val parameters: Long, val dense: Long, val bytes: Int, val observations: Long,
         val hidden: Int, val deep: Int, val contexts: List<ContextStatus>, val html: List<Long>,

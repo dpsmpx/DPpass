@@ -48,9 +48,9 @@ object PortableServerPrior {
         entries.forEach { vector(it, cols) }
     }
 
-    private fun validate(root: JsonObject, now: Long): Long {
+    private fun validate(root: JsonObject): Long {
         require(root.fields.keys == portableKeys && root["schema"] == Json.num(SCHEMA) &&
-            root["format"] == JsonString(FORMAT) && fresh(timestamp(root), now))
+            root["format"] == JsonString(FORMAT) && timestamp(root) > 0)
         val first = array(root["hidden"]).size
         val second = array(root["deep_hidden"]).size
         require(first in 8..1024 && second in 0..512)
@@ -85,18 +85,35 @@ object PortableServerPrior {
             "schema" to Json.num(SCHEMA), "format" to JsonString(FORMAT),
             "trained_millis" to Json.num(timestamp(local)),
         ))
-        validate(candidate, nowMillis)
+        validate(candidate)
+        require(fresh(timestamp(candidate), nowMillis))
         val output = array(candidate["output"])
         val bias = array(candidate["output_bias"])
         JsonObject(candidate.fields + mapOf(
             "output" to JsonArray(output.mapIndexed { i, row -> if (counts[i] > 0) row else scaled(row, 0.0) }),
             "output_bias" to JsonArray(bias.mapIndexed { i, value -> if (counts[i] > 0) value else scaled(value, 0.0) }),
-        )).also { validate(it, nowMillis) }
+        )).also { validate(it) }
     }.getOrNull()
+
+    /** Authentication/structure and freshness are separate: an expired model
+     * must not prevent recovery of the other archive sections. */
+    internal fun inspect(prior: JsonObject): JsonObject {
+        validate(prior)
+        // Reparse into a private snapshot; callers may have mutable JSON maps.
+        return Json.parse(Json.write(prior, pretty = false), maxDepth = 8) as JsonObject
+    }
+
+    internal fun trainedMillis(prior: JsonObject): Long = timestamp(prior)
+
+    fun isFresh(prior: JsonObject, nowMillis: Long): Boolean = runCatching {
+        validate(prior)
+        fresh(timestamp(prior), nowMillis)
+    }.getOrDefault(false)
 
     /** Produce an uninstalled dense-only candidate with zero local evidence. */
     fun coldStart(prior: JsonObject, newSeed: String, nowMillis: Long): ByteArray? = runCatching {
-        val budget = validate(prior, nowMillis)
+        val budget = validate(prior)
+        require(fresh(timestamp(prior), nowMillis))
         require(seedPattern.matches(newSeed))
         val model = JsonObject(prior.fields.filterKeys { it in denseKeys } + mapOf(
             "format" to JsonString(FORMAT),
