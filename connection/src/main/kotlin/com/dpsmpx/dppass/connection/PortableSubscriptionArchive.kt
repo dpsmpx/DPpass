@@ -36,6 +36,7 @@ class PortableSubscriptionPreview internal constructor(
     val preferences: PortablePreferences? = null,
     internal val advisor: PortableAdvisor? = null,
     private val serverPrior: JsonObject? = null,
+    private val contextPriors: Map<PortableContextPrior.Executor, JsonObject> = emptyMap(),
 ) {
     val advisorTrainedMillis: Long? get() = advisor?.trainedMillis
     val serverPriorTrainedMillis: Long? get() = serverPrior?.let(PortableServerPrior::trainedMillis)
@@ -44,6 +45,13 @@ class PortableSubscriptionPreview internal constructor(
     /** Candidate only: caller must hold the disconnected-session gate to install. */
     fun serverPriorCandidate(newSeed: String, nowMillis: Long): ByteArray? =
         serverPrior?.let { PortableServerPrior.coldStart(it, newSeed, nowMillis) }
+    val contextPriorExecutors: Set<PortableContextPrior.Executor> get() = contextPriors.keys.toSet()
+    fun contextPriorHeadCount(executor: PortableContextPrior.Executor): Int =
+        contextPriors[executor]?.let { PortableContextPrior.headCount(it, executor) } ?: 0
+    fun contextPriorFreshHeadCount(executor: PortableContextPrior.Executor, nowMillis: Long): Int =
+        contextPriors[executor]?.let { PortableContextPrior.freshHeadCount(it, executor, nowMillis) } ?: 0
+    fun contextPriorCandidate(executor: PortableContextPrior.Executor, baseline: ByteArray, nowMillis: Long): ByteArray? =
+        contextPriors[executor]?.let { PortableContextPrior.candidate(it, executor, baseline, nowMillis) }
     val serviceProfileCount: Int get() = serviceProfileState?.profiles?.size ?: 0
     val serviceProfileChoices: List<PortableServiceProfileChoice>
         get() = serviceProfileState?.profiles.orEmpty().map { PortableServiceProfileChoice(it.id, it.name) }
@@ -80,6 +88,7 @@ class PortableSubscriptionPreview internal constructor(
             preferences,
             advisor,
             serverPrior,
+            contextPriors,
         ))
     }
 
@@ -169,6 +178,7 @@ object PortableSubscriptionArchive {
     private const val VERSION_WITH_PREFERENCES = 3
     private const val VERSION_WITH_ADVISOR = 4
     private const val VERSION_WITH_SERVER_PRIOR = 5
+    private const val VERSION_WITH_CONTEXT_PRIORS = 6
 
     internal fun restoredSource(id: SubscriptionId): String = "portable-subscription:${id.value}"
 
@@ -185,6 +195,7 @@ object PortableSubscriptionArchive {
         advisor: PortableAdvisor? = null,
         serverPrior: JsonObject? = null,
         nowMillis: Long = System.currentTimeMillis(),
+        contextPriors: Map<PortableContextPrior.Executor, JsonObject> = emptyMap(),
     ): Outcome<ByteArray> {
         return try {
             val ids = sourceIds?.toSet() ?: state.items.map { it.id }.toSet()
@@ -215,9 +226,14 @@ object PortableSubscriptionArchive {
             }
             val portableServer = serverPrior?.let { PortableServerPrior.inspect(it) }
             require(portableServer == null || PortableServerPrior.isFresh(portableServer, nowMillis))
+            val portableContexts = contextPriors.toMap().mapValues { (executor, prior) ->
+                // No silently omitted requested executor. Expired individual heads are removed.
+                PortableContextPrior.freshOnly(prior, executor, nowMillis)
+            }
             val document = Json.obj(
                 "format" to Json.str(FORMAT),
                 "version" to Json.num(when {
+                    portableContexts.isNotEmpty() -> VERSION_WITH_CONTEXT_PRIORS
                     portableServer != null -> VERSION_WITH_SERVER_PRIOR
                     advisor != null -> VERSION_WITH_ADVISOR
                     preferences != null -> VERSION_WITH_PREFERENCES
@@ -232,6 +248,8 @@ object PortableSubscriptionArchive {
                 "preferences" to preferences?.toJson(),
                 "transport_advisor" to advisor?.toJson(),
                 "server_prior" to portableServer,
+                "vpn_context_prior" to portableContexts[PortableContextPrior.Executor.VPN],
+                "root_socket_context_prior" to portableContexts[PortableContextPrior.Executor.ROOT_SOCKET],
             )
             val bytes = Json.write(document, pretty = false).encodeToByteArray()
             try {
@@ -306,15 +324,25 @@ object PortableSubscriptionArchive {
         val withProfiles = version == Json.num(VERSION_WITH_SERVICE_PROFILES)
         val withAdvisor = version == Json.num(VERSION_WITH_ADVISOR)
         val withServer = version == Json.num(VERSION_WITH_SERVER_PRIOR)
-        require(version == Json.num(VERSION) || withProfiles || withPreferences || withAdvisor || withServer)
+        val withContexts = version == Json.num(VERSION_WITH_CONTEXT_PRIORS)
+        require(version == Json.num(VERSION) || withProfiles || withPreferences || withAdvisor || withServer || withContexts)
         require(root.fields.keys.all { it in setOf("format", "version", "subscriptions", "accepted_subscription", "accepted_config", "selected_profile") ||
-            ((withProfiles || withPreferences || withAdvisor || withServer) && it == "service_profiles") ||
-            ((withPreferences || withAdvisor || withServer) && it == "preferences") ||
-            ((withAdvisor || withServer) && it == "transport_advisor") || (withServer && it == "server_prior") })
+            ((withProfiles || withPreferences || withAdvisor || withServer || withContexts) && it == "service_profiles") ||
+            ((withPreferences || withAdvisor || withServer || withContexts) && it == "preferences") ||
+            ((withAdvisor || withServer || withContexts) && it == "transport_advisor") ||
+            ((withServer || withContexts) && it == "server_prior") ||
+            (withContexts && it in setOf("vpn_context_prior", "root_socket_context_prior")) })
         require(!withPreferences || root["preferences"] != null)
         require(!withProfiles || root["service_profiles"] != null)
         require(!withAdvisor || root["transport_advisor"] != null)
-        require(withServer == (root["server_prior"] != null))
+        require(withContexts || withServer == (root["server_prior"] != null))
+        val contextPriors = buildMap {
+            root["vpn_context_prior"]?.let { put(PortableContextPrior.Executor.VPN,
+                PortableContextPrior.inspect(it as JsonObject, PortableContextPrior.Executor.VPN)) }
+            root["root_socket_context_prior"]?.let { put(PortableContextPrior.Executor.ROOT_SOCKET,
+                PortableContextPrior.inspect(it as JsonObject, PortableContextPrior.Executor.ROOT_SOCKET)) }
+        }
+        require(withContexts == contextPriors.isNotEmpty())
         val serverPrior = root["server_prior"]?.let { PortableServerPrior.inspect(it as JsonObject) }
         val advisor = root["transport_advisor"]?.let { PortableAdvisor.parse(it as JsonObject) }
         val preferences = root["preferences"]?.let { PortablePreferences.parse(it as JsonObject) }
@@ -368,7 +396,7 @@ object PortableSubscriptionArchive {
         require(acceptedId == null || parsed.find(acceptedId) != null)
         val selected = root["selected_profile"]?.let { ProfileId((it as JsonString).value) }
         require(selected == null || config?.profiles?.any { it.id == selected } == true)
-        return PortableSubscriptionPreview(parsed, config, acceptedId, selected, serviceProfiles, preferences, advisor, serverPrior)
+        return PortableSubscriptionPreview(parsed, config, acceptedId, selected, serviceProfiles, preferences, advisor, serverPrior, contextPriors)
     }
 
     private fun invalid(): Outcome.Failure =

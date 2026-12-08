@@ -101,6 +101,52 @@ class ExecutorModelStorageTest {
         }
     }
 
+    @Test fun portableContextArchiveInstallsOnlySelectedAbsentExecutor() = withDirectory { directory ->
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val sourceDir = File(directory, "source")
+            val priors = listOf(Kind.STRATEGY to com.dpsmpx.dppass.connection.PortableContextPrior.Executor.VPN,
+                Kind.ROOT_SOCKET to com.dpsmpx.dppass.connection.PortableContextPrior.Executor.ROOT_SOCKET).associate { (kind, executor) ->
+                val trained = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString()).apply {
+                    put("observations", 4)
+                    getJSONArray("context_observations").put(0, 4)
+                    put("context_trained_millis", JSONArray("[1000,0,0,0,0,0,0,0,0]"))
+                    getJSONArray("context_bias").getJSONArray(0).put(9, 2.0)
+                }.toString().encodeToByteArray()
+                assertTrue(Zapret2NeuralModel.store(sourceDir, kind, trained))
+                executor to requireNotNull(Zapret2NeuralModel.portableContextPrior(sourceDir, kind, 1000))
+            }
+            val source = com.dpsmpx.dppass.subscriptions.Subscription(
+                com.dpsmpx.dppass.core.SubscriptionId("s-test"), "Test",
+                com.dpsmpx.dppass.subscriptions.SubscriptionSource.Url(
+                    com.dpsmpx.dppass.diagnostics.Secret("https://example.test/token")),
+            )
+            val archive = requireNotNull(com.dpsmpx.dppass.connection.PortableSubscriptionArchive.export(
+                com.dpsmpx.dppass.subscriptions.SubscriptionsState(listOf(source), null),
+                com.dpsmpx.dppass.connection.ActivationState.EMPTY, null, false, password,
+                nowMillis = 1000, contextPriors = priors,
+            ).valueOrNull())
+            val preview = requireNotNull(com.dpsmpx.dppass.connection.PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
+            assertFalse(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.STRATEGY, preview, 999))
+            assertFalse(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.ROOT_PACKET, preview, 1000))
+            val corrupt = File(directory, Kind.STRATEGY.filename)
+            corrupt.writeBytes(byteArrayOf(1))
+            assertFalse(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.STRATEGY, preview, 1000))
+            assertContentEquals(byteArrayOf(1), corrupt.readBytes())
+            assertTrue(corrupt.delete())
+            assertTrue(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.STRATEGY, preview, 1000))
+            assertNull(Zapret2NeuralModel.readVerified(directory, Kind.ROOT_SOCKET))
+            val installed = requireNotNull(Zapret2NeuralModel.readVerified(directory, Kind.STRATEGY))
+            assertEquals(0, JSONObject(installed.decodeToString()).getInt("observations"))
+            assertNull(Zapret2NeuralModel.portableContextPrior(directory, Kind.STRATEGY, 1000))
+            assertFalse(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.STRATEGY, preview, 1000))
+            assertTrue(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.ROOT_SOCKET, preview, 1000))
+            assertContentEquals(installed, Zapret2NeuralModel.readVerified(directory, Kind.STRATEGY))
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
     @Test fun portableResidualCannotBeRewrittenByLearningSnapshot() = withDirectory { directory ->
         val kind = Kind.STRATEGY
         val baseline = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString())

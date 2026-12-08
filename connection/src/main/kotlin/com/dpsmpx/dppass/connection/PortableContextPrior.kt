@@ -111,6 +111,23 @@ object PortableContextPrior {
             .also { parse(it, executor) }
     }.getOrNull()
 
+    internal fun inspect(prior: JsonObject, executor: Executor): JsonObject {
+        parse(prior, executor)
+        return Json.parse(Json.write(prior, pretty = false), maxDepth = 8) as JsonObject
+    }
+
+    internal fun headCount(prior: JsonObject, executor: Executor): Int = parse(prior, executor).size
+
+    internal fun freshOnly(prior: JsonObject, executor: Executor, nowMillis: Long): JsonObject {
+        val heads = parse(prior, executor).filter { fresh(it.trained, nowMillis) }
+        require(heads.isNotEmpty())
+        return Json.obj("schema" to Json.num(SCHEMA), "format" to Json.str(executor.format),
+            "heads" to JsonArray(heads.map { head ->
+                Json.obj("context" to Json.num(head.index), "trained_millis" to Json.num(head.trained),
+                    "weights" to vector(head.weights))
+            })).also { parse(it, executor) }
+    }
+
     fun freshHeadCount(prior: JsonObject, executor: Executor, nowMillis: Long): Int =
         runCatching { parse(prior, executor).count { fresh(it.trained, nowMillis) } }.getOrDefault(0)
 

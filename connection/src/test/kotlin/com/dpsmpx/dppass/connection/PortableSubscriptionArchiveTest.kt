@@ -89,6 +89,70 @@ class PortableSubscriptionArchiveTest {
     }
 
     @Test
+    fun portableContextV6SectionsAreIndependentAndStrict() {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val source = core(1)
+            val sub = assertNotNull(source.subscriptions.add("https://a.example.test/token", "A").valueOrNull())
+            val vpn = PortableContextPrior.Executor.VPN
+            val rootSocket = PortableContextPrior.Executor.ROOT_SOCKET
+            fun prior(executor: PortableContextPrior.Executor, stamp: Long) = Json.obj(
+                "schema" to Json.num(1), "format" to Json.str(executor.format),
+                "heads" to Json.arr(listOf(Json.obj("context" to Json.num(0),
+                    "trained_millis" to Json.num(stamp),
+                    "weights" to Json.arr(List(81) { Json.num(if (it == 9) 1 else 0) })))),
+            )
+            val v = prior(vpn, 1000)
+            val r = prior(rootSocket, 999)
+            val before = source.subscriptions.state().valueOrNull()
+            val both = assertNotNull(source.subscriptions.exportPortable(password, false, null,
+                contextPriors = mapOf(vpn to v, rootSocket to r), preferences = PortablePreferences(false, true, false)).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(both, password).valueOrNull())
+            assertEquals(setOf(vpn, rootSocket), preview.contextPriorExecutors)
+            assertEquals(1, preview.contextPriorHeadCount(vpn))
+            assertEquals(1, preview.contextPriorFreshHeadCount(vpn, 1000))
+            assertEquals(0, preview.contextPriorFreshHeadCount(vpn, 999))
+            val boundary = 1000L + PortableContextPrior.MAX_AGE_MILLIS
+            assertEquals(1, preview.contextPriorFreshHeadCount(vpn, boundary))
+            assertEquals(0, preview.contextPriorFreshHeadCount(rootSocket, boundary))
+            assertEquals(setOf(vpn, rootSocket), preview.selectSources(setOf(sub.id)).valueOrNull()?.contextPriorExecutors)
+            assertEquals(before, source.subscriptions.state().valueOrNull())
+            assertTrue(core(2).subscriptions.restorePortableSources(preview, PortableRegistrationMode.NEW_REGISTRATION).isSuccess)
+            for (executor in listOf(vpn, rootSocket)) {
+                val one = assertNotNull(source.subscriptions.exportPortable(password, false, null,
+                    contextPriors = mapOf(executor to prior(executor, 1000))).valueOrNull())
+                assertEquals(setOf(executor), PortableSubscriptionArchive.inspect(one, password).valueOrNull()?.contextPriorExecutors)
+            }
+            assertIs<Outcome.Failure>(source.subscriptions.exportPortable(password, false, null,
+                contextPriors = mapOf(vpn to v, rootSocket to prior(rootSocket, 1001))))
+            assertIs<Outcome.Failure>(source.subscriptions.exportPortable(password, false, null,
+                contextPriors = mapOf(vpn to r)))
+            val plain = assertNotNull(PortableArchiveCipher.open(both, password).valueOrNull())
+            try {
+                val root = Json.parse(plain.decodeToString()) as com.dpsmpx.dppass.core.JsonObject
+                assertEquals(Json.num(6), root["version"])
+                fun reseal(fields: Map<String, com.dpsmpx.dppass.core.JsonValue>) =
+                    assertNotNull(PortableArchiveCipher.seal(Json.write(com.dpsmpx.dppass.core.JsonObject(fields), pretty = false).encodeToByteArray(), password).valueOrNull())
+                for (bad in listOf(
+                    root.fields - setOf("vpn_context_prior", "root_socket_context_prior"),
+                    root.fields + ("version" to Json.num(5)),
+                    root.fields + ("vpn_context_prior" to r),
+                    root.fields + ("vpn_context_prior" to com.dpsmpx.dppass.core.JsonObject(v.fields + ("seed" to Json.str("private")))),
+                )) assertIs<Outcome.Failure>(PortableSubscriptionArchive.inspect(reseal(bad), password))
+                val future = assertNotNull(PortableSubscriptionArchive.inspect(reseal(root.fields +
+                    ("vpn_context_prior" to prior(vpn, 1001))), password).valueOrNull())
+                assertEquals(0, future.contextPriorFreshHeadCount(vpn, 1000))
+                assertEquals(1, future.contextPriorFreshHeadCount(rootSocket, 1000))
+                assertEquals(1, future.subscriptionCount)
+            } finally {
+                plain.fill(0)
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
     fun portableServerPriorV5IsOptionalStrictAndIndependentlyFresh() {
         val password = "synthetic archive password".toCharArray()
         try {

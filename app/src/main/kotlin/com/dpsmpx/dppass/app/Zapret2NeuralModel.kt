@@ -318,6 +318,9 @@ object Zapret2NeuralModel {
             else -> null
         }
 
+    internal fun portableContextPrior(context: Context, kind: Kind, nowMillis: Long): com.dpsmpx.dppass.core.JsonObject? =
+        portableContextPrior(directory(context), kind, nowMillis)
+
     internal fun portableContextPrior(directory: File, kind: Kind, nowMillis: Long): com.dpsmpx.dppass.core.JsonObject? {
         val executor = portableContextExecutor(kind) ?: return null
         val raw = readVerified(directory, kind) ?: return null
@@ -339,6 +342,30 @@ object Zapret2NeuralModel {
             if (verify(candidate, kind)) candidate else {
                 candidate.fill(0)
                 null
+            }
+        } finally {
+            baseline.fill(0)
+        }
+    }
+
+    /** Caller holds the disconnected-session/storage recovery gate. */
+    internal fun installPortableContextPrior(context: Context, kind: Kind,
+        preview: com.dpsmpx.dppass.connection.PortableSubscriptionPreview, nowMillis: Long): Boolean =
+        installPortableContextPrior(directory(context), kind, preview, nowMillis)
+
+    internal fun installPortableContextPrior(directory: File, kind: Kind,
+        preview: com.dpsmpx.dppass.connection.PortableSubscriptionPreview, nowMillis: Long): Boolean = synchronized(storageGuard) {
+        val executor = portableContextExecutor(kind) ?: return@synchronized false
+        val token = editToken(directory, kind) ?: return@synchronized false
+        if (token.present) return@synchronized false
+        val baseline = build(kind, DEFAULT_HIDDEN)
+        try {
+            if (!verify(baseline, kind)) return@synchronized false
+            val candidate = preview.contextPriorCandidate(executor, baseline, nowMillis) ?: return@synchronized false
+            try {
+                replaceForEdit(directory, token, candidate)
+            } finally {
+                candidate.fill(0)
             }
         } finally {
             baseline.fill(0)
