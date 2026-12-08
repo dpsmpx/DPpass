@@ -7,6 +7,9 @@ on:
       - '.github/workflows/temporary-ktlint-recovery.yml'
 permissions:
   contents: read
+concurrency:
+  group: temporary-ktlint-recovery
+  cancel-in-progress: true
 jobs:
   format:
     if: github.repository == 'dpsmpx/DPpass' && github.ref == 'refs/heads/maintenance/ktlint-recovery-20261208'
@@ -71,8 +74,8 @@ jobs:
           git apply --index "$RUNNER_TEMP/format/format.patch"
           python3 - <<'PY'
           import subprocess
-          paths = subprocess.check_output(["git", "diff", "--cached", "--name-only", "-z"]).decode().split("\\0")
-          paths = [p for p in paths if p]
+          paths = subprocess.check_output(["git", "diff", "--cached", "--name-only", "-z"]).split(bytes([0]))
+          paths = [p.decode() for p in paths if p]
           if not paths or any(not p.endswith((".kt", ".kts")) or p.startswith((".github/", "build/")) for p in paths):
               raise SystemExit("Unexpected paths in formatter patch")
           if subprocess.check_output(["git", "diff", "--cached", "--name-only", "--diff-filter=ACDRTUXB"]).strip():
