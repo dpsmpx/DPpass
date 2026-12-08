@@ -46,16 +46,23 @@ class ServiceProbeExecutorTest {
     private var current: ServiceProbeSession? = ServiceProbeSession(session, scope)
     private val exact = ServiceSelector("exact", Conditions(domains = listOf(DomainMatcher.Full("game.example"))))
     private val suffix = ServiceSelector("suffix", Conditions(domains = listOf(DomainMatcher.Suffix("video.example"))))
-    private val profile = AdaptiveConnectionProfile("p1", "Profile", listOf(
-        ServiceGroup("g1", "Group", ServiceKind.GAMES, strategy = ServiceStrategy.LOW_LATENCY,
-            selectors = listOf(exact, suffix)),
-    ))
+    private val profile = AdaptiveConnectionProfile(
+        "p1", "Profile",
+        listOf(
+            ServiceGroup(
+                "g1", "Group", ServiceKind.GAMES, strategy = ServiceStrategy.LOW_LATENCY,
+                selectors = listOf(exact, suffix),
+            ),
+        ),
+    )
     private val observation = ServiceObservation(
         RouteQuery(domain = "game.example", port = 443, protocol = TransportProtocol.TCP), DomainEvidence.FLOW_NAME,
     )
 
-    private inner class Session(id: ProfileId = candidate, private val latency: Long = 50,
-                                private val alternatives: List<CompiledServiceCandidate> = emptyList()) : EngineSession, ServiceProbeEngineSession, ServiceRouteEngineSession {
+    private inner class Session(
+        id: ProfileId = candidate, private val latency: Long = 50,
+        private val alternatives: List<CompiledServiceCandidate> = emptyList(),
+    ) : EngineSession, ServiceProbeEngineSession, ServiceRouteEngineSession {
         override val compiled = CompiledConfig("test", "1", id, "{}", "synthetic-${id.value}", alternatives)
         val candidateCalls = mutableListOf<ProfileId>()
         val mainCalls = mutableListOf<String>()
@@ -112,8 +119,12 @@ class ServiceProbeExecutorTest {
 
     @Test
     fun automaticPairUsesOnlyExactDomainsAndAppliesOnceAfterTenProbes() = runBlocking {
-        assertTrue(profiles.replace(0, "p1", listOf(profile), true,
-            alternativeProbesEnabled = true, automaticAdaptationEnabled = true).isSuccess)
+        assertTrue(
+            profiles.replace(
+                0, "p1", listOf(profile), true,
+                alternativeProbesEnabled = true, automaticAdaptationEnabled = true,
+            ).isSuccess,
+        )
         // The first edit installs a different profile and deliberately cannot
         // grant automatic consent. Review that exact persisted revision.
         val configured = assertNotNull(profiles.state().valueOrNull())
@@ -182,12 +193,15 @@ class ServiceProbeExecutorTest {
         val alt = CompiledServiceCandidate(ProfileId("alternate"), "dppass:service-probe:0", "sha")
         val active = Session(candidate, 250, listOf(alt))
         var calls = 0
-        val owner = ServiceProbeController(profiles, scheduler, executor,
+        val owner = ServiceProbeController(
+            profiles, scheduler, executor,
             transport = ServiceProbeTransport { _, _, _, _ ->
                 calls++
                 assertTrue(ServiceProfileEditor(profiles).automatic(enabled, false).isSuccess)
                 success()
-            }, configurationRevision = { 3L }, clock = clock)
+            },
+            configurationRevision = { 3L }, clock = clock,
+        )
         owner.bind(active) { scope }
         assertEquals(ServiceProbeRequestStatus.STALE, owner.automaticStep(active)?.status)
         assertEquals(ServiceAutomaticState.OFF, owner.automaticState())
@@ -208,9 +222,11 @@ class ServiceProbeExecutorTest {
         fun review() = owner.choices(1).single()
         assertNull(owner.prepareRoute(review()))
         repeat(5) {
-            assertTrue(owner.runBatch(assertNotNull(owner.prepareBatch(review()))).rows.all {
-                it.result.status == ServiceProbeRequestStatus.RECORDED
-            })
+            assertTrue(
+                owner.runBatch(assertNotNull(owner.prepareBatch(review()))).rows.all {
+                    it.result.status == ServiceProbeRequestStatus.RECORDED
+                },
+            )
             clock.advance(61_000)
         }
         val route = assertNotNull(owner.prepareRoute(review()))
@@ -331,12 +347,15 @@ class ServiceProbeExecutorTest {
         assertTrue(profiles.replace(0, "p1", listOf(profile), true, alternativeProbesEnabled = true).isSuccess)
         val alt = CompiledServiceCandidate(ProfileId("alternate"), "dppass:service-probe:0", "sha")
         val active = Session(candidate, 250, listOf(alt))
-        val owner = ServiceProbeController(profiles, scheduler, executor,
+        val owner = ServiceProbeController(
+            profiles, scheduler, executor,
             transport = ServiceProbeTransport { _, _, _, _ ->
                 val saved = assertNotNull(profiles.state().valueOrNull())
                 assertTrue(ServiceProfileEditor(profiles).alternatives(saved, false).isSuccess)
                 success()
-            }, configurationRevision = { 3L }, clock = clock)
+            },
+            configurationRevision = { 3L }, clock = clock,
+        )
         owner.bind(active) { scope }
         val batch = assertNotNull(owner.prepareBatch(owner.choices(1).single()))
         val result = owner.runBatch(batch)
@@ -513,11 +532,14 @@ class ServiceProbeExecutorTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val result = async {
-            executor.execute(t, approval, { current }, ServiceProbeTransport { _, _, _, _ ->
-                entered.complete(Unit)
-                release.await()
-                success()
-            })
+            executor.execute(
+                t, approval, { current },
+                ServiceProbeTransport { _, _, _, _ ->
+                    entered.complete(Unit)
+                    release.await()
+                    success()
+                },
+            )
         }
         entered.await()
         val nextScope = scope.copy(generation = 2)
@@ -526,13 +548,23 @@ class ServiceProbeExecutorTest {
         assertTrue(scheduler.enqueue(nextScope, 1, observation, "exact", candidate))
         val next = assertNotNull(scheduler.next(nextScope))
         val nextApproval = approved()
-        assertEquals(ServiceProbeExecution.BUSY, executor.execute(next, nextApproval, { current },
-            ServiceProbeTransport { _, _, _, _ -> error("concurrent I/O") }))
+        assertEquals(
+            ServiceProbeExecution.BUSY,
+            executor.execute(
+                next, nextApproval, { current },
+                ServiceProbeTransport { _, _, _, _ -> error("concurrent I/O") },
+            ),
+        )
         release.complete(Unit)
         assertEquals(ServiceProbeExecution.REJECTED, result.await())
         assertTrue(scheduler.isCurrent(nextScope, next))
-        assertEquals(ServiceProbeExecution.RECORDED, executor.execute(next, nextApproval, { current },
-            ServiceProbeTransport { _, _, _, _ -> success() }))
+        assertEquals(
+            ServiceProbeExecution.RECORDED,
+            executor.execute(
+                next, nextApproval, { current },
+                ServiceProbeTransport { _, _, _, _ -> success() },
+            ),
+        )
     }
 
     @Test
@@ -542,19 +574,27 @@ class ServiceProbeExecutorTest {
         val t = ticket()
         val entered = CompletableDeferred<Unit>()
         val job = async {
-            executor.execute(t, approval, { current }, ServiceProbeTransport { _, _, _, _ ->
-                entered.complete(Unit)
-                CompletableDeferred<Unit>().await()
-                success()
-            })
+            executor.execute(
+                t, approval, { current },
+                ServiceProbeTransport { _, _, _, _ ->
+                    entered.complete(Unit)
+                    CompletableDeferred<Unit>().await()
+                    success()
+                },
+            )
         }
         entered.await()
         job.cancelAndJoin()
         assertFalse(scheduler.isCurrent(scope, t))
         clock.advance(61_000)
         val second = ticket()
-        assertEquals(ServiceProbeExecution.REJECTED, executor.execute(second, approval, { current },
-            ServiceProbeTransport { _, _, _, _ -> success().copy(transferredBytes = second.maxBytes + 1) }))
+        assertEquals(
+            ServiceProbeExecution.REJECTED,
+            executor.execute(
+                second, approval, { current },
+                ServiceProbeTransport { _, _, _, _ -> success().copy(transferredBytes = second.maxBytes + 1) },
+            ),
+        )
         assertEquals(0L, scheduler.score(scope, 1, observation, "exact", candidate, .4)?.observations)
     }
 }

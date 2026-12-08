@@ -84,7 +84,9 @@ object PersonalVpnRendezvous {
     ): Outcome<ClientRequest> {
         if (!PersonalVpnClientConfig.encode(pinned).isSuccess ||
             pinned.clientPublicKey != client.publicKey || pinned.serverId != independentlyVerifiedServerId
-        ) return refused()
+        ) {
+            return refused()
+        }
         val key = derive(client, pinned.serverPublicKey, pinned.serverPublicKey, pinned.clientPublicKey, "request") ?: return refused()
         return try {
             val prefix = byteArrayOf(1) + Base64.getDecoder().decode(pinned.serverPublicKey) +
@@ -113,7 +115,9 @@ object PersonalVpnRendezvous {
         if (requestedClient(raw) != approved.clientPublicKey ||
             approved.serverPublicKey != server.publicKey || !PersonalVpnClientConfig.encode(approved).isSuccess ||
             !MessageDigest.isEqual(raw.copyOfRange(1, 33), Base64.getDecoder().decode(server.publicKey))
-        ) return refused()
+        ) {
+            return refused()
+        }
         val key = derive(server, approved.clientPublicKey, approved.serverPublicKey, approved.clientPublicKey, "request") ?: return refused()
         val authenticated = try {
             MessageDigest.isEqual(mac(key, raw.copyOfRange(0, PREFIX_BYTES)), raw.copyOfRange(PREFIX_BYTES, REQUEST_BYTES))
@@ -148,8 +152,11 @@ object PersonalVpnRendezvous {
         return try {
             val prk = mac(context, shared)
             try {
-                mac(prk, context + byteArrayOf(0) + purpose.encodeToByteArray() + byteArrayOf(0) +
-                    Base64.getDecoder().decode(server) + Base64.getDecoder().decode(client) + byteArrayOf(1))
+                mac(
+                    prk,
+                    context + byteArrayOf(0) + purpose.encodeToByteArray() + byteArrayOf(0) +
+                        Base64.getDecoder().decode(server) + Base64.getDecoder().decode(client) + byteArrayOf(1),
+                )
             } finally { prk.fill(0) }
         } catch (_: GeneralSecurityException) {
             null

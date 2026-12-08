@@ -74,9 +74,11 @@ internal class PersonalVpnAndroidService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.personal_vpn_title), NotificationManager.IMPORTANCE_LOW),
         )
-        val open = PendingIntent.getActivity(this, NOTICE,
+        val open = PendingIntent.getActivity(
+            this, NOTICE,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         return Notification.Builder(this, CHANNEL)
             .setContentTitle(getString(R.string.personal_vpn_title))
             .setContentText(getString(R.string.personal_vpn_lab_notice))
@@ -106,7 +108,9 @@ internal class PersonalVpnAndroidService : Service() {
                 !PersonalVpnProtectedEgressCompiler.isPublicIpv4(dns) ||
                 (listenIpv4 != null && !PersonalVpnProtectedEgressCompiler.isLanIpv4(listenIpv4)) ||
                 TunnelState.status.value != TunnelStatus.Idle
-            ) return false
+            ) {
+                return false
+            }
             val targets = PersonalVpnProtectedEgressCompiler.parseAdditionalTargets(additional).valueOrNull() ?: return false
             val request = PersonalVpnProcessHost.owner.offer(port, dns, listenIpv4, targets, broker, relay) ?: return false
             return try {

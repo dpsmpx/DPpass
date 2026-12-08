@@ -59,31 +59,39 @@ class PersonalVpnRelayBatchTest {
                     return if (reply.status == 200) PersonalVpnRelayFrames.decode(reply.body()) else null
                 }
             }
-            udp().use { a -> udp().use { ab -> udp().use { b -> udp().use { bb ->
-                a.connect(loop, ab.localPort); ab.connect(loop, a.localPort)
-                b.connect(loop, bb.localPort); bb.connect(loop, b.localPort)
-                val client = assertNotNull(PersonalVpnRelaySession.start(ab, transport(p.clientCapability)) { true })
-                val server = assertNotNull(PersonalVpnRelaySession.start(bb, transport(p.serverCapability)) { true })
-                client.use { server.use {
-                    val wire = PersonalVpnRelayFrames.encode(Kind.BATCH, PersonalVpnRelayBatch.request(packets()))
-                    assertEquals(400, api.post(PersonalVpnRelayApi.EXCHANGE, p.clientCapability, wire).status)
-                    assertEquals(400, api.post(PersonalVpnRelayApi.BATCH, p.clientCapability, PersonalVpnRelayFrames.encode(Kind.RECEIVE)).status)
-                    for (packet in packets()) a.send(DatagramPacket(packet, packet.size, a.remoteSocketAddress))
-                    val uploaded = client.step()
-                    assertEquals(PersonalVpnRelayDatagram.Result.FORWARDED, uploaded.upload)
-                    assertEquals(4, uploaded.sentPackets)
-                    assertEquals(0, uploaded.droppedPackets)
-                    val downloaded = server.step()
-                    assertEquals(PersonalVpnRelayDatagram.Result.FORWARDED, downloaded.download)
-                    assertEquals(4, downloaded.receivedPackets)
-                    for (expected in packets()) {
-                        val received = DatagramPacket(ByteArray(2048), 2048)
-                        b.receive(received)
-                        assertContentEquals(expected, received.data.copyOf(received.length))
+            udp().use { a ->
+                udp().use { ab ->
+                    udp().use { b ->
+                        udp().use { bb ->
+                            a.connect(loop, ab.localPort); ab.connect(loop, a.localPort)
+                            b.connect(loop, bb.localPort); bb.connect(loop, b.localPort)
+                            val client = assertNotNull(PersonalVpnRelaySession.start(ab, transport(p.clientCapability)) { true })
+                            val server = assertNotNull(PersonalVpnRelaySession.start(bb, transport(p.serverCapability)) { true })
+                            client.use {
+                                server.use {
+                                    val wire = PersonalVpnRelayFrames.encode(Kind.BATCH, PersonalVpnRelayBatch.request(packets()))
+                                    assertEquals(400, api.post(PersonalVpnRelayApi.EXCHANGE, p.clientCapability, wire).status)
+                                    assertEquals(400, api.post(PersonalVpnRelayApi.BATCH, p.clientCapability, PersonalVpnRelayFrames.encode(Kind.RECEIVE)).status)
+                                    for (packet in packets()) a.send(DatagramPacket(packet, packet.size, a.remoteSocketAddress))
+                                    val uploaded = client.step()
+                                    assertEquals(PersonalVpnRelayDatagram.Result.FORWARDED, uploaded.upload)
+                                    assertEquals(4, uploaded.sentPackets)
+                                    assertEquals(0, uploaded.droppedPackets)
+                                    val downloaded = server.step()
+                                    assertEquals(PersonalVpnRelayDatagram.Result.FORWARDED, downloaded.download)
+                                    assertEquals(4, downloaded.receivedPackets)
+                                    for (expected in packets()) {
+                                        val received = DatagramPacket(ByteArray(2048), 2048)
+                                        b.receive(received)
+                                        assertContentEquals(expected, received.data.copyOf(received.length))
+                                    }
+                                    assertEquals(PersonalVpnRelayDatagram.Result.IDLE, server.step().download)
+                                }
+                            }
+                        }
                     }
-                    assertEquals(PersonalVpnRelayDatagram.Result.IDLE, server.step().download)
-                } }
-            } } } }
+                }
+            }
         }
     }
 }

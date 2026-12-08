@@ -463,7 +463,9 @@ class MainActivity : Activity(), Host {
     internal fun connectPersonalClient(expected: PersonalVpnClientStartTickets.Request) {
         if (!PersonalVpnAndroidService.enabled(this) || AppGraph.storageRecovery.blocked() ||
             TunnelState.status.value != TunnelStatus.Idle || pendingPersonalClient != null
-        ) return
+        ) {
+            return
+        }
         val confirmed = PersonalVpnClientStartTickets.Confirmation(
             expected, TunnelState.snapshot(), Clock.MONOTONIC.nowMillis(),
         )
@@ -751,7 +753,9 @@ class MainActivity : Activity(), Host {
             if (cancelled) return
             if (resultCode == RESULT_OK && expected != null) {
                 if (!DPpassVpnService.startPersonalClient(this, expected)) toast(getString(R.string.personal_vpn_client_start_failed))
-            } else if (expected != null) vpnConsentRefused()
+            } else if (expected != null) {
+                vpnConsentRefused()
+            }
             return
         }
         if (requestCode == PortableArchiveFlow.IMPORT || requestCode == PortableArchiveFlow.EXPORT) {

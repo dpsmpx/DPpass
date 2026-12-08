@@ -135,7 +135,9 @@ internal fun boundedHttpRequest(
     if (method != "POST" || uri.isAbsolute || uri.rawQuery != null || uri.rawFragment != null ||
         uri.rawPath !in paths ||
         headers["Transfer-Encoding"] != null || headers["Content-Encoding"] != null
-    ) return null
+    ) {
+        return null
+    }
     val auth = headers["Authorization"]?.singleOrNull() ?: return null
     if (!auth.matches(Regex("Bearer [A-Za-z0-9_-]{43}"))) return null
     val length = headers["Content-Length"]?.singleOrNull()?.toIntOrNull() ?: return null
@@ -193,8 +195,9 @@ internal class BrokerLoopbackServer private constructor(
                                 val result = post(request.path, request.credential, body)
                                 val response = result.body()
                                 exchange.responseHeaders.set("Cache-Control", "no-store")
-                                if (response.isEmpty()) exchange.sendResponseHeaders(result.status, -1)
-                                else {
+                                if (response.isEmpty()) {
+                                    exchange.sendResponseHeaders(result.status, -1)
+                                } else {
                                     exchange.responseHeaders.set("Content-Type", PersonalVpnRendezvousHttps.MEDIA_TYPE)
                                     exchange.sendResponseHeaders(result.status, response.size.toLong())
                                     exchange.responseBody.write(response)

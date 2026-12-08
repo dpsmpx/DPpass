@@ -40,7 +40,9 @@ class PersonalVpnRendezvousHttpsTest {
             "https://user@rendezvous.example.test/v1/exchange",
             "$endpoint?token=bad", "$endpoint#fragment",
             "https://rendezvous.example.test/other", "https:///v1/exchange",
-        )) assertFalse(PersonalVpnRendezvousHttps.create(invalid, credential).isSuccess)
+        )) {
+            assertFalse(PersonalVpnRendezvousHttps.create(invalid, credential).isSuccess)
+        }
         assertFalse(PersonalVpnRendezvousHttps.create(endpoint, Secret("bad token")).isSuccess)
         assertFalse(PersonalVpnRendezvousHttps.create(endpoint, token(0)).isSuccess)
     }

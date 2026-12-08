@@ -105,8 +105,10 @@ class ExecutorModelStorageTest {
         val password = "synthetic archive password".toCharArray()
         try {
             val sourceDir = File(directory, "source")
-            val priors = listOf(Kind.STRATEGY to com.dpsmpx.dppass.connection.PortableContextPrior.Executor.VPN,
-                Kind.ROOT_SOCKET to com.dpsmpx.dppass.connection.PortableContextPrior.Executor.ROOT_SOCKET).associate { (kind, executor) ->
+            val priors = listOf(
+                Kind.STRATEGY to com.dpsmpx.dppass.connection.PortableContextPrior.Executor.VPN,
+                Kind.ROOT_SOCKET to com.dpsmpx.dppass.connection.PortableContextPrior.Executor.ROOT_SOCKET,
+            ).associate { (kind, executor) ->
                 val trained = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString()).apply {
                     put("observations", 4)
                     getJSONArray("context_observations").put(0, 4)
@@ -118,14 +120,15 @@ class ExecutorModelStorageTest {
             }
             val source = com.dpsmpx.dppass.subscriptions.Subscription(
                 com.dpsmpx.dppass.core.SubscriptionId("s-test"), "Test",
-                com.dpsmpx.dppass.subscriptions.SubscriptionSource.Url(
-                    com.dpsmpx.dppass.diagnostics.Secret("https://example.test/token")),
+                com.dpsmpx.dppass.subscriptions.SubscriptionSource.Url(com.dpsmpx.dppass.diagnostics.Secret("https://example.test/token")),
             )
-            val archive = requireNotNull(com.dpsmpx.dppass.connection.PortableSubscriptionArchive.export(
-                com.dpsmpx.dppass.subscriptions.SubscriptionsState(listOf(source), null),
-                com.dpsmpx.dppass.connection.ActivationState.EMPTY, null, false, password,
-                nowMillis = 1000, contextPriors = priors,
-            ).valueOrNull())
+            val archive = requireNotNull(
+                com.dpsmpx.dppass.connection.PortableSubscriptionArchive.export(
+                    com.dpsmpx.dppass.subscriptions.SubscriptionsState(listOf(source), null),
+                    com.dpsmpx.dppass.connection.ActivationState.EMPTY, null, false, password,
+                    nowMillis = 1000, contextPriors = priors,
+                ).valueOrNull(),
+            )
             val preview = requireNotNull(com.dpsmpx.dppass.connection.PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
             assertFalse(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.STRATEGY, preview, 999))
             assertFalse(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.ROOT_PACKET, preview, 1000))
@@ -166,13 +169,17 @@ class ExecutorModelStorageTest {
             JSONObject(learned.decodeToString()).apply { remove("portable_context_bias"); remove("portable_context_trained_millis") },
             JSONObject(learned.decodeToString()).apply { getJSONArray("portable_context_trained_millis").put(0, 2000) },
             JSONObject(learned.decodeToString()).apply { getJSONArray("portable_context_bias").getJSONArray(0).put(9, 0.25) },
-        )) assertFalse(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, invalid.toString().encodeToByteArray(), learned))
+        )) {
+            assertFalse(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, invalid.toString().encodeToByteArray(), learned))
+        }
         for (invalid in listOf(
             JSONObject(raw.decodeToString()).apply { remove("portable_context_trained_millis") },
             JSONObject(raw.decodeToString()).apply { getJSONArray("portable_context_bias").getJSONArray(0).put(13, 0.5) },
             JSONObject(raw.decodeToString()).apply { getJSONArray("portable_context_bias").getJSONArray(0).put(9, 1.5) },
             JSONObject(raw.decodeToString()).apply { getJSONArray("portable_context_trained_millis").put(0, 0) },
-        )) assertFalse(Zapret2NeuralModel.verify(invalid.toString().encodeToByteArray(), kind))
+        )) {
+            assertFalse(Zapret2NeuralModel.verify(invalid.toString().encodeToByteArray(), kind))
+        }
         assertContentEquals(learned, Zapret2NeuralModel.readVerified(directory, kind))
     }
 
@@ -189,8 +196,10 @@ class ExecutorModelStorageTest {
             assertTrue(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, raw, initial))
             val legacy = JSONObject(raw.decodeToString()).apply { remove("context_trained_millis") }.toString().encodeToByteArray()
             assertFalse(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, legacy, raw))
-            for (bad in listOf("[]", "[1000,1,0,0,0,0,0,0,0]", "[-1,0,0,0,0,0,0,0,0]",
-                "[1.5,0,0,0,0,0,0,0,0]", "[null,0,0,0,0,0,0,0,0]", "[\"1000\",0,0,0,0,0,0,0,0]")) {
+            for (bad in listOf(
+                "[]", "[1000,1,0,0,0,0,0,0,0]", "[-1,0,0,0,0,0,0,0,0]",
+                "[1.5,0,0,0,0,0,0,0,0]", "[null,0,0,0,0,0,0,0,0]", "[\"1000\",0,0,0,0,0,0,0,0]",
+            )) {
                 val changed = JSONObject(raw.decodeToString()).put("context_trained_millis", JSONArray(bad))
                 assertFalse(Zapret2NeuralModel.verify(changed.toString().encodeToByteArray(), kind))
             }
@@ -219,8 +228,12 @@ class ExecutorModelStorageTest {
         assertFalse("seed" in prior.fields)
         assertFalse("sparse" in prior.fields)
         assertNull(Zapret2NeuralModel.portableServerPrior(directory, 999))
-        assertNull(Zapret2NeuralModel.portableServerPrior(directory,
-            1001L + com.dpsmpx.dppass.connection.PortableServerPrior.MAX_AGE_MILLIS))
+        assertNull(
+            Zapret2NeuralModel.portableServerPrior(
+                directory,
+                1001L + com.dpsmpx.dppass.connection.PortableServerPrior.MAX_AGE_MILLIS,
+            ),
+        )
         for (invalid in listOf<Any>(0, -1, "1000", 1.5, JSONObject.NULL)) {
             val bad = JSONObject(raw.decodeToString()).put("trained_millis", invalid).toString().encodeToByteArray()
             assertFalse(Zapret2NeuralModel.store(directory, kind, bad))
@@ -272,18 +285,23 @@ class ExecutorModelStorageTest {
             val prior = requireNotNull(Zapret2NeuralModel.portableServerPrior(sourceDirectory, 1000))
             val source = com.dpsmpx.dppass.subscriptions.Subscription(
                 com.dpsmpx.dppass.core.SubscriptionId("s-test"), "Test",
-                com.dpsmpx.dppass.subscriptions.SubscriptionSource.Url(
-                    com.dpsmpx.dppass.diagnostics.Secret("https://example.test/token")),
+                com.dpsmpx.dppass.subscriptions.SubscriptionSource.Url(com.dpsmpx.dppass.diagnostics.Secret("https://example.test/token")),
             )
-            val archive = requireNotNull(com.dpsmpx.dppass.connection.PortableSubscriptionArchive.export(
-                com.dpsmpx.dppass.subscriptions.SubscriptionsState(listOf(source), null),
-                com.dpsmpx.dppass.connection.ActivationState.EMPTY, null, false, password,
-                serverPrior = prior, nowMillis = 1000,
-            ).valueOrNull())
+            val archive = requireNotNull(
+                com.dpsmpx.dppass.connection.PortableSubscriptionArchive.export(
+                    com.dpsmpx.dppass.subscriptions.SubscriptionsState(listOf(source), null),
+                    com.dpsmpx.dppass.connection.ActivationState.EMPTY, null, false, password,
+                    serverPrior = prior, nowMillis = 1000,
+                ).valueOrNull(),
+            )
             val preview = requireNotNull(com.dpsmpx.dppass.connection.PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
             assertFalse(Zapret2NeuralModel.installPortableServerPrior(directory, preview, 999))
-            assertFalse(Zapret2NeuralModel.installPortableServerPrior(directory, preview,
-                1001 + com.dpsmpx.dppass.connection.PortableServerPrior.MAX_AGE_MILLIS))
+            assertFalse(
+                Zapret2NeuralModel.installPortableServerPrior(
+                    directory, preview,
+                    1001 + com.dpsmpx.dppass.connection.PortableServerPrior.MAX_AGE_MILLIS,
+                ),
+            )
             val path = File(directory, kind.filename)
             path.writeBytes(byteArrayOf(1))
             assertFalse(Zapret2NeuralModel.installPortableServerPrior(directory, preview, 1000))

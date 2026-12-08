@@ -67,29 +67,35 @@ class PersonalVpnRendezvousExchangeTest {
 
     @Test fun corruptedOversizedExpiredOrUnavailableResponseDoesNotChangePair() {
         pair()
-        assertFalse(loopback { wire ->
-            val response = assertNotNull(answer(wire).valueOrNull())
-            Outcome.Success(response.apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() })
-        }.isSuccess)
+        assertFalse(
+            loopback { wire ->
+                val response = assertNotNull(answer(wire).valueOrNull())
+                Outcome.Success(response.apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() })
+            }.isSuccess,
+        )
         assertFalse(exchange.refresh { Outcome.Success(ByteArray(PersonalVpnRendezvous.MAX_RESPONSE + 1)) }.isSuccess)
         assertFalse(exchange.refresh { refused() }.isSuccess)
-        assertFalse(exchange.refresh { wire ->
-            val response = answer(wire)
-            clock.advance(PersonalVpnRendezvous.LIFETIME_MS)
-            response
-        }.isSuccess)
+        assertFalse(
+            exchange.refresh { wire ->
+                val response = answer(wire)
+                clock.advance(PersonalVpnRendezvous.LIFETIME_MS)
+                response
+            }.isSuccess,
+        )
         assertEquals(old, pairs.load().valueOrNull()?.assignment)
     }
 
     @Test fun concurrentPairChangeRejectsOldResponse() {
         pair()
         val replacement = old.copy(endpoint = "9.9.9.9")
-        assertFalse(exchange.refresh { wire ->
-            val response = answer(wire)
-            assertTrue(pairs.forget(client.publicKey, old.serverId).isSuccess)
-            assertTrue(pairs.pair(client, replacement, replacement.serverId).isSuccess)
-            response
-        }.isSuccess)
+        assertFalse(
+            exchange.refresh { wire ->
+                val response = answer(wire)
+                assertTrue(pairs.forget(client.publicKey, old.serverId).isSuccess)
+                assertTrue(pairs.pair(client, replacement, replacement.serverId).isSuccess)
+                response
+            }.isSuccess,
+        )
         assertEquals(replacement, pairs.load().valueOrNull()?.assignment)
     }
 
@@ -134,8 +140,11 @@ class PersonalVpnRendezvousExchangeTest {
                             output.flush()
                             val input = DataInputStream(socket.getInputStream())
                             val size = input.readInt()
-                            if (size !in 30..PersonalVpnRendezvous.MAX_RESPONSE) refused()
-                            else Outcome.Success(ByteArray(size).also(input::readFully))
+                            if (size !in 30..PersonalVpnRendezvous.MAX_RESPONSE) {
+                                refused()
+                            } else {
+                                Outcome.Success(ByteArray(size).also(input::readFully))
+                            }
                         }
                     } catch (_: IOException) {
                         refused()

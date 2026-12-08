@@ -1,16 +1,16 @@
 package com.dpsmpx.dppass.app
 
+import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
+import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
+import com.dpsmpx.dppass.diagnostics.Secret
+import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.Target
 import com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic
-import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
-import com.dpsmpx.dppass.diagnostics.Secret
-import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
-import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /** D-164: process-owned session, no secrets or executable in Intent. */
 internal class PersonalVpnRunOwner(private val now: () -> Long) {
@@ -53,14 +53,23 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     @Synchronized fun offer(port: Int, dns: String, listenIpv4: String? = null, additionalTargets: List<Target> = emptyList(), broker: BrokerOptions? = null, relay: RelayOptions? = null): Request? {
         expirePending()
         if (current != null || (broker != null && (listenIpv4 == null || !PersonalVpnRendezvousBrokerHttps.validConfiguration(broker.origin, broker.capability)))) return null
-        if (relay != null && ((listenIpv4 != null) != relay.dualIngress ||
-            (listenIpv4 != null && !com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.isLanIpv4(listenIpv4)) ||
-            relay.assignment?.let { it.port != port || it.dnsIpv4 != dns ||
-                PersonalVpnClientConfig.encode(it).valueOrNull() == null ||
-                (listenIpv4 != null && it.endpoint != listenIpv4) } == true ||
-            broker != null || PersonalVpnRelayHttps.create(relay.origin, relay.capability) == null ||
-            relay.recovery?.let { it == relay.capability ||
-                !PersonalVpnRendezvousBrokerHttps.validConfiguration(relay.origin, it) } == true)) return null
+        if (relay != null && (
+                (listenIpv4 != null) != relay.dualIngress ||
+                    (listenIpv4 != null && !com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.isLanIpv4(listenIpv4)) ||
+                    relay.assignment?.let {
+                        it.port != port || it.dnsIpv4 != dns ||
+                            PersonalVpnClientConfig.encode(it).valueOrNull() == null ||
+                            (listenIpv4 != null && it.endpoint != listenIpv4)
+                    } == true ||
+                    broker != null || PersonalVpnRelayHttps.create(relay.origin, relay.capability) == null ||
+                    relay.recovery?.let {
+                        it == relay.capability ||
+                            !PersonalVpnRendezvousBrokerHttps.validConfiguration(relay.origin, it)
+                    } == true
+                )
+        ) {
+            return null
+        }
         return Request(UUID.randomUUID().toString(), port, dns, now(), listenIpv4, additionalTargets.toList(), broker, relay).also {
             current = it
             flow.value = Snapshot(Phase.PENDING, it.id)
@@ -91,8 +100,10 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
 
     @Synchronized fun ready(r: Request): Boolean {
         if (current !== r || r.cancelled.get() || flow.value.phase != Phase.STARTING) return false
-        flow.value = Snapshot(Phase.READY, r.id, "${r.listenIpv4 ?: "127.0.0.1"}:${r.port}", brokerStatus = if (r.broker == null) BrokerStatus.DISABLED else BrokerStatus.WAITING,
-            relayEnabled = r.relayRequested, dualIngress = r.dualIngress)
+        flow.value = Snapshot(
+            Phase.READY, r.id, "${r.listenIpv4 ?: "127.0.0.1"}:${r.port}", brokerStatus = if (r.broker == null) BrokerStatus.DISABLED else BrokerStatus.WAITING,
+            relayEnabled = r.relayRequested, dualIngress = r.dualIngress,
+        )
         return true
     }
 
@@ -101,7 +112,10 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
      */
     @Synchronized fun recovering(r: Request, stopped: Boolean): Boolean {
         if (current !== r || r.cancelled.get() || !stopped ||
-            flow.value.phase != Phase.READY || !r.relayRequested || !r.admitRecovery()) return false
+            flow.value.phase != Phase.READY || !r.relayRequested || !r.admitRecovery()
+        ) {
+            return false
+        }
         flow.value = Snapshot(Phase.STARTING, r.id)
         return true
     }
@@ -126,9 +140,13 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     @Synchronized fun traffic(r: Request, peers: List<PersonalVpnTraffic>): Boolean {
         if (current !== r || flow.value.phase != Phase.READY || r.cancelled.get()) return false
         val before = flow.value.traffic
-        if (before.isNotEmpty() && (before.map { it.slot } != peers.map { it.slot } ||
-                before.zip(peers).any { (old, next) -> next.uplink < old.uplink || next.downlink < old.downlink })
-        ) return false
+        if (before.isNotEmpty() && (
+                before.map { it.slot } != peers.map { it.slot } ||
+                    before.zip(peers).any { (old, next) -> next.uplink < old.uplink || next.downlink < old.downlink }
+                )
+        ) {
+            return false
+        }
         val active = peers.filter { next ->
             val old = before.firstOrNull { it.slot == next.slot }
             next.uplink > (old?.uplink ?: 0L) || next.downlink > (old?.downlink ?: 0L)
@@ -141,7 +159,9 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         val r = current ?: return false
         if (r.id != id || flow.value.phase != Phase.READY ||
             flow.value.traffic.none { it.slot == slot } || !r.revokeSlot.compareAndSet(0, slot)
-        ) return false
+        ) {
+            return false
+        }
         stop(id)
         return true
     }

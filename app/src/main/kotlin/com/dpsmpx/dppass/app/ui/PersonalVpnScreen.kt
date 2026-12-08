@@ -2,27 +2,27 @@ package com.dpsmpx.dppass.app.ui
 
 import android.app.AlertDialog
 import android.net.ConnectivityManager
-import android.widget.CheckBox
-import com.dpsmpx.dppass.app.PersonalVpnPhysicalNetwork
-import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
-import com.dpsmpx.dppass.engine.xray.PersonalVpnStun
-import android.text.InputType
 import android.text.InputFilter
-import com.dpsmpx.dppass.diagnostics.Secret
+import android.text.InputType
 import android.view.View
+import android.widget.CheckBox
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.AppGraph
-import com.dpsmpx.dppass.app.TunnelStatus
 import com.dpsmpx.dppass.app.PersonalVpnAndroidService
+import com.dpsmpx.dppass.app.PersonalVpnPhysicalNetwork
 import com.dpsmpx.dppass.app.PersonalVpnProcessHost
 import com.dpsmpx.dppass.app.PersonalVpnRunOwner
-import kotlinx.coroutines.Job
+import com.dpsmpx.dppass.app.TunnelStatus
 import com.dpsmpx.dppass.connection.PersonalVpnManagement
 import com.dpsmpx.dppass.connection.PersonalVpnRoster
 import com.dpsmpx.dppass.connection.PersonalVpnServerBundle
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.diagnostics.Secret
+import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
+import com.dpsmpx.dppass.engine.xray.PersonalVpnStun
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -86,10 +86,13 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
         panel.removeAllViews()
         val candidate = PersonalVpnAndroidService.enabled(context)
         val runtime = PersonalVpnProcessHost.state.value
-        panel.addView(Ui.card(context).apply {
-            addView(Ui.text(context, R.style.Text_DPpass_Body, context.getString(if (candidate) R.string.personal_vpn_lab_notice else R.string.personal_vpn_disabled)))
-            addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_note)))
-        }, Ui.matchWidth())
+        panel.addView(
+            Ui.card(context).apply {
+                addView(Ui.text(context, R.style.Text_DPpass_Body, context.getString(if (candidate) R.string.personal_vpn_lab_notice else R.string.personal_vpn_disabled)))
+                addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_note)))
+            },
+            Ui.matchWidth(),
+        )
         if (candidate) {
             val label = when (runtime.phase) {
                 PersonalVpnRunOwner.Phase.IDLE -> R.string.personal_vpn_lab_idle
@@ -105,8 +108,14 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
                     panel.addView(Ui.text(context, R.style.Text_DPpass_Body, listener).apply { setTextIsSelectable(true) })
                 }
                 if (runtime.phase == PersonalVpnRunOwner.Phase.READY) {
-                    if (runtime.relayEnabled) panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary,
-                        context.getString(if (runtime.dualIngress) R.string.personal_vpn_server_dual_ready else R.string.personal_vpn_server_relay_enable)))
+                    if (runtime.relayEnabled) {
+                        panel.addView(
+                            Ui.text(
+                                context, R.style.Text_DPpass_Secondary,
+                                context.getString(if (runtime.dualIngress) R.string.personal_vpn_server_dual_ready else R.string.personal_vpn_server_relay_enable),
+                            ),
+                        )
+                    }
                     panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_traffic_note)))
                     if (runtime.brokerStatus != PersonalVpnRunOwner.BrokerStatus.DISABLED) {
                         val brokerLabel = when (runtime.brokerStatus) {
@@ -120,38 +129,63 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
                     }
                     for (peer in runtime.traffic) {
                         val activity = context.getString(if (peer.slot in runtime.activeSlots) R.string.personal_vpn_traffic_active else R.string.personal_vpn_traffic_quiet)
-                        panel.addView(Ui.ListRow(context, R.drawable.ic_key, context.getString(
-                            R.string.personal_vpn_traffic_row, peer.slot, peer.uplink, peer.downlink,
-                        )).subtitle(activity).trailing(Ui.iconButton(context, R.drawable.ic_delete, context.getString(R.string.personal_vpn_stop_revoke)) {
-                            confirmAction(R.string.personal_vpn_stop_revoke, context.getString(R.string.personal_vpn_stop_revoke_note, peer.slot)) {
-                                PersonalVpnProcessHost.stopAndRevoke(runtime.id, peer.slot)
-                            }
-                        }), Ui.matchWidth())
+                        panel.addView(
+                            Ui.ListRow(
+                                context, R.drawable.ic_key,
+                                context.getString(
+                                    R.string.personal_vpn_traffic_row, peer.slot, peer.uplink, peer.downlink,
+                                ),
+                            ).subtitle(activity).trailing(
+                                Ui.iconButton(context, R.drawable.ic_delete, context.getString(R.string.personal_vpn_stop_revoke)) {
+                                    confirmAction(R.string.personal_vpn_stop_revoke, context.getString(R.string.personal_vpn_stop_revoke_note, peer.slot)) {
+                                        PersonalVpnProcessHost.stopAndRevoke(runtime.id, peer.slot)
+                                    }
+                                },
+                            ),
+                            Ui.matchWidth(),
+                        )
                     }
                 }
-                panel.addView(Ui.button(context, R.string.personal_vpn_lab_stop, Ui.Style.OUTLINE).apply {
-                    isEnabled = runtime.phase != PersonalVpnRunOwner.Phase.STOPPING
-                    setOnClickListener { PersonalVpnProcessHost.stop(runtime.id) }
-                }, Ui.matchWidth())
+                panel.addView(
+                    Ui.button(context, R.string.personal_vpn_lab_stop, Ui.Style.OUTLINE).apply {
+                        isEnabled = runtime.phase != PersonalVpnRunOwner.Phase.STOPPING
+                        setOnClickListener { PersonalVpnProcessHost.stop(runtime.id) }
+                    },
+                    Ui.matchWidth(),
+                )
                 return
             }
-            panel.addView(Ui.button(context, R.string.personal_vpn_stun, Ui.Style.OUTLINE).apply {
-                isEnabled = !working
-                setOnClickListener { askStun() }
-            }, Ui.matchWidth())
+            panel.addView(
+                Ui.button(context, R.string.personal_vpn_stun, Ui.Style.OUTLINE).apply {
+                    isEnabled = !working
+                    setOnClickListener { askStun() }
+                },
+                Ui.matchWidth(),
+            )
             if (!working && loaded && roster?.peers?.isNotEmpty() == true) {
-                panel.addView(Ui.button(context, R.string.personal_vpn_lab_start, Ui.Style.PRIMARY).apply {
-                    setOnClickListener { askLabStart() }
-                }, Ui.matchWidth())
-            if (roster?.peers?.size == 1) panel.addView(Ui.button(context, R.string.personal_vpn_server_bundle_import, Ui.Style.OUTLINE).apply {
-                isEnabled = !working
-                setOnClickListener { importServerBundle() }
-            }, Ui.matchWidth())
+                panel.addView(
+                    Ui.button(context, R.string.personal_vpn_lab_start, Ui.Style.PRIMARY).apply {
+                        setOnClickListener { askLabStart() }
+                    },
+                    Ui.matchWidth(),
+                )
+                if (roster?.peers?.size == 1) {
+                    panel.addView(
+                        Ui.button(context, R.string.personal_vpn_server_bundle_import, Ui.Style.OUTLINE).apply {
+                            isEnabled = !working
+                            setOnClickListener { importServerBundle() }
+                        },
+                        Ui.matchWidth(),
+                    )
+                }
             }
         }
-        panel.addView(Ui.button(context, R.string.personal_vpn_client_title, Ui.Style.OUTLINE).apply {
-            setOnClickListener { if (!working) host.push(PersonalVpnClientScreen(host)) }
-        }, Ui.matchWidth())
+        panel.addView(
+            Ui.button(context, R.string.personal_vpn_client_title, Ui.Style.OUTLINE).apply {
+                setOnClickListener { if (!working) host.push(PersonalVpnClientScreen(host)) }
+            },
+            Ui.matchWidth(),
+        )
         if (working) {
             panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_loading)))
             return
@@ -159,46 +193,69 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
         problemText?.let { panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary, it)) }
         val current = roster
         if (!loaded) {
-            panel.addView(Ui.button(context, R.string.personal_vpn_refresh, Ui.Style.OUTLINE).apply {
-                setOnClickListener { operate { it.inspect() } }
-            }, Ui.matchWidth())
+            panel.addView(
+                Ui.button(context, R.string.personal_vpn_refresh, Ui.Style.OUTLINE).apply {
+                    setOnClickListener { operate { it.inspect() } }
+                },
+                Ui.matchWidth(),
+            )
             return
         }
         if (current == null) {
-            panel.addView(Ui.button(context, R.string.personal_vpn_initialize, Ui.Style.PRIMARY).apply {
-                setOnClickListener {
-                    confirmAction(R.string.personal_vpn_initialize, context.getString(R.string.personal_vpn_initialize_note)) {
-                        operate { it.initialize() }
+            panel.addView(
+                Ui.button(context, R.string.personal_vpn_initialize, Ui.Style.PRIMARY).apply {
+                    setOnClickListener {
+                        confirmAction(R.string.personal_vpn_initialize, context.getString(R.string.personal_vpn_initialize_note)) {
+                            operate { it.initialize() }
+                        }
                     }
-                }
-            }, Ui.matchWidth())
+                },
+                Ui.matchWidth(),
+            )
             return
         }
-        panel.addView(Ui.card(context).apply {
-            addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_fingerprint)))
-            addView(Ui.text(context, R.style.Text_DPpass_Body, current.serverId).apply { setTextIsSelectable(true) })
-            addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_public_key)))
-            addView(Ui.text(context, R.style.Text_DPpass_Body, current.serverPublicKey).apply { setTextIsSelectable(true) })
-        }, Ui.matchWidth())
+        panel.addView(
+            Ui.card(context).apply {
+                addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_fingerprint)))
+                addView(Ui.text(context, R.style.Text_DPpass_Body, current.serverId).apply { setTextIsSelectable(true) })
+                addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_public_key)))
+                addView(Ui.text(context, R.style.Text_DPpass_Body, current.serverPublicKey).apply { setTextIsSelectable(true) })
+            },
+            Ui.matchWidth(),
+        )
         panel.addView(Ui.section(context, context.getString(R.string.personal_vpn_clients, current.peers.size, 16)))
-        panel.addView(Ui.listCard(context).apply {
-            for (peer in current.peers.sortedBy { it.slot }) {
-                addView(Ui.ListRow(context, R.drawable.ic_key, peer.allowedIpv4)
-                    .subtitle(peer.publicKey)
-                    .onClick { askAssignment(peer.publicKey) }
-                    .trailing(Ui.iconButton(context, R.drawable.ic_delete, context.getString(R.string.personal_vpn_revoke)) {
-                        confirmAction(R.string.personal_vpn_revoke, context.getString(R.string.personal_vpn_revoke_note, peer.publicKey)) {
-                            operate { it.revoke(peer.publicKey) }
-                        }
-                    }), Ui.matchWidth())
-                addView(Ui.divider(context))
-            }
-            addView(Ui.ListRow(context, R.drawable.ic_add, context.getString(R.string.personal_vpn_add))
-                .onClick { askPeerKey() }, Ui.matchWidth())
-        }, Ui.matchWidth())
-        panel.addView(Ui.button(context, R.string.personal_vpn_refresh, Ui.Style.OUTLINE).apply {
-            setOnClickListener { operate { it.inspect() } }
-        }, Ui.matchWidth())
+        panel.addView(
+            Ui.listCard(context).apply {
+                for (peer in current.peers.sortedBy { it.slot }) {
+                    addView(
+                        Ui.ListRow(context, R.drawable.ic_key, peer.allowedIpv4)
+                            .subtitle(peer.publicKey)
+                            .onClick { askAssignment(peer.publicKey) }
+                            .trailing(
+                                Ui.iconButton(context, R.drawable.ic_delete, context.getString(R.string.personal_vpn_revoke)) {
+                                    confirmAction(R.string.personal_vpn_revoke, context.getString(R.string.personal_vpn_revoke_note, peer.publicKey)) {
+                                        operate { it.revoke(peer.publicKey) }
+                                    }
+                                },
+                            ),
+                        Ui.matchWidth(),
+                    )
+                    addView(Ui.divider(context))
+                }
+                addView(
+                    Ui.ListRow(context, R.drawable.ic_add, context.getString(R.string.personal_vpn_add))
+                        .onClick { askPeerKey() },
+                    Ui.matchWidth(),
+                )
+            },
+            Ui.matchWidth(),
+        )
+        panel.addView(
+            Ui.button(context, R.string.personal_vpn_refresh, Ui.Style.OUTLINE).apply {
+                setOnClickListener { operate { it.inspect() } }
+            },
+            Ui.matchWidth(),
+        )
     }
 
     private fun askStun() {
@@ -209,57 +266,64 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
             minLines = 3
         }
         val before = screenEpoch
-        Ui.secure(AlertDialog.Builder(context)
-            .setTitle(R.string.personal_vpn_stun)
-            .setMessage(R.string.personal_vpn_stun_note)
-            .setView(input)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                if (!shown || working || screenEpoch != before || PersonalVpnProcessHost.state.value.id != null) return@setPositiveButton
-                val targets = PersonalVpnProtectedEgressCompiler.parseAdditionalTargets(input.text.toString()).valueOrNull()
-                if (targets == null || targets.size !in 1..3 || targets.any { it.transport != PersonalVpnProtectedEgressCompiler.Transport.UDP }) {
-                    host.toast(context.getString(R.string.personal_vpn_stun_failed))
-                    return@setPositiveButton
-                }
-                working = true
-                drawRoster()
-                host.scope.launch {
-                    try {
-                        val result = withContext(Dispatchers.IO) {
-                            if (!AppGraph.storageRecovery.acquirePersonalVpn()) null else {
-                                try {
-                                    val manager = context.getSystemService(ConnectivityManager::class.java)
-                                    PersonalVpnPhysicalNetwork.select(manager, targets = targets)?.diagnoseStun(targets)
-                                } finally { AppGraph.storageRecovery.releasePersonalVpn() }
-                            }
-                        }
-                        if (!shown || screenEpoch != before) return@launch
-                        if (result == null) host.toast(context.getString(R.string.personal_vpn_stun_failed))
-                        else {
-                            val label = when (result.mapping) {
-                                PersonalVpnStun.Mapping.NO_RESPONSE -> R.string.personal_vpn_stun_none
-                                PersonalVpnStun.Mapping.INSUFFICIENT_EVIDENCE -> R.string.personal_vpn_stun_insufficient
-                                PersonalVpnStun.Mapping.STABLE_IN_SAMPLE -> R.string.personal_vpn_stun_stable
-                                PersonalVpnStun.Mapping.DESTINATION_DEPENDENT -> R.string.personal_vpn_stun_different
-                            }
-                            val report = buildString {
-                                appendLine(context.getString(label))
-                                if (result.carrierRangeObserved) appendLine(context.getString(R.string.personal_vpn_stun_carrier))
-                                for (item in result.observations) {
-                                    append(item.observer.address.hostAddress).append(':').append(item.observer.port).append(" → ")
-                                    appendLine(item.mapped?.let { "${it.address.hostAddress}:${it.port}" } ?: "—")
-                                }
-                                appendLine(context.getString(R.string.personal_vpn_stun_not_endpoint))
-                            }
-                            Ui.secure(AlertDialog.Builder(context).setTitle(R.string.personal_vpn_stun)
-                                .setMessage(report).setPositiveButton(android.R.string.ok, null).show())
-                        }
-                    } finally {
-                        working = false
-                        if (shown) drawRoster()
+        Ui.secure(
+            AlertDialog.Builder(context)
+                .setTitle(R.string.personal_vpn_stun)
+                .setMessage(R.string.personal_vpn_stun_note)
+                .setView(input)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    if (!shown || working || screenEpoch != before || PersonalVpnProcessHost.state.value.id != null) return@setPositiveButton
+                    val targets = PersonalVpnProtectedEgressCompiler.parseAdditionalTargets(input.text.toString()).valueOrNull()
+                    if (targets == null || targets.size !in 1..3 || targets.any { it.transport != PersonalVpnProtectedEgressCompiler.Transport.UDP }) {
+                        host.toast(context.getString(R.string.personal_vpn_stun_failed))
+                        return@setPositiveButton
                     }
-                }
-            }.show())
+                    working = true
+                    drawRoster()
+                    host.scope.launch {
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                if (!AppGraph.storageRecovery.acquirePersonalVpn()) {
+                                    null
+                                } else {
+                                    try {
+                                        val manager = context.getSystemService(ConnectivityManager::class.java)
+                                        PersonalVpnPhysicalNetwork.select(manager, targets = targets)?.diagnoseStun(targets)
+                                    } finally { AppGraph.storageRecovery.releasePersonalVpn() }
+                                }
+                            }
+                            if (!shown || screenEpoch != before) return@launch
+                            if (result == null) {
+                                host.toast(context.getString(R.string.personal_vpn_stun_failed))
+                            } else {
+                                val label = when (result.mapping) {
+                                    PersonalVpnStun.Mapping.NO_RESPONSE -> R.string.personal_vpn_stun_none
+                                    PersonalVpnStun.Mapping.INSUFFICIENT_EVIDENCE -> R.string.personal_vpn_stun_insufficient
+                                    PersonalVpnStun.Mapping.STABLE_IN_SAMPLE -> R.string.personal_vpn_stun_stable
+                                    PersonalVpnStun.Mapping.DESTINATION_DEPENDENT -> R.string.personal_vpn_stun_different
+                                }
+                                val report = buildString {
+                                    appendLine(context.getString(label))
+                                    if (result.carrierRangeObserved) appendLine(context.getString(R.string.personal_vpn_stun_carrier))
+                                    for (item in result.observations) {
+                                        append(item.observer.address.hostAddress).append(':').append(item.observer.port).append(" → ")
+                                        appendLine(item.mapped?.let { "${it.address.hostAddress}:${it.port}" } ?: "—")
+                                    }
+                                    appendLine(context.getString(R.string.personal_vpn_stun_not_endpoint))
+                                }
+                                Ui.secure(
+                                    AlertDialog.Builder(context).setTitle(R.string.personal_vpn_stun)
+                                        .setMessage(report).setPositiveButton(android.R.string.ok, null).show(),
+                                )
+                            }
+                        } finally {
+                            working = false
+                            if (shown) drawRoster()
+                        }
+                    }
+                }.show(),
+        )
     }
 
     private fun importServerBundle(initialText: String? = null) {
@@ -281,35 +345,45 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
             addView(password, Ui.matchWidth())
         }
         bundleDialog?.dismiss()
-        bundleDialog = Ui.secure(AlertDialog.Builder(context)
-            .setTitle(R.string.personal_vpn_server_bundle_import)
-            .setView(fields)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                if (!shown || working || screenEpoch != before || roster != expected) return@setPositiveButton
-                val text = wire.text.toString().trim()
-                val chars = CharArray(password.text.length) { password.text[it] }
-                wire.text.clear()
-                password.text.clear()
-                bundleJob?.cancel()
-                bundleJob = host.scope.launch {
-                    val result = try {
-                        withContext(Dispatchers.IO) { PersonalVpnServerBundle.open(text, chars, expected) }
-                    } finally { chars.fill(' ') }
-                    if (!shown || working || screenEpoch != before || roster != expected ||
-                        PersonalVpnProcessHost.state.value.id != null) return@launch
-                    val preview = result.valueOrNull()
-                    if (preview == null) host.toast(context.getString(R.string.personal_vpn_bundle_failed))
-                    else askLabStart(preview)
-                }
-            }.show().apply {
-                setOnDismissListener { wire.text.clear(); password.text.clear() }
-            })
+        bundleDialog = Ui.secure(
+            AlertDialog.Builder(context)
+                .setTitle(R.string.personal_vpn_server_bundle_import)
+                .setView(fields)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    if (!shown || working || screenEpoch != before || roster != expected) return@setPositiveButton
+                    val text = wire.text.toString().trim()
+                    val chars = CharArray(password.text.length) { password.text[it] }
+                    wire.text.clear()
+                    password.text.clear()
+                    bundleJob?.cancel()
+                    bundleJob = host.scope.launch {
+                        val result = try {
+                            withContext(Dispatchers.IO) { PersonalVpnServerBundle.open(text, chars, expected) }
+                        } finally { chars.fill(' ') }
+                        if (!shown || working || screenEpoch != before || roster != expected ||
+                            PersonalVpnProcessHost.state.value.id != null
+                        ) {
+                            return@launch
+                        }
+                        val preview = result.valueOrNull()
+                        if (preview == null) {
+                            host.toast(context.getString(R.string.personal_vpn_bundle_failed))
+                        } else {
+                            askLabStart(preview)
+                        }
+                    }
+                }.show().apply {
+                    setOnDismissListener { wire.text.clear(); password.text.clear() }
+                },
+        )
     }
 
     private fun askLabStart(imported: PersonalVpnServerBundle.Preview? = null) {
         if (!shown || working || PersonalVpnProcessHost.state.value.id != null) return
-        val port = Ui.field(context, R.string.personal_vpn_port, InputType.TYPE_CLASS_NUMBER).apply { setText((imported?.assignment?.port ?: 51820).toString()); isEnabled = imported == null }
+        val port = Ui.field(context, R.string.personal_vpn_port, InputType.TYPE_CLASS_NUMBER).apply {
+            setText((imported?.assignment?.port ?: 51820).toString()); isEnabled = imported == null
+        }
         val dns = Ui.field(context, R.string.personal_vpn_dns).apply {
             setText(imported?.assignment?.dnsIpv4.orEmpty())
             isEnabled = imported == null
@@ -397,45 +471,67 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
             addView(brokerOrigin, Ui.matchWidth())
             addView(brokerToken, Ui.matchWidth())
             addView(recovery, Ui.matchWidth())
-            addView(PersonalVpnRelayDiagnostic.controls(context, host.scope,
-                { brokerOrigin.text.toString().trim() }, ::relayCredential,
-                { shown && !working && relay.isChecked && !advertise.isChecked && PersonalVpnProcessHost.state.value.id == null }), Ui.matchWidth())
+            addView(
+                PersonalVpnRelayDiagnostic.controls(
+                    context, host.scope,
+                    { brokerOrigin.text.toString().trim() }, ::relayCredential,
+                    { shown && !working && relay.isChecked && !advertise.isChecked && PersonalVpnProcessHost.state.value.id == null },
+                ),
+                Ui.matchWidth(),
+            )
         }
         bundleDialog?.dismiss()
-        bundleDialog = Ui.secure(AlertDialog.Builder(context)
-            .setTitle(R.string.personal_vpn_lab_start)
-            .setView(android.widget.ScrollView(context).apply { addView(body) })
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val recoveryCredential = if (imported != null) imported.recovery else
-                    recovery.text.toString().takeIf { it.isNotEmpty() }?.let(::Secret)
-                recovery.text.clear()
-                if (!shown || working || (imported != null && !PersonalVpnServerBundle.matches(imported.assignment, roster))) { brokerToken.text.clear(); return@setPositiveButton }
-                val p = port.text.toString().toIntOrNull()
-                val broker = if (advertise.isChecked) PersonalVpnRunOwner.BrokerOptions(
-                    brokerOrigin.text.toString().trim(), Secret(brokerToken.text.toString()),
-                ) else null
-                val relayOptions = if (relay.isChecked) PersonalVpnRunOwner.RelayOptions(
-                    brokerOrigin.text.toString().trim(), relayCredential(), persistent.isChecked,
-                    recoveryCredential, dualIngress = dual.isChecked, assignment = imported?.assignment,
-                ) else null
-                brokerToken.text.clear()
-                if ((relay.isChecked && (advertise.isChecked || (lan.isChecked != dual.isChecked))) || p == null || !PersonalVpnAndroidService.launch(context, p, dns.text.toString().trim(), if (lan.isChecked) wifi else null, targets.text.toString(), broker, relayOptions)) {
-                    host.toast(context.getString(R.string.personal_vpn_lab_failed))
-                }
-            }.show().apply {
-                setOnDismissListener { brokerToken.text.clear(); recovery.text.clear() }
-            })
+        bundleDialog = Ui.secure(
+            AlertDialog.Builder(context)
+                .setTitle(R.string.personal_vpn_lab_start)
+                .setView(android.widget.ScrollView(context).apply { addView(body) })
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    val recoveryCredential = if (imported != null) {
+                        imported.recovery
+                    } else {
+                        recovery.text.toString().takeIf { it.isNotEmpty() }?.let(::Secret)
+                    }
+                    recovery.text.clear()
+                    if (!shown || working || (imported != null && !PersonalVpnServerBundle.matches(imported.assignment, roster))) {
+                        brokerToken.text.clear(); return@setPositiveButton
+                    }
+                    val p = port.text.toString().toIntOrNull()
+                    val broker = if (advertise.isChecked) {
+                        PersonalVpnRunOwner.BrokerOptions(
+                            brokerOrigin.text.toString().trim(), Secret(brokerToken.text.toString()),
+                        )
+                    } else {
+                        null
+                    }
+                    val relayOptions = if (relay.isChecked) {
+                        PersonalVpnRunOwner.RelayOptions(
+                            brokerOrigin.text.toString().trim(), relayCredential(), persistent.isChecked,
+                            recoveryCredential, dualIngress = dual.isChecked, assignment = imported?.assignment,
+                        )
+                    } else {
+                        null
+                    }
+                    brokerToken.text.clear()
+                    if ((relay.isChecked && (advertise.isChecked || (lan.isChecked != dual.isChecked))) || p == null || !PersonalVpnAndroidService.launch(context, p, dns.text.toString().trim(), if (lan.isChecked) wifi else null, targets.text.toString(), broker, relayOptions)) {
+                        host.toast(context.getString(R.string.personal_vpn_lab_failed))
+                    }
+                }.show().apply {
+                    setOnDismissListener { brokerToken.text.clear(); recovery.text.clear() }
+                },
+        )
     }
 
     private fun confirmAction(title: Int, message: String, action: () -> Unit) {
         if (!shown || working) return
-        Ui.secure(AlertDialog.Builder(context)
-            .setTitle(title)
-            .setMessage(message)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ -> if (shown && !working) action() }
-            .show())
+        Ui.secure(
+            AlertDialog.Builder(context)
+                .setTitle(title)
+                .setMessage(message)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ -> if (shown && !working) action() }
+                .show(),
+        )
     }
 
     private fun askPeerKey() {
@@ -443,17 +539,21 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
         val field = Ui.field(context, R.string.personal_vpn_public_key, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
-        Ui.secure(AlertDialog.Builder(context)
-            .setTitle(R.string.personal_vpn_add)
-            .setMessage(R.string.personal_vpn_add_note)
-            .setView(field)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val key = field.text.toString().trim()
-                if (shown && !working) confirmAction(
-                    R.string.personal_vpn_add, context.getString(R.string.personal_vpn_confirm_key, key),
-                ) { operate { it.approveLocal(key) } }
-            }.show())
+        Ui.secure(
+            AlertDialog.Builder(context)
+                .setTitle(R.string.personal_vpn_add)
+                .setMessage(R.string.personal_vpn_add_note)
+                .setView(field)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    val key = field.text.toString().trim()
+                    if (shown && !working) {
+                        confirmAction(
+                            R.string.personal_vpn_add, context.getString(R.string.personal_vpn_confirm_key, key),
+                        ) { operate { it.approveLocal(key) } }
+                    }
+                }.show(),
+        )
     }
 
     private fun askAssignment(clientKey: String) {
@@ -467,19 +567,21 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
             addView(port, Ui.matchWidth())
             addView(dns, Ui.matchWidth())
         }
-        Ui.secure(AlertDialog.Builder(context)
-            .setTitle(R.string.personal_vpn_assignment)
-            .setView(body)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                if (!shown || working) return@setPositiveButton
-                val number = port.text.toString().toIntOrNull()
-                if (number == null) {
-                    host.toast(context.getString(R.string.personal_vpn_assignment_mismatch))
-                    return@setPositiveButton
-                }
-                issueAssignment(clientKey, endpoint.text.toString().trim(), number, dns.text.toString().trim())
-            }.show())
+        Ui.secure(
+            AlertDialog.Builder(context)
+                .setTitle(R.string.personal_vpn_assignment)
+                .setView(body)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    if (!shown || working) return@setPositiveButton
+                    val number = port.text.toString().toIntOrNull()
+                    if (number == null) {
+                        host.toast(context.getString(R.string.personal_vpn_assignment_mismatch))
+                        return@setPositiveButton
+                    }
+                    issueAssignment(clientKey, endpoint.text.toString().trim(), number, dns.text.toString().trim())
+                }.show(),
+        )
     }
 
     private fun issueAssignment(clientKey: String, endpoint: String, port: Int, dns: String) {
@@ -512,8 +614,11 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
                     val wire = pendingBundle
                     pendingBundle = null
                     if (wire != null) {
-                        if (roster?.peers?.size == 1 && PersonalVpnProcessHost.state.value.id == null) importServerBundle(wire)
-                        else host.toast(context.getString(R.string.personal_vpn_bundle_failed))
+                        if (roster?.peers?.size == 1 && PersonalVpnProcessHost.state.value.id == null) {
+                            importServerBundle(wire)
+                        } else {
+                            host.toast(context.getString(R.string.personal_vpn_bundle_failed))
+                        }
                     }
                 }
             }

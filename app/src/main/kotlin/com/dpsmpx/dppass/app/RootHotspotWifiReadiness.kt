@@ -8,9 +8,9 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
+import android.os.Build
 import java.net.Inet4Address
 import java.net.Inet6Address
-import android.os.Build
 
 /** Read permission/capability state only. Never requests permission,
  * reads location, enables Wi-Fi, creates an AP or changes system settings. */
@@ -98,8 +98,10 @@ internal object RootHotspotUplinkReadiness {
             Kind.ETHERNET.takeIf { facts.ethernet },
         )
         val kind = kinds.singleOrNull() ?: Kind.OTHER
-        return Report(kind, facts.internet, facts.validated, facts.ipv4Default,
-            facts.ipv6Default, facts.dnsConfigured)
+        return Report(
+            kind, facts.internet, facts.validated, facts.ipv4Default,
+            facts.ipv6Default, facts.dnsConfigured,
+        )
     }
 
     /** Compare identities internally but never include them in a report. */
@@ -115,18 +117,20 @@ internal object RootHotspotUplinkReadiness {
         val network = manager.activeNetwork ?: return (null as Network?) to Report(Kind.NONE)
         val cap = manager.getNetworkCapabilities(network) ?: return null
         val link = manager.getLinkProperties(network)
-        val report = evaluate(Facts(
-            wifi = cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
-            mobile = cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
-            ethernet = cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
-            vpn = cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
-            notVpn = cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
-            internet = cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
-            validated = cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
-            ipv4Default = link?.routes?.any { it.isDefaultRoute && it.destination.address is Inet4Address },
-            ipv6Default = link?.routes?.any { it.isDefaultRoute && it.destination.address is Inet6Address },
-            dnsConfigured = link?.dnsServers?.isNotEmpty(),
-        ))
+        val report = evaluate(
+            Facts(
+                wifi = cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                mobile = cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                ethernet = cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+                vpn = cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                notVpn = cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+                internet = cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                validated = cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                ipv4Default = link?.routes?.any { it.isDefaultRoute && it.destination.address is Inet4Address },
+                ipv6Default = link?.routes?.any { it.isDefaultRoute && it.destination.address is Inet6Address },
+                dnsConfigured = link?.dnsServers?.isNotEmpty(),
+            ),
+        )
         return (network to report).takeIf { manager.activeNetwork == network }
     }
 }

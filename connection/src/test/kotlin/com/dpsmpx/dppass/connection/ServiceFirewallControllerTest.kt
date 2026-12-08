@@ -4,9 +4,9 @@ import com.dpsmpx.dppass.core.Cidr
 import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
-import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Logger
 import com.dpsmpx.dppass.diagnostics.MemoryLogSink
+import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
@@ -32,8 +32,8 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -77,10 +77,15 @@ class ServiceFirewallControllerTest {
     }
 
     private fun save(revision: Long, conditions: Conditions): ServiceProfileState {
-        val p = AdaptiveConnectionProfile("p1", "Profile", listOf(
-            ServiceGroup("deny", "Deny", ServiceKind.CUSTOM, access = ServiceAccess.BLOCK,
-                selectors = listOf(ServiceSelector("r1", conditions))),
-        ))
+        val p = AdaptiveConnectionProfile(
+            "p1", "Profile",
+            listOf(
+                ServiceGroup(
+                    "deny", "Deny", ServiceKind.CUSTOM, access = ServiceAccess.BLOCK,
+                    selectors = listOf(ServiceSelector("r1", conditions)),
+                ),
+            ),
+        )
         return assertNotNull(profiles.replace(revision, p.id, listOf(p), false).valueOrNull())
     }
 
@@ -152,9 +157,11 @@ class ServiceFirewallControllerTest {
             book, clock, Logger("t", MemoryLogSink(), clock::nowMillis),
         ) { clock.advance(it) }
         val state = save(0, Conditions(domains = listOf(DomainMatcher.Full("game.example"))))
-        val denied = assertIs<ConnectionReport.Failed>(orch.connect(
-            config, plan, null, firewall = ServiceFirewallStartRequest(controller, scope, state.revision),
-        ))
+        val denied = assertIs<ConnectionReport.Failed>(
+            orch.connect(
+                config, plan, null, firewall = ServiceFirewallStartRequest(controller, scope, state.revision),
+            ),
+        )
         assertEquals(1, denied.attempts.size)
         assertEquals(0, checks)
         assertTrue(starter.sessions.isEmpty())
@@ -174,14 +181,19 @@ class ServiceFirewallControllerTest {
             MockBackendCompiler(), engine, { s, _ ->
                 checks++
                 assertNotNull(assertIs<NewFlowFirewallSession>(s).lastConfirmedServiceFirewall())
-                if (checks == 1) Outcome.failure(DiagCode.ENDPOINT_UNREACHABLE, "synthetic")
-                else Outcome.Success(Unit)
+                if (checks == 1) {
+                    Outcome.failure(DiagCode.ENDPOINT_UNREACHABLE, "synthetic")
+                } else {
+                    Outcome.Success(Unit)
+                }
             }, book, clock, Logger("t", MemoryLogSink(), clock::nowMillis),
         ) { clock.advance(it) }
         val state = save(0, Conditions(ipCidrs = listOf(Cidr.parse("203.0.113.0/24")!!.cidr)))
-        val report = assertIs<ConnectionReport.Connected>(orch.connect(
-            config, plan, null, firewall = ServiceFirewallStartRequest(controller, scope, state.revision),
-        ))
+        val report = assertIs<ConnectionReport.Connected>(
+            orch.connect(
+                config, plan, null, firewall = ServiceFirewallStartRequest(controller, scope, state.revision),
+            ),
+        )
         assertEquals(2, checks)
         assertEquals(2, starter.sessions.size)
         assertNull(starter.sessions.first().confirmation)

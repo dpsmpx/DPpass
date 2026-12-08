@@ -4,9 +4,9 @@ import com.dpsmpx.dppass.tunnel.TunnelHandle
 import com.dpsmpx.dppass.tunnel.TunnelSpec
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.test.assertFailsWith
 
 class V2FlyTunOwnerTest {
     @Test
@@ -33,10 +33,12 @@ class V2FlyTunOwnerTest {
         val events = mutableListOf<String>()
         var fail = true
         val owner = V2FlyTunOwner({ events += "stop"; true }, { events += "release"; it })
-        owner.attach(handle {
-            events += "close"
-            if (fail) error("synthetic close failure")
-        })
+        owner.attach(
+            handle {
+                events += "close"
+                if (fail) error("synthetic close failure")
+            },
+        )
         assertFailsWith<IllegalStateException> { owner.stop() }
         assertTrue(owner.present)
         fail = false

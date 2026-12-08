@@ -12,9 +12,18 @@ object PersonalVpnRelayFrames {
     private const val VERSION = 1
 
     enum class Kind(val code: Int) {
-        SEND(1), RECEIVE(2), DETACH(3), SEND_RECEIVE(4), BATCH(5),
-        ACCEPTED(16), UNAVAILABLE(17), DATAGRAM(18), MALFORMED(19),
-        ACCEPTED_DATAGRAM(20), DROPPED_DATAGRAM(21), BATCH_RESULT(22),
+        SEND(1),
+        RECEIVE(2),
+        DETACH(3),
+        SEND_RECEIVE(4),
+        BATCH(5),
+        ACCEPTED(16),
+        UNAVAILABLE(17),
+        DATAGRAM(18),
+        MALFORMED(19),
+        ACCEPTED_DATAGRAM(20),
+        DROPPED_DATAGRAM(21),
+        BATCH_RESULT(22),
     }
 
     class Frame internal constructor(val kind: Kind, val payload: ByteArray)
@@ -62,23 +71,38 @@ class PersonalVpnRelayExchange(
             PersonalVpnRelayFrames.Kind.SEND -> status(relay.send(channel, frame.payload))
             PersonalVpnRelayFrames.Kind.RECEIVE -> {
                 val packet = relay.receive(channel)
-                if (packet == null) status(false)
-                else PersonalVpnRelayFrames.encode(PersonalVpnRelayFrames.Kind.DATAGRAM, packet)
+                if (packet == null) {
+                    status(false)
+                } else {
+                    PersonalVpnRelayFrames.encode(PersonalVpnRelayFrames.Kind.DATAGRAM, packet)
+                }
             }
             PersonalVpnRelayFrames.Kind.SEND_RECEIVE -> {
                 val result = relay.duplex(channel, frame.payload)
                 val incoming = result.incoming
-                if (incoming == null) status(result.sent)
-                else PersonalVpnRelayFrames.encode(
-                    if (result.sent) PersonalVpnRelayFrames.Kind.ACCEPTED_DATAGRAM
-                    else PersonalVpnRelayFrames.Kind.DROPPED_DATAGRAM, incoming,
-                )
+                if (incoming == null) {
+                    status(result.sent)
+                } else {
+                    PersonalVpnRelayFrames.encode(
+                        if (result.sent) {
+                            PersonalVpnRelayFrames.Kind.ACCEPTED_DATAGRAM
+                        } else {
+                            PersonalVpnRelayFrames.Kind.DROPPED_DATAGRAM
+                        },
+                        incoming,
+                    )
+                }
             }
             PersonalVpnRelayFrames.Kind.BATCH -> {
                 val packets = PersonalVpnRelayBatch.parseRequest(frame.payload)
-                if (packets == null) PersonalVpnRelayFrames.encode(PersonalVpnRelayFrames.Kind.MALFORMED)
-                else PersonalVpnRelayFrames.encode(PersonalVpnRelayFrames.Kind.BATCH_RESULT,
-                    PersonalVpnRelayBatch.reply(relay.batch(channel, packets)))
+                if (packets == null) {
+                    PersonalVpnRelayFrames.encode(PersonalVpnRelayFrames.Kind.MALFORMED)
+                } else {
+                    PersonalVpnRelayFrames.encode(
+                        PersonalVpnRelayFrames.Kind.BATCH_RESULT,
+                        PersonalVpnRelayBatch.reply(relay.batch(channel, packets)),
+                    )
+                }
             }
             PersonalVpnRelayFrames.Kind.DETACH -> status(relay.detach(channel))
             else -> PersonalVpnRelayFrames.encode(PersonalVpnRelayFrames.Kind.MALFORMED)

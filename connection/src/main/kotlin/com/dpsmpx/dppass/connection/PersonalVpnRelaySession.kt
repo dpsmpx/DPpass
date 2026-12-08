@@ -2,9 +2,9 @@ package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.connection.PersonalVpnRelayDatagram.Result
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
+import java.io.IOException
 import java.net.DatagramSocket
 import java.net.InetAddress
-import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -122,11 +122,13 @@ class PersonalVpnRelaySession private constructor(
         internal fun startAttached(socket: DatagramSocket, transport: Transport, current: () -> Boolean): PersonalVpnRelaySession? =
             startInternal(socket, transport, current, false)
 
-        internal fun startLocalServer(socket: DatagramSocket, address: InetAddress, transport: Transport,
+        internal fun startLocalServer(
+            socket: DatagramSocket, address: InetAddress, transport: Transport,
             current: () -> Boolean,
         ): PersonalVpnRelaySession? = startInternal(socket, transport, current, true, address)
 
-        private fun startInternal(socket: DatagramSocket, transport: Transport, current: () -> Boolean,
+        private fun startInternal(
+            socket: DatagramSocket, transport: Transport, current: () -> Boolean,
             attach: Boolean, localAddress: InetAddress? = null,
         ): PersonalVpnRelaySession? {
             val invalid = AtomicBoolean(false)
@@ -134,11 +136,19 @@ class PersonalVpnRelaySession private constructor(
             if (!live()) return null
             val localPort = socket.localPort
             val exchange: (Kind, ByteArray) -> PersonalVpnRelayFrames.Frame? = { kind, payload ->
-                if (!live()) null
-                else transport.exchange(kind, payload).takeIf { live() }
+                if (!live()) {
+                    null
+                } else {
+                    transport.exchange(kind, payload).takeIf { live() }
+                }
             }
-            val adapter = (if (localAddress == null) PersonalVpnRelayDatagram.create(socket, exchange)
-                else PersonalVpnRelayDatagram.createLocal(socket, localAddress, exchange)) ?: return null
+            val adapter = (
+                if (localAddress == null) {
+                    PersonalVpnRelayDatagram.create(socket, exchange)
+                } else {
+                    PersonalVpnRelayDatagram.createLocal(socket, localAddress, exchange)
+                }
+                ) ?: return null
             var retained = false
             try {
                 if (!live() || (attach && !transport.attach()) || !live()) return null
@@ -153,10 +163,14 @@ class PersonalVpnRelaySession private constructor(
         }
 
         fun start(socket: DatagramSocket, transport: PersonalVpnRelayHttps, current: () -> Boolean): PersonalVpnRelaySession? =
-            start(socket, object : Transport {
-                override val duplex = true
-                override fun attach() = transport.attach()
-                override fun exchange(kind: Kind, payload: ByteArray) = transport.exchange(kind, payload)
-            }, current)
+            start(
+                socket,
+                object : Transport {
+                    override val duplex = true
+                    override fun attach() = transport.attach()
+                    override fun exchange(kind: Kind, payload: ByteArray) = transport.exchange(kind, payload)
+                },
+                current,
+            )
     }
 }

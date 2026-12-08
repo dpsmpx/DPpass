@@ -1,9 +1,8 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.config.transportClass
-import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.core.Json
-import com.dpsmpx.dppass.storage.PortableArchiveCipher
+import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
@@ -16,15 +15,16 @@ import com.dpsmpx.dppass.storage.EncryptingBlobStore
 import com.dpsmpx.dppass.storage.FileBlobStore
 import com.dpsmpx.dppass.storage.InMemoryBlobStore
 import com.dpsmpx.dppass.storage.KeyProvider
-import com.dpsmpx.dppass.subscriptions.SubscriptionRequest
-import com.dpsmpx.dppass.subscriptions.SubscriptionFetcher
+import com.dpsmpx.dppass.storage.PortableArchiveCipher
 import com.dpsmpx.dppass.subscriptions.FetchedPayload
 import com.dpsmpx.dppass.subscriptions.HttpsSubscriptionFetcher
+import com.dpsmpx.dppass.subscriptions.SubscriptionFetcher
+import com.dpsmpx.dppass.subscriptions.SubscriptionRequest
+import com.dpsmpx.dppass.tunnel.PlatformTraits
+import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.nio.file.Files
-import kotlinx.coroutines.runBlocking
-import com.dpsmpx.dppass.tunnel.PlatformTraits
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -45,16 +45,21 @@ class PortableSubscriptionArchiveTest {
             val profile = ir("valid-multi.json").profiles.first {
                 it.transportClass != com.dpsmpx.dppass.config.TransportClass.LOCAL_RELAY
             }
-            source.stability.observe(profile.id, NetworkContext.of(null),
-                StabilityObservation(true, 100, timestampMillis = 1_000), profile)
+            source.stability.observe(
+                profile.id, NetworkContext.of(null),
+                StabilityObservation(true, 100, timestampMillis = 1_000), profile,
+            )
             assertTrue(source.portableAdvisorExportAvailable())
-            val archive = assertNotNull(source.subscriptions.exportPortable(password, false, null,
-                includeAdvisor = true).valueOrNull())
+            val archive = assertNotNull(
+                source.subscriptions.exportPortable(
+                    password, false, null,
+                    includeAdvisor = true,
+                ).valueOrNull(),
+            )
             val preview = assertNotNull(PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
             assertEquals(1_000L, preview.advisorTrainedMillis)
             assertTrue(source.portableAdvisorIsFresh(preview))
-            val oldPreview = assertNotNull(PortableSubscriptionArchive.inspect(
-                assertNotNull(source.subscriptions.exportPortable(password, false, null).valueOrNull()), password).valueOrNull())
+            val oldPreview = assertNotNull(PortableSubscriptionArchive.inspect(assertNotNull(source.subscriptions.exportPortable(password, false, null).valueOrNull()), password).valueOrNull())
             assertFalse(source.portableAdvisorIsFresh(oldPreview))
             assertEquals(1_000L, preview.selectSources(setOf(sub.id)).valueOrNull()?.advisorTrainedMillis)
             val dest = core(2)
@@ -98,15 +103,25 @@ class PortableSubscriptionArchiveTest {
             val rootSocket = PortableContextPrior.Executor.ROOT_SOCKET
             fun prior(executor: PortableContextPrior.Executor, stamp: Long) = Json.obj(
                 "schema" to Json.num(1), "format" to Json.str(executor.format),
-                "heads" to Json.arr(listOf(Json.obj("context" to Json.num(0),
-                    "trained_millis" to Json.num(stamp),
-                    "weights" to Json.arr(List(81) { Json.num(if (it == 9) 1 else 0) })))),
+                "heads" to Json.arr(
+                    listOf(
+                        Json.obj(
+                            "context" to Json.num(0),
+                            "trained_millis" to Json.num(stamp),
+                            "weights" to Json.arr(List(81) { Json.num(if (it == 9) 1 else 0) }),
+                        ),
+                    ),
+                ),
             )
             val v = prior(vpn, 1000)
             val r = prior(rootSocket, 999)
             val before = source.subscriptions.state().valueOrNull()
-            val both = assertNotNull(source.subscriptions.exportPortable(password, false, null,
-                contextPriors = mapOf(vpn to v, rootSocket to r), preferences = PortablePreferences(false, true, false)).valueOrNull())
+            val both = assertNotNull(
+                source.subscriptions.exportPortable(
+                    password, false, null,
+                    contextPriors = mapOf(vpn to v, rootSocket to r), preferences = PortablePreferences(false, true, false),
+                ).valueOrNull(),
+            )
             val preview = assertNotNull(PortableSubscriptionArchive.inspect(both, password).valueOrNull())
             assertEquals(setOf(vpn, rootSocket), preview.contextPriorExecutors)
             assertEquals(1, preview.contextPriorHeadCount(vpn))
@@ -119,14 +134,26 @@ class PortableSubscriptionArchiveTest {
             assertEquals(before, source.subscriptions.state().valueOrNull())
             assertTrue(core(2).subscriptions.restorePortableSources(preview, PortableRegistrationMode.NEW_REGISTRATION).isSuccess)
             for (executor in listOf(vpn, rootSocket)) {
-                val one = assertNotNull(source.subscriptions.exportPortable(password, false, null,
-                    contextPriors = mapOf(executor to prior(executor, 1000))).valueOrNull())
+                val one = assertNotNull(
+                    source.subscriptions.exportPortable(
+                        password, false, null,
+                        contextPriors = mapOf(executor to prior(executor, 1000)),
+                    ).valueOrNull(),
+                )
                 assertEquals(setOf(executor), PortableSubscriptionArchive.inspect(one, password).valueOrNull()?.contextPriorExecutors)
             }
-            assertIs<Outcome.Failure>(source.subscriptions.exportPortable(password, false, null,
-                contextPriors = mapOf(vpn to v, rootSocket to prior(rootSocket, 1001))))
-            assertIs<Outcome.Failure>(source.subscriptions.exportPortable(password, false, null,
-                contextPriors = mapOf(vpn to r)))
+            assertIs<Outcome.Failure>(
+                source.subscriptions.exportPortable(
+                    password, false, null,
+                    contextPriors = mapOf(vpn to v, rootSocket to prior(rootSocket, 1001)),
+                ),
+            )
+            assertIs<Outcome.Failure>(
+                source.subscriptions.exportPortable(
+                    password, false, null,
+                    contextPriors = mapOf(vpn to r),
+                ),
+            )
             val plain = assertNotNull(PortableArchiveCipher.open(both, password).valueOrNull())
             try {
                 val root = Json.parse(plain.decodeToString()) as com.dpsmpx.dppass.core.JsonObject
@@ -138,9 +165,18 @@ class PortableSubscriptionArchiveTest {
                     root.fields + ("version" to Json.num(5)),
                     root.fields + ("vpn_context_prior" to r),
                     root.fields + ("vpn_context_prior" to com.dpsmpx.dppass.core.JsonObject(v.fields + ("seed" to com.dpsmpx.dppass.core.JsonString("private")))),
-                )) assertIs<Outcome.Failure>(PortableSubscriptionArchive.inspect(reseal(bad), password))
-                val future = assertNotNull(PortableSubscriptionArchive.inspect(reseal(root.fields +
-                    ("vpn_context_prior" to prior(vpn, 1001))), password).valueOrNull())
+                )) {
+                    assertIs<Outcome.Failure>(PortableSubscriptionArchive.inspect(reseal(bad), password))
+                }
+                val future = assertNotNull(
+                    PortableSubscriptionArchive.inspect(
+                        reseal(
+                            root.fields +
+                                ("vpn_context_prior" to prior(vpn, 1001)),
+                        ),
+                        password,
+                    ).valueOrNull(),
+                )
                 assertEquals(0, future.contextPriorFreshHeadCount(vpn, 1000))
                 assertEquals(1, future.contextPriorFreshHeadCount(rootSocket, 1000))
                 assertEquals(1, future.subscriptionCount)
@@ -169,8 +205,12 @@ class PortableSubscriptionArchiveTest {
             val before = source.subscriptions.state().valueOrNull()
             val old = assertNotNull(source.subscriptions.exportPortable(password, false, null).valueOrNull())
             assertNull(PortableSubscriptionArchive.inspect(old, password).valueOrNull()?.serverPriorTrainedMillis)
-            val bytes = assertNotNull(source.subscriptions.exportPortable(password, false, null,
-                serverPrior = prior, preferences = PortablePreferences(false, true, false), includeServiceProfiles = true).valueOrNull())
+            val bytes = assertNotNull(
+                source.subscriptions.exportPortable(
+                    password, false, null,
+                    serverPrior = prior, preferences = PortablePreferences(false, true, false), includeServiceProfiles = true,
+                ).valueOrNull(),
+            )
             val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
             assertEquals(1_000L, preview.serverPriorTrainedMillis)
             assertTrue(preview.serverPriorIsFresh(1_000))
@@ -196,12 +236,13 @@ class PortableSubscriptionArchiveTest {
                     root.fields + ("version" to Json.num(4)),
                     root.fields + ("server_prior" to com.dpsmpx.dppass.core.JsonObject(prior.fields + ("seed" to com.dpsmpx.dppass.core.JsonString("local")))),
                     root.fields + ("server_prior" to com.dpsmpx.dppass.core.JsonObject(prior.fields + ("schema" to Json.num(2)))),
-                )) assertIs<Outcome.Failure>(PortableSubscriptionArchive.inspect(reseal(bad), password))
+                )) {
+                    assertIs<Outcome.Failure>(PortableSubscriptionArchive.inspect(reseal(bad), password))
+                }
                 // Even if a valid archive's model is expired or dated in the future,
                 // structural inspection leaves the other sections recoverable.
                 val future = com.dpsmpx.dppass.core.JsonObject(prior.fields + ("trained_millis" to Json.num(expired)))
-                val futurePreview = assertNotNull(PortableSubscriptionArchive.inspect(
-                    reseal(root.fields + ("server_prior" to future)), password).valueOrNull())
+                val futurePreview = assertNotNull(PortableSubscriptionArchive.inspect(reseal(root.fields + ("server_prior" to future)), password).valueOrNull())
                 assertFalse(futurePreview.serverPriorIsFresh(1_000))
                 assertEquals(1, futurePreview.subscriptionCount)
                 assertIs<Outcome.Failure>(source.subscriptions.exportPortable(password, false, null, serverPrior = future))
@@ -222,8 +263,12 @@ class PortableSubscriptionArchiveTest {
             val prefs = PortablePreferences(false, true, true)
             val old = assertNotNull(source.subscriptions.exportPortable(password, false, null).valueOrNull())
             assertNull(PortableSubscriptionArchive.inspect(old, password).valueOrNull()?.preferences)
-            val bytes = assertNotNull(source.subscriptions.exportPortable(password, false, null,
-                includeServiceProfiles = true, preferences = prefs).valueOrNull())
+            val bytes = assertNotNull(
+                source.subscriptions.exportPortable(
+                    password, false, null,
+                    includeServiceProfiles = true, preferences = prefs,
+                ).valueOrNull(),
+            )
             val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
             assertEquals(prefs, preview.preferences)
             assertEquals(1, preview.serviceProfileCount)
@@ -296,10 +341,12 @@ class PortableSubscriptionArchiveTest {
             for (sub in listOf(a, b)) assertTrue(original.subscriptions.setDeviceId(sub.id, true).isSuccess)
             val expected = original.subscriptions.state().valueOrNull()!!
             val fetcher = SubscriptionFetcher { _, _ ->
-                Outcome.Success(FetchedPayload(
-                    "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
-                    emptyMap(), 1_000,
-                ))
+                Outcome.Success(
+                    FetchedPayload(
+                        "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
+                        emptyMap(), 1_000,
+                    ),
+                )
             }
             assertTrue(original.subscriptions.refresh(a.id, fetcher, "test").isSuccess)
             val bytes = assertNotNull(original.subscriptions.exportPortable(password, true, null).valueOrNull())
@@ -316,9 +363,11 @@ class PortableSubscriptionArchiveTest {
                 assertTrue(dest.subscriptions.state().valueOrNull()!!.items.isEmpty())
                 assertEquals(ActivationState.EMPTY, dest.activation.state)
             }
-            assertIs<Outcome.Failure>(dest.subscriptions.restorePortableSources(
-                preview, PortableRegistrationMode.NEW_REGISTRATION, setOf(a.id),
-            ))
+            assertIs<Outcome.Failure>(
+                dest.subscriptions.restorePortableSources(
+                    preview, PortableRegistrationMode.NEW_REGISTRATION, setOf(a.id),
+                ),
+            )
             val selected = setOf(b.id)
             val restored = assertNotNull(dest.subscriptions.restorePortableSources(preview, mode, selected).valueOrNull())
             assertNull(restored.find(a.id)?.deviceId)
@@ -346,8 +395,12 @@ class PortableSubscriptionArchiveTest {
             val incoming = AdaptiveConnectionProfile.defaults("same", "Incoming")
             val additional = AdaptiveConnectionProfile.defaults("new", "New")
             assertTrue(source.serviceProfiles.replace(0, incoming.id, listOf(incoming, additional), false).isSuccess)
-            val bytes = assertNotNull(source.subscriptions.exportPortable(password, false, null,
-                includeServiceProfiles = true).valueOrNull())
+            val bytes = assertNotNull(
+                source.subscriptions.exportPortable(
+                    password, false, null,
+                    includeServiceProfiles = true,
+                ).valueOrNull(),
+            )
             val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
             val dest = core(2)
             val local = incoming.copy(name = "Local")
@@ -367,8 +420,12 @@ class PortableSubscriptionArchiveTest {
             assertTrue(additional in added.profiles)
             assertEquals(added, dest.serviceProfiles.importPortableProfiles(added.revision, preview, ids, true).valueOrNull())
             assertIs<Outcome.Failure>(dest.serviceProfiles.importPortableProfiles(before.revision, preview, ids, true))
-            val edited = assertNotNull(dest.serviceProfiles.replace(added.revision, added.activeId,
-                added.profiles.map { if (it.id == copy.id) it.copy(name = "Edited copy") else it }, true).valueOrNull())
+            val edited = assertNotNull(
+                dest.serviceProfiles.replace(
+                    added.revision, added.activeId,
+                    added.profiles.map { if (it.id == copy.id) it.copy(name = "Edited copy") else it }, true,
+                ).valueOrNull(),
+            )
             assertIs<Outcome.Failure>(dest.serviceProfiles.importPortableProfiles(edited.revision, preview, ids, true))
             assertEquals(edited, dest.serviceProfiles.state().valueOrNull())
 
@@ -396,8 +453,12 @@ class PortableSubscriptionArchiveTest {
             val legacy = assertNotNull(original.subscriptions.exportPortable(password, false, null).valueOrNull())
             val oldPreview = assertNotNull(PortableSubscriptionArchive.inspect(legacy, password).valueOrNull())
             assertEquals(0, oldPreview.serviceProfileCount)
-            val bytes = assertNotNull(original.subscriptions.exportPortable(password, false, null,
-                includeServiceProfiles = true).valueOrNull())
+            val bytes = assertNotNull(
+                original.subscriptions.exportPortable(
+                    password, false, null,
+                    includeServiceProfiles = true,
+                ).valueOrNull(),
+            )
             val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
             assertEquals(1, preview.serviceProfileCount)
             assertEquals(listOf(profile.id), preview.serviceProfileChoices.map { it.id })
@@ -467,15 +528,21 @@ class PortableSubscriptionArchiveTest {
             val book = source.subscriptions.state().valueOrNull()
             val activation = source.activation.state
             fun export(ids: Set<String>, revision: Long = state.revision, include: Boolean = true) =
-                source.subscriptions.exportPortable(password, false, null, includeServiceProfiles = include,
-                    serviceProfileIds = ids, serviceProfileRevision = revision)
+                source.subscriptions.exportPortable(
+                    password, false, null, includeServiceProfiles = include,
+                    serviceProfileIds = ids, serviceProfileRevision = revision,
+                )
             for (bad in listOf(emptySet(), setOf("missing"), setOf(a.id, "missing"))) {
                 assertIs<Outcome.Failure>(export(bad))
             }
             assertIs<Outcome.Failure>(export(setOf(a.id), include = false))
             assertIs<Outcome.Failure>(export(setOf(a.id), revision = 0))
-            assertIs<Outcome.Failure>(source.subscriptions.exportPortable(password, false, null,
-                includeServiceProfiles = true, serviceProfileIds = setOf(a.id)))
+            assertIs<Outcome.Failure>(
+                source.subscriptions.exportPortable(
+                    password, false, null,
+                    includeServiceProfiles = true, serviceProfileIds = setOf(a.id),
+                ),
+            )
             val bytes = assertNotNull(export(linkedSetOf(c.id, a.id)).valueOrNull())
             val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
             val projected = assertNotNull(preview.serviceProfileState)
@@ -506,10 +573,12 @@ class PortableSubscriptionArchiveTest {
             val b = assertNotNull(original.subscriptions.add("https://b.example.test/token", "B").valueOrNull())
             for (sub in listOf(a, b)) assertTrue(original.subscriptions.setDeviceId(sub.id, true).isSuccess)
             val fetcher = SubscriptionFetcher { _, _ ->
-                Outcome.Success(FetchedPayload(
-                    "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
-                    emptyMap(), 1_000,
-                ))
+                Outcome.Success(
+                    FetchedPayload(
+                        "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
+                        emptyMap(), 1_000,
+                    ),
+                )
             }
             assertTrue(original.subscriptions.refresh(a.id, fetcher, "test").valueOrNull()!!.applied)
             val before = assertNotNull(original.subscriptions.state().valueOrNull())
@@ -557,10 +626,12 @@ class PortableSubscriptionArchiveTest {
             val b = assertNotNull(original.subscriptions.add("https://b.example.test/token", "Same name").valueOrNull())
             for (sub in listOf(a, b)) assertTrue(original.subscriptions.setDeviceId(sub.id, true).isSuccess)
             val fetcher = SubscriptionFetcher { _, _ ->
-                Outcome.Success(FetchedPayload(
-                    "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
-                    emptyMap(), 1_000,
-                ))
+                Outcome.Success(
+                    FetchedPayload(
+                        "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
+                        emptyMap(), 1_000,
+                    ),
+                )
             }
             assertTrue(original.subscriptions.refresh(a.id, fetcher, "test").valueOrNull()!!.applied)
             val profile = assertNotNull(original.activation.state.activeConfig).profiles.single().id
@@ -604,10 +675,12 @@ class PortableSubscriptionArchiveTest {
             val original = core(1)
             val sub = assertNotNull(original.subscriptions.add("https://sub.example.test/offline", "test").valueOrNull())
             val good = SubscriptionFetcher { _, _ ->
-                Outcome.Success(FetchedPayload(
-                    "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
-                    emptyMap(), 1_000,
-                ))
+                Outcome.Success(
+                    FetchedPayload(
+                        "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
+                        emptyMap(), 1_000,
+                    ),
+                )
             }
             assertTrue(original.subscriptions.refresh(sub.id, good, "test").valueOrNull()!!.applied)
             val archive = assertNotNull(original.subscriptions.exportPortable(password, false, null).valueOrNull())
@@ -632,9 +705,13 @@ class PortableSubscriptionArchiveTest {
             restarted.restore()
             assertTrue(restarted.subscriptions.isRestoredSnapshot(sub.id))
             val config = restarted.activation.state.activeConfig
-            val failed = restarted.subscriptions.refresh(sub.id, SubscriptionFetcher { _, _ ->
-                Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "synthetic refusal")
-            }, "test").valueOrNull()!!
+            val failed = restarted.subscriptions.refresh(
+                sub.id,
+                SubscriptionFetcher { _, _ ->
+                    Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "synthetic refusal")
+                },
+                "test",
+            ).valueOrNull()!!
             assertFalse(failed.applied)
             assertEquals(config, restarted.activation.state.activeConfig)
             assertTrue(restarted.subscriptions.isRestoredSnapshot(sub.id))
@@ -677,10 +754,12 @@ class PortableSubscriptionArchiveTest {
             val original = core(1)
             val sub = assertNotNull(original.subscriptions.add("https://sub.example.test/test", "test").valueOrNull())
             val fetcher = SubscriptionFetcher { _, _ ->
-                Outcome.Success(FetchedPayload(
-                    "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
-                    emptyMap(), 1_000,
-                ))
+                Outcome.Success(
+                    FetchedPayload(
+                        "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A".toByteArray(),
+                        emptyMap(), 1_000,
+                    ),
+                )
             }
             assertTrue(original.subscriptions.refresh(sub.id, fetcher, "test").isSuccess)
             val ir = assertNotNull(original.activation.state.activeConfig)
@@ -713,9 +792,11 @@ class PortableSubscriptionArchiveTest {
         val password = "synthetic archive password".toCharArray()
         try {
             val source = core(1)
-            val sub = assertNotNull(source.subscriptions.addInline(
-                "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A", "test",
-            ).valueOrNull())
+            val sub = assertNotNull(
+                source.subscriptions.addInline(
+                    "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A", "test",
+                ).valueOrNull(),
+            )
             assertTrue(source.subscriptions.refresh(sub.id, SubscriptionFetcher { _, _ -> error("no network") }, "test").isSuccess)
             assertNotNull(source.activation.state.activeConfig)
             val archive = assertNotNull(source.subscriptions.exportPortable(password, false, null).valueOrNull())
@@ -790,9 +871,11 @@ class PortableSubscriptionArchiveTest {
             val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
             bytes.fill(0)
             assertEquals(1, provider.requests)
-            val restored = assertNotNull(same.subscriptions.restorePortableWithConfig(
-                preview, PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS,
-            ).valueOrNull())
+            val restored = assertNotNull(
+                same.subscriptions.restorePortableWithConfig(
+                    preview, PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS,
+                ).valueOrNull(),
+            )
             assertEquals(profile, restored.selectedProfile)
             assertEquals(config, same.activation.state.activeConfig)
             assertEquals(1, provider.requests)

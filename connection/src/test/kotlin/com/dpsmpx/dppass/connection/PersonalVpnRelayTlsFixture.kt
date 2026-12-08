@@ -82,12 +82,14 @@ internal class PersonalVpnRelayTlsFixture private constructor(
                             http.sendResponseHeaders(400, -1)
                         } else {
                             val body = http.requestBody.readNBytes(size + 1)
-                            if (body.size != size) http.sendResponseHeaders(400, -1)
-                            else {
+                            if (body.size != size) {
+                                http.sendResponseHeaders(400, -1)
+                            } else {
                                 val reply = api.post(http.requestURI.rawPath, Secret(auth.removePrefix("Bearer ")), body)
                                 val bytes = reply.body()
-                                if (reply.status != 200) http.sendResponseHeaders(reply.status, -1)
-                                else {
+                                if (reply.status != 200) {
+                                    http.sendResponseHeaders(reply.status, -1)
+                                } else {
                                     count.incrementAndGet()
                                     http.responseHeaders.set("Content-Type", PersonalVpnRendezvousHttps.MEDIA_TYPE)
                                     http.sendResponseHeaders(200, bytes.size.toLong())

@@ -82,7 +82,8 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
     private val pairs = LinkedHashMap<PairHandle, PairState>()
     private var closed = false
 
-    @Synchronized fun provision(serverKey: String, clientKey: String, recoverable: Boolean = false,
+    @Synchronized fun provision(
+        serverKey: String, clientKey: String, recoverable: Boolean = false,
         lifetimeMillis: Long = PAIR_TTL_MS,
     ): Provision? {
         val now = clock.nowMillis()
@@ -90,7 +91,9 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
         if (closed || lifetimeMillis !in PAIR_TTL_MS..MAX_PAIR_TTL_MS || pairs.size >= MAX_PAIRS || serverKey == clientKey ||
             WireGuardKeys.canonical(serverKey) != serverKey || WireGuardKeys.canonical(clientKey) != clientKey ||
             pairs.values.any { it.serverKey == serverKey && it.clientKey == clientKey }
-        ) return null
+        ) {
+            return null
+        }
         val issued = ArrayList<Pair<Secret, ByteArray>>()
         repeat(if (recoverable) 4 else 2) {
             val next = uniqueCapability(issued.map { it.second })
@@ -101,9 +104,11 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
             issued.add(next)
         }
         val handle = PairHandle()
-        pairs[handle] = PairState(serverKey, clientKey, now, lifetimeMillis,
+        pairs[handle] = PairState(
+            serverKey, clientKey, now, lifetimeMillis,
             Side(issued[0].second, issued.getOrNull(2)?.second, now),
-            Side(issued[1].second, issued.getOrNull(3)?.second, now))
+            Side(issued[1].second, issued.getOrNull(3)?.second, now),
+        )
         return Provision(handle, issued[0].first, issued[1].first, issued.getOrNull(2)?.first, issued.getOrNull(3)?.first, lifetimeMillis)
     }
 
@@ -125,7 +130,9 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
                     if (!MessageDigest.isEqual(recovery, digest)) continue
                     if (side.renewals >= MAX_RENEWALS ||
                         side.lastRenewal?.let { now - it < RENEW_INTERVAL_MS } == true
-                    ) return null
+                    ) {
+                        return null
+                    }
                     val next = uniqueCapability(emptyList()) ?: return null
                     side.digest.fill(0)
                     side.digest = next.second
@@ -185,9 +192,14 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
                     val side = state.side(role)
                     if (!MessageDigest.isEqual(side.digest, digest)) continue
                     return if (attach) {
-                        if (side.channel != null || !attachFresh(side, now)) null
-                        else Channel(handle, role).also { side.channel = it }
-                    } else side.channel
+                        if (side.channel != null || !attachFresh(side, now)) {
+                            null
+                        } else {
+                            Channel(handle, role).also { side.channel = it }
+                        }
+                    } else {
+                        side.channel
+                    }
                 }
             }
             return null
@@ -230,7 +242,9 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
         val destination = pair.other(channel.role)
         if (!side.allow(now) || destination.channel == null ||
             wire.size !in MIN_DATAGRAM_BYTES..MAX_DATAGRAM_BYTES || destination.queue.size >= MAX_QUEUE
-        ) return false
+        ) {
+            return false
+        }
         destination.queue.addLast(Packet(now, wire.copyOf()))
         return true
     }
@@ -286,8 +300,10 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
         now - side.issued in 0L until ATTACH_TTL_MS
 
     enum class Admission { WAITING, ATTACHED, EXPIRED }
-    data class PairStatus(val remainingMillis: Long, val client: Admission, val server: Admission,
-        val clientRenewals: Int, val serverRenewals: Int)
+    data class PairStatus(
+        val remainingMillis: Long, val client: Admission, val server: Admission,
+        val clientRenewals: Int, val serverRenewals: Int,
+    )
 
     /** Local operator view: no capabilities, public keys, packet content or addresses. */
     @Synchronized fun status(handle: PairHandle): PairStatus? {
@@ -299,8 +315,10 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
             attachFresh(side, now) -> Admission.WAITING
             else -> Admission.EXPIRED
         }
-        return PairStatus(pair.lifetime - (now - pair.created), admission(pair.client), admission(pair.server),
-            pair.client.renewals, pair.server.renewals)
+        return PairStatus(
+            pair.lifetime - (now - pair.created), admission(pair.client), admission(pair.server),
+            pair.client.renewals, pair.server.renewals,
+        )
     }
 
     /** Local operator membership check; also retires expired entries. */
@@ -347,8 +365,11 @@ class PersonalVpnRelay(private val clock: Clock = Clock.MONOTONIC) : AutoCloseab
     private fun capability(): Secret? {
         val raw = ByteArray(32).also(random::nextBytes)
         return try {
-            if (raw.all { it == 0.toByte() }) null
-            else Secret(Base64.getUrlEncoder().withoutPadding().encodeToString(raw))
+            if (raw.all { it == 0.toByte() }) {
+                null
+            } else {
+                Secret(Base64.getUrlEncoder().withoutPadding().encodeToString(raw))
+            }
         } finally { raw.fill(0) }
     }
 

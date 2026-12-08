@@ -35,7 +35,13 @@ internal object ServiceFlowEvidence {
                 protocol = if (c.network == ConnNetwork.TCP) TransportProtocol.TCP else TransportProtocol.UDP,
                 packageName = owner,
             ),
-            if (explicit != null) DomainEvidence.FLOW_NAME else if (hinted != null) DomainEvidence.DNS_HINT else DomainEvidence.NONE,
+            if (explicit != null) {
+                DomainEvidence.FLOW_NAME
+            } else if (hinted != null) {
+                DomainEvidence.DNS_HINT
+            } else {
+                DomainEvidence.NONE
+            },
             if (owner != null) AppEvidence.FLOW_OWNER else AppEvidence.NONE,
         )
     }
@@ -94,7 +100,9 @@ class ServiceFlowSampler(private val profiles: ServiceProfiles) {
         for (c in snapshot.connections.asSequence().filter { it.id > previous }.take(MAX_FLOWS_PER_POLL)) {
             if (c.ageMillis !in 0..elapsed || c.firstByteMillis !in 0..c.durationMillis ||
                 c.downBytes <= 0 || c.routeKind !in setOf(RouteKind.PROXY, RouteKind.DIRECT)
-            ) continue
+            ) {
+                continue
+            }
             val observation = ServiceFlowEvidence.of(c, owners) ?: continue
             if (profiles.observe(revision, observation, network, executor, c.firstByteMillis, discoveryEpoch).valueOrNull() == true) accepted++
         }

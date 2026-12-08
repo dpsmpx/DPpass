@@ -7,7 +7,15 @@ import com.dpsmpx.dppass.core.IpAddress
 
 /** B3 domain model. No implicit routing or kernel policy changes. */
 enum class ServiceKind {
-    GAMES, STREAMING, CHAT_CALLS, SERVERS, DOWNLOADS, BROWSING, UPDATES, CUSTOM, UNKNOWN,
+    GAMES,
+    STREAMING,
+    CHAT_CALLS,
+    SERVERS,
+    DOWNLOADS,
+    BROWSING,
+    UPDATES,
+    CUSTOM,
+    UNKNOWN,
 }
 
 enum class ServiceAccess { KEEP_BASE_POLICY, BLOCK }
@@ -40,9 +48,12 @@ data class AdaptiveConnectionProfile(
     companion object {
         /** Empty selectors are intentional: no guessed service catalogue. */
         fun defaults(id: String = "default", name: String = "Default"): AdaptiveConnectionProfile =
-            AdaptiveConnectionProfile(id, name, ServiceKind.entries.map {
-                ServiceGroup(it.name.lowercase().replace('_', '-'), it.name, it)
-            })
+            AdaptiveConnectionProfile(
+                id, name,
+                ServiceKind.entries.map {
+                    ServiceGroup(it.name.lowercase().replace('_', '-'), it.name, it)
+                },
+            )
     }
 }
 
@@ -109,27 +120,37 @@ class ServicePolicy private constructor(
         val groupIds = groups.map { it.id }
         val selectorIds = matches.map { it.selector.id }.sorted()
         if (blockers.isNotEmpty()) {
-            return ServiceDecision(profile.id, groupIds, selectorIds, null, ServiceAccess.BLOCK,
-                ServiceStrategy.OFF, 0, ClassificationConfidence.CONFIRMED_SELECTOR, ServiceDecisionReason.EXPLICIT_BLOCK)
+            return ServiceDecision(
+                profile.id, groupIds, selectorIds, null, ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 0, ClassificationConfidence.CONFIRMED_SELECTOR, ServiceDecisionReason.EXPLICIT_BLOCK,
+            )
         }
         val confidentGroups = strong.map { it.group }.distinctBy { it.id }
             .sortedWith(compareByDescending<ServiceGroup> { it.priority }.thenBy { it.id })
         val best = confidentGroups.firstOrNull()
         if (best == null) {
-            return ServiceDecision(profile.id, groupIds, selectorIds, null, ServiceAccess.KEEP_BASE_POLICY,
+            return ServiceDecision(
+                profile.id, groupIds, selectorIds, null, ServiceAccess.KEEP_BASE_POLICY,
                 ServiceStrategy.OFF, 0,
                 if (matches.isEmpty()) ClassificationConfidence.UNKNOWN else ClassificationConfidence.WEAK,
-                ServiceDecisionReason.NO_RELIABLE_MATCH)
+                ServiceDecisionReason.NO_RELIABLE_MATCH,
+            )
         }
         if (confidentGroups.count { it.priority == best.priority } > 1) {
-            return ServiceDecision(profile.id, groupIds, selectorIds, null, ServiceAccess.KEEP_BASE_POLICY,
-                ServiceStrategy.OFF, 0, ClassificationConfidence.AMBIGUOUS, ServiceDecisionReason.AMBIGUOUS)
+            return ServiceDecision(
+                profile.id, groupIds, selectorIds, null, ServiceAccess.KEEP_BASE_POLICY,
+                ServiceStrategy.OFF, 0, ClassificationConfidence.AMBIGUOUS, ServiceDecisionReason.AMBIGUOUS,
+            )
         }
         val confidence = if (strong.any { it.group.id == best.id && (it.selector.conditions.domains.isNotEmpty() || it.selector.conditions.apps.isNotEmpty()) }) {
             ClassificationConfidence.CONFIRMED_SELECTOR
-        } else ClassificationConfidence.EXPLICIT_ENDPOINT
-        return ServiceDecision(profile.id, groupIds, selectorIds, best.id, ServiceAccess.KEEP_BASE_POLICY,
-            best.strategy, best.priority, confidence, ServiceDecisionReason.CLASSIFIED)
+        } else {
+            ClassificationConfidence.EXPLICIT_ENDPOINT
+        }
+        return ServiceDecision(
+            profile.id, groupIds, selectorIds, best.id, ServiceAccess.KEEP_BASE_POLICY,
+            best.strategy, best.priority, confidence, ServiceDecisionReason.CLASSIFIED,
+        )
     }
 
     companion object {
@@ -145,33 +166,41 @@ class ServicePolicy private constructor(
             require(input.groups.map { it.id }.toSet().size == input.groups.size)
             require(input.groups.sumOf { it.selectors.size.toLong() } <= MAX_SELECTORS)
             require(input.groups.flatMap { it.selectors }.map { it.id }.toSet().size == input.groups.sumOf { it.selectors.size })
-            val snapshot = input.copy(groups = input.groups.map { group ->
-                require(Ids.isValid(group.id) && validName(group.name) && group.priority in 0..100)
-                require(group.kind != ServiceKind.UNKNOWN || (group.selectors.isEmpty() && group.access == ServiceAccess.KEEP_BASE_POLICY && group.strategy == ServiceStrategy.OFF))
-                group.copy(selectors = group.selectors.map { selector ->
-                    require(Ids.isValid(selector.id))
-                    val c = selector.conditions
-                    require(!c.isEmpty && c.geoSites.isEmpty() && c.geoIps.isEmpty() && c.networks.isEmpty())
-                    require(listOf(c.domains.size, c.ipCidrs.size, c.apps.size, c.ports.size).all { it <= MAX_VALUES })
-                    require(c.domains.all {
-                        when (it) {
-                            is DomainMatcher.Full -> validDomain(it.name)
-                            is DomainMatcher.Suffix -> validDomain(it.suffix) && '.' in it.suffix
-                            is DomainMatcher.Keyword -> false
-                        }
-                    })
-                    require(c.apps.all(RoutingValidator::isValidPackage))
-                    require(c.ipCidrs.none { it.prefix == 0 })
-                    // A broad port-only blocking rule would affect unrelated
-                    // services. Require an explicit destination or owner.
-                    require(group.access != ServiceAccess.BLOCK || identity(c))
-                    selector.copy(conditions = c.copy(
-                        domains = c.domains.toList(), ipCidrs = c.ipCidrs.toList(),
-                        apps = c.apps.toList(), ports = c.ports.toList(), protocols = c.protocols.toSet(),
-                        geoSites = emptyList(), geoIps = emptyList(), networks = emptySet(),
-                    ))
-                })
-            })
+            val snapshot = input.copy(
+                groups = input.groups.map { group ->
+                    require(Ids.isValid(group.id) && validName(group.name) && group.priority in 0..100)
+                    require(group.kind != ServiceKind.UNKNOWN || (group.selectors.isEmpty() && group.access == ServiceAccess.KEEP_BASE_POLICY && group.strategy == ServiceStrategy.OFF))
+                    group.copy(
+                        selectors = group.selectors.map { selector ->
+                            require(Ids.isValid(selector.id))
+                            val c = selector.conditions
+                            require(!c.isEmpty && c.geoSites.isEmpty() && c.geoIps.isEmpty() && c.networks.isEmpty())
+                            require(listOf(c.domains.size, c.ipCidrs.size, c.apps.size, c.ports.size).all { it <= MAX_VALUES })
+                            require(
+                                c.domains.all {
+                                    when (it) {
+                                        is DomainMatcher.Full -> validDomain(it.name)
+                                        is DomainMatcher.Suffix -> validDomain(it.suffix) && '.' in it.suffix
+                                        is DomainMatcher.Keyword -> false
+                                    }
+                                },
+                            )
+                            require(c.apps.all(RoutingValidator::isValidPackage))
+                            require(c.ipCidrs.none { it.prefix == 0 })
+                            // A broad port-only blocking rule would affect unrelated
+                            // services. Require an explicit destination or owner.
+                            require(group.access != ServiceAccess.BLOCK || identity(c))
+                            selector.copy(
+                                conditions = c.copy(
+                                    domains = c.domains.toList(), ipCidrs = c.ipCidrs.toList(),
+                                    apps = c.apps.toList(), ports = c.ports.toList(), protocols = c.protocols.toSet(),
+                                    geoSites = emptyList(), geoIps = emptyList(), networks = emptySet(),
+                                ),
+                            )
+                        },
+                    )
+                },
+            )
             val compiled = snapshot.groups.flatMap { group ->
                 group.selectors.map { selector ->
                     val rule = Rule(com.dpsmpx.dppass.core.RuleId(selector.id), selector.conditions, RouteAction.BLOCK)

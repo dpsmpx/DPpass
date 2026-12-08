@@ -34,11 +34,13 @@ internal object ExternalOutbounds {
             val sipDocument = item?.takeIf(Sip008Import::isDocument)
             val sipServers = sipDocument?.let(Sip008Import::servers)
             when {
-                value is JsonString -> sequenceOf(Record("links[$index]", value, false) { entry ->
-                    val uri = (entry as JsonString).value
-                    require(uri.none { it.isISOControl() } && ShareLinkParser.isLink(uri))
-                    uri
-                })
+                value is JsonString -> sequenceOf(
+                    Record("links[$index]", value, false) { entry ->
+                        val uri = (entry as JsonString).value
+                        require(uri.none { it.isISOControl() } && ShareLinkParser.isLink(uri))
+                        uri
+                    },
+                )
                 sipDocument != null -> {
                     val convert = Sip008Import.converter()
                     sipServers?.items?.asSequence()?.mapIndexed { serverIndex, entry ->
@@ -55,11 +57,14 @@ internal object ExternalOutbounds {
                 else -> sequenceOf(Record("outbounds[$index]", value, false))
             }
         }
-        return decodeRecords(entries, prefix, maxEntries, root.items.any {
-            val item = it as? JsonObject
-            item?.get("outbounds") != null || item?.get("endpoints") != null || item?.get("proxies") != null ||
-                (item != null && Sip008Import.isDocument(item))
-        })
+        return decodeRecords(
+            entries, prefix, maxEntries,
+            root.items.any {
+                val item = it as? JsonObject
+                item?.get("outbounds") != null || item?.get("endpoints") != null || item?.get("proxies") != null ||
+                    (item != null && Sip008Import.isDocument(item))
+            },
+        )
     }
 
     /** Не переключаем диалект по результату ошибки разбора. */

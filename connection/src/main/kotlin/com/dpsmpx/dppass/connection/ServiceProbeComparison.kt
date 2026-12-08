@@ -65,7 +65,9 @@ internal class ServiceProbeComparison(private val clock: Clock = Clock.MONOTONIC
         val now = now() ?: return false
         if (!synchronize(scope, now) || elapsedMillis !in 1..ServiceProbeScheduler.PROBE_DEADLINE_MILLIS ||
             checksum.isBlank() || checksum.length > 128 || windowMillis <= 0
-        ) return false
+        ) {
+            return false
+        }
         prune(now, windowMillis)
         val key = Key(target, candidate)
         val previous = book[key]
@@ -100,11 +102,15 @@ internal class ServiceProbeComparison(private val clock: Clock = Clock.MONOTONIC
             ServiceLatencyCandidate(key.candidate, values.size, median, values.first(), values.last(), key.candidate == incumbent)
         }.sortedWith(compareBy<ServiceLatencyCandidate> { it.medianMillis }.thenBy { it.profileId.value }).toList()
         val base = ranked.firstOrNull { it.incumbent && it.samples >= MIN_SAMPLES }
-        val best = if (strategy == ServiceStrategy.LOW_LATENCY && base != null) ranked.firstOrNull {
-            !it.incumbent && it.samples >= MIN_SAMPLES && it.maxMillis < base.minMillis &&
-                base.medianMillis - it.medianMillis >= MIN_IMPROVEMENT_MILLIS &&
-                it.medianMillis * 5 <= base.medianMillis * 4
-        } else null
+        val best = if (strategy == ServiceStrategy.LOW_LATENCY && base != null) {
+            ranked.firstOrNull {
+                !it.incumbent && it.samples >= MIN_SAMPLES && it.maxMillis < base.minMillis &&
+                    base.medianMillis - it.medianMillis >= MIN_IMPROVEMENT_MILLIS &&
+                    it.medianMillis * 5 <= base.medianMillis * 4
+            }
+        } else {
+            null
+        }
         return ServiceLatencyComparison(ranked, best?.profileId)
     }
 

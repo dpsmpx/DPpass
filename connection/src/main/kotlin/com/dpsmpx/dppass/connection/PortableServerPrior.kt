@@ -49,8 +49,10 @@ object PortableServerPrior {
     }
 
     private fun validate(root: JsonObject): Long {
-        require(root.fields.keys == portableKeys && root["schema"] == Json.num(SCHEMA) &&
-            root["format"] == JsonString(FORMAT) && timestamp(root) > 0)
+        require(
+            root.fields.keys == portableKeys && root["schema"] == Json.num(SCHEMA) &&
+                root["format"] == JsonString(FORMAT) && timestamp(root) > 0,
+        )
         val first = array(root["hidden"]).size
         val second = array(root["deep_hidden"]).size
         require(first in 8..1024 && second in 0..512)
@@ -81,18 +83,22 @@ object PortableServerPrior {
         require(local["format"] == JsonString(FORMAT) && count(local["observations"]) > 0)
         val counts = array(local["context_observations"]).map(::count)
         require(counts.size == CONTEXTS && counts.any { it > 0 })
-        val candidate = JsonObject(local.fields.filterKeys { it in denseKeys } + mapOf(
-            "schema" to Json.num(SCHEMA), "format" to JsonString(FORMAT),
-            "trained_millis" to Json.num(timestamp(local)),
-        ))
+        val candidate = JsonObject(
+            local.fields.filterKeys { it in denseKeys } + mapOf(
+                "schema" to Json.num(SCHEMA), "format" to JsonString(FORMAT),
+                "trained_millis" to Json.num(timestamp(local)),
+            ),
+        )
         validate(candidate)
         require(fresh(timestamp(candidate), nowMillis))
         val output = array(candidate["output"])
         val bias = array(candidate["output_bias"])
-        JsonObject(candidate.fields + mapOf(
-            "output" to JsonArray(output.mapIndexed { i, row -> if (counts[i] > 0) row else scaled(row, 0.0) }),
-            "output_bias" to JsonArray(bias.mapIndexed { i, value -> if (counts[i] > 0) value else scaled(value, 0.0) }),
-        )).also { validate(it) }
+        JsonObject(
+            candidate.fields + mapOf(
+                "output" to JsonArray(output.mapIndexed { i, row -> if (counts[i] > 0) row else scaled(row, 0.0) }),
+                "output_bias" to JsonArray(bias.mapIndexed { i, value -> if (counts[i] > 0) value else scaled(value, 0.0) }),
+            ),
+        ).also { validate(it) }
     }.getOrNull()
 
     /** Authentication/structure and freshness are separate: an expired model
@@ -115,17 +121,19 @@ object PortableServerPrior {
         val budget = validate(prior)
         require(fresh(timestamp(prior), nowMillis))
         require(seedPattern.matches(newSeed))
-        val model = JsonObject(prior.fields.filterKeys { it in denseKeys } + mapOf(
-            "format" to JsonString(FORMAT),
-            "parameters" to Json.num(budget),
-            "seed" to JsonString(newSeed),
-            "output" to scaled(requireNotNull(prior["output"]), WARM_START_FACTOR),
-            "output_bias" to scaled(requireNotNull(prior["output_bias"]), WARM_START_FACTOR),
-            "context_bias" to JsonArray(emptyList()),
-            "context_observations" to JsonArray(List(CONTEXTS) { Json.num(0) }),
-            "sparse" to JsonObject(emptyMap()),
-            "observations" to Json.num(0),
-        ))
+        val model = JsonObject(
+            prior.fields.filterKeys { it in denseKeys } + mapOf(
+                "format" to JsonString(FORMAT),
+                "parameters" to Json.num(budget),
+                "seed" to JsonString(newSeed),
+                "output" to scaled(requireNotNull(prior["output"]), WARM_START_FACTOR),
+                "output_bias" to scaled(requireNotNull(prior["output_bias"]), WARM_START_FACTOR),
+                "context_bias" to JsonArray(emptyList()),
+                "context_observations" to JsonArray(List(CONTEXTS) { Json.num(0) }),
+                "sparse" to JsonObject(emptyMap()),
+                "observations" to Json.num(0),
+            ),
+        )
         Json.write(model, pretty = false).encodeToByteArray().also { require(it.size <= MAX_BYTES) }
     }.getOrNull()
 }

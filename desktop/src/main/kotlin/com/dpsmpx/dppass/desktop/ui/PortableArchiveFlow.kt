@@ -7,8 +7,8 @@ import com.dpsmpx.dppass.desktop.DesktopGraph
 import com.dpsmpx.dppass.desktop.DesktopPrefs
 import com.dpsmpx.dppass.desktop.DesktopSession
 import com.dpsmpx.dppass.desktop.PortableArchiveFile
-import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.map
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -17,8 +17,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.Component
-import java.awt.GridLayout
 import java.awt.Dimension
+import java.awt.GridLayout
 import java.io.File
 import javax.swing.JCheckBox
 import javax.swing.JFileChooser
@@ -43,10 +43,12 @@ internal class PortableArchiveFlow(
     fun menu() {
         if (busy) return info("Операция с архивом уже выполняется.")
         val choices = arrayOf("Экспорт…", "Импорт…", "Отмена")
-        when (JOptionPane.showOptionDialog(
-            parent, "Зашифрованный переносимый архив подписок DPpass.", TITLE,
-            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, choices, choices[0],
-        )) {
+        when (
+            JOptionPane.showOptionDialog(
+                parent, "Зашифрованный переносимый архив подписок DPpass.", TITLE,
+                JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, choices, choices[0],
+            )
+        ) {
             0 -> export()
             1 -> importFile()
         }
@@ -134,9 +136,11 @@ internal class PortableArchiveFlow(
         scope.launch(Edt, start = CoroutineStart.UNDISPATCHED) {
             try {
                 val ok = withContext(Dispatchers.IO) {
-                    val result = graph.core.subscriptions.exportPortable(password, includeRegistration, preferred, ids, includeSnapshot,
+                    val result = graph.core.subscriptions.exportPortable(
+                        password, includeRegistration, preferred, ids, includeSnapshot,
                         profileIds.isNotEmpty(), portablePreferences, includeAdvisor,
-                        profileIds.takeIf { it.isNotEmpty() }, profileRevision)
+                        profileIds.takeIf { it.isNotEmpty() }, profileRevision,
+                    )
                     val bytes = result.valueOrNull() ?: return@withContext false
                     try {
                         PortableArchiveFile.writeNew(target.toPath(), bytes)
@@ -144,11 +148,13 @@ internal class PortableArchiveFlow(
                         bytes.fill(0)
                     }
                 }
-                info(when {
-                    ok -> "Зашифрованный архив сохранён."
-                    includeAdvisor && !graph.core.portableAdvisorExportAvailable() -> "Нет свежей совместимой модели для экспорта."
-                    else -> "Архив не сохранён. Проверьте пароль, данные и выберите новое имя файла."
-                })
+                info(
+                    when {
+                        ok -> "Зашифрованный архив сохранён."
+                        includeAdvisor && !graph.core.portableAdvisorExportAvailable() -> "Нет свежей совместимой модели для экспорта."
+                        else -> "Архив не сохранён. Проверьте пароль, данные и выберите новое имя файла."
+                    },
+                )
             } finally {
                 password.fill('\u0000')
                 busy = false
@@ -204,7 +210,8 @@ internal class PortableArchiveFlow(
         if (preview.serverPriorTrainedMillis != null) choices += "Серверная модель (только Android)"
         if (preview.contextPriorExecutors.isNotEmpty()) choices += "Контекстные модели (только Android)"
         choices += "Отмена"
-        val choice = JOptionPane.showOptionDialog(parent,
+        val choice = JOptionPane.showOptionDialog(
+            parent,
             "Выберите отдельную операцию восстановления.", TITLE,
             JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, choices.toTypedArray(), choices[0],
         )
@@ -231,8 +238,13 @@ internal class PortableArchiveFlow(
             session.withArchiveImport { graph.core.importPortableAdvisor(preview) }
         }
         changed()
-        info(if (result.isSuccess) "Стартовые веса модели сохранены. VPN не запущен."
-            else "Модель не импортирована. Проверьте её возраст, локальное хранилище и состояние VPN.")
+        info(
+            if (result.isSuccess) {
+                "Стартовые веса модели сохранены. VPN не запущен."
+            } else {
+                "Модель не импортирована. Проверьте её возраст, локальное хранилище и состояние VPN."
+            },
+        )
     }
 
     private suspend fun previewPreferences(preview: PortableSubscriptionPreview) {
@@ -246,13 +258,21 @@ internal class PortableArchiveFlow(
         if (!confirm(note(message), "Импорт общих настроек")) return
         val result = withContext(NonCancellable + Dispatchers.IO) {
             session.withArchiveImport {
-                if (prefs.applyPortablePreferences(current, imported)) Outcome.Success(Unit)
-                else Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "настройки изменились или не сохранены")
+                if (prefs.applyPortablePreferences(current, imported)) {
+                    Outcome.Success(Unit)
+                } else {
+                    Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "настройки изменились или не сохранены")
+                }
             }
         }
         changed()
-        info(if (result.isSuccess) "Общие настройки сохранены."
-            else "Настройки не сохранены. Проверьте состояние подключения и повторите импорт.")
+        info(
+            if (result.isSuccess) {
+                "Общие настройки сохранены."
+            } else {
+                "Настройки не сохранены. Проверьте состояние подключения и повторите импорт."
+            },
+        )
     }
 
     private suspend fun previewServiceProfiles(preview: PortableSubscriptionPreview) {
@@ -279,8 +299,13 @@ internal class PortableArchiveFlow(
             }
         }
         changed()
-        info(if (result.isSuccess) "Выбранные профили доступны в настройках. Активный профиль не изменён."
-            else "Профили не импортированы. Проверьте конфликты, лимит, ревизию и остановите VPN.")
+        info(
+            if (result.isSuccess) {
+                "Выбранные профили доступны в настройках. Активный профиль не изменён."
+            } else {
+                "Профили не импортированы. Проверьте конфликты, лимит, ревизию и остановите VPN."
+            },
+        )
     }
 
     private suspend fun preview(preview: PortableSubscriptionPreview) {

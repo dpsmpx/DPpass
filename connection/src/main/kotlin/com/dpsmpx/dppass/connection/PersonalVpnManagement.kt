@@ -2,10 +2,10 @@ package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
-import com.dpsmpx.dppass.storage.EncryptingBlobStore
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
 import com.dpsmpx.dppass.engine.xray.PersonalVpnRendezvous
+import com.dpsmpx.dppass.storage.EncryptingBlobStore
 
 /** D-157: one graph-owned local management boundary. No listener or key export.
  * Re-read the identity and roster for each operation; never cache a revoked peer. */
@@ -45,9 +45,11 @@ class PersonalVpnManagement(blobs: EncryptingBlobStore) {
         } ?: return Outcome.failure(DiagCode.PAIRING_REFUSED, "личный VPN ещё не инициализирован")
         val peer = roster.peers.singleOrNull { it.publicKey == publicKey }
             ?: return Outcome.failure(DiagCode.PAIRING_REFUSED, "ключ клиента не разрешён")
-        return PersonalVpnClientConfig.encode(PersonalVpnClientConfig.Assignment(
-            roster.serverPublicKey, peer.publicKey, peer.slot, endpoint, port, dnsIpv4,
-        ))
+        return PersonalVpnClientConfig.encode(
+            PersonalVpnClientConfig.Assignment(
+                roster.serverPublicKey, peer.publicKey, peer.slot, endpoint, port, dnsIpv4,
+            ),
+        )
     }
 
     /** Caller holds the exclusive platform storage lease for the entire worker lifetime. */

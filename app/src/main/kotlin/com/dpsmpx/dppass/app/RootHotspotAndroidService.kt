@@ -61,7 +61,9 @@ internal class RootHotspotAndroidService : Service() {
                 val request = owned.current()
                 if (lease === owned && request != null &&
                     RootHotspotProcessHost.snapshot().request != request
-                ) stopSelf()
+                ) {
+                    stopSelf()
+                }
             }
         }
         val accepted = RootHotspotProcessHost.coordinator.startAtEpoch(
@@ -69,9 +71,13 @@ internal class RootHotspotAndroidService : Service() {
             expectedIdleEpoch = acceptedTicket.fence.ownerEpoch,
             completed = {
                 scope.launch {
-                    if (lease === owned && (owned.current() == null ||
-                            RootHotspotProcessHost.snapshot().request != owned.current())
-                    ) stopSelf()
+                    if (lease === owned && (
+                            owned.current() == null ||
+                                RootHotspotProcessHost.snapshot().request != owned.current()
+                            )
+                    ) {
+                        stopSelf()
+                    }
                 }
             },
         ) { request ->
@@ -83,8 +89,11 @@ internal class RootHotspotAndroidService : Service() {
                 // immediately before the first runtime operation.
                 object : RootHotspotServiceOwner.Runtime by runtime {
                     override fun start(): RootHotspotLifecycle.StartResult =
-                        if (acceptedTicket.current(TunnelState.snapshot(), SystemClock.elapsedRealtime())) runtime.start()
-                        else RootHotspotLifecycle.StartResult.REFUSED
+                        if (acceptedTicket.current(TunnelState.snapshot(), SystemClock.elapsedRealtime())) {
+                            runtime.start()
+                        } else {
+                            RootHotspotLifecycle.StartResult.REFUSED
+                        }
                     override fun verifyReady(): Boolean =
                         TunnelState.snapshot() == acceptedTicket.fence.tunnel && runtime.verifyReady()
                 }
@@ -143,7 +152,9 @@ internal class RootHotspotAndroidService : Service() {
             val epoch = RootHotspotProcessHost.idleEpoch() ?: return null
             if (tunnel.status != TunnelStatus.Idle || epoch == Long.MAX_VALUE ||
                 TunnelState.snapshot() != tunnel
-            ) return null
+            ) {
+                return null
+            }
             return RootHotspotServiceLaunch.Fence(tunnel, epoch)
         }
 

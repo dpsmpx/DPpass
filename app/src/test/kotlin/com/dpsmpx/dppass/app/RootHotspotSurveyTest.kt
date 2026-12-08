@@ -20,56 +20,81 @@ class RootHotspotSurveyTest {
     )
 
     @Test fun nonRootSurveyNeverCallsRootObserver() {
-        val report = RootHotspotSurvey.inspect(RootHotspotSurvey.Mode.WITHOUT_ROOT,
-            { wifi }, { error("ROOT was invoked") }, { uplink })
+        val report = RootHotspotSurvey.inspect(
+            RootHotspotSurvey.Mode.WITHOUT_ROOT,
+            { wifi }, { error("ROOT was invoked") }, { uplink },
+        )
         assertNull(report.root)
-        assertEquals(setOf(RootHotspotSurvey.Finding.ROOT_NOT_CHECKED,
-            RootHotspotSurvey.Finding.OWNER_AND_TRAFFIC_PROOF_REQUIRED), report.findings)
+        assertEquals(
+            setOf(
+                RootHotspotSurvey.Finding.ROOT_NOT_CHECKED,
+                RootHotspotSurvey.Finding.OWNER_AND_TRAFFIC_PROOF_REQUIRED,
+            ),
+            report.findings,
+        )
         assertFalse(report.activationAllowed)
     }
 
     @Test fun positiveRootSurveyStillRequiresIndependentProof() {
         var calls = 0
-        val report = RootHotspotSurvey.inspect(RootHotspotSurvey.Mode.WITH_ROOT,
-            { wifi }, { calls++; root }, { uplink })
+        val report = RootHotspotSurvey.inspect(
+            RootHotspotSurvey.Mode.WITH_ROOT,
+            { wifi }, { calls++; root }, { uplink },
+        )
         assertEquals(1, calls)
         assertEquals(setOf(RootHotspotSurvey.Finding.OWNER_AND_TRAFFIC_PROOF_REQUIRED), report.findings)
         assertFalse(report.activationAllowed)
     }
 
     @Test fun missingOrConflictingEvidenceProducesSeparateFindings() {
-        val report = RootHotspotSurvey.Report(RootHotspotSurvey.Mode.WITH_ROOT,
+        val report = RootHotspotSurvey.Report(
+            RootHotspotSurvey.Mode.WITH_ROOT,
             wifi.copy(failed = setOf(RootHotspotWifiReadiness.Check.WIFI_PERMISSION)),
-            root.copy(claim = RootHotspotReadiness.ClaimStatus.PRESENT,
+            root.copy(
+                claim = RootHotspotReadiness.ClaimStatus.PRESENT,
                 activity = RootHotspotReadiness.TetherActivity.TETHERED,
-                hardware = RootHotspotOffloadEvidence.Hardware.STOPPED),
-            RootHotspotUplinkReadiness.Report(RootHotspotUplinkReadiness.Kind.VPN))
-        assertEquals(setOf(
-            RootHotspotSurvey.Finding.WIFI_PREREQUISITES,
-            RootHotspotSurvey.Finding.CLAIM_NOT_ABSENT,
-            RootHotspotSurvey.Finding.TETHER_NOT_IDLE,
-            RootHotspotSurvey.Finding.OFFLOAD_NOT_DISABLED,
-            RootHotspotSurvey.Finding.PHYSICAL_UPLINK_UNCONFIRMED,
-            RootHotspotSurvey.Finding.INTERNET_UNCONFIRMED,
-            RootHotspotSurvey.Finding.VALIDATION_UNCONFIRMED,
-            RootHotspotSurvey.Finding.IPV4_ROUTE_UNCONFIRMED,
-            RootHotspotSurvey.Finding.DNS_UNCONFIRMED,
-            RootHotspotSurvey.Finding.OWNER_AND_TRAFFIC_PROOF_REQUIRED,
-        ), report.findings)
+                hardware = RootHotspotOffloadEvidence.Hardware.STOPPED,
+            ),
+            RootHotspotUplinkReadiness.Report(RootHotspotUplinkReadiness.Kind.VPN),
+        )
+        assertEquals(
+            setOf(
+                RootHotspotSurvey.Finding.WIFI_PREREQUISITES,
+                RootHotspotSurvey.Finding.CLAIM_NOT_ABSENT,
+                RootHotspotSurvey.Finding.TETHER_NOT_IDLE,
+                RootHotspotSurvey.Finding.OFFLOAD_NOT_DISABLED,
+                RootHotspotSurvey.Finding.PHYSICAL_UPLINK_UNCONFIRMED,
+                RootHotspotSurvey.Finding.INTERNET_UNCONFIRMED,
+                RootHotspotSurvey.Finding.VALIDATION_UNCONFIRMED,
+                RootHotspotSurvey.Finding.IPV4_ROUTE_UNCONFIRMED,
+                RootHotspotSurvey.Finding.DNS_UNCONFIRMED,
+                RootHotspotSurvey.Finding.OWNER_AND_TRAFFIC_PROOF_REQUIRED,
+            ),
+            report.findings,
+        )
         assertFalse(report.activationAllowed)
     }
 
     @Test fun unconfirmedRootIsNotAnAbsenceOrDisabledOffloadProof() {
-        val report = RootHotspotSurvey.Report(RootHotspotSurvey.Mode.WITH_ROOT, wifi,
-            RootHotspotReadiness.Report(emptySet(), RootHotspotReadiness.Check.entries.toSet(),
-                RootHotspotReadiness.ClaimStatus.UNKNOWN), uplink)
-        assertTrue(report.findings.containsAll(setOf(
-            RootHotspotSurvey.Finding.ROOT_BASELINE_UNCONFIRMED,
-            RootHotspotSurvey.Finding.CLAIM_NOT_ABSENT,
-            RootHotspotSurvey.Finding.TETHER_NOT_IDLE,
-            RootHotspotSurvey.Finding.INVENTORY_UNCONFIRMED,
-            RootHotspotSurvey.Finding.OFFLOAD_NOT_DISABLED,
-        )))
+        val report = RootHotspotSurvey.Report(
+            RootHotspotSurvey.Mode.WITH_ROOT, wifi,
+            RootHotspotReadiness.Report(
+                emptySet(), RootHotspotReadiness.Check.entries.toSet(),
+                RootHotspotReadiness.ClaimStatus.UNKNOWN,
+            ),
+            uplink,
+        )
+        assertTrue(
+            report.findings.containsAll(
+                setOf(
+                    RootHotspotSurvey.Finding.ROOT_BASELINE_UNCONFIRMED,
+                    RootHotspotSurvey.Finding.CLAIM_NOT_ABSENT,
+                    RootHotspotSurvey.Finding.TETHER_NOT_IDLE,
+                    RootHotspotSurvey.Finding.INVENTORY_UNCONFIRMED,
+                    RootHotspotSurvey.Finding.OFFLOAD_NOT_DISABLED,
+                ),
+            ),
+        )
         assertFalse(report.activationAllowed)
     }
 }

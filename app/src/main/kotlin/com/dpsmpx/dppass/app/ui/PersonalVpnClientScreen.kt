@@ -2,28 +2,28 @@ package com.dpsmpx.dppass.app.ui
 
 import android.app.AlertDialog
 import android.net.ConnectivityManager
-import com.dpsmpx.dppass.app.PersonalVpnPhysicalNetwork
-import com.dpsmpx.dppass.connection.PersonalVpnRecoveryCoordinator
-import com.dpsmpx.dppass.connection.PersonalVpnClientBundle
-import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
-import com.dpsmpx.dppass.diagnostics.Secret
-import kotlinx.coroutines.Job
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
 import com.dpsmpx.dppass.R
-import com.dpsmpx.dppass.app.TunnelStatus
-import com.dpsmpx.dppass.app.TunnelState
-import com.dpsmpx.dppass.app.PersonalVpnAndroidService
-import com.dpsmpx.dppass.app.MainActivity
-import com.dpsmpx.dppass.app.PersonalVpnClientStartTickets
-import com.dpsmpx.dppass.app.PersonalVpnClientControls
 import com.dpsmpx.dppass.app.AppGraph
+import com.dpsmpx.dppass.app.MainActivity
+import com.dpsmpx.dppass.app.PersonalVpnAndroidService
+import com.dpsmpx.dppass.app.PersonalVpnClientControls
+import com.dpsmpx.dppass.app.PersonalVpnClientStartTickets
+import com.dpsmpx.dppass.app.PersonalVpnPhysicalNetwork
+import com.dpsmpx.dppass.app.TunnelState
+import com.dpsmpx.dppass.app.TunnelStatus
+import com.dpsmpx.dppass.connection.PersonalVpnClientBundle
+import com.dpsmpx.dppass.connection.PersonalVpnRecoveryCoordinator
+import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
 import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import com.dpsmpx.dppass.engine.xray.PersonalVpnIdentity
-import com.dpsmpx.dppass.diagnostics.Outcome
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -102,91 +102,141 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
         disconnectButton = null
         idleControls.clear()
         if (PersonalVpnAndroidService.enabled(context)) {
-            panel.addView(Ui.card(context).apply {
-                addView(Ui.text(context, R.style.Text_DPpass_Secondary,
-                    context.getString(R.string.personal_vpn_client_status_title)))
-                addView(Ui.text(context, R.style.Text_DPpass_Body).also { statusLabel = it }, Ui.matchWidth())
-                addView(Ui.button(context, R.string.action_disconnect, Ui.Style.OUTLINE).apply {
-                    disconnectButton = this
-                    setOnClickListener {
-                        if (PersonalVpnClientControls.forStatus(TunnelState.status.value).canDisconnect) host.disconnect()
-                    }
-                }, Ui.matchWidth())
-            }, Ui.matchWidth())
+            panel.addView(
+                Ui.card(context).apply {
+                    addView(
+                        Ui.text(
+                            context, R.style.Text_DPpass_Secondary,
+                            context.getString(R.string.personal_vpn_client_status_title),
+                        ),
+                    )
+                    addView(Ui.text(context, R.style.Text_DPpass_Body).also { statusLabel = it }, Ui.matchWidth())
+                    addView(
+                        Ui.button(context, R.string.action_disconnect, Ui.Style.OUTLINE).apply {
+                            disconnectButton = this
+                            setOnClickListener {
+                                if (PersonalVpnClientControls.forStatus(TunnelState.status.value).canDisconnect) host.disconnect()
+                            }
+                        },
+                        Ui.matchWidth(),
+                    )
+                },
+                Ui.matchWidth(),
+            )
         }
         panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_note)))
         val client = identity
         if (client == null) {
-            panel.addView(Ui.button(context, R.string.personal_vpn_generate_client, Ui.Style.PRIMARY).apply {
-                isEnabled = !generating
-                setOnClickListener { generateClient() }
-            }, Ui.matchWidth())
-            panel.addView(Ui.button(context, R.string.personal_vpn_load_pair, Ui.Style.OUTLINE).apply {
-                isEnabled = !generating
-                setOnClickListener { loadPair() }
-            }, Ui.matchWidth())
+            panel.addView(
+                Ui.button(context, R.string.personal_vpn_generate_client, Ui.Style.PRIMARY).apply {
+                    isEnabled = !generating
+                    setOnClickListener { generateClient() }
+                },
+                Ui.matchWidth(),
+            )
+            panel.addView(
+                Ui.button(context, R.string.personal_vpn_load_pair, Ui.Style.OUTLINE).apply {
+                    isEnabled = !generating
+                    setOnClickListener { loadPair() }
+                },
+                Ui.matchWidth(),
+            )
             render(TunnelState.status.value)
             return
         }
-        panel.addView(Ui.card(context).apply {
-            addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_public_key)))
-            addView(Ui.text(context, R.style.Text_DPpass_Body, client.publicKey).apply { setTextIsSelectable(true) })
-            addView(Ui.button(context, R.string.personal_vpn_copy, Ui.Style.OUTLINE).apply {
-                setOnClickListener { Ui.copy(context, context.getString(R.string.personal_vpn_public_key), client.publicKey, sensitive = true) }
-            }, Ui.matchWidth())
-        }, Ui.matchWidth())
+        panel.addView(
+            Ui.card(context).apply {
+                addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_public_key)))
+                addView(Ui.text(context, R.style.Text_DPpass_Body, client.publicKey).apply { setTextIsSelectable(true) })
+                addView(
+                    Ui.button(context, R.string.personal_vpn_copy, Ui.Style.OUTLINE).apply {
+                        setOnClickListener { Ui.copy(context, context.getString(R.string.personal_vpn_public_key), client.publicKey, sensitive = true) }
+                    },
+                    Ui.matchWidth(),
+                )
+            },
+            Ui.matchWidth(),
+        )
         panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_assignment_note)))
         panel.addView(assignment, Ui.matchWidth())
         panel.addView(fingerprint, Ui.matchWidth())
-        panel.addView(Ui.button(context, R.string.personal_vpn_make_config, Ui.Style.PRIMARY).apply {
-            setOnClickListener { confirmConfig() }
-        }, Ui.matchWidth())
-        panel.addView(Ui.button(context, R.string.personal_vpn_save_pair, Ui.Style.OUTLINE).apply {
-            isEnabled = !generating
-            setOnClickListener { changePair(save = true) }
-        }, Ui.matchWidth())
+        panel.addView(
+            Ui.button(context, R.string.personal_vpn_make_config, Ui.Style.PRIMARY).apply {
+                setOnClickListener { confirmConfig() }
+            },
+            Ui.matchWidth(),
+        )
+        panel.addView(
+            Ui.button(context, R.string.personal_vpn_save_pair, Ui.Style.OUTLINE).apply {
+                isEnabled = !generating
+                setOnClickListener { changePair(save = true) }
+            },
+            Ui.matchWidth(),
+        )
         if (PersonalVpnAndroidService.enabled(context)) {
-            panel.addView(Ui.button(context, R.string.personal_vpn_client_connect, Ui.Style.PRIMARY).apply {
-                idleControls.add(this)
-                setOnClickListener { confirmConnect() }
-            }, Ui.matchWidth())
-            panel.addView(Ui.button(context, R.string.personal_vpn_relay_connect, Ui.Style.OUTLINE).apply {
-                idleControls.add(this)
-                setOnClickListener { confirmConnect(relayOnly = true) }
-            }, Ui.matchWidth())
-            panel.addView(Ui.button(context, R.string.personal_vpn_bundle_import, Ui.Style.OUTLINE).apply {
-                idleControls.add(this)
-                setOnClickListener { importBundle() }
-            }, Ui.matchWidth())
+            panel.addView(
+                Ui.button(context, R.string.personal_vpn_client_connect, Ui.Style.PRIMARY).apply {
+                    idleControls.add(this)
+                    setOnClickListener { confirmConnect() }
+                },
+                Ui.matchWidth(),
+            )
+            panel.addView(
+                Ui.button(context, R.string.personal_vpn_relay_connect, Ui.Style.OUTLINE).apply {
+                    idleControls.add(this)
+                    setOnClickListener { confirmConnect(relayOnly = true) }
+                },
+                Ui.matchWidth(),
+            )
+            panel.addView(
+                Ui.button(context, R.string.personal_vpn_bundle_import, Ui.Style.OUTLINE).apply {
+                    idleControls.add(this)
+                    setOnClickListener { importBundle() }
+                },
+                Ui.matchWidth(),
+            )
         }
-        panel.addView(Ui.button(context, R.string.personal_vpn_refresh_pair, Ui.Style.OUTLINE).apply {
-            isEnabled = !generating
-            setOnClickListener { confirmRefresh() }
-        }, Ui.matchWidth())
-        panel.addView(Ui.button(context, R.string.personal_vpn_forget_pair, Ui.Style.OUTLINE).apply {
-            isEnabled = !generating
-            setOnClickListener { changePair(save = false) }
-        }, Ui.matchWidth())
-        panel.addView(Ui.button(context, R.string.personal_vpn_discard_client, Ui.Style.OUTLINE).apply {
-            isEnabled = !generating
-            setOnClickListener {
-                if (visible) Ui.secure(AlertDialog.Builder(context)
-                    .setTitle(R.string.personal_vpn_discard_client)
-                    .setMessage(R.string.personal_vpn_discard_note)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
-                        if (visible) {
-                            epoch++
-                            qr?.dismiss()
-                            qr = null
-                            identity = null
-                            assignment.text.clear()
-                            fingerprint.text.clear()
-                            drawClient()
-                        }
-                    }.show())
-            }
-        }, Ui.matchWidth())
+        panel.addView(
+            Ui.button(context, R.string.personal_vpn_refresh_pair, Ui.Style.OUTLINE).apply {
+                isEnabled = !generating
+                setOnClickListener { confirmRefresh() }
+            },
+            Ui.matchWidth(),
+        )
+        panel.addView(
+            Ui.button(context, R.string.personal_vpn_forget_pair, Ui.Style.OUTLINE).apply {
+                isEnabled = !generating
+                setOnClickListener { changePair(save = false) }
+            },
+            Ui.matchWidth(),
+        )
+        panel.addView(
+            Ui.button(context, R.string.personal_vpn_discard_client, Ui.Style.OUTLINE).apply {
+                isEnabled = !generating
+                setOnClickListener {
+                    if (visible) {
+                        Ui.secure(
+                            AlertDialog.Builder(context)
+                                .setTitle(R.string.personal_vpn_discard_client)
+                                .setMessage(R.string.personal_vpn_discard_note)
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .setPositiveButton(android.R.string.ok) { _, _ ->
+                                    if (visible) {
+                                        epoch++
+                                        qr?.dismiss()
+                                        qr = null
+                                        identity = null
+                                        assignment.text.clear()
+                                        fingerprint.text.clear()
+                                        drawClient()
+                                    }
+                                }.show(),
+                        )
+                    }
+                }
+            },
+            Ui.matchWidth(),
+        )
         render(TunnelState.status.value)
     }
 
@@ -214,37 +264,42 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
             addView(password, Ui.matchWidth())
         }
         refreshDialog?.dismiss()
-        refreshDialog = Ui.secure(AlertDialog.Builder(context)
-            .setTitle(R.string.personal_vpn_bundle_import)
-            .setView(fields)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                if (!visible || generating || epoch != before || identity !== client) return@setPositiveButton
-                val text = wire.text.toString().trim()
-                val chars = CharArray(password.text.length) { password.text[it] }
-                wire.text.clear()
-                password.text.clear()
-                generating = true
-                drawClient()
-                refreshJob = host.scope.launch {
-                    val result = try {
-                        withContext(Dispatchers.IO) { PersonalVpnClientBundle.open(text, chars, client.publicKey, expected) }
-                    } finally { chars.fill(' ') }
-                    if (!visible || epoch != before || identity !== client) return@launch
-                    generating = false
+        refreshDialog = Ui.secure(
+            AlertDialog.Builder(context)
+                .setTitle(R.string.personal_vpn_bundle_import)
+                .setView(fields)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    if (!visible || generating || epoch != before || identity !== client) return@setPositiveButton
+                    val text = wire.text.toString().trim()
+                    val chars = CharArray(password.text.length) { password.text[it] }
+                    wire.text.clear()
+                    password.text.clear()
+                    generating = true
                     drawClient()
-                    val bundle = result.valueOrNull()
-                    // Never replace a saved pairing or silently trust an
-                    // assignment imported with the token.
-                    val savedDraft = PersonalVpnClientConfig.decode(assignment.text.toString().trim()).valueOrNull()
-                    if (bundle == null || bundle.assignment != savedDraft ||
-                        fingerprint.text.toString().trim().lowercase(java.util.Locale.ROOT) != expected) {
-                        host.toast(context.getString(R.string.personal_vpn_bundle_failed))
-                    } else confirmConnect(relayOnly = true, imported = bundle)
-                }
-            }.show().apply {
-                setOnDismissListener { wire.text.clear(); password.text.clear() }
-            })
+                    refreshJob = host.scope.launch {
+                        val result = try {
+                            withContext(Dispatchers.IO) { PersonalVpnClientBundle.open(text, chars, client.publicKey, expected) }
+                        } finally { chars.fill(' ') }
+                        if (!visible || epoch != before || identity !== client) return@launch
+                        generating = false
+                        drawClient()
+                        val bundle = result.valueOrNull()
+                        // Never replace a saved pairing or silently trust an
+                        // assignment imported with the token.
+                        val savedDraft = PersonalVpnClientConfig.decode(assignment.text.toString().trim()).valueOrNull()
+                        if (bundle == null || bundle.assignment != savedDraft ||
+                            fingerprint.text.toString().trim().lowercase(java.util.Locale.ROOT) != expected
+                        ) {
+                            host.toast(context.getString(R.string.personal_vpn_bundle_failed))
+                        } else {
+                            confirmConnect(relayOnly = true, imported = bundle)
+                        }
+                    }
+                }.show().apply {
+                    setOnDismissListener { wire.text.clear(); password.text.clear() }
+                },
+        )
     }
 
     private fun confirmConnect(relayOnly: Boolean = false, imported: PersonalVpnClientBundle.Preview? = null) {
@@ -279,8 +334,11 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
         }
         // Keep imported credentials in their typed wrappers, never in editable views.
         fun relayCredential(): Secret = imported?.capability ?: Secret(token.text.toString())
-        fun recoveryCredential(): Secret? = if (imported != null) imported.recovery else
+        fun recoveryCredential(): Secret? = if (imported != null) {
+            imported.recovery
+        } else {
             recovery.text.toString().takeIf { it.isNotEmpty() }?.let(::Secret)
+        }
         val fields = Ui.column(context, 8)
         fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_connect_note, expected.endpoint, expected.port)))
         val persistent = android.widget.CheckBox(context).apply {
@@ -296,58 +354,77 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
             fields.addView(directFirst, Ui.matchWidth())
             fields.addView(persistent, Ui.matchWidth())
             fields.addView(returnDirect, Ui.matchWidth())
-            fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary,
-                context.getString(R.string.personal_vpn_relay_return_note)))
-            fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary,
-                context.getString(R.string.personal_vpn_relay_auto_note)))
+            fields.addView(
+                Ui.text(
+                    context, R.style.Text_DPpass_Secondary,
+                    context.getString(R.string.personal_vpn_relay_return_note),
+                ),
+            )
+            fields.addView(
+                Ui.text(
+                    context, R.style.Text_DPpass_Secondary,
+                    context.getString(R.string.personal_vpn_relay_auto_note),
+                ),
+            )
         }
         fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(if (relayOnly) R.string.personal_vpn_relay_note else R.string.personal_vpn_client_auto_refresh_note)))
         fields.addView(origin, Ui.matchWidth())
         fields.addView(token, Ui.matchWidth())
         if (relayOnly) {
             fields.addView(recovery, Ui.matchWidth())
-            fields.addView(PersonalVpnRelayDiagnostic.controls(context, host.scope,
-                { origin.text.toString().trim() }, ::relayCredential,
-                { visible && epoch == before && identity === client }), Ui.matchWidth())
+            fields.addView(
+                PersonalVpnRelayDiagnostic.controls(
+                    context, host.scope,
+                    { origin.text.toString().trim() }, ::relayCredential,
+                    { visible && epoch == before && identity === client },
+                ),
+                Ui.matchWidth(),
+            )
         }
         refreshDialog?.dismiss()
-        refreshDialog = Ui.secure(AlertDialog.Builder(context)
-            .setTitle(if (relayOnly) R.string.personal_vpn_relay_connect else R.string.personal_vpn_client_connect)
-            .setView(android.widget.ScrollView(context).apply { addView(fields) })
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val address = origin.text.toString().trim()
-                val credential = relayCredential()
-                val recoveryToken = recoveryCredential()
-                recovery.text.clear()
-                token.text.clear()
-                if (!visible || generating || epoch != before || identity !== client ||
-                    !PersonalVpnClientControls.forStatus(TunnelState.status.value).canConnect
-                ) return@setPositiveButton
-                if (relayOnly) {
-                    val options = PersonalVpnClientStartTickets.RelayOptions.create(
-                        address, credential, persistent.isChecked, directFirst.isChecked,
-                        recoveryToken, returnDirect = returnDirect.isChecked,
-                    )
-                    if (options == null) {
-                        host.toast(context.getString(R.string.personal_vpn_relay_failed))
+        refreshDialog = Ui.secure(
+            AlertDialog.Builder(context)
+                .setTitle(if (relayOnly) R.string.personal_vpn_relay_connect else R.string.personal_vpn_client_connect)
+                .setView(android.widget.ScrollView(context).apply { addView(fields) })
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    val address = origin.text.toString().trim()
+                    val credential = relayCredential()
+                    val recoveryToken = recoveryCredential()
+                    recovery.text.clear()
+                    token.text.clear()
+                    if (!visible || generating || epoch != before || identity !== client ||
+                        !PersonalVpnClientControls.forStatus(TunnelState.status.value).canConnect
+                    ) {
                         return@setPositiveButton
                     }
-                    (host.activity as? MainActivity)?.connectPersonalClient(PersonalVpnClientStartTickets.Request(expected, relay = options))
-                    return@setPositiveButton
-                }
-                val broker = if (address.isEmpty() && credential.isEmpty) null else {
-                    val options = PersonalVpnClientStartTickets.BrokerOptions.create(address, credential)
-                    if (options == null) {
-                        host.toast(context.getString(R.string.personal_vpn_refresh_failed))
+                    if (relayOnly) {
+                        val options = PersonalVpnClientStartTickets.RelayOptions.create(
+                            address, credential, persistent.isChecked, directFirst.isChecked,
+                            recoveryToken, returnDirect = returnDirect.isChecked,
+                        )
+                        if (options == null) {
+                            host.toast(context.getString(R.string.personal_vpn_relay_failed))
+                            return@setPositiveButton
+                        }
+                        (host.activity as? MainActivity)?.connectPersonalClient(PersonalVpnClientStartTickets.Request(expected, relay = options))
                         return@setPositiveButton
                     }
-                    options
-                }
-                (host.activity as? MainActivity)?.connectPersonalClient(PersonalVpnClientStartTickets.Request(expected, broker))
-            }.show().apply {
-                setOnDismissListener { token.text.clear(); recovery.text.clear() }
-            })
+                    val broker = if (address.isEmpty() && credential.isEmpty) {
+                        null
+                    } else {
+                        val options = PersonalVpnClientStartTickets.BrokerOptions.create(address, credential)
+                        if (options == null) {
+                            host.toast(context.getString(R.string.personal_vpn_refresh_failed))
+                            return@setPositiveButton
+                        }
+                        options
+                    }
+                    (host.activity as? MainActivity)?.connectPersonalClient(PersonalVpnClientStartTickets.Request(expected, broker))
+                }.show().apply {
+                    setOnDismissListener { token.text.clear(); recovery.text.clear() }
+                },
+        )
     }
 
     private fun confirmRefresh() {
@@ -368,59 +445,62 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
         fields.addView(token, Ui.matchWidth())
         val before = epoch
         refreshDialog?.dismiss()
-        refreshDialog = Ui.secure(AlertDialog.Builder(context)
-            .setTitle(R.string.personal_vpn_refresh_pair)
-            .setView(fields)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                if (!visible || generating || before != epoch || identity !== client) return@setPositiveButton
-                val endpoint = origin.text.toString().trim()
-                val credential = Secret(token.text.toString())
-                token.text.clear()
-                val manager = context.getSystemService(ConnectivityManager::class.java)
-                val network = manager?.let { PersonalVpnPhysicalNetwork.select(it) }
-                if (network == null) {
-                    host.toast(context.getString(R.string.personal_vpn_unavailable))
-                    return@setPositiveButton
-                }
-                val transport = PersonalVpnRendezvousBrokerHttps.createBound(endpoint, credential, network::openHttps)
-                val session = transport.valueOrNull()?.session()
-                if (session == null) {
-                    host.toast(context.getString(R.string.personal_vpn_refresh_failed))
-                    return@setPositiveButton
-                }
-                generating = true
-                drawClient()
-                refreshJob = host.scope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        if (!AppGraph.storageRecovery.acquirePersonalVpn()) {
-                            Outcome.failure(DiagCode.STORAGE_READ_FAILED, context.getString(R.string.personal_vpn_unavailable))
-                        } else try {
-                            val saved = store.load().valueOrNull()
-                            if (saved?.identity?.publicKey != client.publicKey) {
-                                Outcome.failure(DiagCode.PAIRING_REFUSED, context.getString(R.string.personal_vpn_pair_missing))
-                            } else {
-                                val recovery = PersonalVpnRecoveryCoordinator(store)
-                                val generation = recovery.beginNetwork()
-                                try { recovery.refresh(generation, session, network::current) }
-                                finally { recovery.stop() }
-                            }
-                        } finally { AppGraph.storageRecovery.releasePersonalVpn() }
+        refreshDialog = Ui.secure(
+            AlertDialog.Builder(context)
+                .setTitle(R.string.personal_vpn_refresh_pair)
+                .setView(fields)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    if (!visible || generating || before != epoch || identity !== client) return@setPositiveButton
+                    val endpoint = origin.text.toString().trim()
+                    val credential = Secret(token.text.toString())
+                    token.text.clear()
+                    val manager = context.getSystemService(ConnectivityManager::class.java)
+                    val network = manager?.let { PersonalVpnPhysicalNetwork.select(it) }
+                    if (network == null) {
+                        host.toast(context.getString(R.string.personal_vpn_unavailable))
+                        return@setPositiveButton
                     }
-                    if (!visible || before != epoch) return@launch
-                    generating = false
-                    when (result) {
-                        is Outcome.Failure -> host.problem(context.getString(R.string.personal_vpn_refresh_pair), result.errors.first())
-                        is Outcome.Success -> {
-                            identity = result.value.identity
-                            assignment.setText(PersonalVpnClientConfig.encode(result.value.assignment).valueOrNull())
-                            fingerprint.setText(result.value.assignment.serverId)
-                            host.toast(context.getString(R.string.personal_vpn_refresh_success))
-                        }
+                    val transport = PersonalVpnRendezvousBrokerHttps.createBound(endpoint, credential, network::openHttps)
+                    val session = transport.valueOrNull()?.session()
+                    if (session == null) {
+                        host.toast(context.getString(R.string.personal_vpn_refresh_failed))
+                        return@setPositiveButton
                     }
+                    generating = true
                     drawClient()
-                }
-            }.show())
+                    refreshJob = host.scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            if (!AppGraph.storageRecovery.acquirePersonalVpn()) {
+                                Outcome.failure(DiagCode.STORAGE_READ_FAILED, context.getString(R.string.personal_vpn_unavailable))
+                            } else {
+                                try {
+                                    val saved = store.load().valueOrNull()
+                                    if (saved?.identity?.publicKey != client.publicKey) {
+                                        Outcome.failure(DiagCode.PAIRING_REFUSED, context.getString(R.string.personal_vpn_pair_missing))
+                                    } else {
+                                        val recovery = PersonalVpnRecoveryCoordinator(store)
+                                        val generation = recovery.beginNetwork()
+                                        try { recovery.refresh(generation, session, network::current) } finally { recovery.stop() }
+                                    }
+                                } finally { AppGraph.storageRecovery.releasePersonalVpn() }
+                            }
+                        }
+                        if (!visible || before != epoch) return@launch
+                        generating = false
+                        when (result) {
+                            is Outcome.Failure -> host.problem(context.getString(R.string.personal_vpn_refresh_pair), result.errors.first())
+                            is Outcome.Success -> {
+                                identity = result.value.identity
+                                assignment.setText(PersonalVpnClientConfig.encode(result.value.assignment).valueOrNull())
+                                fingerprint.setText(result.value.assignment.serverId)
+                                host.toast(context.getString(R.string.personal_vpn_refresh_success))
+                            }
+                        }
+                        drawClient()
+                    }
+                }.show(),
+        )
     }
 
     private fun loadPair(afterLoad: (() -> Unit)? = null) {
@@ -437,8 +517,9 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
                 is Outcome.Failure -> host.problem(context.getString(R.string.personal_vpn_load_pair), result.errors.first())
                 is Outcome.Success -> {
                     val pair = result.value
-                    if (pair == null) host.toast(context.getString(R.string.personal_vpn_pair_missing))
-                    else {
+                    if (pair == null) {
+                        host.toast(context.getString(R.string.personal_vpn_pair_missing))
+                    } else {
                         identity = pair.identity
                         assignment.setText(PersonalVpnClientConfig.encode(pair.assignment).valueOrNull())
                         fingerprint.setText(pair.assignment.serverId)
@@ -462,36 +543,38 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
         }
         val title = if (save) R.string.personal_vpn_save_pair else R.string.personal_vpn_forget_pair
         val before = epoch
-        Ui.secure(AlertDialog.Builder(context)
-            .setTitle(title)
-            .setMessage(if (save) R.string.personal_vpn_save_pair_note else R.string.personal_vpn_forget_pair_note)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                if (!visible || generating || before != epoch || identity !== client) return@setPositiveButton
-                generating = true
-                drawClient()
-                host.scope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        withPairLease {
-                            if (save) store.pair(client, a, expected) else store.forget(client.publicKey, expected)
-                        }
-                    }
-                    if (!visible || before != epoch) return@launch
-                    generating = false
-                    when (result) {
-                        is Outcome.Failure -> host.problem(context.getString(title), result.errors.first())
-                        is Outcome.Success -> {
-                            if (!save) {
-                                identity = null
-                                assignment.text.clear()
-                                fingerprint.text.clear()
-                            }
-                            host.toast(context.getString(if (save) R.string.personal_vpn_pair_saved else R.string.personal_vpn_pair_forgotten))
-                        }
-                    }
+        Ui.secure(
+            AlertDialog.Builder(context)
+                .setTitle(title)
+                .setMessage(if (save) R.string.personal_vpn_save_pair_note else R.string.personal_vpn_forget_pair_note)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    if (!visible || generating || before != epoch || identity !== client) return@setPositiveButton
+                    generating = true
                     drawClient()
-                }
-            }.show())
+                    host.scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            withPairLease {
+                                if (save) store.pair(client, a, expected) else store.forget(client.publicKey, expected)
+                            }
+                        }
+                        if (!visible || before != epoch) return@launch
+                        generating = false
+                        when (result) {
+                            is Outcome.Failure -> host.problem(context.getString(title), result.errors.first())
+                            is Outcome.Success -> {
+                                if (!save) {
+                                    identity = null
+                                    assignment.text.clear()
+                                    fingerprint.text.clear()
+                                }
+                                host.toast(context.getString(if (save) R.string.personal_vpn_pair_saved else R.string.personal_vpn_pair_forgotten))
+                            }
+                        }
+                        drawClient()
+                    }
+                }.show(),
+        )
     }
 
     private fun <T> withPairLease(action: () -> Outcome<T>): Outcome<T> {
@@ -534,19 +617,21 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
             return
         }
         val message = context.getString(R.string.personal_vpn_config_confirm, a.endpoint, a.port, a.dnsIpv4)
-        Ui.secure(AlertDialog.Builder(context)
-            .setTitle(R.string.personal_vpn_make_config)
-            .setMessage(message)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                if (!visible || identity !== client) return@setPositiveButton
-                when (val result = PersonalVpnClientConfig.compile(client, a, expected)) {
-                    is Outcome.Failure -> host.problem(context.getString(R.string.personal_vpn_make_config), result.errors.first())
-                    is Outcome.Success -> {
-                        qr?.dismiss()
-                        qr = PersonalVpnQr.show(context, R.string.personal_vpn_make_config, R.string.personal_vpn_secret_qr_note, result.value.payload.reveal())
+        Ui.secure(
+            AlertDialog.Builder(context)
+                .setTitle(R.string.personal_vpn_make_config)
+                .setMessage(message)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    if (!visible || identity !== client) return@setPositiveButton
+                    when (val result = PersonalVpnClientConfig.compile(client, a, expected)) {
+                        is Outcome.Failure -> host.problem(context.getString(R.string.personal_vpn_make_config), result.errors.first())
+                        is Outcome.Success -> {
+                            qr?.dismiss()
+                            qr = PersonalVpnQr.show(context, R.string.personal_vpn_make_config, R.string.personal_vpn_secret_qr_note, result.value.payload.reveal())
+                        }
                     }
-                }
-            }.show())
+                }.show(),
+        )
     }
 }

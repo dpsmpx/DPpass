@@ -1,7 +1,7 @@
 package com.dpsmpx.dppass.connection
 
-import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.Secret
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -10,12 +10,12 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import javax.net.ssl.SSLSocketFactory
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * Explicit physical socket and DNS selection; normal TLS hostname verification.
@@ -43,7 +43,6 @@ class PersonalVpnRelayPersistent private constructor(
     private fun live() = !retired.get() && current()
     private var attached = false
 
-
     override fun attach(): Boolean {
         if (!live() || attached) return false
         val accepted = post(PersonalVpnRelayApi.ATTACH, byteArrayOf(1))?.kind == Kind.ACCEPTED
@@ -60,11 +59,14 @@ class PersonalVpnRelayPersistent private constructor(
             else -> false
         }
         if (!allowed) return null
-        val reply = post(if (kind == Kind.BATCH) PersonalVpnRelayApi.BATCH else PersonalVpnRelayApi.EXCHANGE,
-            PersonalVpnRelayFrames.encode(kind, payload))
+        val reply = post(
+            if (kind == Kind.BATCH) PersonalVpnRelayApi.BATCH else PersonalVpnRelayApi.EXCHANGE,
+            PersonalVpnRelayFrames.encode(kind, payload),
+        )
         val valid = when (kind) {
-            Kind.BATCH -> reply?.kind == Kind.BATCH_RESULT &&
-                PersonalVpnRelayBatch.parseReply(reply.payload)?.count == PersonalVpnRelayBatch.parseRequest(payload)?.size
+            Kind.BATCH ->
+                reply?.kind == Kind.BATCH_RESULT &&
+                    PersonalVpnRelayBatch.parseReply(reply.payload)?.count == PersonalVpnRelayBatch.parseRequest(payload)?.size
             Kind.SEND_RECEIVE -> reply?.kind in setOf(Kind.ACCEPTED, Kind.UNAVAILABLE, Kind.ACCEPTED_DATAGRAM, Kind.DROPPED_DATAGRAM)
             Kind.RECEIVE -> reply?.kind in setOf(Kind.UNAVAILABLE, Kind.DATAGRAM)
             Kind.SEND, Kind.DETACH -> reply?.kind in setOf(Kind.ACCEPTED, Kind.UNAVAILABLE)
@@ -116,8 +118,9 @@ class PersonalVpnRelayPersistent private constructor(
                 "Authorization: Bearer ${credential.reveal()}\r\nContent-Type: application/octet-stream\r\n" +
                 "Content-Length: ${body.size}\r\nConnection: keep-alive\r\nX-DPpass-Relay-Reuse: 1\r\n\r\n"
             ssl.outputStream.apply {
-                if (lowLatency) write(header.encodeToByteArray() + body)
-                else {
+                if (lowLatency) {
+                    write(header.encodeToByteArray() + body)
+                } else {
                     write(header.encodeToByteArray())
                     write(body)
                 }
@@ -164,8 +167,10 @@ class PersonalVpnRelayPersistent private constructor(
         ): PersonalVpnRelayPersistent? {
             val uri = PersonalVpnRendezvousBrokerHttps.originUri(origin) ?: return null
             if (tokenDigest(credential) == null || uri.host.contains(':') || !current()) return null
-            return PersonalVpnRelayPersistent(uri.host, if (uri.port == -1) 443 else uri.port,
-                credential, factory, resolve, newSocket, current, lowLatency)
+            return PersonalVpnRelayPersistent(
+                uri.host, if (uri.port == -1) 443 else uri.port,
+                credential, factory, resolve, newSocket, current, lowLatency,
+            )
         }
     }
 }
@@ -199,7 +204,9 @@ internal fun readPersistentReply(input: InputStream): PersistentReply? {
             if (length !in PersonalVpnRelayFrames.HEADER_BYTES..PersonalVpnRelayFrames.MAX_BATCH_FRAME_BYTES ||
                 headers["content-type"] != "application/octet-stream" ||
                 headers["transfer-encoding"] != null || headers["content-encoding"] != null
-            ) return null
+            ) {
+                return null
+            }
             val connection = headers["connection"]
             if (connection != "close" && connection != "keep-alive") return null
             val wire = ByteArray(length)

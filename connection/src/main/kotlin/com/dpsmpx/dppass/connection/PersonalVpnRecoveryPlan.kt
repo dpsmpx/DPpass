@@ -13,6 +13,7 @@ class PersonalVpnRecoveryPlan(
 ) {
     enum class Route { DIRECT, RELAY }
     enum class State { WAITING_ASSIGNMENT, DIRECT, RELAY, BACKOFF, CONNECTED, UNREACHABLE }
+
     // Attempt is an identity token, not a value: only the exact issued
     // object may complete a generation. Do not generate a public copy().
     class Attempt internal constructor(val generation: Long, val route: Route, val assignment: PersonalVpnClientConfig.Assignment)
@@ -23,6 +24,7 @@ class PersonalVpnRecoveryPlan(
     private var current: Attempt? = null
     private var lastVerified: PersonalVpnRendezvous.VerifiedAssignment? = null
     private var earliestIssued = Long.MIN_VALUE
+
     @Volatile var state = State.WAITING_ASSIGNMENT
         private set
 
@@ -61,9 +63,13 @@ class PersonalVpnRecoveryPlan(
     @Synchronized fun complete(attempt: Attempt, authenticated: Boolean): Boolean {
         if (current !== attempt) return false
         current = null
-        if (authenticated) state = State.CONNECTED
-        else if (attempt.route == Route.DIRECT) state = State.RELAY
-        else failCycle()
+        if (authenticated) {
+            state = State.CONNECTED
+        } else if (attempt.route == Route.DIRECT) {
+            state = State.RELAY
+        } else {
+            failCycle()
+        }
         return true
     }
 
@@ -76,7 +82,9 @@ class PersonalVpnRecoveryPlan(
 
     private fun failCycle() {
         attempts++
-        if (attempts >= 3) state = State.UNREACHABLE else {
+        if (attempts >= 3) {
+            state = State.UNREACHABLE
+        } else {
             nextAt = clock.nowMillis() + if (attempts == 1) 1_000 else 4_000
             state = State.BACKOFF
         }

@@ -172,9 +172,11 @@ class PortableAdvisorTest {
         local.observe(ProfileId("local"), MOBILE_NORMAL, good(100, 1_000))
         assertIs<Outcome.Failure>(local.importPortableAdvisor(portable, 1_000) { error("must not write") })
         val empty = StabilityModel()
-        assertIs<Outcome.Failure>(empty.importPortableAdvisor(portable, 1_000) {
-            Outcome.failure(com.dpsmpx.dppass.diagnostics.DiagCode.STORAGE_WRITE_FAILED, "synthetic")
-        })
+        assertIs<Outcome.Failure>(
+            empty.importPortableAdvisor(portable, 1_000) {
+                Outcome.failure(com.dpsmpx.dppass.diagnostics.DiagCode.STORAGE_WRITE_FAILED, "synthetic")
+            },
+        )
         assertTrue(empty.snapshot().second.all { it == 0.0 })
         assertEquals(0, empty.size())
     }
@@ -224,8 +226,12 @@ class StabilityBookTest {
         val store = InMemoryBlobStore()
         val book = StabilityBook(store)
         val weights = List(TransportAdvisor.FEATURES) { 0.5 }
-        assertTrue(store.write(StabilityBook.KEY,
-            (StabilityBook.HEADER + "\n" + weights.joinToString(",") + "\n").encodeToByteArray()).isSuccess)
+        assertTrue(
+            store.write(
+                StabilityBook.KEY,
+                (StabilityBook.HEADER + "\n" + weights.joinToString(",") + "\n").encodeToByteArray(),
+            ).isSuccess,
+        )
         val legacy = assertNotNull(book.load().valueOrNull())
         assertEquals(weights, legacy.snapshot().second.toList())
         assertNull(legacy.portableAdvisor(1_000))
@@ -244,11 +250,17 @@ class StabilityBookTest {
     fun malformedWeightsCannotAcquirePortableFreshness() {
         val store = InMemoryBlobStore()
         val book = StabilityBook(store)
-        val invalid = listOf("0.5", List(TransportAdvisor.FEATURES) { "NaN" }.joinToString(","),
-            List(TransportAdvisor.FEATURES) { "9.0" }.joinToString(","))
+        val invalid = listOf(
+            "0.5", List(TransportAdvisor.FEATURES) { "NaN" }.joinToString(","),
+            List(TransportAdvisor.FEATURES) { "9.0" }.joinToString(","),
+        )
         for (weights in invalid) {
-            assertTrue(store.write(StabilityBook.KEY,
-                (StabilityBook.HEADER_V2 + "\n" + weights + "\nadvisor-training:1:1000\n").encodeToByteArray()).isSuccess)
+            assertTrue(
+                store.write(
+                    StabilityBook.KEY,
+                    (StabilityBook.HEADER_V2 + "\n" + weights + "\nadvisor-training:1:1000\n").encodeToByteArray(),
+                ).isSuccess,
+            )
             assertNull(book.load().valueOrNull()?.portableAdvisor(1_000))
         }
     }

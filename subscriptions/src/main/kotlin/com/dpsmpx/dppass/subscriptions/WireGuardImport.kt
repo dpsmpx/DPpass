@@ -104,9 +104,11 @@ internal object WireGuardImport {
         require(item.fields.keys.all { it in setOf("type", "tag", "system", "address", "private_key", "mtu", "peers") })
         require(item["system"] in setOf(null, JsonBool(false)))
         val peer = requireNotNull((item["peers"] as? JsonArray)?.items?.singleOrNull() as? JsonObject)
-        require(peer.fields.keys.all {
-            it in setOf("address", "port", "public_key", "pre_shared_key", "allowed_ips", "persistent_keepalive_interval")
-        })
+        require(
+            peer.fields.keys.all {
+                it in setOf("address", "port", "public_key", "pre_shared_key", "allowed_ips", "persistent_keepalive_interval")
+            },
+        )
         val addresses = item.wgStrings("address")
         require(addresses.all { HostAddress.parse(it) != null })
         build(

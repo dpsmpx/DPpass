@@ -36,7 +36,9 @@ object PersonalVpnIdentityCodec {
         if (root.fields.keys != setOf("format", "format_version", "public_key", "private_key") ||
             (root["format"] as? JsonString)?.value != FORMAT ||
             (root["format_version"] as? JsonNumber)?.toIntOrNull() != 1
-        ) return invalid()
+        ) {
+            return invalid()
+        }
         val pub = (root["public_key"] as? JsonString)?.value ?: return invalid()
         val key = (root["private_key"] as? JsonString)?.value ?: return invalid()
         return PersonalVpnIdentity.restore(Secret(key), pub)

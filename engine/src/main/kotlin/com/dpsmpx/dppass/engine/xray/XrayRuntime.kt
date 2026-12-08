@@ -11,10 +11,10 @@ import com.dpsmpx.dppass.engine.DesyncCounters
 import com.dpsmpx.dppass.engine.EngineConnection
 import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.InboundKind
-import com.dpsmpx.dppass.engine.RouteKind
-import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector
+import com.dpsmpx.dppass.engine.RouteKind
 import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
+import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.engine.Zapret2Stages
 import com.dpsmpx.dppass.engine.v2fly.V2FlyCandidateConfig
@@ -488,9 +488,11 @@ class JniXrayRuntime private constructor() : XrayRuntime {
         val bridge = config.bridgePayloadForEngine().encodeToByteArray()
         val worker = config.workerPayloadForEngine().encodeToByteArray()
         return try {
-            XrayJni.decode(XrayJni.nativeStartVerifiedWorker(
-                bridge, worker, executable.encodeToByteArray(), digest, tunFd, tunMtu, protector,
-            ))
+            XrayJni.decode(
+                XrayJni.nativeStartVerifiedWorker(
+                    bridge, worker, executable.encodeToByteArray(), digest, tunFd, tunMtu, protector,
+                ),
+            )
         } finally {
             bridge.fill(0)
             worker.fill(0)

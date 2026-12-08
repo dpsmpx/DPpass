@@ -42,8 +42,10 @@ class RootHotspotWifiReadinessTest {
     }
 
     @Test fun uplinkReportsPhysicalCapabilitiesSeparately() {
-        val wifi = RootHotspotUplinkReadiness.Facts(true, false, false, false, true,
-            true, false, true, false, true)
+        val wifi = RootHotspotUplinkReadiness.Facts(
+            true, false, false, false, true,
+            true, false, true, false, true,
+        )
         val report = RootHotspotUplinkReadiness.evaluate(wifi)
         assertEquals(RootHotspotUplinkReadiness.Kind.WIFI, report.kind)
         assertEquals(true, report.internet)
@@ -51,22 +53,34 @@ class RootHotspotWifiReadinessTest {
         assertEquals(true, report.ipv4Default)
         assertEquals(false, report.ipv6Default)
         assertEquals(true, report.dnsConfigured)
-        val mobile = RootHotspotUplinkReadiness.evaluate(wifi.copy(wifi = false, mobile = true,
-            ipv4Default = null, ipv6Default = null, dnsConfigured = null))
+        val mobile = RootHotspotUplinkReadiness.evaluate(
+            wifi.copy(
+                wifi = false, mobile = true,
+                ipv4Default = null, ipv6Default = null, dnsConfigured = null,
+            ),
+        )
         assertEquals(RootHotspotUplinkReadiness.Kind.MOBILE, mobile.kind)
         assertEquals(null, mobile.ipv4Default)
         assertEquals(null, mobile.dnsConfigured)
     }
 
     @Test fun vpnAndUnconfirmedPhysicalNetworkDoNotExposeRouteFlags() {
-        val facts = RootHotspotUplinkReadiness.Facts(true, false, false, true, false,
-            true, true, true, true, true)
-        assertEquals(RootHotspotUplinkReadiness.Report(RootHotspotUplinkReadiness.Kind.VPN),
-            RootHotspotUplinkReadiness.evaluate(facts))
-        assertEquals(RootHotspotUplinkReadiness.Report(RootHotspotUplinkReadiness.Kind.UNKNOWN),
-            RootHotspotUplinkReadiness.evaluate(facts.copy(vpn = false)))
-        assertEquals(RootHotspotUplinkReadiness.Kind.OTHER,
-            RootHotspotUplinkReadiness.evaluate(facts.copy(vpn = false, notVpn = true, mobile = true)).kind)
+        val facts = RootHotspotUplinkReadiness.Facts(
+            true, false, false, true, false,
+            true, true, true, true, true,
+        )
+        assertEquals(
+            RootHotspotUplinkReadiness.Report(RootHotspotUplinkReadiness.Kind.VPN),
+            RootHotspotUplinkReadiness.evaluate(facts),
+        )
+        assertEquals(
+            RootHotspotUplinkReadiness.Report(RootHotspotUplinkReadiness.Kind.UNKNOWN),
+            RootHotspotUplinkReadiness.evaluate(facts.copy(vpn = false)),
+        )
+        assertEquals(
+            RootHotspotUplinkReadiness.Kind.OTHER,
+            RootHotspotUplinkReadiness.evaluate(facts.copy(vpn = false, notVpn = true, mobile = true)).kind,
+        )
     }
 
     @Test fun unstableNetworkOrCapabilitiesDiscardTheWholeObservation() {

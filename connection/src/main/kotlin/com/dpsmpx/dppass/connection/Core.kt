@@ -348,8 +348,11 @@ class DPpassCore(
         }
         val candidates = if (serviceState.alternativeProbesEnabled && serviceState.learningEnabled &&
             local != null && share == null && tun == null && systemTun == null && !splitClientHello && splitSites.isEmpty
-        ) compiler.eligibleServiceProbeCandidates(ir, full.attempts.map { it.profile.id })
-        else emptyList()
+        ) {
+            compiler.eligibleServiceProbeCandidates(ir, full.attempts.map { it.profile.id })
+        } else {
+            emptyList()
+        }
         val report = orchestrator.connect(ir, plan, tun, share, splitClientHello, splitSites, local, systemTun, firewall, candidates)
         if (report is ConnectionReport.Connected) {
             serviceFirewall.publish(report.firewall)

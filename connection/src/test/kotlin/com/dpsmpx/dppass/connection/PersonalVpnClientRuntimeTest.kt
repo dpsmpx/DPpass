@@ -29,11 +29,18 @@ class PersonalVpnClientRuntimeTest {
     private val client = assertNotNull(PersonalVpnIdentity.generate().valueOrNull())
     private val server = assertNotNull(PersonalVpnIdentity.generate().valueOrNull())
     private val assignment = PersonalVpnClientConfig.Assignment(server.publicKey, client.publicKey, 2, "192.168.1.12", 51820, "1.1.1.1")
-    private val pairs = PersonalVpnClientPairStore(EncryptingBlobStore(InMemoryBlobStore(), KeyProvider {
-        Outcome.Success(ByteArray(32) { 91 })
-    }))
-    private val core = DPpassCore(MockBackendCompiler(), MockProxyEngine(), InMemoryBlobStore(), ManualClock(),
-        "com.dpsmpx.dppass", PlatformTraits(true))
+    private val pairs = PersonalVpnClientPairStore(
+        EncryptingBlobStore(
+            InMemoryBlobStore(),
+            KeyProvider {
+                Outcome.Success(ByteArray(32) { 91 })
+            },
+        ),
+    )
+    private val core = DPpassCore(
+        MockBackendCompiler(), MockProxyEngine(), InMemoryBlobStore(), ManualClock(),
+        "com.dpsmpx.dppass", PlatformTraits(true),
+    )
     private val runtime = core.personalVpnClientRuntime(pairs)
     private fun pair() {
         assertTrue(pairs.pair(client, assignment, assignment.serverId).isSuccess)
@@ -51,8 +58,12 @@ class PersonalVpnClientRuntimeTest {
         val tun = assertNotNull(provider.establish(prepared.tunnelSpec).valueOrNull())
         try {
             var checks = 0
-            val connected = assertIs<ConnectionReport.Connected>(runtime.connect(prepared, tun,
-                HealthChecker { _, _ -> checks++; Outcome.Success(Unit) }, { true }).valueOrNull())
+            val connected = assertIs<ConnectionReport.Connected>(
+                runtime.connect(
+                    prepared, tun,
+                    HealthChecker { _, _ -> checks++; Outcome.Success(Unit) }, { true },
+                ).valueOrNull(),
+            )
             try {
                 assertEquals(1, checks)
                 assertEquals(1, connected.attempts.size)
@@ -103,9 +114,15 @@ class PersonalVpnClientRuntimeTest {
                     val tun = assertNotNull(provider.establish(prepared.tunnelSpec).valueOrNull())
                     try {
                         session.invalidate()
-                        assertFalse(runtime.connect(prepared, tun, HealthChecker { _, _ ->
-                            error("retired relay must not start")
-                        }, { true }).isSuccess)
+                        assertFalse(
+                            runtime.connect(
+                                prepared, tun,
+                                HealthChecker { _, _ ->
+                                    error("retired relay must not start")
+                                },
+                                { true },
+                            ).isSuccess,
+                        )
                         assertTrue(socket.isClosed)
                         assertNull(core.activation.state.activeConfig)
                     } finally { tun.close() }
@@ -120,9 +137,13 @@ class PersonalVpnClientRuntimeTest {
         val provider = FakeTunnelProvider()
         val tun = assertNotNull(provider.establish(prepared.tunnelSpec).valueOrNull())
         try {
-            val result = runtime.connect(prepared, tun, HealthChecker { _, _ ->
-                com.dpsmpx.dppass.engine.xray.XrayHealth.skipped()
-            }, { true })
+            val result = runtime.connect(
+                prepared, tun,
+                HealthChecker { _, _ ->
+                    com.dpsmpx.dppass.engine.xray.XrayHealth.skipped()
+                },
+                { true },
+            )
             assertIs<ConnectionReport.Failed>(result.valueOrNull())
             assertNull(core.activation.state.activeConfig)
         } finally { tun.close() }
@@ -136,12 +157,18 @@ class PersonalVpnClientRuntimeTest {
             val tun = assertNotNull(provider.establish(prepared.tunnelSpec).valueOrNull())
             var physical = true
             try {
-                val result = runtime.connect(prepared, tun, HealthChecker { _, _ ->
-                    if (loseNetwork) {
-                        physical = false
-                        Outcome.Success(Unit)
-                    } else Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "fixture")
-                }, { physical })
+                val result = runtime.connect(
+                    prepared, tun,
+                    HealthChecker { _, _ ->
+                        if (loseNetwork) {
+                            physical = false
+                            Outcome.Success(Unit)
+                        } else {
+                            Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "fixture")
+                        }
+                    },
+                    { physical },
+                )
                 assertIs<ConnectionReport.Failed>(result.valueOrNull())
                 assertNull(core.activation.state.activeConfig)
             } finally { tun.close() }

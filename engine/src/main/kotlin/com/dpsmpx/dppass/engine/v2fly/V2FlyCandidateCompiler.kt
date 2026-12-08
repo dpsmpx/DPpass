@@ -132,7 +132,9 @@ internal class V2FlyCandidateCompiler(private val xray: XrayCompiler = XrayCompi
         // in agreement on the address family and TLS IP identity.
         if (address.isV6 && bytes.take(10).all { it == 0.toByte() } &&
             bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()
-        ) return false
+        ) {
+            return false
+        }
         if (bytes.all { it == 0.toByte() }) return false
         val first = bytes[0].toInt() and 0xff
         return if (address.isV4) first !in 224..239 && !bytes.all { it == 0xff.toByte() } else first != 0xff

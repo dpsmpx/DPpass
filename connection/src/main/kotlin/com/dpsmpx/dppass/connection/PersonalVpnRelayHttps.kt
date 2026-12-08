@@ -15,12 +15,16 @@ import javax.net.ssl.HttpsURLConnection
 class PersonalVpnRelayApi(private val relay: PersonalVpnRelay) {
     fun post(path: String, credential: Secret, body: ByteArray): PersonalVpnRendezvousBrokerApi.Reply {
         if (path == PROBE) {
-            if (body.size != PersonalVpnRelayProbe.REQUEST_BYTES || body[0] != 1.toByte())
+            if (body.size != PersonalVpnRelayProbe.REQUEST_BYTES || body[0] != 1.toByte()) {
                 return PersonalVpnRendezvousBrokerApi.Reply(400)
+            }
             val snapshot = relay.probe(credential) ?: return PersonalVpnRendezvousBrokerApi.Reply(403)
-            return PersonalVpnRendezvousBrokerApi.Reply(200, body + byteArrayOf(
-                if (snapshot.attached) 1 else 0, if (snapshot.peerAttached) 1 else 0,
-            ))
+            return PersonalVpnRendezvousBrokerApi.Reply(
+                200,
+                body + byteArrayOf(
+                    if (snapshot.attached) 1 else 0, if (snapshot.peerAttached) 1 else 0,
+                ),
+            )
         }
         if (path == RENEW) {
             if (!body.contentEquals(byteArrayOf(1))) return PersonalVpnRendezvousBrokerApi.Reply(400)
@@ -79,8 +83,9 @@ class PersonalVpnRelayHttps internal constructor(
                     PersonalVpnRelayFrames.Kind.ACCEPTED, PersonalVpnRelayFrames.Kind.UNAVAILABLE,
                     PersonalVpnRelayFrames.Kind.ACCEPTED_DATAGRAM, PersonalVpnRelayFrames.Kind.DROPPED_DATAGRAM,
                 )
-                PersonalVpnRelayFrames.Kind.RECEIVE -> it.kind == PersonalVpnRelayFrames.Kind.UNAVAILABLE ||
-                    it.kind == PersonalVpnRelayFrames.Kind.DATAGRAM
+                PersonalVpnRelayFrames.Kind.RECEIVE ->
+                    it.kind == PersonalVpnRelayFrames.Kind.UNAVAILABLE ||
+                        it.kind == PersonalVpnRelayFrames.Kind.DATAGRAM
                 PersonalVpnRelayFrames.Kind.SEND, PersonalVpnRelayFrames.Kind.DETACH ->
                     it.kind == PersonalVpnRelayFrames.Kind.ACCEPTED || it.kind == PersonalVpnRelayFrames.Kind.UNAVAILABLE
                 else -> false
@@ -99,8 +104,11 @@ class PersonalVpnRelayHttps internal constructor(
 
     companion object {
         fun create(origin: String, credential: Secret): PersonalVpnRelayHttps? =
-            if (PersonalVpnRendezvousBrokerHttps.validConfiguration(origin, credential))
-                PersonalVpnRelayHttps(origin, credential) else null
+            if (PersonalVpnRendezvousBrokerHttps.validConfiguration(origin, credential)) {
+                PersonalVpnRelayHttps(origin, credential)
+            } else {
+                null
+            }
 
         /** Platform-selected physical network. The caller must keep normal
          * certificate and hostname verification and own network lifetime.
@@ -111,7 +119,10 @@ class PersonalVpnRelayHttps internal constructor(
             credential: Secret,
             open: (URL) -> HttpsURLConnection,
         ): PersonalVpnRelayHttps? =
-            if (PersonalVpnRendezvousBrokerHttps.validConfiguration(origin, credential))
-                PersonalVpnRelayHttps(origin, credential, open = open) else null
+            if (PersonalVpnRendezvousBrokerHttps.validConfiguration(origin, credential)) {
+                PersonalVpnRelayHttps(origin, credential, open = open)
+            } else {
+                null
+            }
     }
 }

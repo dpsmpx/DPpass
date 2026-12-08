@@ -61,7 +61,9 @@ class PersonalVpnRendezvousBrokerHost private constructor(
                 val data = root.resolve(DATA_DIRECTORY)
                 if (Files.exists(data, LinkOption.NOFOLLOW_LINKS) &&
                     !Files.isDirectory(data, LinkOption.NOFOLLOW_LINKS)
-                ) return unavailable()
+                ) {
+                    return unavailable()
+                }
                 val encrypted = EncryptingBlobStore(FileBlobStore(data.toFile()), keyProvider)
                 return when (val opened = PersonalVpnRendezvousBroker.open(encrypted, clock)) {
                     is Outcome.Failure -> opened
@@ -107,7 +109,9 @@ private class RegistryLease private constructor(
             try {
                 if (Files.exists(path, LinkOption.NOFOLLOW_LINKS) &&
                     !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
-                ) return null
+                ) {
+                    return null
+                }
                 val opened = FileChannel.open(
                     path, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS,
                 )

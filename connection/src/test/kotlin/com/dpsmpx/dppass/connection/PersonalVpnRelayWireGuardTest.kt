@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.connection.PersonalVpnRelayDatagram.Result
 import com.dpsmpx.dppass.diagnostics.Secret
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -13,7 +14,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import org.junit.jupiter.api.Assumptions.assumeTrue
 
 /** Real native WG peers; all data travels through the production-independent
  * Kotlin relay core, API and UDP adapters. Only public fixture data is on stdio.
@@ -84,13 +84,16 @@ class PersonalVpnRelayWireGuardTest {
                     attach(p.serverCapability)
                 }
                 fun adapter(socket: DatagramSocket, secret: Secret, transport: PersonalVpnRelayHttps?): PersonalVpnRelayDatagram =
-                    assertNotNull(PersonalVpnRelayDatagram.create(socket) { kind, payload ->
-                        if (transport != null) transport.exchange(kind, payload)
-                        else {
-                            val reply = api.post(PersonalVpnRelayApi.EXCHANGE, secret, PersonalVpnRelayFrames.encode(kind, payload))
-                            if (reply.status == 200) PersonalVpnRelayFrames.decode(reply.body()) else null
-                        }
-                    })
+                    assertNotNull(
+                        PersonalVpnRelayDatagram.create(socket) { kind, payload ->
+                            if (transport != null) {
+                                transport.exchange(kind, payload)
+                            } else {
+                                val reply = api.post(PersonalVpnRelayApi.EXCHANGE, secret, PersonalVpnRelayFrames.encode(kind, payload))
+                                if (reply.status == 200) PersonalVpnRelayFrames.decode(reply.body()) else null
+                            }
+                        },
+                    )
                 DatagramSocket(InetSocketAddress(loop, 0)).use { cs ->
                     DatagramSocket(InetSocketAddress(loop, 0)).use { ss ->
                         cs.connect(loop, cp)

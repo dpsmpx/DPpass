@@ -12,8 +12,10 @@ import kotlin.test.assertTrue
 class ServicePolicyTest {
     private val ip = IpAddress.parse("203.0.113.8")!!
     private fun group(id: String, c: Conditions, priority: Int = 0, block: Boolean = false, strategy: ServiceStrategy = ServiceStrategy.BALANCED) =
-        ServiceGroup(id, id, ServiceKind.CUSTOM, if (block) ServiceAccess.BLOCK else ServiceAccess.KEEP_BASE_POLICY,
-            strategy, priority, listOf(ServiceSelector("rule-$id", c)))
+        ServiceGroup(
+            id, id, ServiceKind.CUSTOM, if (block) ServiceAccess.BLOCK else ServiceAccess.KEEP_BASE_POLICY,
+            strategy, priority, listOf(ServiceSelector("rule-$id", c)),
+        )
     private fun policy(vararg groups: ServiceGroup) =
         ServicePolicy.compile(AdaptiveConnectionProfile("p1", "Profile", groups.toList()))
     private fun domain(name: String) = Conditions(domains = listOf(DomainMatcher.Suffix(name)))

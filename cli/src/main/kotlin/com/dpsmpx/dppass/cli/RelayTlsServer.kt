@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.cli
 import com.dpsmpx.dppass.connection.PersonalVpnRelayApi
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousHttps
+import com.dpsmpx.dppass.diagnostics.Secret
 import com.sun.net.httpserver.Headers
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -14,14 +15,13 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.Semaphore
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import com.dpsmpx.dppass.diagnostics.Secret
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 
@@ -74,8 +74,7 @@ internal class RelayTlsServer private constructor(
                 val timer = deadlines.schedule({ closeSocket(raw) }, deadlineMillis, TimeUnit.MILLISECONDS)
                 try {
                     workers.execute {
-                        try { handle(raw) }
-                        finally {
+                        try { handle(raw) } finally {
                             timer.cancel(false)
                             release(raw)
                         }
@@ -148,8 +147,9 @@ internal class RelayTlsServer private constructor(
         val header = "HTTP/1.1 $status $phrase\r\nConnection: $connection\r\nCache-Control: no-store\r\n" +
             "Content-Type: ${PersonalVpnRendezvousHttps.MEDIA_TYPE}\r\nContent-Length: ${body.size}\r\n\r\n"
         socket.outputStream.apply {
-            if (lowLatency) write(header.encodeToByteArray() + body)
-            else {
+            if (lowLatency) {
+                write(header.encodeToByteArray() + body)
+            } else {
                 write(header.encodeToByteArray())
                 write(body)
             }
@@ -172,12 +172,15 @@ internal class RelayTlsServer private constructor(
         const val MAX_HEADER_LINES = 32
         const val MAX_REQUESTS = 32
         const val REUSE_HEADER = "X-DPpass-Relay-Reuse"
-        fun start(port: Int, context: SSLContext, api: PersonalVpnRelayApi, deadlineMillis: Long = 10_000,
+        fun start(
+            port: Int, context: SSLContext, api: PersonalVpnRelayApi, deadlineMillis: Long = 10_000,
             lowLatency: Boolean = true, bindAddress: InetAddress = RelayListenAddress.loopback,
         ): RelayTlsServer {
             require(port in 0..65535 && deadlineMillis in 250..15_000)
-            require(bindAddress == RelayListenAddress.loopback ||
-                (RelayListenAddress.parse(bindAddress.hostAddress) == bindAddress && RelayListenAddress.owned(bindAddress)))
+            require(
+                bindAddress == RelayListenAddress.loopback ||
+                    (RelayListenAddress.parse(bindAddress.hostAddress) == bindAddress && RelayListenAddress.owned(bindAddress)),
+            )
             val listener = ServerSocket()
             try {
                 listener.bind(InetSocketAddress(bindAddress, port), MAX_CONNECTIONS)
@@ -244,14 +247,18 @@ internal fun readRelayRequest(input: InputStream): BrokerHttpRequest? {
             val host = headers["Host"]?.singleOrNull()
             if (host.isNullOrBlank() || headers["Expect"] != null || headers["Upgrade"] != null ||
                 headers["Content-Length"]?.singleOrNull()?.matches(Regex("[1-9][0-9]{0,3}")) != true
-            ) return null
+            ) {
+                return null
+            }
             val reuse = headers[RelayTlsServer.REUSE_HEADER]
             if (reuse != null && reuse.singleOrNull() != "1") return null
             val connection = headers["Connection"]
             if (connection != null && connection.singleOrNull()?.lowercase() !in setOf("close", "keep-alive")) return null
             val request = relayHttpRequest(first[0], uri, headers) ?: return null
-            return BrokerHttpRequest(request.path, request.credential, request.length,
-                reuse != null && connection?.singleOrNull()?.lowercase() != "close")
+            return BrokerHttpRequest(
+                request.path, request.credential, request.length,
+                reuse != null && connection?.singleOrNull()?.lowercase() != "close",
+            )
         }
         val colon = header.indexOf(':')
         if (colon < 1) return null

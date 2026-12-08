@@ -53,6 +53,7 @@ class ServiceProbeScheduler(
     private val queue = LinkedHashMap<ServiceProbeKey, Job>()
     private val evidence = LinkedHashMap<ServiceProbeKey, Evidence>()
     private val lastAdmission = LinkedHashMap<ServiceProbeKey, Long>()
+
     // Budget is intentionally retained across consent/network/profile changes.
     private val reservations = ArrayDeque<Reservation>()
     private var lastRecommendation: Long? = null
@@ -65,8 +66,10 @@ class ServiceProbeScheduler(
     }
 
     @Synchronized
-    fun enqueue(scope: ServiceProbeScope, revision: Long, observation: ServiceObservation,
-                selectorId: String, candidate: ProfileId): Boolean {
+    fun enqueue(
+        scope: ServiceProbeScope, revision: Long, observation: ServiceObservation,
+        selectorId: String, candidate: ProfileId,
+    ): Boolean {
         val now = now() ?: return false
         if (!synchronize(scope, now) || epoch?.revision != revision || !Ids.isValid(candidate.value)) return false
         val intent = profiles.probeIntent(revision, observation, selectorId) ?: return false
@@ -83,7 +86,9 @@ class ServiceProbeScheduler(
         val now = now() ?: return null
         if (!synchronize(scope, now) || active != null || reservations.size >= MAX_PROBES_HOUR ||
             (reservations.size + 1) * MAX_PROBE_BYTES > MAX_BYTES_HOUR || sequence == Long.MAX_VALUE
-        ) return null
+        ) {
+            return null
+        }
         // Aging overrides priority after one minute. FIFO among aged jobs;
         // stable insertion order for equal priorities.
         val job = queue.values.firstOrNull { now - it.enqueued >= AGE_MILLIS }
@@ -108,11 +113,15 @@ class ServiceProbeScheduler(
         if (!synchronize(scope, now) || epoch?.revision != approval.revision || active != null ||
             reservations.size >= MAX_PROBES_HOUR || (reservations.size + 1) * MAX_PROBE_BYTES > MAX_BYTES_HOUR ||
             sequence == Long.MAX_VALUE
-        ) return null
+        ) {
+            return null
+        }
         val intent = profiles.approvedProbeIntent(approval.revision, approval.host, approval.key.selector) ?: return null
         if (intent.profile != approval.key.profile || intent.group != approval.key.group ||
             !Ids.isValid(approval.key.candidate.value)
-        ) return null
+        ) {
+            return null
+        }
         if (lastAdmission[approval.key]?.let { now - it < PER_KEY_INTERVAL } == true) return null
         return reserve(scope, Job(approval.key, intent, now), now)
     }
@@ -133,6 +142,7 @@ class ServiceProbeScheduler(
 
     /** A completion is accepted once, only for the current unexpired
      * reservation. User-flow first-byte/close events must never call this. */
+
     /** Check without consuming the reservation. An executor must use the
      * actual current scope, not the scope copied from an old ticket. */
     @Synchronized
@@ -159,7 +169,9 @@ class ServiceProbeScheduler(
         active = null
         if (now >= ticket.deadlineMillis || result.transferredBytes !in 0..ticket.maxBytes ||
             (result.rttMillis != null && result.rttMillis !in 1..StabilityStats.MAX_RTT_MILLIS)
-        ) return false
+        ) {
+            return false
+        }
         val prior = evidence[ticket.key]?.stats ?: StabilityStats()
         if (ticket.key !in evidence && evidence.size >= MAX_EVIDENCE) return false
         val success = result.result == ServiceProbeResult.VERIFIED_SUCCESS
@@ -177,8 +189,10 @@ class ServiceProbeScheduler(
     }
 
     @Synchronized
-    fun score(scope: ServiceProbeScope, revision: Long, observation: ServiceObservation,
-              selectorId: String, candidate: ProfileId, baseScore: Double): ServiceCandidateScore? {
+    fun score(
+        scope: ServiceProbeScope, revision: Long, observation: ServiceObservation,
+        selectorId: String, candidate: ProfileId, baseScore: Double,
+    ): ServiceCandidateScore? {
         val now = now() ?: return null
         if (!synchronize(scope, now) || epoch?.revision != revision || !Ids.isValid(candidate.value)) return null
         val intent = profiles.probeIntent(revision, observation, selectorId) ?: return null
@@ -193,9 +207,11 @@ class ServiceProbeScheduler(
      * hold and hourly limit are process-session-wide, not per group.
      */
     @Synchronized
-    fun recommend(scope: ServiceProbeScope, revision: Long, observation: ServiceObservation,
-                  selectorId: String, incumbent: ProfileId, alternative: ProfileId,
-                  incumbentBase: Double, alternativeBase: Double): ServiceCandidateScore? {
+    fun recommend(
+        scope: ServiceProbeScope, revision: Long, observation: ServiceObservation,
+        selectorId: String, incumbent: ProfileId, alternative: ProfileId,
+        incumbentBase: Double, alternativeBase: Double,
+    ): ServiceCandidateScore? {
         val now = now() ?: return null
         if (incumbent == alternative || !synchronize(scope, now)) return null
         if (lastRecommendation?.let { now - it < MIN_HOLD_MILLIS } == true || recommendationTimes.size >= MAX_RECOMMENDATIONS_HOUR) return null
@@ -203,7 +219,9 @@ class ServiceProbeScheduler(
         val b = score(scope, revision, observation, selectorId, alternative, alternativeBase) ?: return null
         if (a.observations < ServiceStrategyScore.MIN_OBSERVATIONS || b.observations < ServiceStrategyScore.MIN_OBSERVATIONS ||
             b.score - a.score < MIN_IMPROVEMENT
-        ) return null
+        ) {
+            return null
+        }
         lastRecommendation = now
         recommendationTimes.addLast(now)
         return b

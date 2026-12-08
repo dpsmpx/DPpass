@@ -16,6 +16,7 @@ import java.util.Base64
  * server identity. No auto-create, replacement or portable export. */
 class PersonalVpnClientPairStore(private val blobs: EncryptingBlobStore) {
     class Pairing internal constructor(val identity: PersonalVpnIdentity, val assignment: PersonalVpnClientConfig.Assignment)
+
     // Generation is local to the graph-owned store, not a persisted counter.
     // Prevent forget/re-pair with identical values from accepting an old cycle.
     private var generation = Any()
@@ -57,7 +58,9 @@ class PersonalVpnClientPairStore(private val blobs: EncryptingBlobStore) {
         }
         if (!PersonalVpnClientConfig.encode(assignment).isSuccess ||
             identity.publicKey != assignment.clientPublicKey || assignment.serverId != expectedServerId
-        ) return invalid()
+        ) {
+            return invalid()
+        }
         return save(Pairing(identity, assignment))
     }
 
@@ -86,11 +89,14 @@ class PersonalVpnClientPairStore(private val blobs: EncryptingBlobStore) {
         val assignment = PersonalVpnClientConfig.encode(pairing.assignment).valueOrNull() ?: return invalid()
         val identity = PersonalVpnIdentityCodec.encode(pairing.identity)
         val raw = try {
-            Json.write(Json.obj(
-                "format" to Json.str("dppass.personal-vpn-client-pair.v1"),
-                "identity" to Json.str(Base64.getEncoder().encodeToString(identity)),
-                "assignment" to Json.str(assignment),
-            ), pretty = false).encodeToByteArray()
+            Json.write(
+                Json.obj(
+                    "format" to Json.str("dppass.personal-vpn-client-pair.v1"),
+                    "identity" to Json.str(Base64.getEncoder().encodeToString(identity)),
+                    "assignment" to Json.str(assignment),
+                ),
+                pretty = false,
+            ).encodeToByteArray()
         } finally { identity.fill(0) }
         return try {
             when (val r = blobs.write(KEY, raw)) {

@@ -85,12 +85,17 @@ class ServiceProbeController(
     private val clock: Clock = Clock.MONOTONIC,
 ) {
     private val comparison = ServiceProbeComparison(clock)
-    private data class AppliedRoute(val choice: ServiceRouteChoice, val expiresAt: Long,
-                                    val automatic: Boolean, var removalPending: Boolean = false)
+    private data class AppliedRoute(
+        val choice: ServiceRouteChoice, val expiresAt: Long,
+        val automatic: Boolean, var removalPending: Boolean = false,
+    )
+
     // An automatic cycle samples a single reviewed pair, five times each.
     // No persistent jobs or discovered hosts, and no restarts/renewals.
-    private class AutoCycle(val main: ServiceProbeChoice, val alternative: ServiceProbeChoice,
-                            val startedAt: Long) {
+    private class AutoCycle(
+        val main: ServiceProbeChoice, val alternative: ServiceProbeChoice,
+        val startedAt: Long,
+    ) {
         var attempts = 0
         var verified = 0
         var routeAttempted = false
@@ -99,13 +104,16 @@ class ServiceProbeController(
     private var autoCursor = 0
     private var lastAutoCycle: Long? = null
     private var lastAutoAttempt: Long? = null
+
     @Volatile private var autoSuppressedRevision: Long? = null
+
     @Volatile private var autoClockInvalid = false
     private val routes = LinkedHashMap<String, AppliedRoute>()
     private var routeClock: Long? = null
     private class Binding(val session: EngineSession, val configurationRevision: Long?, val scope: () -> ServiceProbeScope?) {
         @Volatile var networkVersion = 0L
     }
+
     @Volatile private var owner: Binding? = null
     private val request = Mutex()
 
@@ -164,7 +172,9 @@ class ServiceProbeController(
         val b = owner ?: return null
         if (b.session.state() != EngineState.RUNNING ||
             (b.session as? ServiceProbeEngineSession)?.serviceProbeAvailable() != true
-        ) return null
+        ) {
+            return null
+        }
         val scope = b.scope() ?: return null
         return ServiceProbeSession(b.session, scope.copy(ownerNetworkVersion = b.networkVersion)).takeIf { owner === b }
     }
@@ -175,8 +185,10 @@ class ServiceProbeController(
         val config = configurationRevision() ?: return null
         if (binding.session !== live.session || binding.configurationRevision != config) return null
         val compiled = live.session.compiled
-        return ServiceComparisonScope(rev, config, live.scope.network, live.scope.generation,
-            compiled.backendId, compiled.backendVersion)
+        return ServiceComparisonScope(
+            rev, config, live.scope.network, live.scope.generation,
+            compiled.backendId, compiled.backendVersion,
+        )
     }
 
     private fun target(approval: ServiceProbeApproval) = ServiceComparisonTarget(
@@ -192,12 +204,16 @@ class ServiceProbeController(
         val live = current() ?: return empty
         if (live.session !== approval.session || live.scope != approval.scope ||
             profiles.learningRevision() != approval.revision
-        ) return empty
+        ) {
+            return empty
+        }
         val scope = comparisonScope(live) ?: return empty
         val intent = profiles.approvedProbeIntent(approval.revision, approval.host, approval.key.selector) ?: return empty
         if (intent.profile != approval.key.profile || intent.group != approval.key.group) return empty
-        return comparison.compare(scope, target(approval), live.session.compiled.profileId, live.session.compiled.checksum,
-            intent.strategy, intent.windowMillis)
+        return comparison.compare(
+            scope, target(approval), live.session.compiled.profileId, live.session.compiled.checksum,
+            intent.strategy, intent.windowMillis,
+        )
     }
 
     @Synchronized
@@ -207,7 +223,9 @@ class ServiceProbeController(
         val live = current() ?: return
         if (live.session !== approval.session || live.scope != approval.scope ||
             profiles.learningRevision() != approval.revision
-        ) return
+        ) {
+            return
+        }
         val scope = comparisonScope(live) ?: return
         val intent = profiles.approvedProbeIntent(approval.revision, approval.host, approval.key.selector) ?: return
         if (intent.profile != approval.key.profile || intent.group != approval.key.group) return
@@ -219,15 +237,19 @@ class ServiceProbeController(
         if (live.session !== approval.session || live.scope != approval.scope ||
             approval.key.candidate != live.session.compiled.profileId ||
             !profiles.alternativesAllowed(approval.revision)
-        ) return null
+        ) {
+            return null
+        }
         val scope = comparisonScope(live) ?: return null
         val engine = live.session as? ServiceProbeEngineSession ?: return null
         if (engine !is ServiceRouteEngineSession) return null
         val compiled = engine.serviceCandidates().singleOrNull { it.profileId == candidate } ?: return null
         val intent = profiles.approvedProbeIntent(approval.revision, approval.host, approval.key.selector) ?: return null
         if (intent.profile != approval.key.profile || intent.group != approval.key.group) return null
-        return comparison.leaseMillis(scope, target(approval), live.session.compiled.profileId,
-            live.session.compiled.checksum, candidate, compiled.checksum, intent.strategy, intent.windowMillis)
+        return comparison.leaseMillis(
+            scope, target(approval), live.session.compiled.profileId,
+            live.session.compiled.checksum, candidate, compiled.checksum, intent.strategy, intent.windowMillis,
+        )
             ?.coerceAtMost(ServiceRouteEngineSession.MAX_LEASE_MILLIS)
     }
 
@@ -243,24 +265,29 @@ class ServiceProbeController(
     fun applyRoute(choice: ServiceRouteChoice): ServiceRouteApplyResult = applyRouteLocked(choice, false)
 
     private fun applyRouteLocked(choice: ServiceRouteChoice, automatic: Boolean): ServiceRouteApplyResult {
-        if (!choice.consume() || (automatic && !automaticAllowed(choice.approval.revision)))
+        if (!choice.consume() || (automatic && !automaticAllowed(choice.approval.revision))) {
             return ServiceRouteApplyResult(ServiceRouteApplyStatus.STALE)
+        }
         reconcileRoutes()
         val ttl = routeLifetime(choice.approval, choice.candidate)?.coerceAtMost(choice.maxMillis)
             ?: return ServiceRouteApplyResult(ServiceRouteApplyStatus.STALE)
         val now = clock.nowMillis()
-        if (now < 0 || now > Long.MAX_VALUE - ttl || routeClock?.let { now < it } == true)
+        if (now < 0 || now > Long.MAX_VALUE - ttl || routeClock?.let { now < it } == true) {
             return ServiceRouteApplyResult(ServiceRouteApplyStatus.STALE)
+        }
         routeClock = now
-        if (routes[choice.host]?.removalPending == true || (choice.host !in routes && routes.size >= 32))
+        if (routes[choice.host]?.removalPending == true || (choice.host !in routes && routes.size >= 32)) {
             return ServiceRouteApplyResult(ServiceRouteApplyStatus.BUSY)
+        }
         val engine = choice.approval.session as? ServiceRouteEngineSession
             ?: return ServiceRouteApplyResult(ServiceRouteApplyStatus.UNAVAILABLE)
-        if (!engine.setServiceRoute(choice.host, choice.candidate, ttl))
+        if (!engine.setServiceRoute(choice.host, choice.candidate, ttl)) {
             return ServiceRouteApplyResult(ServiceRouteApplyStatus.UNAVAILABLE)
+        }
         routes[choice.host] = AppliedRoute(choice, now + ttl, automatic)
         if (routeLifetime(choice.approval, choice.candidate) == null ||
-            (automatic && !automaticAllowed(choice.approval.revision))) {
+            (automatic && !automaticAllowed(choice.approval.revision))
+        ) {
             clearOwnedRoutes(choice.approval.session)
             return ServiceRouteApplyResult(ServiceRouteApplyStatus.STALE)
         }
@@ -287,9 +314,13 @@ class ServiceProbeController(
             val engine = approval.session as? ServiceRouteEngineSession
             if (invalidClock || applied.removalPending ||
                 (applied.automatic && !automaticAllowed(approval.revision)) ||
-                routeLifetime(approval, applied.choice.candidate) == null) {
-                if (engine?.removeServiceRoute(host) == true || approval.session.state() != EngineState.RUNNING) it.remove()
-                else applied.removalPending = true
+                routeLifetime(approval, applied.choice.candidate) == null
+            ) {
+                if (engine?.removeServiceRoute(host) == true || approval.session.state() != EngineState.RUNNING) {
+                    it.remove()
+                } else {
+                    applied.removalPending = true
+                }
             }
         }
     }
@@ -321,8 +352,11 @@ class ServiceProbeController(
         if (!automaticAllowed(revision)) return ServiceAutomaticState.PAUSED
         val live = current() ?: return ServiceAutomaticState.WAITING_FOR_LOCAL_SESSION
         val engine = live.session as? ServiceProbeEngineSession ?: return ServiceAutomaticState.WAITING_FOR_LOCAL_SESSION
-        return if (comparisonScope(live) != null && engine is ServiceRouteEngineSession && engine.serviceCandidates().isNotEmpty())
-            ServiceAutomaticState.ENABLED else ServiceAutomaticState.WAITING_FOR_LOCAL_SESSION
+        return if (comparisonScope(live) != null && engine is ServiceRouteEngineSession && engine.serviceCandidates().isNotEmpty()) {
+            ServiceAutomaticState.ENABLED
+        } else {
+            ServiceAutomaticState.WAITING_FOR_LOCAL_SESSION
+        }
     }
 
     /** Cheap ticker gate. No endpoint discovery or networking here. */
@@ -356,15 +390,21 @@ class ServiceProbeController(
                 val now = clock.nowMillis()
                 lastAutoAttempt = now
                 var selected = autoCycle
-                if (selected != null && (selected.main.approval.session !== live.session ||
-                        selected.main.approval.scope != live.scope || selected.main.approval.revision != revision ||
-                        now - selected.startedAt >= AUTO_CYCLE_TIMEOUT)) {
+                if (selected != null && (
+                        selected.main.approval.session !== live.session ||
+                            selected.main.approval.scope != live.scope || selected.main.approval.revision != revision ||
+                            now - selected.startedAt >= AUTO_CYCLE_TIMEOUT
+                        )
+                ) {
                     autoCycle = null
                     selected = null
                 }
                 if (selected == null) {
                     if (lastAutoCycle?.let { now - it < ServiceProbeScheduler.HOUR } == true ||
-                        scheduler.remainingProbes(live.scope) < AUTO_PAIR_PROBES) return null
+                        scheduler.remainingProbes(live.scope) < AUTO_PAIR_PROBES
+                    ) {
+                        return null
+                    }
                     val pairs = choicesForRevision(revision, automaticOnly = true).filter { choice ->
                         profiles.approvedProbeIntent(revision, choice.host, choice.approval.key.selector)?.strategy == ServiceStrategy.LOW_LATENCY
                     }.flatMap { main -> alternatives(main).map { main to it } }
@@ -386,11 +426,15 @@ class ServiceProbeController(
             synchronized(this) {
                 if (autoCycle !== cycle) return measured
                 if (measured.status == ServiceProbeRequestStatus.RECORDED ||
-                    measured.status == ServiceProbeRequestStatus.UNVERIFIED) cycle.attempts++
+                    measured.status == ServiceProbeRequestStatus.UNVERIFIED
+                ) {
+                    cycle.attempts++
+                }
                 if (measured.status == ServiceProbeRequestStatus.RECORDED) cycle.verified++
                 if (cycle.attempts == AUTO_PAIR_PROBES && cycle.verified == AUTO_PAIR_PROBES &&
                     !cycle.routeAttempted && cycle.main.host !in routes &&
-                    automaticAllowed(cycle.main.approval.revision)) {
+                    automaticAllowed(cycle.main.approval.revision)
+                ) {
                     val recommendation = prepareRoute(cycle.main)
                     if (recommendation != null && recommendation.candidate == cycle.alternative.candidate) {
                         cycle.routeAttempted = true
@@ -398,7 +442,10 @@ class ServiceProbeController(
                     }
                 }
                 if (cycle.attempts >= AUTO_PAIR_PROBES || measured.status == ServiceProbeRequestStatus.STALE ||
-                    measured.status == ServiceProbeRequestStatus.UNAVAILABLE) autoCycle = null
+                    measured.status == ServiceProbeRequestStatus.UNAVAILABLE
+                ) {
+                    autoCycle = null
+                }
             }
             return measured
         } finally {
@@ -411,9 +458,11 @@ class ServiceProbeController(
         reconcileRoutes()
         val now = clock.nowMillis()
         return routes.values.map {
-            ServiceRouteStatus(it.choice.host, it.choice.candidate,
+            ServiceRouteStatus(
+                it.choice.host, it.choice.candidate,
                 if (now >= 0) (it.expiresAt - now).coerceIn(0, ServiceRouteEngineSession.MAX_LEASE_MILLIS) else 0,
-                it.removalPending, it.automatic)
+                it.removalPending, it.automatic,
+            )
         }
     }
 
@@ -425,13 +474,15 @@ class ServiceProbeController(
         if (!state.learningEnabled || state.revision != reviewedRevision) return emptyList()
         val active = state.profiles.single { it.id == state.activeId }
         val choices = ArrayList<ServiceProbeChoice>()
-        for (group in active.groups.filter { !automaticOnly || it.strategy == ServiceStrategy.LOW_LATENCY }) for (selector in group.selectors) {
-            for (domain in selector.conditions.domains.filterIsInstance<DomainMatcher.Full>()) {
-                if ('.' !in domain.name) continue
-                val approval = executor.approve(live, state.revision, selector.id, domain.name) ?: continue
-                if (approval.key.group != group.id) continue
-                choices += ServiceProbeChoice(group.name, domain.name, approval)
-                if (choices.size >= MAX_CHOICES) return choices
+        for (group in active.groups.filter { !automaticOnly || it.strategy == ServiceStrategy.LOW_LATENCY }) {
+            for (selector in group.selectors) {
+                for (domain in selector.conditions.domains.filterIsInstance<DomainMatcher.Full>()) {
+                    if ('.' !in domain.name) continue
+                    val approval = executor.approve(live, state.revision, selector.id, domain.name) ?: continue
+                    if (approval.key.group != group.id) continue
+                    choices += ServiceProbeChoice(group.name, domain.name, approval)
+                    if (choices.size >= MAX_CHOICES) return choices
+                }
             }
         }
         return choices
@@ -444,13 +495,18 @@ class ServiceProbeController(
         val live = current() ?: return emptyList()
         if (live.session !== approval.session || live.scope != approval.scope ||
             !profiles.alternativesAllowed(approval.revision) || comparisonScope(live) == null
-        ) return emptyList()
+        ) {
+            return emptyList()
+        }
         val engine = live.session as? ServiceProbeEngineSession ?: return emptyList()
         return engine.serviceCandidates().take(4).mapNotNull { candidate ->
             val reviewed = executor.approve(live, approval.revision, approval.key.selector, approval.host, candidate.profileId)
                 ?: return@mapNotNull null
-            if (reviewed.key.group != approval.key.group || reviewed.key.profile != approval.key.profile) null
-            else ServiceProbeChoice(choice.groupName, choice.host, reviewed)
+            if (reviewed.key.group != approval.key.group || reviewed.key.profile != approval.key.profile) {
+                null
+            } else {
+                ServiceProbeChoice(choice.groupName, choice.host, reviewed)
+            }
         }
     }
 
@@ -462,7 +518,9 @@ class ServiceProbeController(
         if (approval.key.candidate != live.session.compiled.profileId ||
             live.session !== approval.session || live.scope != approval.scope ||
             !profiles.alternativesAllowed(approval.revision) || comparisonScope(live) == null
-        ) return null
+        ) {
+            return null
+        }
         val main = executor.approve(live, approval.revision, approval.key.selector, approval.host) ?: return null
         if (main.key != approval.key || main.candidateChecksum != approval.candidateChecksum) return null
         val options = alternatives(choice).distinctBy { it.candidate }.filterNot { it.candidate == choice.candidate }
@@ -490,15 +548,19 @@ class ServiceProbeController(
                 val live = current()
                 if (live == null || live.session !== approval.session || live.scope != approval.scope ||
                     !profiles.alternativesAllowed(approval.revision) || comparisonScope(live) == null
-                ) return ServiceProbeBatchResult(ServiceProbeBatchStatus.STALE, rows.toList())
+                ) {
+                    return ServiceProbeBatchResult(ServiceProbeBatchStatus.STALE, rows.toList())
+                }
                 val measured = runLocked(choice, requireComparison = true)
                 val row = ServiceProbeBatchRow(choice.candidate, measured)
                 rows += row
                 onProgress(row)
-                if (measured.status == ServiceProbeRequestStatus.STALE || measured.status == ServiceProbeRequestStatus.UNAVAILABLE)
+                if (measured.status == ServiceProbeRequestStatus.STALE || measured.status == ServiceProbeRequestStatus.UNAVAILABLE) {
                     return ServiceProbeBatchResult(ServiceProbeBatchStatus.STALE, rows.toList())
-                if (measured.status == ServiceProbeRequestStatus.BUSY)
+                }
+                if (measured.status == ServiceProbeRequestStatus.BUSY) {
                     return ServiceProbeBatchResult(ServiceProbeBatchStatus.BUSY, rows.toList())
+                }
             }
             return ServiceProbeBatchResult(if (shouldStop()) ServiceProbeBatchStatus.CANCELLED else ServiceProbeBatchStatus.COMPLETED, rows.toList())
         } finally {
@@ -515,35 +577,52 @@ class ServiceProbeController(
         }
     }
 
-    private suspend fun runLocked(choice: ServiceProbeChoice, requireComparison: Boolean = false,
-                                  automatic: Boolean = false): ServiceProbeRequestResult {
+    private suspend fun runLocked(
+        choice: ServiceProbeChoice, requireComparison: Boolean = false,
+        automatic: Boolean = false,
+    ): ServiceProbeRequestResult {
         if (!choice.consume()) return result(ServiceProbeRequestStatus.STALE)
         val approval = choice.approval
         val live = current() ?: return result(ServiceProbeRequestStatus.UNAVAILABLE)
         if (live.session !== approval.session || live.scope != approval.scope ||
             profiles.learningRevision() != approval.revision ||
             (automatic && !automaticAllowed(approval.revision)) ||
-            ((requireComparison || approval.key.candidate != live.session.compiled.profileId) &&
-                (!profiles.alternativesAllowed(approval.revision) || comparisonScope(live) == null))
-        ) return result(ServiceProbeRequestStatus.STALE)
+            (
+                (requireComparison || approval.key.candidate != live.session.compiled.profileId) &&
+                    (!profiles.alternativesAllowed(approval.revision) || comparisonScope(live) == null)
+                )
+        ) {
+            return result(ServiceProbeRequestStatus.STALE)
+        }
         val ticket = synchronized(this) {
             val actual = current()
-            if (actual == null || actual.session !== live.session || actual.scope != live.scope) null
-            else scheduler.reserveApproved(approval)
+            if (actual == null || actual.session !== live.session || actual.scope != live.scope) {
+                null
+            } else {
+                scheduler.reserveApproved(approval)
+            }
         } ?: return result(ServiceProbeRequestStatus.LIMIT)
         var measurement: ServiceProbeOutcome? = null
         val exactCurrent = {
             current()?.takeIf {
                 (!automatic || automaticAllowed(approval.revision)) &&
-                    ((!requireComparison && approval.key.candidate == it.session.compiled.profileId) ||
-                    (profiles.alternativesAllowed(approval.revision) && comparisonScope(it) != null))
+                    (
+                        (!requireComparison && approval.key.candidate == it.session.compiled.profileId) ||
+                            (profiles.alternativesAllowed(approval.revision) && comparisonScope(it) != null)
+                        )
             }
         }
-        val status = executor.execute(ticket, approval, exactCurrent, ServiceProbeTransport { session, host, bytes, remaining ->
-            val sample = if (approval.key.candidate == session.compiled.profileId) transport.measure(session, host, bytes, remaining)
-            else EngineServiceProbeTransport.measureCandidate(session, approval.key.candidate, host, bytes, remaining)
-            sample.also { measurement = it }
-        })
+        val status = executor.execute(
+            ticket, approval, exactCurrent,
+            ServiceProbeTransport { session, host, bytes, remaining ->
+                val sample = if (approval.key.candidate == session.compiled.profileId) {
+                    transport.measure(session, host, bytes, remaining)
+                } else {
+                    EngineServiceProbeTransport.measureCandidate(session, approval.key.candidate, host, bytes, remaining)
+                }
+                sample.also { measurement = it }
+            },
+        )
         return when (status) {
             ServiceProbeExecution.RECORDED -> {
                 val sample = checkNotNull(measurement)
@@ -558,7 +637,11 @@ class ServiceProbeController(
                 val now = exactCurrent()
                 if (now == null || now.session !== live.session || now.scope != live.scope ||
                     profiles.learningRevision() != approval.revision
-                ) result(ServiceProbeRequestStatus.STALE) else result(ServiceProbeRequestStatus.UNVERIFIED)
+                ) {
+                    result(ServiceProbeRequestStatus.STALE)
+                } else {
+                    result(ServiceProbeRequestStatus.UNVERIFIED)
+                }
             }
         }
     }

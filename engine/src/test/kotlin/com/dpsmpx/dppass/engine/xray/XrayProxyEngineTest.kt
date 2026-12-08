@@ -3,7 +3,6 @@ package com.dpsmpx.dppass.engine.xray
 import com.dpsmpx.dppass.config.ConfigLoader
 import com.dpsmpx.dppass.core.IpAddress
 import com.dpsmpx.dppass.core.ProfileId
-import com.dpsmpx.dppass.engine.CompiledServiceCandidate
 import com.dpsmpx.dppass.core.RuleId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
@@ -11,6 +10,7 @@ import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Severity
 import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.CompiledConfig
+import com.dpsmpx.dppass.engine.CompiledServiceCandidate
 import com.dpsmpx.dppass.engine.ConnNetwork
 import com.dpsmpx.dppass.engine.ConnState
 import com.dpsmpx.dppass.engine.EngineConnection
@@ -18,13 +18,13 @@ import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.InboundKind
-import com.dpsmpx.dppass.engine.RouteKind
 import com.dpsmpx.dppass.engine.NewFlowFirewallSession
-import com.dpsmpx.dppass.engine.ServiceFirewallApplied
+import com.dpsmpx.dppass.engine.RouteKind
 import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
-import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
+import com.dpsmpx.dppass.engine.ServiceFirewallApplied
 import com.dpsmpx.dppass.engine.ServiceFirewallCompiler
 import com.dpsmpx.dppass.engine.ServiceFirewallScope
+import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.engine.TunInput
@@ -248,8 +248,10 @@ class XrayProxyEngineTest {
             serviceMeasurement = ServiceEndpointMeasurement(123, 1024)
         }
         val alternate = CompiledServiceCandidate(ProfileId("alternate"), "dppass:service-probe:0", "sha")
-        val prepared = CompiledConfig(compiled.backendId, compiled.backendVersion, compiled.profileId,
-            compiled.payloadForEngine(), compiled.checksum, listOf(alternate))
+        val prepared = CompiledConfig(
+            compiled.backendId, compiled.backendVersion, compiled.profileId,
+            compiled.payloadForEngine(), compiled.checksum, listOf(alternate),
+        )
         val engine = XrayProxyEngine(Outcome.Success(rt))
         val session = assertIs<ServiceProbeEngineSession>(engine.start(prepared, null).valueOrNull())
         assertEquals(listOf(alternate), session.serviceCandidates())

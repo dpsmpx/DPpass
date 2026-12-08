@@ -103,10 +103,12 @@ class RootHotspotServiceCoordinatorTest {
     @Test fun completionRunsAfterRefusedStartWithoutPublishingReady() {
         val f = Fixture()
         var completed = false
-        assertTrue(f.host.start(RootHotspotAdmission.Mode.VPN, completed = {
-            assertEquals(RootHotspotServiceOwner.State.IDLE, f.host.snapshot().state)
-            completed = true
-        }) { RootHotspotUnstartedRuntime })
+        assertTrue(
+            f.host.start(RootHotspotAdmission.Mode.VPN, completed = {
+                assertEquals(RootHotspotServiceOwner.State.IDLE, f.host.snapshot().state)
+                completed = true
+            }) { RootHotspotUnstartedRuntime },
+        )
         assertFalse(completed)
         f.worker.next()
         assertTrue(completed)
@@ -117,11 +119,15 @@ class RootHotspotServiceCoordinatorTest {
     @Test fun queuedStartCannotCrossAnInterveningOwnerGeneration() {
         val f = Fixture()
         var completed = false
-        assertTrue(f.host.startAtEpoch(RootHotspotAdmission.Mode.VPN, 0, { completed = true }) {
-            error("stale factory")
-        })
-        assertEquals(RootHotspotServiceOwner.Result.REFUSED,
-            f.owner.start(RootHotspotAdmission.Mode.VPN) { RootHotspotUnstartedRuntime })
+        assertTrue(
+            f.host.startAtEpoch(RootHotspotAdmission.Mode.VPN, 0, { completed = true }) {
+                error("stale factory")
+            },
+        )
+        assertEquals(
+            RootHotspotServiceOwner.Result.REFUSED,
+            f.owner.start(RootHotspotAdmission.Mode.VPN) { RootHotspotUnstartedRuntime },
+        )
         assertEquals(1L, f.owner.idleEpoch())
         f.worker.next()
         assertTrue(completed)

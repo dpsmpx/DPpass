@@ -276,8 +276,11 @@ class ConnectionOrchestrator(
         val candidates = serviceProbeCandidates.filterNot { it == p.id }.distinct().take(4)
         val prepared = if (candidates.isNotEmpty() && local != null && !split && sites.isEmpty &&
             tun == null && systemTun == null && share == null
-        ) compiler.compile(ir, basePlan.copy(serviceProbeCandidates = candidates)).valueOrNull()
-        else null
+        ) {
+            compiler.compile(ir, basePlan.copy(serviceProbeCandidates = candidates)).valueOrNull()
+        } else {
+            null
+        }
         // An optional measurement feature must not prevent ordinary compilation
         // or revive an excluded candidate. Try the ordinary config if the
         // augmented config cannot be validated, before starting any engine.
@@ -286,8 +289,9 @@ class ConnectionOrchestrator(
         val binding = if (firewall != null) {
             when (val started = firewall.controller.start(compiled, tun, firewall.scope, firewall.revision)) {
                 is Outcome.Failure -> {
-                    if (compiled !== ordinary && started.errors.first().code == DiagCode.BACKEND_START_FAILED)
+                    if (compiled !== ordinary && started.errors.first().code == DiagCode.BACKEND_START_FAILED) {
                         return tryOne(ir, p, tun, share, split, sites, local, systemTun, firewall)
+                    }
                     return Try.Fail(started.errors.first(), firewallStartFailed = true)
                 }
                 is Outcome.Success -> started.value
@@ -298,8 +302,9 @@ class ConnectionOrchestrator(
         val session = binding?.session ?: when (val s = engine.start(compiled, tun)) {
             is Outcome.Failure -> {
                 val reason = s.errors.first()
-                if (compiled !== ordinary && reason.code == DiagCode.BACKEND_START_FAILED)
+                if (compiled !== ordinary && reason.code == DiagCode.BACKEND_START_FAILED) {
                     return tryOne(ir, p, tun, share, split, sites, local, systemTun, firewall)
+                }
                 // Локальный прокси (D-95) без раздачи: ядро проверено (validate), запуск
                 // упал — значит, не встал вход на 127.0.0.1 (порт заняли после проверки).
                 // Без входа подключение не нужно; сервер не виноват.

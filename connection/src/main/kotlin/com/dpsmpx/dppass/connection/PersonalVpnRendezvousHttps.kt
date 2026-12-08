@@ -43,8 +43,11 @@ class PersonalVpnRendezvousHttps internal constructor(
 
         /** Только явная настройка владельца; никаких встроенных брокеров. */
         fun create(endpoint: String, credential: Secret): Outcome<PersonalVpnRendezvousHttps> =
-            if (endpointUrl(endpoint) == null || tokenDigest(credential) == null) refused()
-            else Outcome.Success(PersonalVpnRendezvousHttps(endpoint, credential))
+            if (endpointUrl(endpoint) == null || tokenDigest(credential) == null) {
+                refused()
+            } else {
+                Outcome.Success(PersonalVpnRendezvousHttps(endpoint, credential))
+            }
 
         private fun endpointUrl(text: String): URL? {
             if (text.length !in 1..2048) return null
@@ -53,7 +56,11 @@ class PersonalVpnRendezvousHttps internal constructor(
                 if (u.scheme != "https" || u.host.isNullOrEmpty() || u.rawUserInfo != null ||
                     u.rawQuery != null || u.rawFragment != null || u.port !in -1..65535 || u.port == 0 ||
                     u.rawPath != "/v1/exchange"
-                ) null else u.toURL()
+                ) {
+                    null
+                } else {
+                    u.toURL()
+                }
             } catch (_: Exception) {
                 null
             }
@@ -71,7 +78,11 @@ internal fun tokenDigest(secret: Secret): ByteArray? {
     return try {
         if (raw.size != 32 || raw.all { it == 0.toByte() } ||
             Base64.getUrlEncoder().withoutPadding().encodeToString(raw) != text
-        ) null else MessageDigest.getInstance("SHA-256").digest(raw)
+        ) {
+            null
+        } else {
+            MessageDigest.getInstance("SHA-256").digest(raw)
+        }
     } finally { raw.fill(0) }
 }
 
@@ -140,12 +151,16 @@ class PersonalVpnRendezvousAdmission private constructor(
         val snapshot = request.copyOf()
         if (PersonalVpnRendezvous.requestedClient(snapshot) != clientPublicKey ||
             Base64.getEncoder().encodeToString(snapshot.copyOfRange(1, 33)) != serverPublicKey
-        ) return refused()
+        ) {
+            return refused()
+        }
         return when (val result = answer(snapshot)) {
             is Outcome.Failure -> refused()
             is Outcome.Success -> if (result.value.size in 30..PersonalVpnRendezvous.MAX_RESPONSE) {
                 Outcome.Success(result.value.copyOf())
-            } else refused()
+            } else {
+                refused()
+            }
         }
     }
 
@@ -158,7 +173,9 @@ class PersonalVpnRendezvousAdmission private constructor(
             val digest = tokenDigest(credential) ?: return refused()
             if (WireGuardKeys.canonical(serverPublicKey) != serverPublicKey ||
                 WireGuardKeys.canonical(clientPublicKey) != clientPublicKey || serverPublicKey == clientPublicKey
-            ) return refused()
+            ) {
+                return refused()
+            }
             return Outcome.Success(PersonalVpnRendezvousAdmission(serverPublicKey, clientPublicKey, digest))
         }
 
@@ -184,7 +201,9 @@ class PersonalVpnRendezvousBrokerHttps internal constructor(
             a.POLL -> if (body.size == a.KEY_BYTES) {
                 val n = a.HANDLE_BYTES + PersonalVpnRendezvous.REQUEST_BYTES
                 n..n
-            } else null
+            } else {
+                null
+            }
             a.CANCEL -> if (body.size == a.HANDLE_BYTES) 0..0 else null
             a.RESPOND -> if (body.size in (a.KEY_BYTES + a.HANDLE_BYTES + 30)..a.MAX_BODY) 0..0 else null
             else -> null
@@ -203,7 +222,9 @@ class PersonalVpnRendezvousBrokerHttps internal constructor(
         fun create(origin: String, credential: Secret): Outcome<PersonalVpnRendezvousBrokerHttps> =
             if (!validConfiguration(origin, credential)) {
                 Outcome.failure(DiagCode.PAIRING_REFUSED, "адрес или полномочия брокера не подтверждены")
-            } else Outcome.Success(PersonalVpnRendezvousBrokerHttps(origin, credential))
+            } else {
+                Outcome.Success(PersonalVpnRendezvousBrokerHttps(origin, credential))
+            }
 
         /** Platform-selected physical network; TLS verification remains mandatory.
          * The platform opener must not override certificate or hostname checks. */
@@ -214,7 +235,9 @@ class PersonalVpnRendezvousBrokerHttps internal constructor(
         ): Outcome<PersonalVpnRendezvousBrokerHttps> =
             if (originUri(origin) == null || tokenDigest(credential) == null) {
                 Outcome.failure(DiagCode.PAIRING_REFUSED, "адрес или полномочия брокера не подтверждены")
-            } else Outcome.Success(PersonalVpnRendezvousBrokerHttps(origin, credential, open = open))
+            } else {
+                Outcome.Success(PersonalVpnRendezvousBrokerHttps(origin, credential, open = open))
+            }
 
         internal fun originUri(text: String): URI? {
             if (text.length !in 1..2048) return null
@@ -261,7 +284,9 @@ internal fun rendezvousPost(
     fun check() {
         if (expired.get() || Thread.currentThread().isInterrupted ||
             clock.nowMillis() - start !in 0L until RENDEZVOUS_TIMEOUT_MS.toLong()
-        ) throw IOException("истёк срок rendezvous")
+        ) {
+            throw IOException("истёк срок rendezvous")
+        }
     }
     return try {
         check()
@@ -283,7 +308,9 @@ internal fun rendezvousPost(
         check()
         if (c.getHeaderField("Content-Range") != null ||
             c.getHeaderField("Content-Encoding")?.trim()?.lowercase()?.let { it != "identity" } == true
-        ) return refused()
+        ) {
+            return refused()
+        }
         if (status == 204 && allowEmpty) {
             val length = c.getHeaderField("Content-Length")
             if (length != null && length != "0") return refused()
@@ -291,7 +318,9 @@ internal fun rendezvousPost(
         }
         if (status != 200 || maxResponse == 0 ||
             c.getHeaderField("Content-Type")?.trim()?.lowercase() != PersonalVpnRendezvousHttps.MEDIA_TYPE
-        ) return refused()
+        ) {
+            return refused()
+        }
         val length = c.getHeaderField("Content-Length")
         if (length != null && length.toIntOrNull()?.let { it in minResponse..maxResponse } != true) return refused()
         val bytes = c.inputStream.use {
@@ -300,7 +329,11 @@ internal fun rendezvousPost(
         check()
         if (bytes.size !in minResponse..maxResponse ||
             (length != null && length.toIntOrNull() != bytes.size)
-        ) refused() else PersonalVpnRendezvousBrokerApi.Reply(200, bytes)
+        ) {
+            refused()
+        } else {
+            PersonalVpnRendezvousBrokerApi.Reply(200, bytes)
+        }
     } catch (_: IOException) {
         refused()
     } finally {
