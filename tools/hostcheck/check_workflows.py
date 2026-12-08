@@ -9,7 +9,7 @@ READ_ONLY = {
     "dp-windows-ci.yml": (
         "runs-on: [self-hosted, Windows, X64]", "runner.name",
         "ci/dp-windows", "persist-credentials: false", "ktlintCheck",
-        ":build-logic:test", ":app:testDebugUnitTest", ":app:lint",
+        ":build-logic:test", "tools/ci/dp-wsl-hostcheck.sh", "wsl.exe", "git bundle create",
     ),
     "android-portable-model.yml": (
         ":app:testDebugUnitTest", "ExecutorModelStorageTest",

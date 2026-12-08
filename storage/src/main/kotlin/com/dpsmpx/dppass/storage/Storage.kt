@@ -77,6 +77,10 @@ class InMemoryBlobStore : BlobStore {
  */
 class FileBlobStore(private val root: File) : BlobStore {
     private val rootPath = root.toPath().toAbsolutePath().normalize()
+    // Windows may refuse atomic replacement while another writer or reader
+    // has the destination open. Coordinate independent instances in this
+    // process without retaining unbounded per-path locks.
+    private val rootLock = ROOT_LOCKS[(rootPath.hashCode() and Int.MAX_VALUE) % ROOT_LOCKS.size]
 
     private fun attributes(path: Path): BasicFileAttributes? = try {
         Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
@@ -118,12 +122,16 @@ class FileBlobStore(private val root: File) : BlobStore {
     }
 
     private inline fun <T> guarded(code: DiagCode, message: String, block: () -> Outcome<T>): Outcome<T> =
-        try { block() } catch (e: IOException) {
-            Outcome.failure(Diagnostic.fromThrowable(code, message, e))
-        } catch (e: SecurityException) {
-            Outcome.failure(Diagnostic.fromThrowable(code, message, e))
-        } catch (e: UnsupportedOperationException) {
-            Outcome.failure(Diagnostic.fromThrowable(code, message, e))
+        synchronized(rootLock) {
+            try {
+                block()
+            } catch (e: IOException) {
+                Outcome.failure(Diagnostic.fromThrowable(code, message, e))
+            } catch (e: SecurityException) {
+                Outcome.failure(Diagnostic.fromThrowable(code, message, e))
+            } catch (e: UnsupportedOperationException) {
+                Outcome.failure(Diagnostic.fromThrowable(code, message, e))
+            }
         }
 
     override fun read(key: String): Outcome<ByteArray?> {
@@ -207,6 +215,10 @@ class FileBlobStore(private val root: File) : BlobStore {
             }
             Outcome.Success(out.sorted())
         }
+
+    private companion object {
+        val ROOT_LOCKS = Array(64) { Any() }
+    }
 }
 
 /**

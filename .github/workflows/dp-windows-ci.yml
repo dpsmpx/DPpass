@@ -47,34 +47,43 @@ jobs:
       - name: Portable JVM regression suite
         id: jvm
         run: |
-          & .\gradlew.bat --no-daemon --console=plain --continue :diagnostics:test :core:test :routing:test :config:test :engine:test :network:test :storage:test :subscriptions:test :tunnel:test :connection:test :cli:test :desktop:test :tests:integration:test :tests:regression:test :tests:fuzz:test :cli:installDist :build-logic:test
+          & .\gradlew.bat --no-daemon --console=plain --continue :diagnostics:test :core:test :routing:test :config:test :engine:test :network:test :storage:test :subscriptions:test :tunnel:test :connection:test :cli:test :tests:integration:test :tests:regression:test :tests:fuzz:test :cli:installDist :build-logic:test
           exit $LASTEXITCODE
-      - name: Android SDK preflight
-        id: android
+      - name: WSL full hostcheck (Linux and Android)
+        id: wsl
         if: ${{ !cancelled() && steps.identity.outcome == 'success' && steps.checkout.outcome == 'success' && steps.java.outcome == 'success' }}
+        shell: pwsh
         run: |
-          $candidates = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT)
-          if ($env:LOCALAPPDATA) {
-            $candidates += Join-Path $env:LOCALAPPDATA 'Android/Sdk'
+          $ErrorActionPreference = 'Stop'
+          & wsl.exe --exec bash -c 'test "$(uname -s)" = Linux'
+          if ($LASTEXITCODE -ne 0) { throw 'WSL Linux distribution is not accessible to DP' }
+          $bundle = Join-Path $env:RUNNER_TEMP "dppass-$env:GITHUB_RUN_ID.bundle"
+          $script = Join-Path $env:RUNNER_TEMP "dppass-wsl-$env:GITHUB_RUN_ID.sh"
+          $report = Join-Path $env:RUNNER_TEMP "dppass-report-$env:GITHUB_RUN_ID"
+          New-Item -ItemType Directory -Path $report -Force | Out-Null
+          try {
+            & git bundle create $bundle HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'Could not bundle exact source revision' }
+            $lines = & git show HEAD:tools/ci/dp-wsl-hostcheck.sh
+            if ($LASTEXITCODE -ne 0) { throw 'Could not read committed WSL script' }
+            [IO.File]::WriteAllText($script, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+            $linuxBundle = (& wsl.exe --exec wslpath -a $bundle).Trim()
+            $linuxScript = (& wsl.exe --exec wslpath -a $script).Trim()
+            $linuxReport = (& wsl.exe --exec wslpath -a $report).Trim()
+            & wsl.exe --exec bash $linuxScript $linuxBundle $env:GITHUB_SHA $linuxReport
+            $result = $LASTEXITCODE
+          } finally {
+            Remove-Item -LiteralPath $bundle, $script -Force -ErrorAction SilentlyContinue
           }
-          $sdk = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -First 1
-          if (-not $sdk) {
-            throw 'Android SDK not available to DP. Set ANDROID_HOME for the runner account, or install SDK in the standard Android Studio location.'
-          }
-          if (-not (Test-Path -LiteralPath (Join-Path $sdk 'platforms/android-36/android.jar'))) {
-            throw 'Android platform 36 is missing'
-          }
-          if (-not (Test-Path -LiteralPath (Join-Path $sdk 'build-tools/36.0.0'))) {
-            throw 'Android build-tools 36.0.0 is missing'
-          }
-          "ANDROID_HOME=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "ANDROID_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Android JVM and Lint checks
-        if: ${{ !cancelled() && steps.android.outcome == 'success' }}
-        run: |
-          & .\gradlew.bat --no-daemon --console=plain :app:testDebugUnitTest :app:lint
-          exit $LASTEXITCODE
+          exit $result
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.wsl.outcome != 'skipped' }}
+        with:
+          name: dp-wsl-hostcheck-report
+          path: ${{ runner.temp }}/dppass-report-${{ github.run_id }}/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Report scope
         if: always()
         run: |
-          'Windows portable CI only; Linux full-hostcheck, native package, signing and physical-device acceptance are separate gates.' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          'DP Windows portable suite and WSL full hostcheck are distinct gates; signing and physical-device acceptance remain separate.' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
