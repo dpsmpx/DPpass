@@ -71,6 +71,48 @@ class ClashYamlTest {
     }
 
     @Test
+    fun yamlRootFlowAndIndentedBlockKeepIdentityAndIgnoreProviderPolicy() {
+        val proxy = "{name: T, type: trojan, server: 192.0.2.20, port: 443, password: test-password-1, sni: example.com}"
+        val canonical = PayloadDecoder.decode("proxies: [$proxy]".toByteArray(), "s", 10).valueOrNull()!!
+        for (text in listOf(
+            "{proxies: [$proxy], rules: ['MATCH,DIRECT']}",
+            "{'rules': ['MATCH,DIRECT'], 'proxies': [$proxy]}",
+            "--- {\"proxies\": [$proxy], rules: ['MATCH,DIRECT']}",
+            "# provider\n  proxies: [$proxy]\n  rules: ['MATCH,DIRECT']",
+        )) {
+            val result = PayloadDecoder.decode(text.toByteArray(), "s", 10)
+            assertEquals(canonical, result.valueOrNull())
+            assertTrue(result.diagnostics.any { it.code == DiagCode.SUBSCRIPTION_DIRECTIVE_IGNORED })
+            assertEquals(canonical, PayloadDecoder.decode(Base64.getEncoder().encode(text.toByteArray()), "s", 10).valueOrNull())
+        }
+    }
+
+    @Test
+    fun flowYamlRetainsPartialImportIndexesAndEntryLimit() {
+        val proxy = "{name: T, type: trojan, server: 192.0.2.20, port: 443, password: test-password-1, sni: example.com}"
+        val text = "{proxies: [{type: unknown}, $proxy, $proxy]}"
+        val result = PayloadDecoder.decode(text.toByteArray(), "s", 2)
+        assertEquals(listOf("proxies[1]"), result.valueOrNull()!!.paths)
+        assertEquals(2, result.diagnostics.count { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED })
+    }
+
+    @Test
+    fun flowYamlDoesNotFallbackFromJsonOrAcceptMixedDialectAndAliases() {
+        for (text in listOf(
+            "{\"proxies\": [],}", // malformed strict JSON, not an explicit YAML root
+            "{\"proxies\": [], rules: []}", // JSON-looking first key
+            "{proxies: [], proxies: []}",
+            "{proxies: &a [*a]}",
+            "{proxies: [], outbounds: []}",
+            "proxies: []\nendpoints: []",
+            "proxies: []\nformat: dppass",
+            "--- {proxies: []}\n--- {proxies: []}",
+        )) {
+            assertFalse(PayloadDecoder.decode(text.toByteArray(), "s", 10).isSuccess)
+        }
+    }
+
+    @Test
     fun jsonClashAndXrayHysteriaUseSamePipeline() {
         val clash = """{"proxies":[{"type":"trojan","name":"T","server":"192.0.2.20","port":443,"password":"test-password-1","sni":"example.com"}]}"""
         assertIs<ProtocolSpec.Trojan>(PayloadDecoder.decode(clash.toByteArray(), "s", 10).valueOrNull()!!.profiles.single().protocol)

@@ -61,6 +61,7 @@ object PayloadDecoder {
         if (text.isEmpty()) return Outcome.failure(DiagCode.SUBSCRIPTION_EMPTY, "подписка пуста")
         if (WireGuardImport.looksLike(text)) return WireGuardImport.conf(text, idPrefix, maxEntries)
         unsupportedFile(text)?.let { return it }
+        if (ClashYaml.looksLikeFlow(text)) return ClashYaml.decode(text, idPrefix, maxEntries)
         if (text.startsWith("{") || text.startsWith("[")) return document(text, idPrefix, maxEntries)
         if (looksLikeLinkList(text)) return links(text, idPrefix, maxEntries)
         if (ClashYaml.looksLike(text)) return ClashYaml.decode(text, idPrefix, maxEntries)
@@ -69,6 +70,7 @@ object PayloadDecoder {
         if (looksLikeLinkList(unwrapped)) return links(unwrapped, idPrefix, maxEntries)
         if (WireGuardImport.looksLike(unwrapped)) return WireGuardImport.conf(unwrapped, idPrefix, maxEntries)
         unsupportedFile(unwrapped)?.let { return it }
+        if (ClashYaml.looksLikeFlow(unwrapped)) return ClashYaml.decode(unwrapped, idPrefix, maxEntries)
         if (unwrapped.startsWith("{") || unwrapped.startsWith("[")) return document(unwrapped, idPrefix, maxEntries)
         if (ClashYaml.looksLike(unwrapped)) return ClashYaml.decode(unwrapped, idPrefix, maxEntries)
         return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "после base64 — неизвестный формат")

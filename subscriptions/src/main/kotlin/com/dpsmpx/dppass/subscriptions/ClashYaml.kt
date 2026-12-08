@@ -22,9 +22,21 @@ import java.io.StringReader
 
 /** YAML только как дерево данных: ни создания объектов, ни загрузки внешних providers. */
 internal object ClashYaml {
-    private val marker = Regex("""(?m)^(?:proxies|"proxies"|'proxies')\s*:""")
+    private val marker = Regex("""(?m)^[ \t]*(?:proxies|"proxies"|'proxies')[ \t]*:""")
+    private val yamlFlowStart = Regex("""^\{\s*(?:[A-Za-z_][A-Za-z0-9_-]*|'[^'\r\n]+')\s*:""")
+    private val flowProxyKey = Regex("""(?:\{|,)\s*(?:proxies|"proxies"|'proxies')\s*:""")
 
-    fun looksLike(text: String): Boolean = marker.containsMatchIn(text)
+    /** Explicit YAML spelling at the first key, or a YAML document
+     * marker, is required before a brace-root flow map is sent to YAML.
+     * A JSON-looking document is never retried after JSON parse failure. */
+    fun looksLikeFlow(text: String): Boolean {
+        val marked = text.startsWith("---") && text.getOrNull(3)?.isWhitespace() == true
+        val body = if (marked) text.substring(3).trimStart() else text
+        if (!body.startsWith("{")) return false
+        return (marked || yamlFlowStart.containsMatchIn(body)) && flowProxyKey.containsMatchIn(body)
+    }
+
+    fun looksLike(text: String): Boolean = looksLikeFlow(text) || marker.containsMatchIn(text)
 
     fun decode(text: String, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         val limits = ConfigLimits()
@@ -43,6 +55,9 @@ internal object ClashYaml {
             // Даже псевдонимы скаляров и merge-key не входят в контракт импорта.
             require(yaml.parse(StringReader(text)).none { it is AliasEvent })
             val nodes = mapping(requireNotNull(yaml.compose(StringReader(text))))
+            // Match the JSON dialect fence: never reinterpret mixed native,
+            // Xray or sing-box roots as Clash provider documents.
+            require(nodes.keys.none { it in setOf("format", "outbounds", "endpoints") })
             val proxies = nodes["proxies"] as? SequenceNode ?: throw IllegalArgumentException()
             require(proxies.tag == Tag.SEQ)
             val converted = proxies.value.take(maxEntries.coerceAtLeast(0)).map { node ->
