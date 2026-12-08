@@ -398,6 +398,10 @@ class ServiceProfilesDialog(
         }
         val inactive = s.profiles.filterNot { it.id == s.activeId }
         if (inactive.isNotEmpty()) {
+            actions += "Редактировать неактивный профиль" to {
+                val i = choose("Редактировать неактивный профиль", inactive.map { it.name })
+                if (i >= 0) editInactive(s, inactive[i].id)
+            }
             actions += "Переименовать неактивный профиль" to {
                 val i = choose("Переименовать неактивный профиль", inactive.map { it.name })
                 if (i >= 0 && confirm(PREPARE_PROFILE)) {
@@ -777,7 +781,29 @@ class ServiceProfilesDialog(
         }
     }
 
-    private fun group(s: ServiceProfileState, g: ServiceGroup) {
+    private fun editInactive(s: ServiceProfileState, profileId: String) {
+        val profile = s.profiles.singleOrNull { it.id == profileId && it.id != s.activeId } ?: return
+        val groups = profile.groups.filter { it.kind != ServiceKind.UNKNOWN }
+        val choices = listOf("Добавить группу", "Срок хранения наблюдений") + groups.map { it.name }
+        val i = choose(profile.name, choices, PREPARE_PROFILE)
+        when {
+            i < 0 -> return
+            i == 0 -> name("Добавить группу", "")?.let {
+                if (confirm(PREPARE_PROFILE)) save { editor.addGroup(s, profileId, it) }
+            }
+            i == 1 -> {
+                val minutes = listOf(1L, 60L, 1440L, 4320L, 10080L, 20160L, 43200L)
+                val labels = minutes.map { "$it мин" + if (it * 60_000L == profile.observationWindowMillis) " (текущий)" else "" }
+                val index = choose("Срок хранения наблюдений", labels, PREPARE_PROFILE)
+                if (index >= 0 && minutes[index] * 60_000L != profile.observationWindowMillis && confirm(PREPARE_PROFILE)) {
+                    save { editor.observationWindow(s, profileId, minutes[index] * 60_000L) }
+                }
+            }
+            else -> group(s, groups[i - 2], profileId)
+        }
+    }
+
+    private fun group(s: ServiceProfileState, g: ServiceGroup, profileId: String = s.activeId) {
         val name = JTextField(g.name, 32)
         val priority = JSpinner(SpinnerNumberModel(g.priority, 0, 100, 1))
         val strategy = JComboBox(arrayOf("Выключена", "Баланс", "Низкая задержка", "Стабильная передача", "Доступность")).apply {
@@ -808,9 +834,13 @@ class ServiceProfilesDialog(
                 val a = if (block.isSelected) ServiceAccess.BLOCK else ServiceAccess.KEEP_BASE_POLICY
                 val st = ServiceStrategy.entries[strategy.selectedIndex]
                 val text = rules.text
-                save { editor.editGroup(s, g.id, n, a, st, p, text) }
+                if (profileId == s.activeId || confirm(PREPARE_PROFILE)) {
+                    save { editor.editGroup(s, profileId, g.id, n, a, st, p, text) }
+                }
             }
-            2 -> if (confirm("Удалить группу и её правила?")) save { editor.removeGroup(s, g.id) }
+            2 -> if (confirm("Удалить группу и её правила?") && (profileId == s.activeId || confirm(PREPARE_PROFILE))) {
+                save { editor.removeGroup(s, profileId, g.id) }
+            }
         }
     }
 

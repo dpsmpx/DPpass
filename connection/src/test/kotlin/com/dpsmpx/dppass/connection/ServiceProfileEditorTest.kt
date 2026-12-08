@@ -462,6 +462,45 @@ class ServiceProfileEditorTest {
     }
 
     @Test
+    fun inactiveGroupEditsUseExplicitProfileIdentityWithoutSwitchingSelection() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val created = assertNotNull(e.create(start, "Draft", select = false).valueOrNull())
+        val target = created.profiles.last().id
+        val active = assertNotNull(e.active(created))
+        val added = assertNotNull(e.addGroup(created, target, "Draft group").valueOrNull())
+        val group = added.profiles.last().groups.last()
+        val edited = assertNotNull(
+            e.editGroup(
+                added, target, group.id, "Block", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 90, "domain=a.example",
+            ).valueOrNull(),
+        )
+        assertEquals(ServiceAccess.BLOCK, e.preview(edited, target, "domain=a.example")?.decision?.access)
+        assertEquals(ServiceAccess.KEEP_BASE_POLICY, e.preview(edited, "domain=a.example")?.decision?.access)
+        assertFalse(e.removeGroup(added, target, group.id).isSuccess)
+        assertFalse(e.removeGroup(edited, target, "games").isSuccess)
+        assertFalse(e.removeGroup(edited, edited.activeId, group.id).isSuccess)
+        assertFalse(e.addGroup(edited, "missing", "Invalid").isSuccess)
+        assertFalse(e.observationWindow(edited, target, 59_999L).isSuccess)
+        assertFalse(
+            e.editGroup(edited, target, "unknown", "Invalid", ServiceAccess.BLOCK, ServiceStrategy.OFF, 0, "domain=a.example").isSuccess,
+        )
+        assertEquals(edited, service.state().valueOrNull())
+        val window = assertNotNull(e.observationWindow(edited, target, 60_000L).valueOrNull())
+        assertEquals(60_000L, window.profiles.last().observationWindowMillis)
+        val removed = assertNotNull(e.removeGroup(window, target, group.id).valueOrNull())
+        assertEquals(created.profiles.last().groups, removed.profiles.last().groups)
+        assertEquals(active, e.active(removed))
+        assertEquals(created.activeId, removed.activeId)
+        assertEquals(created.revision + 4, removed.revision)
+        assertEquals(removed, ServiceProfiles(blobs, clock).state().valueOrNull())
+    }
+
+    @Test
     fun invalidSelectorsDoNotSilentlyNormalize() {
         for (text in listOf(
             "ip=203.0.113.4/24", "domain=Example.org", "port=0", "protocol=icmp",
