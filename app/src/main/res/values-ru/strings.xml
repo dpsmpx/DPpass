@@ -1540,4 +1540,13 @@
     <string name="personal_vpn_relay_probe_result">HTTPS %1$d мс · своя роль: %2$s · вторая сторона: %3$s</string>
     <string name="personal_vpn_relay_probe_attached">подключена</string>
     <string name="personal_vpn_relay_probe_waiting">не подключена</string>
+    <string name="portable_export_vpn_prior">Включить контекстную модель VPN (опционально)</string>
+    <string name="portable_export_root_prior">Включить контекстную модель ROOT Socket (опционально)</string>
+    <string name="portable_import_vpn_prior">Восстановить контекстную модель VPN</string>
+    <string name="portable_import_root_prior">Восстановить контекстную модель ROOT Socket</string>
+    <string name="portable_context_prior_unavailable">Нет свежих совместимых контекстов с локальным обучением.</string>
+    <string name="portable_context_prior_export_failed">Архив не экспортирован. Возможно, выбранная модель недоступна или устарела.</string>
+    <string name="portable_context_prior_review">Свежих контекстов: %1$d из %2$d. Восстановление только в отсутствующую модель при отключённом сеансе. Импортированные веса ослабляются до 25%% и используются после четырёх местных наблюдений в том же контексте до истечения срока. История, согласия и сетевой режим не переносятся. Существующие файлы не заменяются.</string>
+    <string name="portable_context_prior_done">Контекстная модель восстановлена. Сетевой режим не изменён.</string>
+    <string name="portable_context_prior_failed">Модель не восстановлена: существующий файл, устаревшие веса или ошибка хранения.</string>
 </resources>

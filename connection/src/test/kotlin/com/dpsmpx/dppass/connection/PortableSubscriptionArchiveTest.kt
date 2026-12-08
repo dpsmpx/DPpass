@@ -137,7 +137,7 @@ class PortableSubscriptionArchiveTest {
                     root.fields - setOf("vpn_context_prior", "root_socket_context_prior"),
                     root.fields + ("version" to Json.num(5)),
                     root.fields + ("vpn_context_prior" to r),
-                    root.fields + ("vpn_context_prior" to com.dpsmpx.dppass.core.JsonObject(v.fields + ("seed" to Json.str("private")))),
+                    root.fields + ("vpn_context_prior" to com.dpsmpx.dppass.core.JsonObject(v.fields + ("seed" to com.dpsmpx.dppass.core.JsonString("private")))),
                 )) assertIs<Outcome.Failure>(PortableSubscriptionArchive.inspect(reseal(bad), password))
                 val future = assertNotNull(PortableSubscriptionArchive.inspect(reseal(root.fields +
                     ("vpn_context_prior" to prior(vpn, 1001))), password).valueOrNull())
