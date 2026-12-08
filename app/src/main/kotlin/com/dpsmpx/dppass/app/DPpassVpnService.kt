@@ -576,7 +576,7 @@ class DPpassVpnService : VpnService() {
                     else {
                         session = owned
                         TunnelState.setIfCurrent(before, TunnelStatus.Connected(
-                            connected.profileId, getString(R.string.personal_vpn_client_title),
+                            connected.profileId, getString(R.string.personal_vpn_client_direct_active),
                             graph.core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
                         ))
                     }

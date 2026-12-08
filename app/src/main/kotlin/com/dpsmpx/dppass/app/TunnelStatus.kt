@@ -47,6 +47,18 @@ sealed interface TunnelStatus {
     val busy: Boolean get() = this is Connecting || this is Connected || (this is Failed && (trafficBlocked || rootCleanupPending))
 }
 
+/** Personal client UI uses the actual service state, not the draft state.
+ * Failed requires explicit stop even when no TUN block was reported. */
+internal data class PersonalVpnClientControls(val canConnect: Boolean, val canDisconnect: Boolean) {
+    companion object {
+        fun forStatus(status: TunnelStatus) = PersonalVpnClientControls(
+            canConnect = status == TunnelStatus.Idle,
+            canDisconnect = status is TunnelStatus.Connecting ||
+                status is TunnelStatus.Connected || status is TunnelStatus.Failed,
+        )
+    }
+}
+
 /** Destruction only publishes a final state after its cleanup result is known. */
 internal fun statusAfterServiceDestruction(
     previous: TunnelStatus,

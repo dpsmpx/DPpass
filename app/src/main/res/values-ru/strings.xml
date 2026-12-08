@@ -1420,6 +1420,7 @@
     <string name="personal_vpn_confirm_key">Перед подтверждением сравните публичный ключ целиком с клиентским устройством:\n%1$s</string>
     <string name="personal_vpn_unavailable">Хранилище не готово или выполняется другая защищённая операция.</string>
     <string name="personal_vpn_client_title">Подготовить клиент</string>
+    <string name="personal_vpn_client_status_title">Состояние подключения клиента</string>
     <string name="personal_vpn_client_note">Создайте локальный ключ клиента, передайте владельцу только публичный ключ и вставьте публичное назначение. Черновик хранится в памяти экрана, пока явно не сохранена проверенная пара. Сервер не запускается.</string>
     <string name="personal_vpn_generate_client">Создать ключ клиента</string>
     <string name="personal_vpn_assignment">Публичное назначение клиента</string>

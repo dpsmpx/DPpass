@@ -20,6 +20,23 @@ class TunnelStatusTest {
     }
 
     @Test
+    fun personalClientControlsRequireIdleAndAllowExplicitStopAfterFailure() {
+        val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test")
+        val expected = listOf(
+            TunnelStatus.Idle to PersonalVpnClientControls(true, false),
+            TunnelStatus.Connecting(null) to PersonalVpnClientControls(false, true),
+            TunnelStatus.Connected(ProfileId("a"), "DIRECT", 0) to PersonalVpnClientControls(false, true),
+            TunnelStatus.Connected(ProfileId("a"), "RELAY", 0) to PersonalVpnClientControls(false, true),
+            TunnelStatus.Stopping to PersonalVpnClientControls(false, false),
+            TunnelStatus.Failed(reason) to PersonalVpnClientControls(false, true),
+            TunnelStatus.Failed(reason, trafficBlocked = true) to PersonalVpnClientControls(false, true),
+        )
+        expected.forEach { (status, controls) ->
+            assertEquals(controls, PersonalVpnClientControls.forStatus(status))
+        }
+    }
+
+    @Test
     fun rootCleanupFailureRequiresDisconnectWithoutClaimingTunBlock() {
         val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "ROOT cleanup failed")
         val pending = TunnelStatus.Failed(reason, rootCleanupPending = true)

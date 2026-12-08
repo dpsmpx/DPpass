@@ -57,28 +57,31 @@ def artifact_digest(path):
     This is not a signature check or proof of the installed package.
     """
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
-    with os.fdopen(fd, "rb") as stream:
-        before = os.fstat(stream.fileno())
+    try:
+        before = os.fstat(fd)
         if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_ARTIFACT_BYTES:
             raise ValueError("invalid artifact file")
-        digest = hashlib.sha256()
-        remaining = before.st_size
-        while remaining:
-            block = stream.read(min(HASH_BLOCK_BYTES, remaining))
-            if not block:
-                raise ValueError("artifact shortened during read")
-            digest.update(block)
-            remaining -= len(block)
-        if stream.read(1):
-            raise ValueError("artifact grew during read")
-        after = os.fstat(stream.fileno())
-        current = os.stat(path)
-        def identity(info):
-            return (info.st_dev, info.st_ino, info.st_size,
-                    info.st_mtime_ns, info.st_ctime_ns)
-        if identity(before) != identity(after) or identity(after) != identity(current):
-            raise ValueError("artifact changed during read")
-        return digest.hexdigest()
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            digest = hashlib.sha256()
+            remaining = before.st_size
+            while remaining:
+                block = stream.read(min(HASH_BLOCK_BYTES, remaining))
+                if not block:
+                    raise ValueError("artifact shortened during read")
+                digest.update(block)
+                remaining -= len(block)
+            if stream.read(1):
+                raise ValueError("artifact grew during read")
+            after = os.fstat(fd)
+            current = os.stat(path)
+            def identity(info):
+                return (info.st_dev, info.st_ino, info.st_size,
+                        info.st_mtime_ns, info.st_ctime_ns)
+            if identity(before) != identity(after) or identity(after) != identity(current):
+                raise ValueError("artifact changed during read")
+            return digest.hexdigest()
+    finally:
+        os.close(fd)
 
 
 def artifact_digests(paths):

@@ -149,3 +149,11 @@ Files must be nonempty regular files (up to 4 GiB each); read in bounded
 blocks, with metadata checked across the read. No archive extraction,
 execution, network access or paths in the output. The original manual
 template and journal commands remain supported.
+
+## Client connection state (B5.37)
+
+The developer client screen displays the service's current connection
+state even before loading a local pair. DIRECT and RELAY are runtime
+labels, not field-acceptance evidence. Verify status during recovery
+and explicit stop, including blocked failure; connect/import controls
+are disabled outside Idle without recreating the draft fields.

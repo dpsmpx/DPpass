@@ -1391,6 +1391,7 @@
     <string name="personal_vpn_confirm_key">Compare the entire public key with the client device before approving:\n%1$s</string>
     <string name="personal_vpn_unavailable">Storage is not ready or another protected operation is active.</string>
     <string name="personal_vpn_client_title">Prepare a client</string>
+    <string name="personal_vpn_client_status_title">Client connection status</string>
     <string name="personal_vpn_client_note">Generate a local client key, send only its public key to the owner, and paste the public assignment. The draft stays in screen memory unless the verified pair is explicitly saved. No server is started.</string>
     <string name="personal_vpn_generate_client">Generate client key</string>
     <string name="personal_vpn_assignment">Public client assignment</string>

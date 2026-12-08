@@ -17,6 +17,7 @@ import com.dpsmpx.dppass.app.TunnelState
 import com.dpsmpx.dppass.app.PersonalVpnAndroidService
 import com.dpsmpx.dppass.app.MainActivity
 import com.dpsmpx.dppass.app.PersonalVpnClientStartTickets
+import com.dpsmpx.dppass.app.PersonalVpnClientControls
 import com.dpsmpx.dppass.app.AppGraph
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
@@ -31,6 +32,9 @@ import kotlinx.coroutines.withContext
  * Explicit reset or dropping the screen discards it; no automatic connection. */
 internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null) : SubScreen(host, R.string.personal_vpn_client_title) {
     private val panel = Ui.column(context, 12)
+    private var statusLabel: android.widget.TextView? = null
+    private var disconnectButton: View? = null
+    private val idleControls = mutableListOf<View>()
     private var identity: PersonalVpnIdentity? = null
     private var pendingBundle = initialBundle
     private var visible = false
@@ -71,15 +75,45 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
         refreshJob = null
         generating = false
         panel.removeAllViews()
+        statusLabel = null
+        disconnectButton = null
+        idleControls.clear()
     }
 
     override fun render(status: TunnelStatus) {
-        // Input fields remain attached while network status updates.
+        if (!visible) return
+        val controls = PersonalVpnClientControls.forStatus(status)
+        statusLabel?.text = when (status) {
+            TunnelStatus.Idle -> context.getString(R.string.status_off)
+            is TunnelStatus.Connecting -> status.profileName ?: context.getString(R.string.status_connecting)
+            is TunnelStatus.Connected -> status.profileName + "\n" + context.getString(R.string.status_connected)
+            TunnelStatus.Stopping -> context.getString(R.string.status_stopping)
+            is TunnelStatus.Failed -> context.getString(R.string.status_failed) +
+                if (status.trafficBlocked) "\n" + context.getString(R.string.status_blocked) else ""
+        }
+        disconnectButton?.isEnabled = controls.canDisconnect
+        idleControls.forEach { it.isEnabled = controls.canConnect && !generating }
     }
 
     private fun drawClient() {
         if (!visible) return
         panel.removeAllViews()
+        statusLabel = null
+        disconnectButton = null
+        idleControls.clear()
+        if (PersonalVpnAndroidService.enabled(context)) {
+            panel.addView(Ui.card(context).apply {
+                addView(Ui.text(context, R.style.Text_DPpass_Secondary,
+                    context.getString(R.string.personal_vpn_client_status_title)))
+                addView(Ui.text(context, R.style.Text_DPpass_Body).also { statusLabel = it }, Ui.matchWidth())
+                addView(Ui.button(context, R.string.action_disconnect, Ui.Style.OUTLINE).apply {
+                    disconnectButton = this
+                    setOnClickListener {
+                        if (PersonalVpnClientControls.forStatus(TunnelState.status.value).canDisconnect) host.disconnect()
+                    }
+                }, Ui.matchWidth())
+            }, Ui.matchWidth())
+        }
         panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_note)))
         val client = identity
         if (client == null) {
@@ -91,6 +125,7 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
                 isEnabled = !generating
                 setOnClickListener { loadPair() }
             }, Ui.matchWidth())
+            render(TunnelState.status.value)
             return
         }
         panel.addView(Ui.card(context).apply {
@@ -112,18 +147,16 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
         }, Ui.matchWidth())
         if (PersonalVpnAndroidService.enabled(context)) {
             panel.addView(Ui.button(context, R.string.personal_vpn_client_connect, Ui.Style.PRIMARY).apply {
+                idleControls.add(this)
                 setOnClickListener { confirmConnect() }
             }, Ui.matchWidth())
             panel.addView(Ui.button(context, R.string.personal_vpn_relay_connect, Ui.Style.OUTLINE).apply {
+                idleControls.add(this)
                 setOnClickListener { confirmConnect(relayOnly = true) }
             }, Ui.matchWidth())
             panel.addView(Ui.button(context, R.string.personal_vpn_bundle_import, Ui.Style.OUTLINE).apply {
+                idleControls.add(this)
                 setOnClickListener { importBundle() }
-            }, Ui.matchWidth())
-            panel.addView(Ui.button(context, R.string.action_disconnect, Ui.Style.OUTLINE).apply {
-                setOnClickListener {
-                    if (TunnelState.status.value.busy || TunnelState.status.value is TunnelStatus.Failed) host.disconnect()
-                }
             }, Ui.matchWidth())
         }
         panel.addView(Ui.button(context, R.string.personal_vpn_refresh_pair, Ui.Style.OUTLINE).apply {
@@ -154,6 +187,7 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
                     }.show())
             }
         }, Ui.matchWidth())
+        render(TunnelState.status.value)
     }
 
     private fun importBundle(initialText: String? = null) {
@@ -282,7 +316,9 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
                 val recoveryRaw = recovery.text.toString()
                 recovery.text.clear()
                 token.text.clear()
-                if (!visible || generating || epoch != before || identity !== client) return@setPositiveButton
+                if (!visible || generating || epoch != before || identity !== client ||
+                    !PersonalVpnClientControls.forStatus(TunnelState.status.value).canConnect
+                ) return@setPositiveButton
                 if (relayOnly) {
                     val options = PersonalVpnClientStartTickets.RelayOptions.create(address, Secret(raw), persistent.isChecked, directFirst.isChecked,
                         recoveryRaw.takeIf { it.isNotEmpty() }?.let(::Secret), returnDirect = returnDirect.isChecked)
