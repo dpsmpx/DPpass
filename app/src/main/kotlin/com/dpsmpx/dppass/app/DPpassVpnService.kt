@@ -924,12 +924,7 @@ class DPpassVpnService : VpnService() {
         }
         val persistent = if (options.persistent) PersonalVpnRelayPersistent.createBound(
             options.origin, options.capability,
-            { host ->
-                if (!live()) throw IOException("physical network changed")
-                val address = physical.getAllByName(host).firstOrNull() ?: throw IOException("relay DNS unavailable")
-                if (!live()) throw IOException("physical network changed")
-                address
-            },
+            { host -> PersonalVpnPhysicalNetwork.resolveRelayOrigin(physical, host, ::live) },
             {
                 if (!live()) throw IOException("physical network changed")
                 val socket = physical.socketFactory.createSocket()

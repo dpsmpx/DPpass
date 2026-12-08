@@ -439,6 +439,20 @@ jobs:
           name: android-screen-test-results
           path: app/build/test-results/testDebugUnitTest/*.xml
           if-no-files-found: warn
+      - name: Record complete Android Lint findings
+        if: always()
+        shell: bash
+        run: |
+          report=app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          if [[ -f "$report" ]]; then
+            grep -E 'Error:|Warning:|errors, [0-9]+ warnings' "$report" || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-lint-text-report
+          path: app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          if-no-files-found: warn
       - name: Prepare reviewable Kotlin formatting patch after failed hostcheck
         if: ${{ failure() && !cancelled() }}
         shell: bash
@@ -449,7 +463,11 @@ jobs:
           else
             echo "::warning::Formatter did not fully complete; inspect the patch and logs"
           fi
-          git diff --binary -- '*.kt' '*.kts' > "$RUNNER_TEMP/ktlint-format.patch"
+          git diff --no-color --no-ext-diff --binary -- '*.kt' '*.kts' > "$RUNNER_TEMP/ktlint-format.patch"
+          # Emit a delimited, read-only patch for review via the job log as well as the ZIP.
+          echo 'DPPASS_KTLINT_PATCH_BEGIN'
+          cat "$RUNNER_TEMP/ktlint-format.patch"
+          echo 'DPPASS_KTLINT_PATCH_END'
       - uses: actions/upload-artifact@v4
         if: ${{ failure() && !cancelled() }}
         with:

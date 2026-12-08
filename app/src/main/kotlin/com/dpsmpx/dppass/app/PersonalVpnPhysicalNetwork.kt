@@ -51,12 +51,7 @@ internal class PersonalVpnPhysicalNetwork private constructor(
         return connection
     }
 
-    fun resolveRelay(host: String): InetAddress {
-        if (!current()) throw IOException("physical network changed")
-        val address = network.getAllByName(host).firstOrNull() ?: throw IOException("relay DNS unavailable")
-        if (!current()) throw IOException("physical network changed")
-        return address
-    }
+    fun resolveRelay(host: String): InetAddress = resolveRelayOrigin(network, host, ::current)
 
     fun relaySocket(): Socket {
         if (!current()) throw IOException("physical network changed")
@@ -105,6 +100,15 @@ internal class PersonalVpnPhysicalNetwork private constructor(
     }
 
     companion object {
+        /** D-196: only the configured relay origin, on the pinned physical
+         * network. Never use this for application or tunnel DNS. */
+        fun resolveRelayOrigin(network: Network, host: String, current: () -> Boolean): InetAddress {
+            if (!current()) throw IOException("physical network changed")
+            val address = network.getAllByName(host).firstOrNull() ?: throw IOException("relay DNS unavailable")
+            if (!current()) throw IOException("physical network changed")
+            return address
+        }
+
         fun wifiAddress(manager: ConnectivityManager): String? = try {
             val network = manager.activeNetwork
             val caps = network?.let { manager.getNetworkCapabilities(it) }

@@ -309,7 +309,7 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
 
     private fun askLabStart(imported: PersonalVpnServerBundle.Preview? = null) {
         if (!shown || working || PersonalVpnProcessHost.state.value.id != null) return
-        val port = Ui.field(context, R.string.personal_vpn_port, InputType.TYPE_CLASS_NUMBER).apply { setText(imported?.assignment?.port?.toString() ?: "51820"); isEnabled = imported == null }
+        val port = Ui.field(context, R.string.personal_vpn_port, InputType.TYPE_CLASS_NUMBER).apply { setText((imported?.assignment?.port ?: 51820).toString()); isEnabled = imported == null }
         val dns = Ui.field(context, R.string.personal_vpn_dns).apply {
             setText(imported?.assignment?.dnsIpv4.orEmpty())
             isEnabled = imported == null
@@ -459,7 +459,7 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
     private fun askAssignment(clientKey: String) {
         if (!shown || working) return
         val endpoint = Ui.field(context, R.string.personal_vpn_endpoint)
-        val port = Ui.field(context, R.string.personal_vpn_port, InputType.TYPE_CLASS_NUMBER).apply { setText("51820") }
+        val port = Ui.field(context, R.string.personal_vpn_port, InputType.TYPE_CLASS_NUMBER).apply { setText(51820.toString()) }
         val dns = Ui.field(context, R.string.personal_vpn_dns)
         val body = Ui.column(context, 12).apply {
             addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_draft_note)))

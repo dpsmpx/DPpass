@@ -28,4 +28,10 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # Avoid restoring a partial JVM-only dependency cache into Android tests.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            **/libs.versions.toml
+            .github/workflows/byedpi-quality.yml
       - run: bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests com.dpsmpx.dppass.app.ByeDpiQualityTest
