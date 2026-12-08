@@ -77,12 +77,12 @@ class RootHotspotServiceCoordinatorTest {
         override fun verifyReady() = healthy
     }
 
-    private class Fixture {
+    private class Fixture(admission: () -> AutoCloseable? = { AutoCloseable {} }) {
         val owner = RootHotspotServiceOwner()
         val worker = Worker()
         val statuses = mutableListOf<RootHotspotServiceOwner.Snapshot>()
         lateinit var runtime: Runtime
-        val host = RootHotspotServiceCoordinator(owner, worker, { statuses.add(it) })
+        val host = RootHotspotServiceCoordinator(owner, worker, { statuses.add(it) }, admission = admission)
         fun start() = host.start(RootHotspotAdmission.Mode.VPN) { Runtime(it).also { runtime = it } }
         fun request() = checkNotNull(host.snapshot().request)
     }
@@ -227,6 +227,56 @@ class RootHotspotServiceCoordinatorTest {
         f.worker.next()
         assertEquals(2, f.runtime.stops)
         assertEquals(RootHotspotServiceOwner.State.IDLE, f.statuses.last().state)
+    }
+
+    @Test fun tunnelStartingBeforeQueuedHotspotRefusesBeforeFactory() {
+        val gate = StorageRecoveryGate()
+        val f = Fixture { gate.acquireRootHotspot(TunnelStatus.Idle) }
+        assertTrue(f.start())
+        assertTrue(gate.acquireTunnel())
+        f.worker.next()
+        assertEquals(RootHotspotServiceOwner.State.IDLE, f.host.snapshot().state)
+        assertTrue(f.statuses.none { it.state == RootHotspotServiceOwner.State.STARTING })
+        assertTrue(f.worker.timers.isEmpty())
+        gate.releaseTunnel()
+        assertTrue(f.start())
+        f.worker.next()
+        assertEquals(1, f.runtime.starts)
+        assertFalse(gate.acquireTunnel())
+        assertTrue(f.host.stop(f.request()))
+        f.worker.next()
+        assertTrue(gate.acquireTunnel())
+        gate.releaseTunnel()
+    }
+
+    @Test fun pendingCleanupKeepsProcessPermitUntilPositiveRetirement() {
+        val gate = StorageRecoveryGate()
+        val f = Fixture { gate.acquireRootHotspot(TunnelStatus.Idle) }
+        assertTrue(f.start())
+        f.worker.next()
+        assertFalse(gate.acquireTunnel())
+        val request = f.request()
+        f.runtime.stopOk = false
+        assertTrue(f.host.stop(request))
+        f.worker.next()
+        assertEquals(RootHotspotServiceOwner.State.CLEANUP_PENDING, f.host.snapshot().state)
+        assertFalse(gate.acquireTunnel())
+        assertFalse(gate.begin(TunnelStatus.Idle))
+        f.runtime.stopOk = true
+        assertTrue(f.host.stop(request))
+        f.worker.next()
+        assertTrue(gate.acquireTunnel())
+        gate.releaseTunnel()
+    }
+
+    @Test fun sideEffectFreeRefusalReleasesPermitWithoutTimer() {
+        val gate = StorageRecoveryGate()
+        val f = Fixture { gate.acquireRootHotspot(TunnelStatus.Idle) }
+        assertTrue(f.host.start(RootHotspotAdmission.Mode.VPN) { RootHotspotUnstartedRuntime })
+        f.worker.next()
+        assertTrue(f.worker.timers.isEmpty())
+        assertTrue(gate.acquireTunnel())
+        gate.releaseTunnel()
     }
 
     @Test fun rejectedStopRetainsExactOwnerForRetry() {

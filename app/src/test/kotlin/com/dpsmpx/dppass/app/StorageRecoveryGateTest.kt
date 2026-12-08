@@ -6,6 +6,8 @@ import com.dpsmpx.dppass.diagnostics.Outcome
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class StorageRecoveryGateTest {
@@ -106,6 +108,45 @@ class StorageRecoveryGateTest {
         gate.releasePersonalVpnServer()
         assertTrue(gate.acquireArchiveImport(TunnelStatus.Idle))
         gate.releaseArchiveImport()
+    }
+
+    @Test fun hotspotPermitExcludesAllOtherOwnersAndResetUntilExactRelease() {
+        val gate = StorageRecoveryGate()
+        assertTrue(gate.acquireTunnel())
+        assertNull(gate.acquireRootHotspot(TunnelStatus.Idle))
+        gate.releaseTunnel()
+        assertNull(gate.acquireRootHotspot(TunnelStatus.Stopping))
+        val first = assertNotNull(gate.acquireRootHotspot(TunnelStatus.Idle))
+        assertNull(gate.acquireRootHotspot(TunnelStatus.Idle))
+        assertFalse(gate.acquireTunnel())
+        assertFalse(gate.acquirePersonalVpn())
+        assertFalse(gate.acquirePersonalVpnClient())
+        assertFalse(gate.acquirePersonalVpnServer())
+        assertFalse(gate.acquireArchiveImport(TunnelStatus.Idle))
+        assertFalse(gate.begin(TunnelStatus.Idle))
+        first.close()
+        val second = assertNotNull(gate.acquireRootHotspot(TunnelStatus.Idle))
+        first.close()
+        assertFalse(gate.acquireTunnel())
+        second.close()
+        assertTrue(gate.acquireTunnel())
+        gate.releaseTunnel()
+        assertTrue(gate.begin(TunnelStatus.Idle))
+        assertNull(gate.acquireRootHotspot(TunnelStatus.Idle))
+    }
+
+    @Test fun hotspotCannotOverlapArchiveOrPersonalVpn() {
+        val gate = StorageRecoveryGate()
+        assertTrue(gate.acquireArchiveImport(TunnelStatus.Idle))
+        assertNull(gate.acquireRootHotspot(TunnelStatus.Idle))
+        gate.releaseArchiveImport()
+        assertTrue(gate.acquirePersonalVpnServer())
+        assertNull(gate.acquireRootHotspot(TunnelStatus.Idle))
+        gate.releasePersonalVpnServer()
+        assertTrue(gate.acquirePersonalVpnClient())
+        assertNull(gate.acquireRootHotspot(TunnelStatus.Idle))
+        gate.releasePersonalVpnClient()
+        assertNotNull(gate.acquireRootHotspot(TunnelStatus.Idle)).close()
     }
 
     @Test fun stoppingAndBlockedFailureCannotReset() {

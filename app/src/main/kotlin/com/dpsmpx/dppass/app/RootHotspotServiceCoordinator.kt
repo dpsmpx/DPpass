@@ -14,6 +14,7 @@ internal class RootHotspotServiceCoordinator(
     private val worker: ScheduledExecutorService,
     private val publish: (RootHotspotServiceOwner.Snapshot) -> Unit,
     intervalMillis: Long = 10_000,
+    private val admission: () -> AutoCloseable? = { AutoCloseable {} },
 ) {
     private val monitor = Any()
     private var queuedStart = false
@@ -48,7 +49,7 @@ internal class RootHotspotServiceCoordinator(
         return try {
             worker.execute {
                 try {
-                    val result = owner.startAtEpoch(mode, expectedIdleEpoch) { request ->
+                    val result = owner.startAtEpoch(mode, expectedIdleEpoch, admission) { request ->
                         report() // STARTING, before runtime construction or AP dispatch
                         factory(request)
                     }

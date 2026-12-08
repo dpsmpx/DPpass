@@ -18,7 +18,7 @@ internal class RootHotspotServiceOwner {
     enum class State { IDLE, STARTING, READY, STOPPING, CLEANUP_PENDING }
     enum class Result { READY, REFUSED, BUSY, STALE, CANCEL_REQUESTED, STOPPED, CLEANUP_PENDING }
     data class Snapshot(val state: State, val request: RootHotspotLifecycle.Request?)
-    private class Owner(val request: RootHotspotLifecycle.Request) {
+    private class Owner(val request: RootHotspotLifecycle.Request, val permit: AutoCloseable) {
         var runtime: Runtime? = null
         var cancel = false
         var checking = false
@@ -46,12 +46,22 @@ internal class RootHotspotServiceOwner {
         mode: RootHotspotAdmission.Mode,
         expectedIdleEpoch: Long?,
         factory: (RootHotspotLifecycle.Request) -> Runtime,
+    ): Result = startAtEpoch(mode, expectedIdleEpoch, { AutoCloseable {} }, factory)
+
+    /** Admission is a nonblocking process permit, not platform proof.
+     * It must never call back into the owner. Its exact close is nonthrowing. */
+    fun startAtEpoch(
+        mode: RootHotspotAdmission.Mode,
+        expectedIdleEpoch: Long?,
+        admission: () -> AutoCloseable?,
+        factory: (RootHotspotLifecycle.Request) -> Runtime,
     ): Result {
         val operation = synchronized(monitor) {
             if (owner != null) return Result.BUSY
             if (expectedIdleEpoch != null && expectedIdleEpoch != generation) return Result.STALE
             check(generation < Long.MAX_VALUE)
-            Owner(RootHotspotLifecycle.Request(++generation, mode)).also {
+            val permit = admission() ?: return Result.REFUSED
+            Owner(RootHotspotLifecycle.Request(++generation, mode), permit).also {
                 owner = it
                 state = State.STARTING
             }
@@ -223,7 +233,12 @@ internal class RootHotspotServiceOwner {
 
     private fun finish(operation: Owner, next: State) = synchronized(monitor) {
         check(owner === operation)
-        if (next == State.IDLE) owner = null
+        if (next == State.IDLE) {
+            // Only confirmed retirement or a side-effect-free refusal may
+            // release admission. CLEANUP_PENDING retains the exact permit.
+            operation.permit.close()
+            owner = null
+        }
         state = next
     }
 }

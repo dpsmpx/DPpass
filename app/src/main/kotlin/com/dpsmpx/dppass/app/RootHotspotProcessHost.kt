@@ -18,6 +18,7 @@ internal object RootHotspotProcessHost {
         RootHotspotServiceCoordinator(
             processRootHotspotServiceOwner,
             RootHotspotServiceCoordinator.processWorker(), { state.value = it },
+            admission = { AppGraph.storageRecovery.acquireRootHotspot(TunnelState.snapshot().status) },
         )
     }
 }
