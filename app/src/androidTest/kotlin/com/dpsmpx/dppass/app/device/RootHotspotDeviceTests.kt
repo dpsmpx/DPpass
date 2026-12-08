@@ -76,7 +76,11 @@ object RootHotspotDeviceTests : DeviceSuite {
                                     return com.dpsmpx.dppass.app.RootHotspotLifecycle.StartResult.READY
                                 }
                                 override fun snapshot() = com.dpsmpx.dppass.app.RootHotspotLifecycle.Snapshot(
-                                    if (ready) com.dpsmpx.dppass.app.RootHotspotLifecycle.State.READY else com.dpsmpx.dppass.app.RootHotspotLifecycle.State.IDLE,
+                                    if (ready) {
+                                        com.dpsmpx.dppass.app.RootHotspotLifecycle.State.READY
+                                    } else {
+                                        com.dpsmpx.dppass.app.RootHotspotLifecycle.State.IDLE
+                                    },
                                     if (ready) com.dpsmpx.dppass.app.RootHotspotAdmission.Session(request.generation, 1, mode) else null,
                                 )
                                 override fun verifyReady() = ready

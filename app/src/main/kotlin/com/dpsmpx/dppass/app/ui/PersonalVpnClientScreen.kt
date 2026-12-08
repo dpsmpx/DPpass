@@ -43,7 +43,10 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
     private var qr: AlertDialog? = null
     private var refreshDialog: AlertDialog? = null
     private var refreshJob: Job? = null
-    private val assignment = Ui.field(context, R.string.personal_vpn_assignment, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
+    private val assignment = Ui.field(
+        context, R.string.personal_vpn_assignment,
+        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+    ).apply {
         filters = arrayOf(InputFilter.LengthFilter(2048))
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         isSingleLine = false
@@ -313,15 +316,24 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
             return
         }
         val before = epoch
-        val origin = Ui.field(context, if (relayOnly) R.string.personal_vpn_relay_origin else R.string.personal_vpn_broker_origin, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI).apply {
+        val origin = Ui.field(
+            context, if (relayOnly) R.string.personal_vpn_relay_origin else R.string.personal_vpn_broker_origin,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+        ).apply {
             filters = arrayOf(InputFilter.LengthFilter(2048))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
-        val token = Ui.field(context, if (relayOnly) R.string.personal_vpn_relay_token else R.string.personal_vpn_broker_token, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+        val token = Ui.field(
+            context, if (relayOnly) R.string.personal_vpn_relay_token else R.string.personal_vpn_broker_token,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        ).apply {
             filters = arrayOf(InputFilter.LengthFilter(43))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
-        val recovery = Ui.field(context, R.string.personal_vpn_relay_recovery_token, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+        val recovery = Ui.field(
+            context, R.string.personal_vpn_relay_recovery_token,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        ).apply {
             filters = arrayOf(InputFilter.LengthFilter(43))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
@@ -340,7 +352,12 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
             recovery.text.toString().takeIf { it.isNotEmpty() }?.let(::Secret)
         }
         val fields = Ui.column(context, 8)
-        fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_client_connect_note, expected.endpoint, expected.port)))
+        fields.addView(
+            Ui.text(
+                context, R.style.Text_DPpass_Secondary,
+                context.getString(R.string.personal_vpn_client_connect_note, expected.endpoint, expected.port),
+            ),
+        )
         val persistent = android.widget.CheckBox(context).apply {
             text = context.getString(R.string.personal_vpn_relay_persistent)
         }
@@ -367,7 +384,12 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
                 ),
             )
         }
-        fields.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(if (relayOnly) R.string.personal_vpn_relay_note else R.string.personal_vpn_client_auto_refresh_note)))
+        fields.addView(
+            Ui.text(
+                context, R.style.Text_DPpass_Secondary,
+                context.getString(if (relayOnly) R.string.personal_vpn_relay_note else R.string.personal_vpn_client_auto_refresh_note),
+            ),
+        )
         fields.addView(origin, Ui.matchWidth())
         fields.addView(token, Ui.matchWidth())
         if (relayOnly) {
@@ -628,7 +650,10 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
                         is Outcome.Failure -> host.problem(context.getString(R.string.personal_vpn_make_config), result.errors.first())
                         is Outcome.Success -> {
                             qr?.dismiss()
-                            qr = PersonalVpnQr.show(context, R.string.personal_vpn_make_config, R.string.personal_vpn_secret_qr_note, result.value.payload.reveal())
+                            qr = PersonalVpnQr.show(
+                                context, R.string.personal_vpn_make_config, R.string.personal_vpn_secret_qr_note,
+                                result.value.payload.reveal(),
+                            )
                         }
                     }
                 }.show(),

@@ -40,7 +40,11 @@ class PersonalVpnClientPairStore(private val blobs: EncryptingBlobStore) {
         return try {
             if (raw.size !in 1..8192) return invalid()
             val root = Json.parse(raw.decodeToString(throwOnInvalidSequence = true)) as JsonObject
-            if (root.fields.keys != setOf("format", "identity", "assignment") || root["format"] != JsonString("dppass.personal-vpn-client-pair.v1")) return invalid()
+            if (root.fields.keys != setOf("format", "identity", "assignment") ||
+                root["format"] != JsonString("dppass.personal-vpn-client-pair.v1")
+            ) {
+                return invalid()
+            }
             val bytes = Base64.getDecoder().decode((root["identity"] as JsonString).value)
             val identity = try { PersonalVpnIdentityCodec.decode(bytes).valueOrNull() } finally { bytes.fill(0) } ?: return invalid()
             val assignment = PersonalVpnClientConfig.decode((root["assignment"] as JsonString).value).valueOrNull() ?: return invalid()
@@ -70,7 +74,11 @@ class PersonalVpnClientPairStore(private val blobs: EncryptingBlobStore) {
             is Outcome.Success -> r.value ?: return invalid()
         }
         val next = verified.assignment
-        if (!verified.fresh() || verified.previous != old.assignment || next.copy(endpoint = old.assignment.endpoint, port = old.assignment.port) != old.assignment) return invalid()
+        if (!verified.fresh() || verified.previous != old.assignment ||
+            next.copy(endpoint = old.assignment.endpoint, port = old.assignment.port) != old.assignment
+        ) {
+            return invalid()
+        }
         return save(Pairing(old.identity, next))
     }
 

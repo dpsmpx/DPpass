@@ -48,7 +48,8 @@ object PersonalVpnRelayFrames {
     }
 
     private fun validSize(kind: Kind, size: Int): Boolean = when (kind) {
-        Kind.SEND, Kind.DATAGRAM, Kind.SEND_RECEIVE, Kind.ACCEPTED_DATAGRAM, Kind.DROPPED_DATAGRAM -> size in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
+        Kind.SEND, Kind.DATAGRAM, Kind.SEND_RECEIVE, Kind.ACCEPTED_DATAGRAM, Kind.DROPPED_DATAGRAM ->
+            size in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
         Kind.BATCH -> size in 1..PersonalVpnRelayBatch.MAX_PAYLOAD
         Kind.BATCH_RESULT -> size in 3..PersonalVpnRelayBatch.MAX_PAYLOAD
         else -> size == 0

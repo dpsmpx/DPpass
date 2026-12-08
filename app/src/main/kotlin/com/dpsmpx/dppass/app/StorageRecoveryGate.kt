@@ -78,7 +78,11 @@ internal class StorageRecoveryGate {
     @Synchronized fun releasePersonalVpn() = releaseTunnel()
 
     @Synchronized fun acquireArchiveImport(status: TunnelStatus): Boolean {
-        if (blocked() || archiveImport || personalServer || personalClient || hotspotOwner != null || owners != 0 || status.busy || status == TunnelStatus.Stopping) return false
+        if (blocked() || archiveImport || personalServer || personalClient || hotspotOwner != null ||
+            owners != 0 || status.busy || status == TunnelStatus.Stopping
+        ) {
+            return false
+        }
         archiveImport = true
         return true
     }
@@ -89,7 +93,11 @@ internal class StorageRecoveryGate {
     }
 
     @Synchronized fun begin(status: TunnelStatus): Boolean {
-        if (blocked() || archiveImport || personalServer || personalClient || hotspotOwner != null || owners != 0 || status.busy || status == TunnelStatus.Stopping) return false
+        if (blocked() || archiveImport || personalServer || personalClient || hotspotOwner != null ||
+            owners != 0 || status.busy || status == TunnelStatus.Stopping
+        ) {
+            return false
+        }
         flow.value = State.Resetting
         return true
     }

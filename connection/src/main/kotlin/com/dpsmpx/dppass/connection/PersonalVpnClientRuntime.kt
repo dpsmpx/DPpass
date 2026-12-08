@@ -107,7 +107,8 @@ class PersonalVpnClientRuntime(
         // A preconnected laboratory socket cannot select the native relay dialer.
         if (prepared.relay != null || !claim(prepared, handle, physicalCurrent)) return refused()
         val profile = prepared.ir.profiles.single()
-        val plan = ConnectionPlan(listOf(PlannedAttempt(profile, listOf(if (prepared.relayOwner == null) "явная сохранённая пара личного VPN" else "явный локальный relay личного VPN"))), emptyList(), null, null)
+        val reason = if (prepared.relayOwner == null) "явная сохранённая пара личного VPN" else "явный локальный relay личного VPN"
+        val plan = ConnectionPlan(listOf(PlannedAttempt(profile, listOf(reason))), emptyList(), null, null)
         val checked = HealthChecker { session, selected ->
             if (!current(prepared, physicalCurrent)) {
                 refused()

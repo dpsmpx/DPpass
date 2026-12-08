@@ -162,7 +162,9 @@ class ConnectionOrchestrator(
                 shareRefused = it
                 offered = null
             }
-            var t = tryOne(ir, p, tun, offered, splitClientHello && !remembered, splitSites, local, systemTun, firewall, serviceProbeCandidates).also(::refuseShare)
+            var t = tryOne(
+                ir, p, tun, offered, splitClientHello && !remembered, splitSites, local, systemTun, firewall, serviceProbeCandidates,
+            ).also(::refuseShare)
             // Сервер не принял разбитый ClientHello (D-69): та же попытка без
             // разбиения, сразу; в учёт здоровья и опыта идёт только она.
             if (t is Try.Fail && t.split && SplitFallback.rejectedBy(t.reason)) {

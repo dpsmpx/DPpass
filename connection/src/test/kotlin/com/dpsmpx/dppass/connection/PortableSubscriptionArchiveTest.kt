@@ -59,7 +59,8 @@ class PortableSubscriptionArchiveTest {
             val preview = assertNotNull(PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
             assertEquals(1_000L, preview.advisorTrainedMillis)
             assertTrue(source.portableAdvisorIsFresh(preview))
-            val oldPreview = assertNotNull(PortableSubscriptionArchive.inspect(assertNotNull(source.subscriptions.exportPortable(password, false, null).valueOrNull()), password).valueOrNull())
+            val oldArchive = assertNotNull(source.subscriptions.exportPortable(password, false, null).valueOrNull())
+            val oldPreview = assertNotNull(PortableSubscriptionArchive.inspect(oldArchive, password).valueOrNull())
             assertFalse(source.portableAdvisorIsFresh(oldPreview))
             assertEquals(1_000L, preview.selectSources(setOf(sub.id)).valueOrNull()?.advisorTrainedMillis)
             val dest = core(2)
@@ -159,12 +160,18 @@ class PortableSubscriptionArchiveTest {
                 val root = Json.parse(plain.decodeToString()) as com.dpsmpx.dppass.core.JsonObject
                 assertEquals(Json.num(6), root["version"])
                 fun reseal(fields: Map<String, com.dpsmpx.dppass.core.JsonValue>) =
-                    assertNotNull(PortableArchiveCipher.seal(Json.write(com.dpsmpx.dppass.core.JsonObject(fields), pretty = false).encodeToByteArray(), password).valueOrNull())
+                    assertNotNull(
+                        PortableArchiveCipher.seal(
+                            Json.write(com.dpsmpx.dppass.core.JsonObject(fields), pretty = false).encodeToByteArray(), password,
+                        ).valueOrNull(),
+                    )
                 for (bad in listOf(
                     root.fields - setOf("vpn_context_prior", "root_socket_context_prior"),
                     root.fields + ("version" to Json.num(5)),
                     root.fields + ("vpn_context_prior" to r),
-                    root.fields + ("vpn_context_prior" to com.dpsmpx.dppass.core.JsonObject(v.fields + ("seed" to com.dpsmpx.dppass.core.JsonString("private")))),
+                    root.fields + (
+                        "vpn_context_prior" to com.dpsmpx.dppass.core.JsonObject(v.fields + ("seed" to com.dpsmpx.dppass.core.JsonString("private")))
+                    ),
                 )) {
                     assertIs<Outcome.Failure>(PortableSubscriptionArchive.inspect(reseal(bad), password))
                 }
@@ -230,7 +237,11 @@ class PortableSubscriptionArchiveTest {
                 val root = Json.parse(plain.decodeToString()) as com.dpsmpx.dppass.core.JsonObject
                 assertEquals(Json.num(5), root["version"])
                 fun reseal(fields: Map<String, com.dpsmpx.dppass.core.JsonValue>) =
-                    assertNotNull(PortableArchiveCipher.seal(Json.write(com.dpsmpx.dppass.core.JsonObject(fields), pretty = false).encodeToByteArray(), password).valueOrNull())
+                    assertNotNull(
+                        PortableArchiveCipher.seal(
+                            Json.write(com.dpsmpx.dppass.core.JsonObject(fields), pretty = false).encodeToByteArray(), password,
+                        ).valueOrNull(),
+                    )
                 for (bad in listOf(
                     root.fields - "server_prior",
                     root.fields + ("version" to Json.num(4)),
@@ -312,7 +323,9 @@ class PortableSubscriptionArchiveTest {
             assertEquals(1, preview.registrationCount)
             assertFalse(preview.toString().contains("token-test-secret"))
             val same = core(2)
-            val restored = assertNotNull(same.subscriptions.restorePortableSources(preview, PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS).valueOrNull())
+            val restored = assertNotNull(
+                same.subscriptions.restorePortableSources(preview, PortableRegistrationMode.SAME_DEVICE_PROVIDER_PERMITS).valueOrNull(),
+            )
             assertEquals(id, SubscriptionRequest.of(restored.items.single(), "test").deviceId)
             assertNull(restored.activeId)
             assertNull(restored.items.single().updatePolicy.intervalMinutes)

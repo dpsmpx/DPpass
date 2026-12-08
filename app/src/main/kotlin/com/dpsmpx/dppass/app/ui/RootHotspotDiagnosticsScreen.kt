@@ -155,7 +155,9 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
                 append(context.getString(if (it.mode == RootHotspotAdmission.Mode.VPN) R.string.root_share_mode_vpn else R.string.root_share_mode_local))
             }
         }
-        stopOwner.setText(if (owner.state == RootHotspotServiceOwner.State.CLEANUP_PENDING) R.string.root_share_retry_cleanup else R.string.root_share_stop_owner)
+        stopOwner.setText(
+            if (owner.state == RootHotspotServiceOwner.State.CLEANUP_PENDING) R.string.root_share_retry_cleanup else R.string.root_share_stop_owner,
+        )
         stopOwner.isEnabled = target != null && stopRequested == null && !job.busy
         val idle = TunnelState.status.value == TunnelStatus.Idle && RootHotspotProcessHost.idleEpoch() != null
         if (!job.busy) {

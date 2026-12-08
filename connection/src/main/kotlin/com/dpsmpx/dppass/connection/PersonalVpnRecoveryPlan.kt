@@ -32,7 +32,11 @@ class PersonalVpnRecoveryPlan(
      * old endpoint or mutate identity. Relay permission is explicit. */
     @Synchronized fun refresh(verified: PersonalVpnRendezvous.VerifiedAssignment): Boolean {
         val updated = verified.assignment
-        if (!verified.fresh() || verified === lastVerified || !verified.issuedAtOrAfter(earliestIssued) || verified.previous != assignment || updated.copy(endpoint = pinned.endpoint, port = pinned.port) != pinned) return false
+        if (!verified.fresh() || verified === lastVerified || !verified.issuedAtOrAfter(earliestIssued) ||
+            verified.previous != assignment || updated.copy(endpoint = pinned.endpoint, port = pinned.port) != pinned
+        ) {
+            return false
+        }
         lastVerified = verified
         assignment = updated
         generation++

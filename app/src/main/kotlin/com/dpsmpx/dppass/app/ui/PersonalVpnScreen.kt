@@ -88,7 +88,12 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
         val runtime = PersonalVpnProcessHost.state.value
         panel.addView(
             Ui.card(context).apply {
-                addView(Ui.text(context, R.style.Text_DPpass_Body, context.getString(if (candidate) R.string.personal_vpn_lab_notice else R.string.personal_vpn_disabled)))
+                addView(
+                    Ui.text(
+                        context, R.style.Text_DPpass_Body,
+                        context.getString(if (candidate) R.string.personal_vpn_lab_notice else R.string.personal_vpn_disabled),
+                    ),
+                )
                 addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_note)))
             },
             Ui.matchWidth(),
@@ -112,7 +117,9 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
                         panel.addView(
                             Ui.text(
                                 context, R.style.Text_DPpass_Secondary,
-                                context.getString(if (runtime.dualIngress) R.string.personal_vpn_server_dual_ready else R.string.personal_vpn_server_relay_enable),
+                                context.getString(
+                                    if (runtime.dualIngress) R.string.personal_vpn_server_dual_ready else R.string.personal_vpn_server_relay_enable,
+                                ),
                             ),
                         )
                     }
@@ -128,7 +135,9 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
                         panel.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(brokerLabel)))
                     }
                     for (peer in runtime.traffic) {
-                        val activity = context.getString(if (peer.slot in runtime.activeSlots) R.string.personal_vpn_traffic_active else R.string.personal_vpn_traffic_quiet)
+                        val activity = context.getString(
+                            if (peer.slot in runtime.activeSlots) R.string.personal_vpn_traffic_active else R.string.personal_vpn_traffic_quiet,
+                        )
                         panel.addView(
                             Ui.ListRow(
                                 context, R.drawable.ic_key,
@@ -420,7 +429,10 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
             filters = arrayOf(InputFilter.LengthFilter(43))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
-        val recovery = Ui.field(context, R.string.personal_vpn_relay_recovery_token, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+        val recovery = Ui.field(
+            context, R.string.personal_vpn_relay_recovery_token,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        ).apply {
             filters = arrayOf(InputFilter.LengthFilter(43))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             isEnabled = false
@@ -513,7 +525,12 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
                         null
                     }
                     brokerToken.text.clear()
-                    if ((relay.isChecked && (advertise.isChecked || (lan.isChecked != dual.isChecked))) || p == null || !PersonalVpnAndroidService.launch(context, p, dns.text.toString().trim(), if (lan.isChecked) wifi else null, targets.text.toString(), broker, relayOptions)) {
+                    if ((relay.isChecked && (advertise.isChecked || (lan.isChecked != dual.isChecked))) || p == null ||
+                        !PersonalVpnAndroidService.launch(
+                            context, p, dns.text.toString().trim(), if (lan.isChecked) wifi else null,
+                            targets.text.toString(), broker, relayOptions,
+                        )
+                    ) {
                         host.toast(context.getString(R.string.personal_vpn_lab_failed))
                     }
                 }.show().apply {
@@ -559,7 +576,9 @@ internal class PersonalVpnScreen(host: Host, initialBundle: String? = null) : Su
     private fun askAssignment(clientKey: String) {
         if (!shown || working) return
         val endpoint = Ui.field(context, R.string.personal_vpn_endpoint)
-        val port = Ui.field(context, R.string.personal_vpn_port, InputType.TYPE_CLASS_NUMBER).apply { setText(String.format(java.util.Locale.ROOT, "%d", 51820)) }
+        val port = Ui.field(context, R.string.personal_vpn_port, InputType.TYPE_CLASS_NUMBER).apply {
+            setText(String.format(java.util.Locale.ROOT, "%d", 51820))
+        }
         val dns = Ui.field(context, R.string.personal_vpn_dns)
         val body = Ui.column(context, 12).apply {
             addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.personal_vpn_draft_note)))

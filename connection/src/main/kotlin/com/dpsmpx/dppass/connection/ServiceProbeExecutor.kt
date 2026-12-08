@@ -44,7 +44,9 @@ object EngineServiceProbeTransport : ServiceProbeTransport {
         return ServiceProbeOutcome(ServiceProbeResult.VERIFIED_SUCCESS, result.elapsedMillis, result.streamBytes)
     }
 
-    internal suspend fun measureCandidate(session: EngineSession, candidate: ProfileId, host: String, maxBytes: Int, timeoutMillis: Long): ServiceProbeOutcome? {
+    internal suspend fun measureCandidate(
+        session: EngineSession, candidate: ProfileId, host: String, maxBytes: Int, timeoutMillis: Long,
+    ): ServiceProbeOutcome? {
         val probe = session as? ServiceProbeEngineSession ?: return null
         if (!probe.serviceProbeAvailable() || probe.serviceCandidates().none { it.profileId == candidate }) return null
         val result = probe.measureServiceCandidate(candidate, host, maxBytes, timeoutMillis) ?: return null

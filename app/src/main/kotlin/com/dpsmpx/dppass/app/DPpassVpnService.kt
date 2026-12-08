@@ -443,7 +443,9 @@ class DPpassVpnService : VpnService() {
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) {
-                                    personalClientFailure(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, getString(R.string.personal_vpn_client_start_failed)))
+                                    personalClientFailure(
+                                        Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, getString(R.string.personal_vpn_client_start_failed)),
+                                    )
                                 }
                             }
                         }

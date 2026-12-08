@@ -71,7 +71,8 @@ class PersonalVpnRelayHttps internal constructor(
 
     fun exchange(kind: PersonalVpnRelayFrames.Kind, payload: ByteArray = ByteArray(0)): PersonalVpnRelayFrames.Frame? {
         val permitted = when (kind) {
-            PersonalVpnRelayFrames.Kind.SEND, PersonalVpnRelayFrames.Kind.SEND_RECEIVE -> payload.size in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
+            PersonalVpnRelayFrames.Kind.SEND, PersonalVpnRelayFrames.Kind.SEND_RECEIVE ->
+                payload.size in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
             PersonalVpnRelayFrames.Kind.RECEIVE, PersonalVpnRelayFrames.Kind.DETACH -> payload.isEmpty()
             else -> false
         }

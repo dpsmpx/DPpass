@@ -395,7 +395,9 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
 
     /** Independent transactions: importing profiles never writes the subscription book. */
     private fun chooseImport(preview: PortableSubscriptionPreview) {
-        if (preview.serviceProfileCount == 0 && preview.preferences == null && preview.advisorTrainedMillis == null && preview.serverPriorTrainedMillis == null && preview.contextPriorExecutors.isEmpty()) {
+        if (preview.serviceProfileCount == 0 && preview.preferences == null && preview.advisorTrainedMillis == null &&
+            preview.serverPriorTrainedMillis == null && preview.contextPriorExecutors.isEmpty()
+        ) {
             preview(preview)
             return
         }

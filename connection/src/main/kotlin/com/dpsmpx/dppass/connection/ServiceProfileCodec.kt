@@ -80,7 +80,9 @@ object ServiceProfileCodec {
             1L -> root.exact("format", "version", "revision", "active", "learning", "profiles")
             2L -> root.exact("format", "version", "revision", "active", "learning", "firewall", "profiles")
             3L -> root.exact("format", "version", "revision", "active", "learning", "firewall", "alternative_probes", "profiles")
-            VERSION.toLong() -> root.exact("format", "version", "revision", "active", "learning", "firewall", "alternative_probes", "automatic_adaptation", "profiles")
+            VERSION.toLong() -> root.exact(
+                "format", "version", "revision", "active", "learning", "firewall", "alternative_probes", "automatic_adaptation", "profiles",
+            )
             else -> error("unsupported")
         }
         val state = ServiceProfileState(

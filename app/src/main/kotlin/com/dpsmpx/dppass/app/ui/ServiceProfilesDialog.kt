@@ -582,7 +582,11 @@ class ServiceProfilesDialog(private val host: Host) {
                     else -> R.string.service_preview_unknown
                 }
                 val report = buildString {
-                    appendLine(context.getString(R.string.service_preview_result, result.revision, selected, strategies[decision.strategy.ordinal], decision.confidence.name))
+                    appendLine(
+                        context.getString(
+                            R.string.service_preview_result, result.revision, selected, strategies[decision.strategy.ordinal], decision.confidence.name,
+                        ),
+                    )
                     appendLine(label(reason))
                     for (g in result.groups) {
                         appendLine(
@@ -665,7 +669,9 @@ class ServiceProfilesDialog(private val host: Host) {
                                                     "${it.name} · ${it.priority} · ${context.resources.getStringArray(R.array.service_strategies)[it.strategy.ordinal]}"
                                                 }.toTypedArray(),
                                             ) { _, target ->
-                                                confirm(R.string.service_move_rule_note) { save { editor.moveSelectors(state, source.id, targets[target].id, setOf(id)) } }
+                                                confirm(R.string.service_move_rule_note) {
+                                                    save { editor.moveSelectors(state, source.id, targets[target].id, setOf(id)) }
+                                                }
                                             }.setNegativeButton(android.R.string.cancel, null),
                                     )
                                 }

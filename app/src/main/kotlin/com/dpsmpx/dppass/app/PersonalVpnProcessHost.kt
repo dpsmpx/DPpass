@@ -239,7 +239,10 @@ internal object PersonalVpnProcessHost {
                         failed = true
                         break
                     }
-                    selectedOptions = PersonalVpnRunOwner.RelayOptions(activeRelay.origin, fresh, activeRelay.persistent, grant, dualIngress = r.dualIngress, assignment = activeRelay.assignment)
+                    selectedOptions = PersonalVpnRunOwner.RelayOptions(
+                        activeRelay.origin, fresh, activeRelay.persistent, grant, dualIngress = r.dualIngress,
+                        assignment = activeRelay.assignment,
+                    )
                     selectedNetwork = next
                     // The original artifact, roster, protected egress plan and
                     // exclusive storage lease remain pinned for every generation.

@@ -17,7 +17,10 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     enum class Phase { IDLE, PENDING, STARTING, READY, STOPPING, CLEANUP_PENDING, FAILED }
     enum class BrokerStatus { DISABLED, WAITING, ANSWERED, REFUSED, UNAVAILABLE }
     class BrokerOptions(val origin: String, val capability: Secret)
-    class RelayOptions(val origin: String, val capability: Secret, val persistent: Boolean = false, val recovery: Secret? = null, val dualIngress: Boolean = false, val assignment: PersonalVpnClientConfig.Assignment? = null)
+    class RelayOptions(
+        val origin: String, val capability: Secret, val persistent: Boolean = false, val recovery: Secret? = null,
+        val dualIngress: Boolean = false, val assignment: PersonalVpnClientConfig.Assignment? = null,
+    )
     data class Snapshot(
         val phase: Phase, val id: String? = null, val listener: String? = null,
         val traffic: List<PersonalVpnTraffic> = emptyList(),
@@ -50,9 +53,17 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     val state = flow.asStateFlow()
     private var current: Request? = null
 
-    @Synchronized fun offer(port: Int, dns: String, listenIpv4: String? = null, additionalTargets: List<Target> = emptyList(), broker: BrokerOptions? = null, relay: RelayOptions? = null): Request? {
+    @Synchronized
+    fun offer(
+        port: Int, dns: String, listenIpv4: String? = null, additionalTargets: List<Target> = emptyList(),
+        broker: BrokerOptions? = null, relay: RelayOptions? = null,
+    ): Request? {
         expirePending()
-        if (current != null || (broker != null && (listenIpv4 == null || !PersonalVpnRendezvousBrokerHttps.validConfiguration(broker.origin, broker.capability)))) return null
+        if (current != null || (broker != null && (listenIpv4 == null ||
+                !PersonalVpnRendezvousBrokerHttps.validConfiguration(broker.origin, broker.capability)))
+        ) {
+            return null
+        }
         if (relay != null && (
                 (listenIpv4 != null) != relay.dualIngress ||
                     (listenIpv4 != null && !com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.isLanIpv4(listenIpv4)) ||

@@ -28,7 +28,12 @@ class ProtocolSupportScreen(host: Host) : SubScreen(host, R.string.protocol_supp
                     val formats = row.imports.joinToString(", ") { it.label }.ifEmpty {
                         context.getString(R.string.protocol_support_unavailable)
                     }
-                    addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.protocol_support_engine_value, context.getString(status))))
+                    addView(
+                        Ui.text(
+                            context, R.style.Text_DPpass_Secondary,
+                            context.getString(R.string.protocol_support_engine_value, context.getString(status)),
+                        ),
+                    )
                     addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.protocol_support_import_value, formats)))
                     addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.protocol_support_udp_value, context.getString(udp))))
                 },

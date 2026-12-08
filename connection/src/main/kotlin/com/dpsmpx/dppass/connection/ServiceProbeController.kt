@@ -69,7 +69,9 @@ class ServiceRouteChoice internal constructor(
 
 enum class ServiceRouteApplyStatus { APPLIED, STALE, BUSY, UNAVAILABLE }
 data class ServiceRouteApplyResult(val status: ServiceRouteApplyStatus, val ttlMillis: Long = 0)
-data class ServiceRouteStatus(val host: String, val candidate: ProfileId, val remainingMillis: Long, val removalPending: Boolean, val automatic: Boolean = false)
+data class ServiceRouteStatus(
+    val host: String, val candidate: ProfileId, val remainingMillis: Long, val removalPending: Boolean, val automatic: Boolean = false,
+)
 
 enum class ServiceAutomaticState { OFF, PAUSED, WAITING_FOR_LOCAL_SESSION, ENABLED }
 
