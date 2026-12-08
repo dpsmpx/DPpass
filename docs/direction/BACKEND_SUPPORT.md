@@ -243,7 +243,7 @@ CI собирает кандидатов отдельно от APK и сохра
 на 7 дней. CI 47523597702 — PASS (три ABI и JNI smoke). Это не подписанный release manifest и не разрешение
 на запуск из writable-каталога. Следующие этапы — принятие
 платформой доверенного манифеста, запуск из nativeLibraryDir,
-проверка SELinux и реальный TUN на устройстве. 
+проверка SELinux и реальный TUN на устройстве.
 
 Локальная debug-сборка для разработчика:
 `./gradlew :app:assembleDebug -Pdppass.v2flyCandidateDir=/absolute/candidate`.
@@ -340,3 +340,14 @@ h1-суммы связанных модулей, go list сверяет ката
 [V2Fly v5.53.0](https://github.com/v2fly/v2ray-core/releases/tag/v5.53.0),
 [sing-box v1.14.7](https://github.com/SagerNet/sing-box/releases/tag/v1.14.7),
 [Xray 26.11.9](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9).
+
+## Xray account defaults
+
+The supported standalone VLESS flat form accepts explicit numeric level 0.
+Trojan, Shadowsocks, SOCKS5 and HTTP(S) CONNECT accept default level 0
+and a validated optional email label in the existing account shapes.
+Email is local account metadata, never copied into the canonical URI,
+profile identity or diagnostics. Non-default policy levels and unknown
+fields remain refused. Sources: Xray official outbound documentation
+(https://xtls.github.io/en/config/outbounds/). No added protocol or
+new transport support; TLS and UDP restrictions remain unchanged.

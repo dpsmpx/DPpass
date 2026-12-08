@@ -7,7 +7,7 @@
 Правила журнала:
 
 - Номер не переиспользуется и не меняется. Новое решение — следующий
-  свободный номер (сейчас — **191**); шапку с журналом сверяет
+  свободный номер (сейчас — **196**); шапку с журналом сверяет
   `tools/hostcheck/check_decisions.py`.
 - Решение не переписывается задним числом: если оно меняется, старое
   получает статус «заменено D-NN», новое объясняет, что изменилось и
@@ -6810,6 +6810,8 @@ Xray — только точные правила, default blackhole, допол
 документ версии 1 и проверяет публичный IPv4 без разрешения имени;
 нативная проверка не доверяет этому предварительному результату.
 
+**Проверка.** `PersonalVpnProtectedEgressCompilerTest` и host-тесты worker в `tools/xray/cmd/dppass-personal-vpn`; физический выход не подтверждён.
+
 ### D-160 — интеграционная проверка изоляции и отзыва B5
 
 Отдельный тестовый бинарник допускает только TEST-NET-1 с точным
@@ -6824,6 +6826,8 @@ UDP и синтетический DNS A-ответ, два разрешённы�
 IPv6, CGNAT, Android или доступности настоящего DNS. Следующий
 блок — доверенный платформенный launcher, привязка физических
 сокетов и клиентская конфигурация.
+
+**Проверка.** Host-тесты `dual_test.go`, `egress_test.go` и `lan_test.go` проверяют лабораторную изоляцию; физическая приёмка остаётся открытой.
 
 ### D-161 — проверяемый отдельный серверный бинарник
 
@@ -6840,6 +6844,8 @@ SHA-256 и полный состав артефакта. Отдельный CI a
 assets и nativeLibraryDir; проверяет manifest/ABI/хеш повторно.
 JVM fixtures проверяют несовпадение и подмену. Android platform callback и выбор
 uplink остаются открытыми.
+
+**Проверка.** `PersonalVpnArtifactTest`, `verified_test.go` и `tools/xray/personal_vpn_android_candidate.py`; запуск на Android отдельно.
 
 ### D-162 — ручное назначение и WireGuard-конфигурация на клиенте
 
@@ -6860,6 +6866,8 @@ WireGuard на устройстве или доступность endpoint, не
 Экспорт CONF файлом, сканирование назначения и lifecycle Android —
 следующие задачи. JVM codec, QR и реестр в CI; физический UI открыт.
 
+**Проверка.** `PersonalVpnClientConfigTest`, `PersonalVpnQrTest` и `PersonalVpnIdentityStoreTest`; физический UI отдельно.
+
 ### D-163 — отдельная Android APK персонального VPN
 
 **Решение (05.12.2026).** Только явный локальный Gradle input
@@ -6871,6 +6879,8 @@ JNI отдельный слот процесса, callback JNI удержива�
 включая отказ старта. Windows отказывает. В обычной APK сервис
 disabled, не экспортирован, без boot entry; кандидат не запускает
 обычный VpnService. Новый режим не имеет внешнего listener.
+
+**Проверка.** `tools/xray/personal_vpn_android_candidate.py` и `PersonalVpnArtifactTest`; приёмка APK отдельно.
 
 ### D-164 — foreground lifecycle и физический выход B5
 
@@ -6889,6 +6899,8 @@ not VPN. Проверка при каждом bind и раз в секунду �
 маршрутов с публичным адресом. Следом — отдельное подтверждение ingress,
 учёт активных peers, сетевые испытания и rendezvous.
 
+**Проверка.** `PersonalVpnRunOwnerTest` и `PersonalVpnLabPlanTest`; физические bind, exec и lifecycle не подтверждены.
+
 ### D-165 — точный частный Wi-Fi ingress
 
 **Решение (06.12.2026).** Документ protected-egress v2 добавляет
@@ -6904,6 +6916,8 @@ listen_ipv4, только RFC1918 вне inner subnet. v1 строго loopback.
 endpoint для этого режима. Тесты version/bind и WG exchange на
 127.0.0.2 только в тестовом бинарнике; физический Wi-Fi открыт.
 
+**Проверка.** `PersonalVpnProtectedEgressCompilerTest` и `lan_test.go`; физический Wi-Fi отдельно.
+
 ### D-166 — явные назначения и проверка локальных маршрутов
 
 Дополнительные цели вводятся построчно IPv4:port/tcp или /udp,
@@ -6913,6 +6927,8 @@ LinkProperties: адреса интерфейса и все non-default routes �
 назначений запрещены, включая публичные on-link адреса. Проверка
 до и после bind и периодически, отказ закрывает поколение.
 Не гарантирует все OEM/policy-routing/IPv6 сценарии.
+
+**Проверка.** `PersonalVpnProtectedEgressCompilerTest` и `PersonalVpnLabPlanTest` проверяют документ и план; фактические маршруты Android требуют отдельной приёмки.
 
 ### D-167 — аутентифицированный трафик и отзыв после Wait
 
@@ -6933,6 +6949,8 @@ storage lease меняется реестр. Cleanup pending сохраняет 
 Handshake status, public listener, rendezvous, NAT traversal и
 физическая приёмка остаются открытыми.
 
+**Проверка.** `PersonalVpnTrafficTest`, `PersonalVpnPeersTest`, `PersonalVpnRunOwnerTest` и `PersonalVpnManagementTest`; физическая приёмка отдельно.
+
 ### D-168 — аутентифицированное обновление endpoint
 
 **Решение (06.12.2026).** Стабильная идентичность — существующий
@@ -6952,6 +6970,8 @@ challenge. Посредник видит публичные ключи, може
 не подтверждает сетевую доступность. Тесты tamper/replay/expiry,
 policy change, registry revoke.
 
+**Проверка.** `PersonalVpnRendezvousTest` и `PersonalVpnRendezvousExchangeTest`; независимый аудит остаётся открытым.
+
 ### D-169 — локальный эталонный rendezvous mailbox и сохранение пары
 
 Ограниченный in-memory mailbox (64 глобально, 16 на сервер, 30 s),
@@ -6965,6 +6985,8 @@ rate limits, TLS, operator policy. Клиент хранит одну явно �
 lease, локальное удаление не отзывает сервер. Тесты восстановления
 графа, capacity, expiry, смена адреса, отсутствие ключей в raw storage.
 Автоматического обмена по сети пока нет.
+
+**Проверка.** `PersonalVpnRendezvousBrokerStoreTest`, `PersonalVpnIdentityStoreTest` и `PersonalVpnClientBundleTest`; сетевое развёртывание отдельно.
 
 ### D-170 — ограниченная STUN-диагностика
 
@@ -6983,6 +7005,8 @@ RFC 5780 filtering/alternate address tests и same-WG-socket
 observation остаются открыты. Никакого hole punching из этого
 результата. Тесты codec/loopback two observers.
 
+**Проверка.** `PersonalVpnStunTest`; вывод не является доказательством NAT traversal.
+
 ### D-171 — план восстановления связи
 
 Только свежий verified assignment с прежними key/slot/DNS,
@@ -6994,6 +7018,8 @@ machine, не реализация relay/hole punching/roaming runtime,
 не доказательство доступности. Тест stale result, retry budget,
 network change и новое назначение. Выбор транспорта, оператора,
 лимитов и развёртывание остаются отдельным согласованием.
+
+**Проверка.** `PersonalVpnRecoveryCoordinatorTest` и `PersonalVpnClientRecoveryWindowTest`; физическое восстановление отдельно.
 
 ### D-172 — явная граница транспорта rendezvous
 

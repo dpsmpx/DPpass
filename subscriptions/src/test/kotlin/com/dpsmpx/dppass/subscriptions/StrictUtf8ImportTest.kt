@@ -32,10 +32,10 @@ class StrictUtf8ImportTest {
 
     @Test
     fun validUnicodeAndReplacementCharacterRemainValid() {
-        val name = "Тест 👩‍💻 �"
+        val name = "Тест 👩\u200D💻 �"
         assertEquals(name, strictUtf8(name.toByteArray()))
         assertEquals("�", ShareLinkParser.percentDecode("%EF%BF%BD"))
-        assertEquals("👩‍💻+", ShareLinkParser.percentDecode("%F0%9F%91%A9%E2%80%8D%F0%9F%92%BB+"))
+        assertEquals("👩\u200D💻+", ShareLinkParser.percentDecode("%F0%9F%91%A9%E2%80%8D%F0%9F%92%BB+"))
         val raw = "\uFEFFtrojan://test-password@192.0.2.1:443?sni=example.com#Тест".toByteArray()
         assertTrue(PayloadDecoder.decode(raw, "s", 10).isSuccess)
         assertTrue(PayloadDecoder.decode(Base64.getEncoder().encode(raw), "s", 10).isSuccess)

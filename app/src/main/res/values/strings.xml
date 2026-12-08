@@ -1441,7 +1441,7 @@
     <string name="personal_vpn_traffic_active">Traffic observed in latest sample</string>
     <string name="personal_vpn_traffic_quiet">No new traffic in latest sample</string>
     <string name="personal_vpn_stop_revoke">Stop and revoke client</string>
-    <string name="personal_vpn_stop_revoke_note">Stop this server generation and revoke client %1$d only after the process has exited. All clients disconnect; no automatic restart.</string>
+    <string name="personal_vpn_stop_revoke_note">Stop this server generation. Revoke the selected client (ID: %1$d) only after the process has exited. All clients disconnect; no automatic restart.</string>
     <string name="personal_vpn_load_pair">Load saved client pair</string>
     <string name="personal_vpn_save_pair">Save verified client pair</string>
     <string name="personal_vpn_forget_pair">Forget saved pair</string>

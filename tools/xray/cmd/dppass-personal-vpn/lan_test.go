@@ -60,7 +60,7 @@ func TestLanFixtureExactBind(t *testing.T){
 	client:=fixtureClientAt(t,clientPrivate,serverPublic,port,2,"127.0.0.2")
 	want:=[]byte("exact ingress fixture")
 	if !bytes.Equal(exchangeUDP(t,client,netip.AddrPortFrom(netip.MustParseAddr("192.0.2.10"),targetPort),want),want){t.Fatal("LAN fixture exchange failed")}
-	
+
 	if err:=s.Stop(context.Background());err!=nil{t.Fatal(err)}
 	rebound,err:=net.ListenUDP("udp4",net.UDPAddrFromAddrPort(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"),uint16(port))))
 	if err!=nil{t.Fatal(err)}
