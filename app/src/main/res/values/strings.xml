@@ -1271,7 +1271,7 @@
     <string name="portable_merge_done">Added: %1$d; existing skipped: %2$d. No network request made.</string>
     <string name="service_compare_title">Compare service latency</string>
     <string name="service_compare_note">Only successful HTTPS responses from the last 30 minutes or less, in the same observed network and configuration. Measure, switch servers manually, then measure again. This is not download speed, game ping or success probability.</string>
-    <string name="service_compare_row">%1$s: %2$d samples, median %3$d ms, range %4$d–%5$d ms</string>
+    <string name="service_compare_row">%1$s: samples: %2$d; median: %3$d ms; range: %4$d–%5$d ms</string>
     <string name="service_compare_current"> (current)</string>
     <string name="service_compare_suggest">Consider testing server %1$s for lower HTTPS latency. Connection unchanged.</string>
     <string name="service_compare_no_advice">No sufficient advantage established; no switch suggested.</string>
@@ -1282,8 +1282,8 @@
     <string name="service_probe_candidate">Server for measurement</string>
     <string name="service_probe_confirm_candidate">Send one HTTPS HEAD request to %1$s:443 via %2$s? Up to 10 seconds and 16 KiB TLS stream data; DNS and tunnel overhead excluded. DIRECT and BLOCK rules are not bypassed. The active connection stays unchanged.</string>
     <string name="service_batch_title">Measure all prepared servers</string>
-    <string name="service_batch_confirm">Send one HTTPS HEAD request to %1$s:443 through each listed server? At most %2$d KiB of TLS stream and %3$d seconds of I/O. DNS and tunnel overhead excluded. The shared hourly budget applies. The active connection stays unchanged.</string>
-    <string name="service_batch_progress">Processed %1$d of %2$d servers</string>
+    <string name="service_batch_confirm">Send one HTTPS HEAD request to %1$s:443 through each listed server? Limits: TLS stream (KiB): %2$d; I/O (s): %3$d. DNS and tunnel overhead excluded. The shared hourly budget applies. The active connection stays unchanged.</string>
+    <string name="service_batch_progress">Servers processed: %1$d of %2$d</string>
     <string name="service_batch_stop">Stop after current probe</string>
     <string name="service_batch_stopping">Stopping after the current probe…</string>
     <string name="service_batch_complete">Measurement series completed.</string>
@@ -1297,17 +1297,17 @@
     <string name="service_auto_consent">Allow automatic HTTPS HEAD probes of explicitly configured exact LOW_LATENCY domains and temporary routes when an advantage is verified? One server pair per hour, five probes each, no more than one request every 30 seconds. Up to 160 KiB TLS stream per hour automatically, 192 KiB shared with manual probes; DNS and overhead excluded. Ordinary local Xray only. New matching TLS TCP/443 flows may use the alternative for up to 5 minutes. Main server and DIRECT/BLOCK stay unchanged. Profile edits revoke consent.</string>
     <string name="service_route_apply">Temporarily apply</string>
     <string name="service_route_title">Temporary service routes</string>
-    <string name="service_route_confirm">Route new TLS TCP/443 connections to %1$s via %2$s for up to %3$d seconds? Only exact domain destinations with matching TLS SNI. DIRECT and BLOCK take precedence. Existing flows and the main server do not change.</string>
-    <string name="service_route_applied">The core accepted the temporary rule for up to %1$d seconds. Only new matching flows are affected.</string>
+    <string name="service_route_confirm">Route new TLS TCP/443 connections to %1$s via %2$s for a maximum duration (s) of %3$d? Only exact domain destinations with matching TLS SNI. DIRECT and BLOCK take precedence. Existing flows and the main server do not change.</string>
+    <string name="service_route_applied">The core accepted the temporary rule for a maximum duration (s) of %1$d. Only new matching flows are affected.</string>
     <string name="service_route_unavailable">The core did not acknowledge the temporary route.</string>
-    <string name="service_route_row">%1$s → %2$s, up to %3$d seconds</string>
+    <string name="service_route_row">%1$s → %2$s, max duration (s): %3$d</string>
     <string name="service_route_pending">Removal not confirmed; independent native expiry still applies.</string>
     <string name="service_route_empty">No temporary routes.</string>
     <string name="service_route_clear">Restore base routes</string>
     <string name="service_probe_title">Measure service</string>
     <string name="service_probe_unavailable">Requires an ordinary Xray local proxy session, learning enabled, and an exact allowed domain in the active profile.</string>
     <string name="service_probe_confirm">Send one HTTPS HEAD request to %1$s:443? Up to 10 seconds and 16 KiB of TLS stream data. DNS and tunnel overhead are excluded. Normal routing is used; no server switching.</string>
-    <string name="service_probe_success">Verified HTTPS response: %1$d ms, %2$d TLS bytes. Observation recorded locally.</string>
+    <string name="service_probe_success">Verified HTTPS response: %1$d ms; TLS bytes: %2$d. Observation recorded locally.</string>
     <string name="service_probe_limit">Probe budget, interval or active reservation prevents this request. Try later.</string>
     <string name="service_probe_busy">Another probe is running.</string>
     <string name="service_probe_stale">Network, session or profile changed. Review the destination again.</string>
@@ -1535,7 +1535,7 @@
     <string name="root_share_finding_ipv4">IPv4 default route not confirmed.</string>
     <string name="root_share_finding_dns">DNS configuration not confirmed.</string>
     <string name="root_share_finding_proof">Independent AP ownership, client traffic isolation and device acceptance are still required. VpnService alone does not establish tethering capture.</string>
-    <string name="root_share_neighbors">IPv4 neighbour cache: %1$d entries, %2$d REACHABLE</string>
+    <string name="root_share_neighbors">IPv4 neighbour cache: entries: %1$d; REACHABLE: %2$d</string>
     <string name="root_share_neighbors_note">Historical cache on a sole local-only interface, not the number of connected Wi-Fi clients. No network probes were sent.</string>
     <string name="root_share_neighbors_unknown">IPv4 neighbour cache: not confirmed or not checked.</string>
 </resources>
