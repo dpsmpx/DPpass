@@ -1267,7 +1267,7 @@
     <string name="portable_advisor_done">Initial model weights saved. VPN was not started.</string>
     <string name="portable_advisor_failed">Model not imported. Check its age, local storage and VPN status.</string>
     <string name="portable_confirm">Confirm offline import</string>
-    <string name="portable_full_done">Restored %1$d subscriptions and %2$d profiles. Auto-update is off.</string>
+    <string name="portable_full_done">Restored subscriptions: %1$d. Restored profiles: %2$d. Auto-update is off.</string>
     <string name="portable_merge_done">Added: %1$d; existing skipped: %2$d. No network request made.</string>
     <string name="service_compare_title">Compare service latency</string>
     <string name="service_compare_note">Only successful HTTPS responses from the last 30 minutes or less, in the same observed network and configuration. Measure, switch servers manually, then measure again. This is not download speed, game ping or success probability.</string>
