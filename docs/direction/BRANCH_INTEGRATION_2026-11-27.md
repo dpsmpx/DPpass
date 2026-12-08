@@ -29,3 +29,19 @@ The four recovered research files are historical source records, not assertions 
 ## Release gates
 
 The new hotspot branch had no GitHub Actions run at the inspected head. Run existing PR and Android checks on the combined development branch. Keep D-120 disabled by default and retain ordinary D-51 sharing. Do not claim guest VPN, full upstream DPI integration, cross-device ROOT compatibility, or general leak prevention solely from host tests. Physical validation of guest routing, offload, DNS, IPv6, service loss, normal phone traffic, subscription and signed upgrade remains outstanding.
+
+## Follow-up integration — 2026-12-08 (PR #201)
+
+Source: feat/b3-initial-service-admission at c5788bddd6382e22b4d4b7dc5727d52340f11cde.
+Integration baseline: fa51cebdc8218d33b904bfa2ba02e035a7d0cbac. All 20 changed paths were reviewed:
+18 implementation/test/resource paths and two design documents.
+The original ShareScreen changes are retained in RootHotspotDiagnosticsScreen;
+the current ShareScreen is not overwritten. All added implementation lines
+are present after whitespace normalization except two deliberate reconciliations:
+the automatic route requires all ten verified attempts in the current cycle;
+automatic_adaptation is encoded only for local v4, not the portable v3
+projection. The original source documents are reconciled into the current
+roadmap and service adaptation specification. The source branch is retained.
+A two-parent integration commit records ancestry, with the current
+implementation tree preserved except these documentation updates.
+This does not merge or publish main. Full hostcheck and physical gates remain.
