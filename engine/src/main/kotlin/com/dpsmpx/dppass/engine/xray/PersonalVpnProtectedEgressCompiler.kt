@@ -26,7 +26,8 @@ object PersonalVpnProtectedEgressCompiler {
     ): Outcome<Document> {
         val snapshot = targets.toList()
         if ((dualIngress && (relayOnly || listenIpv4 == null || peers.size != 1)) ||
-            (relayOnly && (listenIpv4 != null || peers.size != 1)) || (listenIpv4 != null && !isLanIpv4(listenIpv4)) || snapshot.isEmpty() || snapshot.size > MAX_TARGETS ||
+            (relayOnly && (listenIpv4 != null || peers.size != 1)) || (listenIpv4 != null && !isLanIpv4(listenIpv4)) ||
+            snapshot.isEmpty() || snapshot.size > MAX_TARGETS ||
             snapshot.any { !isPublicIpv4(it.ip) || it.port !in 1..65535 || it.dns != (it.port == 53) } ||
             snapshot.distinct().size != snapshot.size
         ) {

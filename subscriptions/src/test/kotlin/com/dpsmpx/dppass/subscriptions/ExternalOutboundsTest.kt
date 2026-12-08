@@ -160,7 +160,8 @@ class ExternalOutboundsTest {
         val decoded = PayloadDecoder.decode(document(*withMetadata.toTypedArray()).toByteArray(), "s", 10)
         assertEquals(baseline, decoded.valueOrNull())
         assertFalse(decoded.toString().contains(accountLabel))
-        val legacy = """{"protocol":"socks","settings":{"servers":[{"address":"192.0.2.13","port":1080,"users":[{"user":"test-user","pass":"test-password","level":0,"email":"$accountLabel"}]}]}}"""
+        val legacy = """{"protocol":"socks","settings":{"servers":[{"address":"192.0.2.13","port":1080,""" +
+            """"users":[{"user":"test-user","pass":"test-password","level":0,"email":"$accountLabel"}]}]}}"""
         assertEquals(baseline.profiles[3], PayloadDecoder.decode(document(legacy).toByteArray(), "s", 10).valueOrNull()!!.profiles.single())
     }
 

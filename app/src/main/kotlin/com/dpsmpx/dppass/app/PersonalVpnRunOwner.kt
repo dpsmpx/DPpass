@@ -59,8 +59,12 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         broker: BrokerOptions? = null, relay: RelayOptions? = null,
     ): Request? {
         expirePending()
-        if (current != null || (broker != null && (listenIpv4 == null ||
-                !PersonalVpnRendezvousBrokerHttps.validConfiguration(broker.origin, broker.capability)))
+        if (current != null || (
+                broker != null && (
+                    listenIpv4 == null ||
+                        !PersonalVpnRendezvousBrokerHttps.validConfiguration(broker.origin, broker.capability)
+                    )
+                )
         ) {
             return null
         }

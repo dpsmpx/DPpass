@@ -78,7 +78,8 @@ class ImportClassifierTest {
 
     @Test
     fun mixedClashArrayPreviewCountsSkippedEntries() {
-        val raw = """[{"type":"trojan","name":"Test","server":"example.com","port":443,"password":"synthetic-password"},{"type":"unsupported","name":"Other","port":443}]"""
+        val raw = """[{"type":"trojan","name":"Test","server":"example.com","port":443,"password":"synthetic-password"},""" +
+            """{"type":"unsupported","name":"Other","port":443}]"""
         val preview = assertIs<ImportKind.Links>(ImportClassifier.classify(raw))
         assertEquals(1 to 2, preview.usable to preview.total)
         assertTrue(preview.problems.any { it.path == "proxies[1]" })

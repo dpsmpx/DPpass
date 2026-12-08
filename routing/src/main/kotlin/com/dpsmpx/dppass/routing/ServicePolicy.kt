@@ -142,7 +142,9 @@ class ServicePolicy private constructor(
                 ServiceStrategy.OFF, 0, ClassificationConfidence.AMBIGUOUS, ServiceDecisionReason.AMBIGUOUS,
             )
         }
-        val confidence = if (strong.any { it.group.id == best.id && (it.selector.conditions.domains.isNotEmpty() || it.selector.conditions.apps.isNotEmpty()) }) {
+        val confidence = if (strong.any {
+            it.group.id == best.id && (it.selector.conditions.domains.isNotEmpty() || it.selector.conditions.apps.isNotEmpty())
+        }) {
             ClassificationConfidence.CONFIRMED_SELECTOR
         } else {
             ClassificationConfidence.EXPLICIT_ENDPOINT
@@ -169,7 +171,10 @@ class ServicePolicy private constructor(
             val snapshot = input.copy(
                 groups = input.groups.map { group ->
                     require(Ids.isValid(group.id) && validName(group.name) && group.priority in 0..100)
-                    require(group.kind != ServiceKind.UNKNOWN || (group.selectors.isEmpty() && group.access == ServiceAccess.KEEP_BASE_POLICY && group.strategy == ServiceStrategy.OFF))
+                    require(
+                        group.kind != ServiceKind.UNKNOWN ||
+                            (group.selectors.isEmpty() && group.access == ServiceAccess.KEEP_BASE_POLICY && group.strategy == ServiceStrategy.OFF),
+                    )
                     group.copy(
                         selectors = group.selectors.map { selector ->
                             require(Ids.isValid(selector.id))

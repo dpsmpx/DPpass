@@ -194,7 +194,9 @@ class DesktopWindow(
                         addActionListener { SiteListsDialog.show(frame, graph.core, scope, { session.reconnectIfConnected() }) }
                     },
                 )
-                val serviceProfiles = ServiceProfilesDialog(frame, graph.core.serviceProfiles, scope, graph.core.serviceFirewall, graph.core.serviceProbeController) {
+                val serviceProfiles = ServiceProfilesDialog(
+                    frame, graph.core.serviceProfiles, scope, graph.core.serviceFirewall, graph.core.serviceProbeController,
+                ) {
                     graph.core.activation.state.activeConfig?.profiles.orEmpty().associate { it.id to it.name }
                 }
                 add(JMenuItem("Адаптивные профили…").apply { addActionListener { serviceProfiles.show() } })

@@ -160,7 +160,9 @@ class ServiceProfilesTest {
     fun automaticConsentMigratesOffAndRequiresReviewAfterEditing() {
         val raw = InMemoryBlobStore()
         val service = ServiceProfiles(raw, clock)
-        val encoded = assertNotNull(ServiceProfileCodec.encode(ServiceProfileState(learningEnabled = true, alternativeProbesEnabled = true)).valueOrNull()).decodeToString()
+        val encoded = assertNotNull(
+            ServiceProfileCodec.encode(ServiceProfileState(learningEnabled = true, alternativeProbesEnabled = true)).valueOrNull(),
+        ).decodeToString()
         val v3 = encoded.replace("\"version\":4", "\"version\":3").replace(",\"automatic_adaptation\":false", "")
         assertTrue(raw.write(ServiceProfiles.KEY, v3.encodeToByteArray()).isSuccess)
         val initial = assertNotNull(service.state().valueOrNull())

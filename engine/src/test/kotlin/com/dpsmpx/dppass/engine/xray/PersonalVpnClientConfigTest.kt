@@ -39,7 +39,10 @@ class PersonalVpnClientConfigTest {
     }
 
     @Test fun rejectInvalidDraftAndUnknownFields() {
-        for (invalid in listOf(a.copy(endpoint = "127.0.0.1"), a.copy(endpoint = "8.8.8.8\nPostUp = bad"), a.copy(port = 0), a.copy(dnsIpv4 = "192.168.1.1"), a.copy(slot = 1), a.copy(clientPublicKey = a.serverPublicKey))) {
+        for (invalid in listOf(
+            a.copy(endpoint = "127.0.0.1"), a.copy(endpoint = "8.8.8.8\nPostUp = bad"), a.copy(port = 0),
+            a.copy(dnsIpv4 = "192.168.1.1"), a.copy(slot = 1), a.copy(clientPublicKey = a.serverPublicKey),
+        )) {
             assertFalse(PersonalVpnClientConfig.encode(invalid).isSuccess)
         }
         val text = assertNotNull(PersonalVpnClientConfig.encode(a).valueOrNull())

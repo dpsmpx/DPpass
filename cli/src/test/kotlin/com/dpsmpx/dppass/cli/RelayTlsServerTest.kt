@@ -231,7 +231,11 @@ class RelayTlsServerTest {
                                     val lines = output.readLines()
                                     assertTrue(lines.contains("PAYLOAD_OK"))
                                     assertTrue(forwarded >= 4)
-                                    val metrics = assertNotNull(lines.singleOrNull { it.matches(Regex("RELAY_METRICS tcp_connect_echo_ms=[0-9]+ udp_echo_ms=[0-9]+ dns_ms=[0-9]+")) })
+                                    val metrics = assertNotNull(
+                                        lines.singleOrNull {
+                                            it.matches(Regex("RELAY_METRICS tcp_connect_echo_ms=[0-9]+ udp_echo_ms=[0-9]+ dns_ms=[0-9]+"))
+                                        },
+                                    )
                                     val label = if (persistent) "CLI_WIREGUARD_PERSISTENT" else "CLI_WIREGUARD"
                                     println("$label $metrics forwarded=$forwarded handshakes=${listener.completedHandshakes}")
                                     assertTrue(operator.revoke(id))
@@ -331,7 +335,10 @@ class RelayTlsServerTest {
                             }
                             samples.sort()
                             val label = if (lowLatency) "CLI_RELAY_PERSISTENT_NODELAY" else "CLI_RELAY_PERSISTENT_CONTROL"
-                            println("$label bytes=$size samples=8 median_us=${(samples[3] + samples[4]) / 2} max_us=${samples.last()} new_handshakes=${listener.completedHandshakes - before}")
+                            println(
+                                "$label bytes=$size samples=8 median_us=${(samples[3] + samples[4]) / 2} " +
+                                    "max_us=${samples.last()} new_handshakes=${listener.completedHandshakes - before}",
+                            )
                         }
                         // 2 initial handshakes plus at least one bounded rotation.
                         assertTrue(listener.completedHandshakes in 3..6)
@@ -408,7 +415,10 @@ class RelayTlsServerTest {
                                                             verify(ap, inbound)
                                                         }
                                                         samples.sort()
-                                                        println("CLI_RELAY_BURST batch=$batch bytes=$size samples=4 packets=32 requests=$requests median_us=${(samples[1] + samples[2]) / 2} max_us=${samples.last()}")
+                                                        println(
+                                                            "CLI_RELAY_BURST batch=$batch bytes=$size samples=4 packets=32 requests=$requests " +
+                                                                "median_us=${(samples[1] + samples[2]) / 2} max_us=${samples.last()}",
+                                                        )
                                                     }
                                                 }
                                             }

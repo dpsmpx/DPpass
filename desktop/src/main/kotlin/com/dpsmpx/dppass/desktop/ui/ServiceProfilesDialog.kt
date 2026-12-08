@@ -92,11 +92,19 @@ class ServiceProfilesDialog(
     }
 
     private fun firewallStatus(s: ServiceProfileState, live: ServiceFirewallStatus?): String {
-        val absent = if (s.firewallEnabled) "Нет подтверждённой сессии. Правила будут проверены при следующем обычном подключении." else "Нет подтверждённой сессии фаервола."
+        val absent = if (s.firewallEnabled) {
+            "Нет подтверждённой сессии. Правила будут проверены при следующем обычном подключении."
+        } else {
+            "Нет подтверждённой сессии фаервола."
+        }
         val current = live ?: return absent
         val applied = current.acknowledged ?: return absent
         val area = if (applied.scope == ServiceFirewallScope.TUN_IP) "IP в TUN" else "назначение локального прокси"
-        val status = if (current.synchronizedWithSaved && current.savedRevision == s.revision) "Сохранённая ревизия применена." else "Есть неприменённые изменения."
+        val status = if (current.synchronizedWithSaved && current.savedRevision == s.revision) {
+            "Сохранённая ревизия применена."
+        } else {
+            "Есть неприменённые изменения."
+        }
         return "Область: $area; правил: ${applied.ruleCount}; применённая ревизия: ${current.appliedSavedRevision}. $status"
     }
 
@@ -151,7 +159,13 @@ class ServiceProfilesDialog(
             }
             val option = options[selected]
             val name = names[option.candidate] ?: option.candidate.value
-            if (confirm("Один HTTPS HEAD-запрос к ${option.host}:443 через «$name»? До 10 секунд и 16 КиБ TLS-потока. DNS и накладные расходы туннеля не включены. Штатные DIRECT/BLOCK не обходятся; основное подключение не изменится.")) runProbe(option)
+            if (confirm(
+                    "Один HTTPS HEAD-запрос к ${option.host}:443 через «$name»? До 10 секунд и 16 КиБ TLS-потока. " +
+                        "DNS и накладные расходы туннеля не включены. Штатные DIRECT/BLOCK не обходятся; основное подключение не изменится.",
+                )
+            ) {
+                runProbe(option)
+            }
         }
     }
 
@@ -230,7 +244,8 @@ class ServiceProfilesDialog(
             val advice = comparison.suggested?.let {
                 "По HTTPS-задержке стоит проверить сервер «${names[it] ?: it.value}». Подключение не изменено."
             } ?: "Достаточного преимущества не подтверждено; переключение не предлагается."
-            val note = "Только успешные HTTPS-ответы за последние 30 минут или меньше, в той же наблюдаемой сети и конфигурации. Сделайте замеры, вручную смените сервер и повторите. Это не скорость, игровой пинг или вероятность успеха."
+            val note = "Только успешные HTTPS-ответы за последние 30 минут или меньше, в той же наблюдаемой сети и конфигурации. " +
+                "Сделайте замеры, вручную смените сервер и повторите. Это не скорость, игровой пинг или вероятность успеха."
             val message = (listOf(choice.host, note) + rows.ifEmpty { listOf("Нет свежих замеров.") } + advice).joinToString("\n\n")
             if (route == null) {
                 JOptionPane.showMessageDialog(parent, message, "Сравнение сервисных задержек", JOptionPane.INFORMATION_MESSAGE)
@@ -260,7 +275,8 @@ class ServiceProfilesDialog(
             val result = withContext(Dispatchers.IO) { probes.applyRoute(route) }
             busy = false
             val message = when (result.status) {
-                ServiceRouteApplyStatus.APPLIED -> "Временное правило принято ядром до ${(result.ttlMillis + 999) / 1000} сек. Оно действует только на новые подходящие потоки."
+                ServiceRouteApplyStatus.APPLIED -> "Временное правило принято ядром до ${(result.ttlMillis + 999) / 1000} сек. " +
+                    "Оно действует только на новые подходящие потоки."
                 ServiceRouteApplyStatus.STALE -> "Рекомендация устарела. Повторите сравнение."
                 ServiceRouteApplyStatus.BUSY -> "Достигнут лимит правил или ожидается снятие."
                 ServiceRouteApplyStatus.UNAVAILABLE -> "Ядро не подтвердило временный маршрут."
@@ -299,7 +315,10 @@ class ServiceProfilesDialog(
                 if (!ok) {
                     JOptionPane.showMessageDialog(parent, "Снятие не подтверждено; правила истекут по нативному сроку.")
                 } else {
-                    JOptionPane.showMessageDialog(parent, "Базовые маршруты восстановлены. Автоадаптация приостановлена до повторного согласия или перезапуска процесса.")
+                    JOptionPane.showMessageDialog(
+                        parent,
+                        "Базовые маршруты восстановлены. Автоадаптация приостановлена до повторного согласия или перезапуска процесса.",
+                    )
                 }
             }
             show()
@@ -319,7 +338,8 @@ class ServiceProfilesDialog(
     }
 
     private fun probeMessage(result: ServiceProbeRequestResult): String = when (result.status) {
-        ServiceProbeRequestStatus.RECORDED -> "Подтверждённый HTTPS-ответ: ${result.elapsedMillis} мс, ${result.streamBytes} байт TLS. Наблюдение записано локально."
+        ServiceProbeRequestStatus.RECORDED -> "Подтверждённый HTTPS-ответ: ${result.elapsedMillis} мс, ${result.streamBytes} байт TLS. " +
+            "Наблюдение записано локально."
         ServiceProbeRequestStatus.LIMIT -> "Лимит проб, интервал или активная резервация. Повторите позднее."
         ServiceProbeRequestStatus.BUSY -> "Другая проба уже выполняется."
         ServiceProbeRequestStatus.STALE -> "Сеть, сессия или профиль изменились. Выберите назначение заново."
@@ -331,7 +351,13 @@ class ServiceProfilesDialog(
         val active = editor.active(s) ?: return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         actions += (if (s.firewallEnabled) "Выключить фаервол" else "Включить фаервол") to {
-            if (confirm(if (s.firewallEnabled) "Сохранить отключение? Действующие правила сохранятся до явного применения или остановки." else "Включить для обычных подключений? Несовместимые правила остановят подключение. Для уже работающего сеанса без фаервола нужно переподключение.")) {
+            val message = if (s.firewallEnabled) {
+                "Сохранить отключение? Действующие правила сохранятся до явного применения или остановки."
+            } else {
+                "Включить для обычных подключений? Несовместимые правила остановят подключение. " +
+                    "Для уже работающего сеанса без фаервола нужно переподключение."
+            }
+            if (confirm(message)) {
                 save { editor.firewall(s, !s.firewallEnabled) }
             }
         }
@@ -348,7 +374,11 @@ class ServiceProfilesDialog(
         actions += "Создать профиль" to { name("Создать профиль", "")?.let { save { editor.create(s, it) } } }
         if (s.profiles.size < com.dpsmpx.dppass.connection.ServiceProfileCodec.MAX_PROFILES) {
             actions += "Копировать профиль" to {
-                if (confirm("Создать независимую копию правил и групп? Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена.")) {
+                if (confirm(
+                        "Создать независимую копию правил и групп? Текущий профиль останется выбранным. " +
+                            "Наблюдения будут сброшены, автоматическая адаптация отключена.",
+                    )
+                ) {
                     name("Копировать профиль", "")?.let { save { editor.duplicate(s, it) } }
                 }
             }
@@ -363,7 +393,11 @@ class ServiceProfilesDialog(
         if (inactive.isNotEmpty()) {
             actions += "Удалить неактивный профиль" to {
                 val i = choose("Удалить неактивный профиль", inactive.mapIndexed { n, p -> "${n + 1}. ${p.name}" })
-                if (i >= 0 && confirm("Удалить «${inactive[i].name}»? Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена.")) {
+                if (i >= 0 && confirm(
+                        "Удалить «${inactive[i].name}»? Текущий профиль останется выбранным. " +
+                            "Наблюдения будут сброшены, автоматическая адаптация отключена.",
+                    )
+                ) {
                     save { editor.removeInactive(s, inactive[i].id) }
                 }
             }
@@ -383,7 +417,11 @@ class ServiceProfilesDialog(
         }
         if (s.learningEnabled) {
             actions += (if (s.alternativeProbesEnabled) "Выключить пробы альтернатив" else "Разрешить пробы альтернатив") to {
-                if (s.alternativeProbesEnabled || confirm("При следующем обычном локальном подключении подготовить до четырёх допустимых альтернатив? Сетевой запрос будет только после выбора сервера и назначения. Без второго ядра и смены текущего сервера.")) {
+                if (s.alternativeProbesEnabled || confirm(
+                        "При следующем обычном локальном подключении подготовить до четырёх допустимых альтернатив? " +
+                            "Сетевой запрос будет только после выбора сервера и назначения. Без второго ядра и смены текущего сервера.",
+                    )
+                ) {
                     save { editor.alternatives(s, !s.alternativeProbesEnabled) }
                 }
             }
@@ -395,7 +433,15 @@ class ServiceProfilesDialog(
                     ServiceAutomaticState.ENABLED -> "Автоадаптация: разрешена (выключить)"
                 }
                 actions += status to {
-                    if (s.automaticAdaptationEnabled || confirm("Разрешить автоматические HTTPS HEAD-пробы только явно настроенных точных доменов LOW_LATENCY и временные маршруты при подтверждённом преимуществе? Одна пара серверов за час, по пять проб на каждый, не чаще одного запроса за 30 секунд. До 160 КиБ TLS-потока автоматических проб в час, общий лимит с ручными — 192 КиБ; DNS и накладные расходы не включены. Только обычный локальный Xray. Новые подходящие TLS TCP/443 потоки могут направляться через альтернативу до 5 минут. Основной сервер и DIRECT/BLOCK не меняются. Правка профиля отзывает согласие.")) {
+                    if (s.automaticAdaptationEnabled || confirm(
+                            "Разрешить автоматические HTTPS HEAD-пробы только явно настроенных точных доменов LOW_LATENCY " +
+                                "и временные маршруты при подтверждённом преимуществе? Одна пара серверов за час, по пять проб на каждый, " +
+                                "не чаще одного запроса за 30 секунд. До 160 КиБ TLS-потока автоматических проб в час, общий лимит с ручными — 192 КиБ; " +
+                                "DNS и накладные расходы не включены. Только обычный локальный Xray. Новые подходящие TLS TCP/443 потоки " +
+                                "могут направляться через альтернативу до 5 минут. Основной сервер и DIRECT/BLOCK не меняются. " +
+                                "Правка профиля отзывает согласие.",
+                        )
+                    ) {
                         save { editor.automatic(s, !s.automaticAdaptationEnabled) }
                     }
                 }
@@ -436,7 +482,8 @@ class ServiceProfilesDialog(
         }
         if (active.groups.any { editor.individualRules(s, it.id).isNotEmpty() }) actions += "Индивидуальная стратегия сервиса" to { individualStrategy(s) }
         active.groups.filter { it.kind != ServiceKind.UNKNOWN }.forEach { g ->
-            actions += ("Группа: ${g.name} · ${g.priority} · " + if (g.access == ServiceAccess.BLOCK) "сохранённый запрет" else "базовый доступ") to { group(s, g) }
+            actions += ("Группа: ${g.name} · ${g.priority} · " +
+                if (g.access == ServiceAccess.BLOCK) "сохранённый запрет" else "базовый доступ") to { group(s, g) }
         }
         val selected = choose("Адаптивные профили · " + active.name, actions.map { it.first }, firewallStatus(s, live) + "\n" + WARNING)
         if (selected >= 0) actions[selected].second()
@@ -456,7 +503,11 @@ class ServiceProfilesDialog(
             if (result is Outcome.Failure) { error(result.errors.first().message); return@launch }
             val report = result.valueOrNull() ?: return@launch
             if (!report.enabled) {
-                if (confirm("На 30 минут разрешить хранение в RAM точных явно известных доменов и подтверждённых пакетов приложений? До 64 записей, без URL и содержимого. Ничего не сохраняется на диск до принятия группы.")) {
+                if (confirm(
+                        "На 30 минут разрешить хранение в RAM точных явно известных доменов и подтверждённых пакетов приложений? " +
+                            "До 64 записей, без URL и содержимого. Ничего не сохраняется на диск до принятия группы.",
+                    )
+                ) {
                     busy = true
                     val ok = withContext(Dispatchers.IO) { service.setDiscovery(s.revision, true) }
                     busy = false
@@ -528,7 +579,9 @@ class ServiceProfilesDialog(
             val choices = arrayOf("Сохранить баланс", "Отклонить", "Отмена")
             when (
                 JOptionPane.showOptionDialog(
-                    parent, detail + "\n\nПредложение по частоте наблюдений, не доказательство ускорения. Изменится только сохранённая стратегия группы.", "Предложение", JOptionPane.DEFAULT_OPTION,
+                    parent,
+                    detail + "\n\nПредложение по частоте наблюдений, не доказательство ускорения. Изменится только сохранённая стратегия группы.",
+                    "Предложение", JOptionPane.DEFAULT_OPTION,
                     JOptionPane.INFORMATION_MESSAGE, null, choices, choices[2],
                 )
             ) {
@@ -627,7 +680,11 @@ class ServiceProfilesDialog(
         } else {
             val targets = editor.moveTargets(s, source.id, setOf(id))
             val target = choose("Группа назначения", targets.mapIndexed { n, g -> "${n + 1}. ${g.name} · ${g.priority} · ${g.strategy}" })
-            if (target >= 0 && confirm("Перенести правило? Доступ не изменится, но стратегия, приоритет и классификация могут измениться. Наблюдения будут сброшены.")) {
+            if (target >= 0 && confirm(
+                    "Перенести правило? Доступ не изменится, но стратегия, приоритет и классификация могут измениться. " +
+                        "Наблюдения будут сброшены.",
+                )
+            ) {
                 save { editor.moveSelectors(s, source.id, targets[target].id, setOf(id)) }
             }
         }
@@ -646,7 +703,11 @@ class ServiceProfilesDialog(
         val strategy = choose("Стратегия", listOf("Выключена", "Баланс", "Низкая задержка", "Стабильная передача", "Доступность"))
         if (strategy < 0) return
         val name = name("Название новой группы", "") ?: return
-        if (confirm("Перенести правило в отдельную группу с приоритетом 100? Запреты сохраняются, равный приоритет отключает адаптацию при пересечении. Наблюдения будут сброшены.")) {
+        if (confirm(
+                "Перенести правило в отдельную группу с приоритетом 100? Запреты сохраняются, равный приоритет отключает адаптацию при пересечении. " +
+                    "Наблюдения будут сброшены.",
+            )
+        ) {
             save { editor.individualStrategy(s, group.id, rules[rule].id, name, ServiceStrategy.entries[strategy]) }
         }
     }
@@ -695,10 +756,15 @@ class ServiceProfilesDialog(
     private fun error(text: String) = JOptionPane.showMessageDialog(parent, text, "Не сохранено", JOptionPane.WARNING_MESSAGE)
 
     companion object {
-        private const val PROBE_UNAVAILABLE = "Нужны обычное подключение Xray в режиме локального прокси, включённое обучение и точный разрешённый домен в активном профиле."
-        private const val WARNING = "Эксперимент: обычный Xray, в TUN только IP, в локальном прокси IP и явное имя назначения. ROOT, relay, раздача, V2Fly и трафик вне области не охвачены. Автопереключение пока не реализовано. Обучение требует анализатора."
-        private const val LEARNING = "Разрешить локальные агрегаты метаданных? Адреса и содержимое не сохраняются этой моделью. Журнал анализатора управляется отдельно."
-        private const val REORGANIZE = "Сохранить новую структуру? Доступ, стратегия и приоритет правил не изменятся, но классификация пересечений может измениться. Локальные наблюдения будут сброшены."
-        private const val RULES = "Правило на строку. AND: ; OR: запятая. Например suffix=example.org; protocol=tcp; port=443. Поля: domain, suffix, ip, app, protocol, port."
+        private const val PROBE_UNAVAILABLE = "Нужны обычное подключение Xray в режиме локального прокси, " +
+            "включённое обучение и точный разрешённый домен в активном профиле."
+        private const val WARNING = "Эксперимент: обычный Xray, в TUN только IP, в локальном прокси IP и явное имя назначения. " +
+            "ROOT, relay, раздача, V2Fly и трафик вне области не охвачены. Автопереключение пока не реализовано. Обучение требует анализатора."
+        private const val LEARNING = "Разрешить локальные агрегаты метаданных? Адреса и содержимое не сохраняются этой моделью. " +
+            "Журнал анализатора управляется отдельно."
+        private const val REORGANIZE = "Сохранить новую структуру? Доступ, стратегия и приоритет правил не изменятся, " +
+            "но классификация пересечений может измениться. Локальные наблюдения будут сброшены."
+        private const val RULES = "Правило на строку. AND: ; OR: запятая. Например suffix=example.org; protocol=tcp; port=443. " +
+            "Поля: domain, suffix, ip, app, protocol, port."
     }
 }

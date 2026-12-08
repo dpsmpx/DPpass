@@ -321,9 +321,17 @@ class ServiceProfileEditorTest {
 
     @Test
     fun invalidSelectorsDoNotSilentlyNormalize() {
-        for (text in listOf("ip=203.0.113.4/24", "domain=Example.org", "port=0", "protocol=icmp", "domain=example.org; domain=other.org", "suffix=org", "domain=example.org\ndomain=example.org")) {
+        for (text in listOf(
+            "ip=203.0.113.4/24", "domain=Example.org", "port=0", "protocol=icmp",
+            "domain=example.org; domain=other.org", "suffix=org", "domain=example.org\ndomain=example.org",
+        )) {
             assertNull(ServiceSelectorText.parse(text, emptyList()))
         }
-        assertNotNull(ServiceSelectorText.parse("domain=example.org,other.org; suffix=service.example; app=org.example.app; protocol=tcp,udp; port=1-443", emptyList()))
+        assertNotNull(
+            ServiceSelectorText.parse(
+                "domain=example.org,other.org; suffix=service.example; app=org.example.app; protocol=tcp,udp; port=1-443",
+                emptyList(),
+            ),
+        )
     }
 }

@@ -20,7 +20,8 @@ class PersonalVpnArtifactTest {
             val file = dir.resolve(PersonalVpnArtifact.BINARY)
             file.writeBytes(bytes)
             val hash = Checksums.sha256(bytes)
-            val manifest = """{"schema":1,"backend":"personal-vpn","revision":"${PersonalVpnArtifact.REVISION}","minSdk":26,"ndk":"30.0.16248370","artifacts":{"arm64-v8a":{"path":"lib/arm64-v8a/libdppasspersonalvpn.so","size":64,"sha256":"$hash"}}}"""
+            val manifest = """{"schema":1,"backend":"personal-vpn","revision":"${PersonalVpnArtifact.REVISION}","minSdk":26,"ndk":"30.0.16248370",""" +
+                """"artifacts":{"arm64-v8a":{"path":"lib/arm64-v8a/libdppasspersonalvpn.so","size":64,"sha256":"$hash"}}}"""
             fun verify(text: String = manifest, abis: List<String> = listOf("arm64-v8a"), sdk: Int = 35) =
                 PersonalVpnArtifact.verifyInstalled(text, dir, abis, sdk)
             val artifact = assertIs<Outcome.Success<PersonalVpnArtifact>>(verify()).value

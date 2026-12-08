@@ -71,7 +71,10 @@ class PersonalVpnRelayBatchTest {
                                 server.use {
                                     val wire = PersonalVpnRelayFrames.encode(Kind.BATCH, PersonalVpnRelayBatch.request(packets()))
                                     assertEquals(400, api.post(PersonalVpnRelayApi.EXCHANGE, p.clientCapability, wire).status)
-                                    assertEquals(400, api.post(PersonalVpnRelayApi.BATCH, p.clientCapability, PersonalVpnRelayFrames.encode(Kind.RECEIVE)).status)
+                                    assertEquals(
+                                        400,
+                                        api.post(PersonalVpnRelayApi.BATCH, p.clientCapability, PersonalVpnRelayFrames.encode(Kind.RECEIVE)).status,
+                                    )
                                     for (packet in packets()) a.send(DatagramPacket(packet, packet.size, a.remoteSocketAddress))
                                     val uploaded = client.step()
                                     assertEquals(PersonalVpnRelayDatagram.Result.FORWARDED, uploaded.upload)

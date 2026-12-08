@@ -135,7 +135,10 @@ internal object RelayCli {
                         "Relay HTTPS: %s:%d (%s)%n", bindAddress.hostAddress, listener.port,
                         if (bindAddress == RelayListenAddress.loopback) "loopback" else "явный внешний listener",
                     )
-                    console.printf("Команды: issue|issue-recoverable <server-public-key> <client-public-key> [10..480 min], issue-bundle [10..480 min], list, revoke <id>, quit%n")
+                    console.printf(
+                        "Команды: issue|issue-recoverable <server-public-key> <client-public-key> [10..480 min], " +
+                            "issue-bundle [10..480 min], list, revoke <id>, quit%n",
+                    )
                     while (true) {
                         val line = console.readLine("relay> ") ?: break
                         val fields = line.trim().split(Regex("\\s+"))
@@ -148,7 +151,11 @@ internal object RelayCli {
                                     console.printf("Пара не создана.%n")
                                 } else {
                                     val (id, pair) = issued
-                                    console.printf("Пара %d; срок %d мин. Подключение токена в течение 10 мин. Передайте токены отдельно защищённым способом.%n", id, pair.lifetimeMillis / 60_000L)
+                                    console.printf(
+                                        "Пара %d; срок %d мин. Подключение токена в течение 10 мин. " +
+                                            "Передайте токены отдельно защищённым способом.%n",
+                                        id, pair.lifetimeMillis / 60_000L,
+                                    )
                                     console.printf("CLIENT: %s%nSERVER: %s%n", pair.clientCapability.reveal(), pair.serverCapability.reveal())
                                     if (pair.clientRecovery != null && pair.serverRecovery != null) {
                                         console.printf(

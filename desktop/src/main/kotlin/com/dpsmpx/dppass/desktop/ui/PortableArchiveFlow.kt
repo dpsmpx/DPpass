@@ -199,7 +199,9 @@ internal class PortableArchiveFlow(
     }
 
     private suspend fun chooseImport(preview: PortableSubscriptionPreview) {
-        if (preview.serviceProfileCount == 0 && preview.preferences == null && preview.advisorTrainedMillis == null && preview.serverPriorTrainedMillis == null && preview.contextPriorExecutors.isEmpty()) {
+        if (preview.serviceProfileCount == 0 && preview.preferences == null && preview.advisorTrainedMillis == null &&
+            preview.serverPriorTrainedMillis == null && preview.contextPriorExecutors.isEmpty()
+        ) {
             preview(preview)
             return
         }
@@ -220,8 +222,12 @@ internal class PortableArchiveFlow(
             "Профили сервисов" -> previewServiceProfiles(preview)
             "Общие настройки" -> previewPreferences(preview)
             "Модель TransportAdvisor" -> previewAdvisor(preview)
-            "Контекстные модели (только Android)" -> info("Контекстные модели VPN и ROOT Socket предназначены для Android. Остальные разделы можно импортировать отдельно.")
-            "Серверная модель (только Android)" -> info("Этот раздел предназначен для серверной MLP Android. Остальные разделы архива можно импортировать на Desktop отдельно.")
+            "Контекстные модели (только Android)" -> info(
+                "Контекстные модели VPN и ROOT Socket предназначены для Android. Остальные разделы можно импортировать отдельно.",
+            )
+            "Серверная модель (только Android)" -> info(
+                "Этот раздел предназначен для серверной MLP Android. Остальные разделы архива можно импортировать на Desktop отдельно.",
+            )
         }
     }
 
@@ -285,7 +291,12 @@ internal class PortableArchiveFlow(
             choice.id to JCheckBox("${index + 1}. ${choice.displayName}$suffix")
         }.toMap()
         val form = JPanel(GridLayout(0, 1, 0, Widgets.STEP)).apply {
-            add(note("Выберите профили. Они добавляются без активации и переноса согласий, существующие не заменяются. Остановите VPN. Конфликт ID отклоняется, если не разрешено создание копии. Подписки не меняются."))
+            add(
+                note(
+                    "Выберите профили. Они добавляются без активации и переноса согласий, существующие не заменяются. Остановите VPN. " +
+                        "Конфликт ID отклоняется, если не разрешено создание копии. Подписки не меняются.",
+                ),
+            )
             profiles.values.forEach { add(it) }
             if (conflicts.isNotEmpty()) add(copyConflicts)
         }
@@ -333,7 +344,12 @@ internal class PortableArchiveFlow(
         }
         val form = JPanel(GridLayout(0, 1, 0, Widgets.STEP)).apply {
             add(JLabel("Подписок: ${preview.subscriptionCount}; регистраций: ${preview.registrationCount}; профилей: ${preview.acceptedProfileCount}"))
-            add(note("Существующие подписки не заменяются. Запросов поставщику и запуска VPN не будет. Полное восстановление требует пустой книги и истории активаций. На другом устройстве оставьте прежнюю регистрацию выключенной."))
+            add(
+                note(
+                    "Существующие подписки не заменяются. Запросов поставщику и запуска VPN не будет. " +
+                        "Полное восстановление требует пустой книги и истории активаций. На другом устройстве оставьте прежнюю регистрацию выключенной.",
+                ),
+            )
             add(note("Выберите подписки для импорта. Снятие выбора отключает перенос их регистрации и связанного снимка."))
             val sourcePanel = JPanel(GridLayout(0, 1, 0, Widgets.STEP)).apply {
                 sources.values.forEach { add(it) }
@@ -374,7 +390,9 @@ internal class PortableArchiveFlow(
         changed()
         when (result) {
             is Outcome.Success -> info(result.value)
-            is Outcome.Failure -> info("Импорт не выполнен. Остановите VPN; проверьте конфликты и состояние хранилища. Полное восстановление требует пустого состояния.")
+            is Outcome.Failure -> info(
+                "Импорт не выполнен. Остановите VPN; проверьте конфликты и состояние хранилища. Полное восстановление требует пустого состояния.",
+            )
         }
     }
 

@@ -171,7 +171,7 @@ class PortableSubscriptionArchiveTest {
                     root.fields + ("vpn_context_prior" to r),
                     root.fields + (
                         "vpn_context_prior" to com.dpsmpx.dppass.core.JsonObject(v.fields + ("seed" to com.dpsmpx.dppass.core.JsonString("private")))
-                    ),
+                        ),
                 )) {
                     assertIs<Outcome.Failure>(PortableSubscriptionArchive.inspect(reseal(bad), password))
                 }

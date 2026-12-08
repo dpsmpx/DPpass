@@ -43,7 +43,13 @@ internal object ProtocolSupportDialog {
             columnModel.getColumn(3).preferredWidth = 150
         }
         val panel = JPanel(BorderLayout(0, 8)).apply {
-            add(JLabel("<html>Подмножества реализации, не гарантия подключения. TLS, DNS, IPv4/IPv6 и сервер проверяются отдельно.<br>Base64 может оборачивать текстовые форматы.</html>"), BorderLayout.NORTH)
+            add(
+                JLabel(
+                    "<html>Подмножества реализации, не гарантия подключения. TLS, DNS, IPv4/IPv6 и сервер проверяются отдельно." +
+                        "<br>Base64 может оборачивать текстовые форматы.</html>",
+                ),
+                BorderLayout.NORTH,
+            )
             add(JScrollPane(table).apply { preferredSize = Dimension(820, 380) }, BorderLayout.CENTER)
         }
         JOptionPane.showMessageDialog(owner, panel, "Совместимость протоколов", JOptionPane.INFORMATION_MESSAGE)

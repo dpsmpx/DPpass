@@ -53,7 +53,9 @@ class PersonalVpnStunTest {
                 val ta = serve(a, 43123)
                 val tb = serve(b, 43124)
                 DatagramSocket(0, bind).use { socket ->
-                    val result = assertNotNull(PersonalVpnStun.probe(socket, listOf(a.localSocketAddress as InetSocketAddress, b.localSocketAddress as InetSocketAddress)))
+                    val result = assertNotNull(
+                        PersonalVpnStun.probe(socket, listOf(a.localSocketAddress as InetSocketAddress, b.localSocketAddress as InetSocketAddress)),
+                    )
                     assertEquals(PersonalVpnStun.Mapping.DESTINATION_DEPENDENT, result.mapping)
                     assertTrue(!socket.isConnected)
                 }
