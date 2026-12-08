@@ -222,8 +222,11 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
     }
 
     /** Pure simulation of the reviewed saved snapshot, not an actual flow or probe. */
-    fun preview(s: ServiceProfileState, text: String): ServiceClassificationPreview? {
-        val p = active(s) ?: return null
+    fun preview(s: ServiceProfileState, text: String): ServiceClassificationPreview? = preview(s, s.activeId, text)
+
+    /** Inspect any authored profile without selecting it or changing the saved revision. */
+    fun preview(s: ServiceProfileState, profileId: String, text: String): ServiceClassificationPreview? {
+        val p = s.profiles.singleOrNull { it.id == profileId } ?: return null
         val observation = ServicePreviewQuery.parse(text) ?: return null
         val decision = ServicePolicy.compile(p).decide(observation)
         val groups = decision.matchedGroups.mapNotNull { id ->

@@ -432,7 +432,22 @@ class ServiceProfilesDialog(private val host: Host) {
                 }
             }
         }
-        actions += label(R.string.service_preview_title) to { preview(editor, state) }
+        actions += label(R.string.service_preview_title) to {
+            if (state.profiles.size == 1) {
+                preview(editor, state, active.id, active.name)
+            } else {
+                val labels = state.profiles.map { p ->
+                    p.name + if (p.id == state.activeId) " •" else ""
+                }.toTypedArray()
+                dialog(
+                    AlertDialog.Builder(context).setTitle(R.string.service_preview_title)
+                        .setItems(labels) { _, i ->
+                            val p = state.profiles[i]
+                            preview(editor, state, p.id, p.name)
+                        }.setNegativeButton(android.R.string.cancel, null),
+                )
+            }
+        }
         actions += label(R.string.service_add_group) to { nameDialog(R.string.service_add_group, "") { name -> save { editor.addGroup(state, name) } } }
         if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }) {
             actions += label(R.string.service_split_group) to { splitGroup(editor, state) }
@@ -558,7 +573,7 @@ class ServiceProfilesDialog(private val host: Host) {
         }
     }
 
-    private fun preview(editor: ServiceProfileEditor, state: ServiceProfileState) {
+    private fun preview(editor: ServiceProfileEditor, state: ServiceProfileState, profileId: String, profileName: String) {
         val input = field(R.string.service_preview_input, "", 1024)
         val builder = AlertDialog.Builder(context).setTitle(R.string.service_preview_title)
             .setMessage(R.string.service_preview_note).setView(input)
@@ -572,7 +587,7 @@ class ServiceProfilesDialog(private val host: Host) {
             }
             d.dismiss()
             host.scope.launch {
-                val result = withContext(Dispatchers.Default) { editor.preview(state, text) } ?: return@launch
+                val result = withContext(Dispatchers.Default) { editor.preview(state, profileId, text) } ?: return@launch
                 val decision = result.decision
                 val strategies = context.resources.getStringArray(R.array.service_strategies)
                 val selected = result.groups.firstOrNull { it.id == decision.selectedGroup }?.name ?: "—"
@@ -583,6 +598,7 @@ class ServiceProfilesDialog(private val host: Host) {
                     else -> R.string.service_preview_unknown
                 }
                 val report = buildString {
+                    appendLine(profileName)
                     appendLine(
                         context.getString(
                             R.string.service_preview_result, result.revision, selected, strategies[decision.strategy.ordinal], decision.confidence.name,

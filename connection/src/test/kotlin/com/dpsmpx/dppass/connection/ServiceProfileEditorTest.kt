@@ -320,6 +320,35 @@ class ServiceProfileEditorTest {
     }
 
     @Test
+    fun previewInactiveProfileDoesNotSelectOrChangeLivePolicy() {
+        val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val copied = assertNotNull(e.duplicate(start, "Other").valueOrNull())
+        val other = copied.profiles.last().id
+        val selected = assertNotNull(e.select(copied, other).valueOrNull())
+        val edited = assertNotNull(
+            e.editGroup(
+                selected, "games", "Block", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 0, "domain=a.example",
+            ).valueOrNull(),
+        )
+        val original = assertNotNull(e.select(edited, start.activeId).valueOrNull())
+        val text = "domain=a.example; protocol=tcp; port=443"
+        val current = assertNotNull(e.preview(original, text))
+        assertEquals(current, e.preview(original, original.activeId, text))
+        assertEquals(ServiceAccess.KEEP_BASE_POLICY, current.decision.access)
+        val inactive = assertNotNull(e.preview(original, other, text))
+        assertEquals(original.revision, inactive.revision)
+        assertEquals(ServiceAccess.BLOCK, inactive.decision.access)
+        assertEquals(listOf("games"), inactive.groups.map { it.id })
+        assertNull(e.preview(original, "missing", text))
+        assertNull(e.preview(original, other, "port=0"))
+        assertEquals(original, service.state().valueOrNull())
+        assertEquals(start.activeId, service.state().valueOrNull()?.activeId)
+    }
+
+    @Test
     fun invalidSelectorsDoNotSilentlyNormalize() {
         for (text in listOf(
             "ip=203.0.113.4/24", "domain=Example.org", "port=0", "protocol=icmp",

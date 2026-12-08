@@ -463,7 +463,15 @@ class ServiceProfilesDialog(
                 }
             }
         }
-        actions += "Предпросмотр классификации" to { preview(s) }
+        actions += "Предпросмотр классификации" to {
+            val profiles = s.profiles
+            val i = if (profiles.size == 1) {
+                0
+            } else {
+                choose("Профиль для предпросмотра", profiles.map { p -> p.name + if (p.id == s.activeId) " (текущий)" else "" })
+            }
+            if (i >= 0) preview(s, profiles[i].id, profiles[i].name)
+        }
         actions += "Добавить группу" to { name("Добавить группу", "")?.let { save { editor.addGroup(s, it) } } }
         if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }) actions += "Разделить группу" to { splitGroup(s) }
         if (active.groups.any { editor.mergeTargets(s, it.id).isNotEmpty() }) actions += "Объединить группы" to { mergeGroups(s) }
@@ -599,13 +607,13 @@ class ServiceProfilesDialog(
         }
     }
 
-    private fun preview(s: ServiceProfileState) {
+    private fun preview(s: ServiceProfileState, profileId: String, profileName: String) {
         val text = JOptionPane.showInputDialog(
             parent,
             "Офлайн-проверка сохранённой ревизии, не живой фаервол. Например domain=example.org; port=443; protocol=tcp. Поля: domain, ip, app, port, protocol.",
             "Предпросмотр классификации", JOptionPane.PLAIN_MESSAGE,
         ) ?: return
-        val result = editor.preview(s, text)
+        val result = editor.preview(s, profileId, text)
         if (result == null) { error("Некорректные поля предпросмотра"); return }
         val d = result.decision
         val selected = result.groups.firstOrNull { it.id == d.selectedGroup }?.name ?: "—"
@@ -616,6 +624,7 @@ class ServiceProfilesDialog(
             else -> "Нет надёжного совпадения: базовая политика, без адаптации."
         }
         val report = buildString {
+            appendLine(profileName)
             appendLine("Сохранённая ревизия: ${result.revision}; группа: $selected")
             appendLine("Стратегия: ${d.strategy}; достоверность: ${d.confidence}")
             appendLine(reason)
