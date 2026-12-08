@@ -1326,6 +1326,11 @@
     <string name="service_duplicate_note">Create an independent copy of rules and groups? The current profile stays selected. Observations will be reset and automatic adaptation disabled.</string>
     <string name="service_rename">Rename profile</string>
     <string name="service_remove">Delete current profile?</string>
+    <string name="service_remove_inactive">Delete inactive profile</string>
+    <string name="service_remove_inactive_note">Delete %1$s? The current profile stays selected. Observations will be reset and automatic adaptation disabled.</string>
+    <string name="service_observation_window">Observation retention window</string>
+    <string name="service_window_minutes">%1$d min</string>
+    <string name="service_window_note">Change the local observation retention window, not the probe interval? Observations will be reset and automatic adaptation disabled.</string>
     <string name="service_learning_on">Enable local learning</string>
     <string name="service_learning_off">Disable learning</string>
     <string name="service_learning_note">Allow local metadata aggregates? This model does not save addresses or contents. The analyzer journal is controlled separately.</string>

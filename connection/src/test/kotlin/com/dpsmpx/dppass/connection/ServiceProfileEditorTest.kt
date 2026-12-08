@@ -88,6 +88,53 @@ class ServiceProfileEditorTest {
     }
 
     @Test
+    fun inactiveDeletionNeverSwitchesOrChangesAuthoredActivePolicy() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val copied = assertNotNull(e.duplicate(start, "Other").valueOrNull())
+        val other = copied.profiles.last().id
+        assertFalse(e.removeInactive(copied, copied.activeId).isSuccess)
+        assertFalse(e.removeInactive(copied, "missing").isSuccess)
+        assertEquals(copied, service.state().valueOrNull())
+        val renamed = assertNotNull(e.rename(copied, "Active").valueOrNull())
+        assertFalse(e.removeInactive(copied, other).isSuccess)
+        val removed = assertNotNull(e.removeInactive(renamed, other).valueOrNull())
+        assertEquals(renamed.revision + 1, removed.revision)
+        assertEquals(renamed.activeId, removed.activeId)
+        assertEquals(listOf(e.active(renamed)), removed.profiles)
+        assertEquals(removed, ServiceProfiles(blobs, clock).state().valueOrNull())
+    }
+
+    @Test
+    fun observationWindowIsBoundedPersistedAndIsolatedByProfile() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val copied = assertNotNull(e.duplicate(start, "Other").valueOrNull())
+        val learning = assertNotNull(e.learning(copied, true).valueOrNull())
+        val alternatives = assertNotNull(e.alternatives(learning, true).valueOrNull())
+        val automatic = assertNotNull(e.automatic(alternatives, true).valueOrNull())
+        for (invalid in listOf(Long.MIN_VALUE, 59_999L, 30L * 24 * 60 * 60 * 1000 + 1, Long.MAX_VALUE)) {
+            assertFalse(e.observationWindow(automatic, invalid).isSuccess)
+            assertEquals(automatic, service.state().valueOrNull())
+        }
+        val changed = assertNotNull(e.observationWindow(automatic, 60_000L).valueOrNull())
+        assertEquals(automatic.revision + 1, changed.revision)
+        assertEquals(60_000L, e.active(changed)?.observationWindowMillis)
+        assertEquals(automatic.profiles.last(), changed.profiles.last())
+        assertEquals(automatic.activeId, changed.activeId)
+        assertFalse(changed.automaticAdaptationEnabled)
+        assertFalse(e.observationWindow(automatic, 120_000L).isSuccess)
+        val maximum = assertNotNull(e.observationWindow(changed, 30L * 24 * 60 * 60 * 1000).valueOrNull())
+        assertEquals(maximum, ServiceProfiles(blobs, clock).state().valueOrNull())
+    }
+
+    @Test
     fun splitAndMergePreserveRulesAndPolicyWithAtomicRevision() {
         val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
         val e = ServiceProfileEditor(service)

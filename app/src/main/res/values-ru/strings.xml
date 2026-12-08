@@ -1355,6 +1355,11 @@
     <string name="service_duplicate_note">Создать независимую копию правил и групп? Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена.</string>
     <string name="service_rename">Переименовать профиль</string>
     <string name="service_remove">Удалить текущий профиль?</string>
+    <string name="service_remove_inactive">Удалить неактивный профиль</string>
+    <string name="service_remove_inactive_note">Удалить «%1$s»? Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена.</string>
+    <string name="service_observation_window">Срок хранения наблюдений</string>
+    <string name="service_window_minutes">%1$d мин</string>
+    <string name="service_window_note">Изменить срок хранения локальных наблюдений, а не интервал проб? Наблюдения будут сброшены, автоматическая адаптация отключена.</string>
     <string name="service_learning_on">Включить локальное обучение</string>
     <string name="service_learning_off">Выключить обучение</string>
     <string name="service_learning_note">Разрешить локальные агрегаты метаданных? Эта модель не сохраняет адреса и содержимое. Журнал анализатора управляется отдельно.</string>

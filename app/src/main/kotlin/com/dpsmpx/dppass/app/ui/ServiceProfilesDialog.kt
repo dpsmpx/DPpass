@@ -300,6 +300,28 @@ class ServiceProfilesDialog(private val host: Host) {
         if (state.profiles.size > 1) actions += label(R.string.service_remove) to {
             confirm(R.string.service_remove) { save { editor.remove(state) } }
         }
+        val inactive = state.profiles.filterNot { it.id == state.activeId }
+        if (inactive.isNotEmpty()) actions += label(R.string.service_remove_inactive) to {
+            val labels = inactive.mapIndexed { i, p -> "${i + 1}. ${p.name}" }.toTypedArray()
+            dialog(AlertDialog.Builder(context).setTitle(R.string.service_remove_inactive)
+                .setItems(labels) { _, i ->
+                    dialog(AlertDialog.Builder(context)
+                        .setMessage(context.getString(R.string.service_remove_inactive_note, inactive[i].name))
+                        .setPositiveButton(android.R.string.ok) { _, _ -> save { editor.removeInactive(state, inactive[i].id) } }
+                        .setNegativeButton(android.R.string.cancel, null))
+                }.setNegativeButton(android.R.string.cancel, null))
+        }
+        actions += label(R.string.service_observation_window) to {
+            val minutes = listOf(1L, 60L, 1440L, 4320L, 10080L, 20160L, 43200L)
+            val labels = minutes.map { context.getString(R.string.service_window_minutes, it) }.toTypedArray()
+            dialog(AlertDialog.Builder(context).setTitle(R.string.service_observation_window)
+                .setSingleChoiceItems(labels, minutes.indexOfFirst { it * 60_000L == active.observationWindowMillis }) { d, i ->
+                    d.dismiss()
+                    if (minutes[i] * 60_000L != active.observationWindowMillis) {
+                        confirm(R.string.service_window_note) { save { editor.observationWindow(state, minutes[i] * 60_000L) } }
+                    }
+                }.setNegativeButton(android.R.string.cancel, null))
+        }
         actions += label(if (state.learningEnabled) R.string.service_learning_off else R.string.service_learning_on) to {
             if (state.learningEnabled) save { editor.learning(state, false) }
             else confirm(R.string.service_learning_note) { save { editor.learning(state, true) } }
