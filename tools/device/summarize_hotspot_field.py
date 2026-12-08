@@ -8,6 +8,8 @@ import json
 import re
 from pathlib import Path
 
+from device_artifact_digest import artifact_digest
+
 SCHEMA = "dppass-hotspot-field-v1"
 LIMIT = 64 * 1024
 # Проверяем отдельно два uplink; локальный режим не выдаёт себя за VPN.
@@ -36,6 +38,21 @@ def template():
             for context in CONTEXTS
         },
     }
+
+
+def prepared_template(apk, sdk):
+    value = template()
+    value["candidate_sha256"] = artifact_digest(apk)
+    value["android_sdk"] = sdk
+    return validate(value)
+
+
+def check_candidate(value, apk, sdk=None):
+    validate(value)
+    if sdk is not None and (type(sdk) is not int or sdk != value["android_sdk"]):
+        raise ValueError("Android SDK does not match journal")
+    if artifact_digest(apk) != value["candidate_sha256"]:
+        raise ValueError("candidate SHA-256 does not match journal")
 
 
 def unique_object(pairs):
@@ -80,13 +97,15 @@ def load(path):
     return validate(json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object))
 
 
-def summarize(value):
+def summarize(value, *, candidate_checked=False, sdk_checked=False):
     validate(value)
     lines = [
         "# B4: наблюдения приёмки ROOT Wi-Fi",
         "",
         "Кандидат SHA-256: " + value["candidate_sha256"],
         "Android SDK: " + str(value["android_sdk"]),
+        "Локальный файл APK: " + ("MATCH" if candidate_checked else "NOT_CHECKED"),
+        "Указанный SDK: " + ("MATCH" if sdk_checked else "NOT_CHECKED"),
         "",
         "| Контекст | PASS | FAIL | Не проверено | Всего |",
         "|---|---:|---:|---:|---:|",
@@ -114,14 +133,24 @@ def main():
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--template", action="store_true")
     modes.add_argument("--journal", type=Path)
+    parser.add_argument("--apk", type=Path, help="local candidate file; never unpacked or executed")
+    parser.add_argument("--sdk", type=int, help="operator-reported Android SDK")
     args = parser.parse_args()
-    if args.template:
-        print(json.dumps(template(), ensure_ascii=False, indent=2))
-        return 0
+    if args.template and ((args.apk is None) != (args.sdk is None)):
+        parser.error("--template requires both --apk and --sdk, or neither")
+    if args.journal and args.sdk is not None and args.apk is None:
+        parser.error("--sdk verification requires --apk")
     try:
-        print(summarize(load(args.journal)), end="")
+        if args.template:
+            value = prepared_template(args.apk, args.sdk) if args.apk is not None else template()
+            print(json.dumps(value, ensure_ascii=False, indent=2))
+        else:
+            value = load(args.journal)
+            if args.apk is not None:
+                check_candidate(value, args.apk, args.sdk)
+            print(summarize(value, candidate_checked=args.apk is not None, sdk_checked=args.sdk is not None), end="")
     except (OSError, ValueError, RecursionError):
-        parser.exit(2, "invalid or unreadable B4 journal\n")
+        parser.exit(2, "invalid or unreadable B4 journal/candidate, or identity mismatch\n")
     return 0
 
 

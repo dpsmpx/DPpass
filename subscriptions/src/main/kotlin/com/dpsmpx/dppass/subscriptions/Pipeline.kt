@@ -61,15 +61,17 @@ object PayloadDecoder {
         if (text.isEmpty()) return Outcome.failure(DiagCode.SUBSCRIPTION_EMPTY, "подписка пуста")
         if (WireGuardImport.looksLike(text)) return WireGuardImport.conf(text, idPrefix, maxEntries)
         unsupportedFile(text)?.let { return it }
-        if (text.startsWith("{") || text.startsWith("[")) return document(text, idPrefix, maxEntries)
+        if (ClashYaml.looksLikeFlow(text)) return ClashYaml.decode(text, idPrefix, maxEntries)
+        if (ClashYaml.hasUnmarkedCollectionRoot(text)) return document(text, idPrefix, maxEntries)
         if (looksLikeLinkList(text)) return links(text, idPrefix, maxEntries)
         if (ClashYaml.looksLike(text)) return ClashYaml.decode(text, idPrefix, maxEntries)
         val decoded = base64(text) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "формат подписки не распознан")
         val unwrapped = decoded.removePrefix("\uFEFF").trim()
-        if (looksLikeLinkList(unwrapped)) return links(unwrapped, idPrefix, maxEntries)
         if (WireGuardImport.looksLike(unwrapped)) return WireGuardImport.conf(unwrapped, idPrefix, maxEntries)
         unsupportedFile(unwrapped)?.let { return it }
-        if (unwrapped.startsWith("{") || unwrapped.startsWith("[")) return document(unwrapped, idPrefix, maxEntries)
+        if (ClashYaml.looksLikeFlow(unwrapped)) return ClashYaml.decode(unwrapped, idPrefix, maxEntries)
+        if (ClashYaml.hasUnmarkedCollectionRoot(unwrapped)) return document(unwrapped, idPrefix, maxEntries)
+        if (looksLikeLinkList(unwrapped)) return links(unwrapped, idPrefix, maxEntries)
         if (ClashYaml.looksLike(unwrapped)) return ClashYaml.decode(unwrapped, idPrefix, maxEntries)
         return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "после base64 — неизвестный формат")
     }
@@ -128,8 +130,21 @@ object PayloadDecoder {
     }
 
     private fun looksLikeLinkList(text: String): Boolean {
-        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.take(50).toList()
-        return lines.isNotEmpty() && lines.all { ShareLinkParser.isLink(it) }
+        val lines = text.lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .iterator()
+        if (!lines.hasNext()) return false
+        val first = lines.next()
+        // A recognized profile scheme at the beginning is explicit format
+        // evidence: later malformed records can be skipped independently.
+        // Otherwise retain strict URI-only recognition, including unsupported
+        // schemes, without treating arbitrary prose or HTTPS URLs as a list.
+        if (ShareLinkParser.hasSupportedScheme(first)) return true
+        if (!ShareLinkParser.isLink(first)) return false
+        while (lines.hasNext()) {
+            if (!ShareLinkParser.isLink(lines.next())) return false
+        }
+        return true
     }
 
     private fun links(text: String, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
@@ -159,6 +174,10 @@ object PayloadDecoder {
             }
             val path = "entry[$entry]"
             entry++
+            if (!ShareLinkParser.isLink(line)) {
+                notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "запись пропущена: ожидалась URI-ссылка", path)
+                continue
+            }
             when (val r = ShareLinkParser.parse(line, idPrefix)) {
                 is Outcome.Success -> {
                     profiles += r.value
