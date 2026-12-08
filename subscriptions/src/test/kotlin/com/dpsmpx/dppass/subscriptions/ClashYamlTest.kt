@@ -113,6 +113,38 @@ class ClashYamlTest {
     }
 
     @Test
+    fun flowPreambleAcceptsCommentsAndDocumentMarkerInBothEncodings() {
+        val proxy = "{name: T, type: trojan, server: 192.0.2.20, port: 443, password: test-password-1, sni: example.com}"
+        val canonical = PayloadDecoder.decode("proxies: [$proxy]".toByteArray(), "s", 10).valueOrNull()!!
+        for (text in listOf(
+            "# provider\n# generated\n{proxies: [$proxy]}",
+            "# provider\r\n\r\n--- # document\r\n{\"proxies\": [$proxy]}",
+            "---\n# generated\n{proxies: [$proxy]}",
+        )) {
+            for (bytes in listOf(text.toByteArray(), Base64.getEncoder().encode(text.toByteArray()))) {
+                assertEquals(canonical, PayloadDecoder.decode(bytes, "s", 10).valueOrNull())
+            }
+        }
+    }
+
+    @Test
+    fun commentsDoNotBypassJsonFenceOrYamlSafetyChecks() {
+        for (text in listOf(
+            "# provider\n{\n\"proxies\": [],\n}",
+            "# provider\n{\"proxies\": [], rules: []}",
+            "# provider\n[\n{proxies: []}\n]",
+            "# provider\n--- # document\n{proxies: [], proxies: []}",
+            "# provider\n--- # document\n{proxies: &a [*a]}",
+            "# provider\n--- # document\n{proxies: [], outbounds: []}",
+            "# provider\n--- {proxies: []}\n--- {proxies: []}",
+        )) {
+            for (bytes in listOf(text.toByteArray(), Base64.getEncoder().encode(text.toByteArray()))) {
+                assertFalse(PayloadDecoder.decode(bytes, "s", 10).isSuccess, text)
+            }
+        }
+    }
+
+    @Test
     fun jsonClashAndXrayHysteriaUseSamePipeline() {
         val clash = """{"proxies":[{"type":"trojan","name":"T","server":"192.0.2.20","port":443,"password":"test-password-1","sni":"example.com"}]}"""
         assertIs<ProtocolSpec.Trojan>(PayloadDecoder.decode(clash.toByteArray(), "s", 10).valueOrNull()!!.profiles.single().protocol)

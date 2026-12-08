@@ -30,13 +30,32 @@ internal object ClashYaml {
      * marker, is required before a brace-root flow map is sent to YAML.
      * A JSON-looking document is never retried after JSON parse failure. */
     fun looksLikeFlow(text: String): Boolean {
-        val marked = text.startsWith("---") && text.getOrNull(3)?.isWhitespace() == true
-        val body = if (marked) text.substring(3).trimStart() else text
+        val start = afterLeadingComments(text)
+        val marked = start.startsWith("---") && start.getOrNull(3)?.isWhitespace() == true
+        val body = if (marked) afterLeadingComments(start.substring(3)) else start
         if (!body.startsWith("{")) return false
         return (marked || yamlFlowStart.containsMatchIn(body)) && flowProxyKey.containsMatchIn(body)
     }
 
-    fun looksLike(text: String): Boolean = looksLikeFlow(text) || marker.containsMatchIn(text)
+    // Do not let a leading comment or a nested block key send JSON-looking
+    // collections into the YAML parser. Only explicit YAML flow syntax wins.
+    fun hasUnmarkedCollectionRoot(text: String): Boolean {
+        val root = afterLeadingComments(text)
+        return root.startsWith("{") || root.startsWith("[")
+    }
+
+    private fun afterLeadingComments(text: String): String {
+        var index = 0
+        while (index < text.length) {
+            while (index < text.length && text[index].isWhitespace()) index++
+            if (index == text.length || text[index] != '#') break
+            while (index < text.length && text[index] != '\r' && text[index] != '\n') index++
+        }
+        return text.substring(index)
+    }
+
+    fun looksLike(text: String): Boolean = looksLikeFlow(text) ||
+        (!hasUnmarkedCollectionRoot(text) && marker.containsMatchIn(text))
 
     fun decode(text: String, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         val limits = ConfigLimits()
