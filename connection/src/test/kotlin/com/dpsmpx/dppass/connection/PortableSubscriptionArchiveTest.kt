@@ -330,6 +330,49 @@ class PortableSubscriptionArchiveTest {
     }
 
     @Test
+    fun selectiveServiceProfileExportUsesReviewedRevisionAndNoRuntimeConsent() {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val source = core(1)
+            assertNotNull(source.subscriptions.add("https://a.example.test/token", "A").valueOrNull())
+            val a = AdaptiveConnectionProfile.defaults("a-profile", "A")
+            val b = AdaptiveConnectionProfile.defaults("b-profile", "B")
+            val c = AdaptiveConnectionProfile.defaults("c-profile", "C")
+            val state = assertNotNull(source.serviceProfiles.replace(0, b.id, listOf(a, b, c), true, true, true).valueOrNull())
+            val book = source.subscriptions.state().valueOrNull()
+            val activation = source.activation.state
+            fun export(ids: Set<String>, revision: Long = state.revision, include: Boolean = true) =
+                source.subscriptions.exportPortable(password, false, null, includeServiceProfiles = include,
+                    serviceProfileIds = ids, serviceProfileRevision = revision)
+            for (bad in listOf(emptySet(), setOf("missing"), setOf(a.id, "missing"))) {
+                assertIs<Outcome.Failure>(export(bad))
+            }
+            assertIs<Outcome.Failure>(export(setOf(a.id), include = false))
+            assertIs<Outcome.Failure>(export(setOf(a.id), revision = 0))
+            assertIs<Outcome.Failure>(source.subscriptions.exportPortable(password, false, null,
+                includeServiceProfiles = true, serviceProfileIds = setOf(a.id)))
+            val bytes = assertNotNull(export(linkedSetOf(c.id, a.id)).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
+            val projected = assertNotNull(preview.serviceProfileState)
+            assertEquals(listOf(a, c), projected.profiles)
+            assertEquals(a.id, projected.activeId)
+            assertEquals(0L, projected.revision)
+            assertFalse(projected.learningEnabled)
+            assertFalse(projected.firewallEnabled)
+            assertFalse(projected.alternativeProbesEnabled)
+            assertFalse(projected.automaticAdaptationEnabled)
+            assertEquals(state, source.serviceProfiles.state().valueOrNull())
+            assertEquals(book, source.subscriptions.state().valueOrNull())
+            assertEquals(activation, source.activation.state)
+            val edited = assertNotNull(ServiceProfileEditor(source.serviceProfiles).rename(state, "Changed").valueOrNull())
+            assertIs<Outcome.Failure>(export(setOf(a.id)))
+            assertEquals(edited, source.serviceProfiles.state().valueOrNull())
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
     fun selectiveExportExcludesUnselectedSourcesAndOptionalSnapshot() = runBlocking<Unit> {
         val password = "synthetic archive password".toCharArray()
         try {

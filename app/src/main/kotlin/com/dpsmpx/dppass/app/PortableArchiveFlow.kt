@@ -83,7 +83,13 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
             }
         }.toMap()
         val snapshot = check(R.string.portable_export_snapshot).apply { isChecked = true }
-        val serviceProfiles = check(R.string.portable_export_service_profiles)
+        val profileState = host.graph?.core?.serviceProfiles?.state()?.valueOrNull()
+        val serviceProfiles = profileState?.profiles.orEmpty().mapIndexed { index, profile ->
+            profile.id to check(R.string.portable_export_service_profiles).apply {
+                text = "${index + 1}. ${profile.name}"
+                isChecked = false
+            }
+        }.toMap()
         val preferences = check(R.string.portable_export_preferences)
         val advisor = check(R.string.portable_export_advisor).apply {
             isEnabled = host.graph?.core?.portableAdvisorExportAvailable() == true
@@ -100,7 +106,8 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
             sources.values.forEach { addView(it) }
             addView(include)
             addView(snapshot)
-            addView(serviceProfiles)
+            addView(Ui.text(host, R.style.Text_DPpass_Secondary, host.getString(R.string.portable_export_service_profiles)))
+            serviceProfiles.values.forEach { addView(it) }
             addView(preferences)
             addView(advisor)
             if (!advisor.isEnabled) addView(Ui.text(host, R.style.Text_DPpass_Secondary,
@@ -122,15 +129,20 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
                     if (ids.isEmpty()) {
                         p.fill('\u0000')
                         host.toast(host.getString(R.string.portable_select_at_least_one))
-                    } else createExport(p, include.isChecked, ids, snapshot.isChecked, serviceProfiles.isChecked,
-                        host.prefs.portablePreferences().takeIf { preferences.isChecked }, advisor.isChecked)
+                    } else {
+                        val profileIds = serviceProfiles.filterValues { it.isChecked }.keys.toSet()
+                        createExport(p, include.isChecked, ids, snapshot.isChecked, profileIds,
+                            profileState?.revision?.takeIf { profileIds.isNotEmpty() },
+                            host.prefs.portablePreferences().takeIf { preferences.isChecked }, advisor.isChecked)
+                    }
                 }
             }.setNegativeButton(android.R.string.cancel, null))
         dialog?.setOnDismissListener { first.text.clear(); second.text.clear() }
     }
 
     private fun createExport(
-        password: CharArray, include: Boolean, ids: Set<SubscriptionId>, snapshot: Boolean, serviceProfiles: Boolean,
+        password: CharArray, include: Boolean, ids: Set<SubscriptionId>, snapshot: Boolean,
+        serviceProfileIds: Set<String>, serviceProfileRevision: Long?,
         preferences: PortablePreferences?, advisor: Boolean,
     ) {
         val graph = host.graph
@@ -143,7 +155,9 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         host.scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    graph.core.subscriptions.exportPortable(password, include, selected, ids, snapshot, serviceProfiles, preferences, advisor)
+                    graph.core.subscriptions.exportPortable(password, include, selected, ids, snapshot,
+                        serviceProfileIds.isNotEmpty(), preferences, advisor,
+                        serviceProfileIds.takeIf { it.isNotEmpty() }, serviceProfileRevision)
                 }
                 if (closed || AppGraph.storageRecovery.blocked() || host.graph !== graph) return@launch
                 when (result) {

@@ -1235,7 +1235,7 @@
     <string name="portable_export_snapshot">Include accepted profiles and routing/DNS policy of the selected source</string>
     <string name="portable_select_sources">Choose subscriptions to import. Deselecting a source disables its registration and associated snapshot.</string>
     <string name="portable_select_at_least_one">Select at least one subscription.</string>
-    <string name="portable_export_service_profiles">Include user-defined service profiles (without learning or runtime consent)</string>
+    <string name="portable_export_service_profiles">Select service profiles to export (without learning or runtime consent)</string>
     <string name="portable_import_kind">Choose a separate restore operation</string>
     <string name="portable_import_subscriptions">Restore subscriptions</string>
     <string name="portable_import_service_profiles">Import service profiles</string>

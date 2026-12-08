@@ -1264,7 +1264,7 @@
     <string name="portable_export_snapshot">Включить принятые профили выбранного источника и их маршрутизацию/DNS</string>
     <string name="portable_select_sources">Выберите подписки для импорта. Снятие выбора отключает перенос их регистрации и связанного снимка.</string>
     <string name="portable_select_at_least_one">Выберите хотя бы одну подписку.</string>
-    <string name="portable_export_service_profiles">Включить пользовательские профили сервисов (без обучения и согласий)</string>
+    <string name="portable_export_service_profiles">Выберите профили сервисов для экспорта (без обучения и согласий)</string>
     <string name="portable_import_kind">Выберите отдельную операцию восстановления</string>
     <string name="portable_import_subscriptions">Восстановить подписки</string>
     <string name="portable_import_service_profiles">Импорт профилей сервисов</string>
