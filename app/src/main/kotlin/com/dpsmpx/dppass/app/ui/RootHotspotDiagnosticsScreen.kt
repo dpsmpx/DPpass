@@ -13,6 +13,7 @@ import com.dpsmpx.dppass.app.RootHotspotLifecycle
 import com.dpsmpx.dppass.app.RootHotspotProcessHost
 import com.dpsmpx.dppass.app.RootHotspotServiceOwner
 import com.dpsmpx.dppass.app.RootHotspotReadiness
+import com.dpsmpx.dppass.app.RootHotspotSurvey
 import com.dpsmpx.dppass.app.RootHotspotOffloadEvidence
 import com.dpsmpx.dppass.app.RootHotspotRootAccess
 import com.dpsmpx.dppass.app.RootHotspotWifiReadiness
@@ -30,7 +31,8 @@ import kotlinx.coroutines.withContext
  * восстановления владения, изменения маршрутов или допуска клиентов. */
 internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.string.root_share_title) {
     private val permissions = Ui.button(context, R.string.root_share_permissions, Ui.Style.OUTLINE)
-    private val run = Ui.button(context, R.string.root_share_check, Ui.Style.PRIMARY)
+    private val run = Ui.button(context, R.string.root_share_check, Ui.Style.OUTLINE)
+    private val runWithoutRoot = Ui.button(context, R.string.root_share_check_without_root, Ui.Style.PRIMARY)
     private val cancel = Ui.button(context, android.R.string.cancel, Ui.Style.OUTLINE)
     private val copyReport = Ui.button(context, R.string.root_share_copy_report, Ui.Style.OUTLINE)
     private val saveReport = Ui.button(context, R.string.root_share_save_report, Ui.Style.OUTLINE)
@@ -59,6 +61,7 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
         addView(stopOwner.apply { setOnClickListener { confirmOwnerStop() } }, Ui.matchWidth())
         addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.root_share_check_note)), Ui.matchWidth())
         addView(permissions.apply { setOnClickListener { requestWifiPermissions() } }, Ui.matchWidth())
+        addView(runWithoutRoot.apply { setOnClickListener { startSurvey(RootHotspotSurvey.Mode.WITHOUT_ROOT) } }, Ui.matchWidth())
         addView(run.apply { setOnClickListener { confirmSurvey() } }, Ui.matchWidth())
         addView(cancel.apply { setOnClickListener { cancelSurvey() } }, Ui.matchWidth())
         addView(result, Ui.matchWidth())
@@ -148,6 +151,7 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
         }
         permissions.isEnabled = idle && !job.busy
         run.isEnabled = idle && !job.busy
+        runWithoutRoot.isEnabled = idle && !job.busy
         cancel.isEnabled = job.cancellable
         val ready = currentSurvey() != null
         copyReport.isEnabled = ready
@@ -195,7 +199,7 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
                 .setTitle(R.string.root_share_title)
                 .setMessage(R.string.root_share_check_note)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(android.R.string.ok) { _, _ -> startSurvey() }
+                .setPositiveButton(android.R.string.ok) { _, _ -> startSurvey(RootHotspotSurvey.Mode.WITH_ROOT) }
                 .show(),
         )
     }
@@ -207,7 +211,7 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
         job.cancel()
     }
 
-    private fun startSurvey() {
+    private fun startSurvey(mode: RootHotspotSurvey.Mode) {
         val before = TunnelState.snapshot()
         val epoch = RootHotspotProcessHost.idleEpoch() ?: return
         if (!visible || job.busy || before.status != TunnelStatus.Idle) return
@@ -222,8 +226,9 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
                     if ((TunnelState.snapshot() != before || RootHotspotProcessHost.idleEpoch() != epoch)) {
                         null
                     } else {
-                        Triple(RootHotspotWifiReadiness.inspect(app), RootHotspotReadiness(RootHotspotRootAccess()).inspect(),
-                            RootHotspotUplinkReadiness.inspect(app))
+                        RootHotspotSurvey.inspect(mode, { RootHotspotWifiReadiness.inspect(app) },
+                            { RootHotspotReadiness(RootHotspotRootAccess()).inspect() },
+                            { RootHotspotUplinkReadiness.inspect(app) })
                     }
                 }
             }
@@ -236,15 +241,16 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
                 result.setText(R.string.root_share_previous_running)
                 return@survey
             }
-            val (wifi, root, uplink) = observation
-            val report = formatSurvey(wifi, root, uplink)
+            val report = formatSurvey(observation)
             exported = RootHotspotDiagnosticReport(before, report, epoch)
             result.text = report
         }
     }
 
-    private fun formatSurvey(wifi: RootHotspotWifiReadiness.Report, root: RootHotspotReadiness.Report,
-                             uplink: RootHotspotUplinkReadiness.Report): String = buildString {
+    private fun formatSurvey(survey: RootHotspotSurvey.Report): String = buildString {
+        val wifi = survey.wifi
+        val root = survey.root
+        val uplink = survey.uplink
         appendLine(context.getString(R.string.root_share_title))
         appendLine(context.getString(R.string.root_share_sdk, Build.VERSION.SDK_INT))
         fun line(id: Int, ok: Boolean) {
@@ -262,6 +268,9 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
         if (Build.VERSION.SDK_INT < 33) {
             line(R.string.root_share_location_check, RootHotspotWifiReadiness.Check.LOCATION_ENABLED !in wifi.failed)
         }
+        if (root == null) {
+            appendLine(context.getString(R.string.root_share_root_not_checked))
+        } else {
         line(R.string.root_share_root_check, RootHotspotReadiness.Check.ROOT_BASELINE in root.passed)
         append(context.getString(R.string.root_share_claim_check))
         append(": ")
@@ -291,6 +300,7 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
         })))
         line(R.string.root_share_offload_check, RootHotspotReadiness.Check.OFFLOAD_DISABLED in root.passed)
         line(R.string.root_share_inventory_check, RootHotspotReadiness.Check.INVENTORY in root.passed)
+        }
         appendLine(context.getString(R.string.root_share_uplink, context.getString(when (uplink.kind) {
             RootHotspotUplinkReadiness.Kind.NONE -> R.string.root_share_uplink_none
             RootHotspotUplinkReadiness.Kind.WIFI -> R.string.root_share_uplink_wifi
@@ -316,6 +326,25 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
             }))
         }
         appendLine(context.getString(R.string.root_share_uplink_note))
+        appendLine(context.getString(R.string.root_share_findings))
+        survey.findings.forEach { finding ->
+            append("- ")
+            appendLine(context.getString(when (finding) {
+                RootHotspotSurvey.Finding.WIFI_PREREQUISITES -> R.string.root_share_finding_wifi
+                RootHotspotSurvey.Finding.ROOT_NOT_CHECKED -> R.string.root_share_root_not_checked
+                RootHotspotSurvey.Finding.ROOT_BASELINE_UNCONFIRMED -> R.string.root_share_finding_root
+                RootHotspotSurvey.Finding.CLAIM_NOT_ABSENT -> R.string.root_share_finding_claim
+                RootHotspotSurvey.Finding.TETHER_NOT_IDLE -> R.string.root_share_finding_tether
+                RootHotspotSurvey.Finding.INVENTORY_UNCONFIRMED -> R.string.root_share_finding_inventory
+                RootHotspotSurvey.Finding.OFFLOAD_NOT_DISABLED -> R.string.root_share_finding_offload
+                RootHotspotSurvey.Finding.PHYSICAL_UPLINK_UNCONFIRMED -> R.string.root_share_finding_uplink
+                RootHotspotSurvey.Finding.INTERNET_UNCONFIRMED -> R.string.root_share_finding_internet
+                RootHotspotSurvey.Finding.VALIDATION_UNCONFIRMED -> R.string.root_share_finding_validated
+                RootHotspotSurvey.Finding.IPV4_ROUTE_UNCONFIRMED -> R.string.root_share_finding_ipv4
+                RootHotspotSurvey.Finding.DNS_UNCONFIRMED -> R.string.root_share_finding_dns
+                RootHotspotSurvey.Finding.OWNER_AND_TRAFFIC_PROOF_REQUIRED -> R.string.root_share_finding_proof
+            }))
+        }
         appendLine(context.getString(R.string.root_share_clients_unknown))
         appendLine(context.getString(R.string.root_share_activation_blocked))
         append(context.getString(R.string.root_share_historical))

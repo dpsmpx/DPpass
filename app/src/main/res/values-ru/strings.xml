@@ -1549,4 +1549,19 @@
     <string name="portable_context_prior_review">Свежих контекстов: %1$d из %2$d. Восстановление только в отсутствующую модель при отключённом сеансе. Импортированные веса ослабляются до 25%% и используются после четырёх местных наблюдений в том же контексте до истечения срока. История, согласия и сетевой режим не переносятся. Существующие файлы не заменяются.</string>
     <string name="portable_context_prior_done">Контекстная модель восстановлена. Сетевой режим не изменён.</string>
     <string name="portable_context_prior_failed">Модель не восстановлена: существующий файл, устаревшие веса или ошибка хранения.</string>
+    <string name="root_share_check_without_root">Проверить без ROOT</string>
+    <string name="root_share_root_not_checked">ROOT, системная раздача и offload не проверены (ROOT не запрашивался).</string>
+    <string name="root_share_findings">Неподтверждённые условия и оставшиеся проверки:</string>
+    <string name="root_share_finding_wifi">Не выполнены условия Wi-Fi, системной службы или разрешений.</string>
+    <string name="root_share_finding_root">Базовый доступ ROOT не подтверждён.</string>
+    <string name="root_share_finding_claim">Отсутствие сохранённого владельца не подтверждено.</string>
+    <string name="root_share_finding_tether">Не подтверждено отсутствие активной системной раздачи.</string>
+    <string name="root_share_finding_inventory">Стабильный список сетевых интерфейсов не подтверждён.</string>
+    <string name="root_share_finding_offload">Для этого экспериментального пути требуется явное отключение обоих механизмов offload.</string>
+    <string name="root_share_finding_uplink">Физическая сеть по умолчанию не подтверждена.</string>
+    <string name="root_share_finding_internet">Возможность доступа в интернет не подтверждена.</string>
+    <string name="root_share_finding_validated">Проверка интернета системой Android не подтверждена.</string>
+    <string name="root_share_finding_ipv4">Маршрут IPv4 по умолчанию не подтверждён.</string>
+    <string name="root_share_finding_dns">Настройка DNS не подтверждена.</string>
+    <string name="root_share_finding_proof">Нужны независимые доказательства владения AP, изоляции клиентского трафика и приёмка на устройстве. Один VpnService не доказывает захват трафика раздачи.</string>
 </resources>

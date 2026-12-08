@@ -1520,4 +1520,19 @@
     <string name="portable_context_prior_review">Fresh contexts: %1$d of %2$d. Restore only into an absent model while disconnected. Imported weights are reduced to 25%% and used only after four local observations in the same context and before expiry. No local history, runtime consent or network mode is restored. Existing files are not replaced.</string>
     <string name="portable_context_prior_done">Context model restored. Network mode unchanged.</string>
     <string name="portable_context_prior_failed">Model not restored: existing file, stale weights or storage error.</string>
+    <string name="root_share_check_without_root">Check without ROOT</string>
+    <string name="root_share_root_not_checked">ROOT, tethering and offload not checked (no ROOT requested).</string>
+    <string name="root_share_findings">Unconfirmed prerequisites and remaining checks:</string>
+    <string name="root_share_finding_wifi">Wi-Fi hardware, service or permission requirements are unmet.</string>
+    <string name="root_share_finding_root">ROOT baseline not confirmed.</string>
+    <string name="root_share_finding_claim">Absence of a saved owner is not confirmed.</string>
+    <string name="root_share_finding_tether">System tethering idle state not confirmed.</string>
+    <string name="root_share_finding_inventory">Stable network inventory not confirmed.</string>
+    <string name="root_share_finding_offload">Both offload mechanisms must be explicitly disabled for this experimental path.</string>
+    <string name="root_share_finding_uplink">A known physical default network is not confirmed.</string>
+    <string name="root_share_finding_internet">Internet capability not confirmed.</string>
+    <string name="root_share_finding_validated">Android internet validation not confirmed.</string>
+    <string name="root_share_finding_ipv4">IPv4 default route not confirmed.</string>
+    <string name="root_share_finding_dns">DNS configuration not confirmed.</string>
+    <string name="root_share_finding_proof">Independent AP ownership, client traffic isolation and device acceptance are still required. VpnService alone does not establish tethering capture.</string>
 </resources>
