@@ -338,8 +338,9 @@ class ServiceProfilesDialog(
     }
 
     private fun probeMessage(result: ServiceProbeRequestResult): String = when (result.status) {
-        ServiceProbeRequestStatus.RECORDED -> "Подтверждённый HTTPS-ответ: ${result.elapsedMillis} мс, ${result.streamBytes} байт TLS. " +
-            "Наблюдение записано локально."
+        ServiceProbeRequestStatus.RECORDED ->
+            "Подтверждённый HTTPS-ответ: ${result.elapsedMillis} мс, ${result.streamBytes} байт TLS. " +
+                "Наблюдение записано локально."
         ServiceProbeRequestStatus.LIMIT -> "Лимит проб, интервал или активная резервация. Повторите позднее."
         ServiceProbeRequestStatus.BUSY -> "Другая проба уже выполняется."
         ServiceProbeRequestStatus.STALE -> "Сеть, сессия или профиль изменились. Выберите назначение заново."
@@ -482,8 +483,10 @@ class ServiceProfilesDialog(
         }
         if (active.groups.any { editor.individualRules(s, it.id).isNotEmpty() }) actions += "Индивидуальная стратегия сервиса" to { individualStrategy(s) }
         active.groups.filter { it.kind != ServiceKind.UNKNOWN }.forEach { g ->
-            actions += ("Группа: ${g.name} · ${g.priority} · " +
-                if (g.access == ServiceAccess.BLOCK) "сохранённый запрет" else "базовый доступ") to { group(s, g) }
+            actions += (
+                "Группа: ${g.name} · ${g.priority} · " +
+                    if (g.access == ServiceAccess.BLOCK) "сохранённый запрет" else "базовый доступ"
+                ) to { group(s, g) }
         }
         val selected = choose("Адаптивные профили · " + active.name, actions.map { it.first }, firewallStatus(s, live) + "\n" + WARNING)
         if (selected >= 0) actions[selected].second()

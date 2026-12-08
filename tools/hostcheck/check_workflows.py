@@ -6,6 +6,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 READ_ONLY = {
+    "dp-windows-ci.yml": (
+        "runs-on: [self-hosted, Windows, X64]", "runner.name",
+        "ci/dp-windows", "persist-credentials: false", "ktlintCheck",
+        ":build-logic:test", ":app:testDebugUnitTest", ":app:lint",
+    ),
     "android-portable-model.yml": (
         ":app:testDebugUnitTest", "ExecutorModelStorageTest",
         "ModelJsonPreflightTest", "ModelSnapshotStampTest",
@@ -67,6 +72,9 @@ def main():
             or any(item in text for item in SIGNING_INPUTS)
         ):
             raise SystemExit(f"D-122: {name} must remain a read-only test workflow")
+    local_ci = (WORKFLOWS / "dp-windows-ci.yml").read_text(encoding="utf-8")
+    if re.search(r"^\s*(pull_request(?:_target)?|workflow_run|issue_comment):", local_ci, re.MULTILINE):
+        raise SystemExit("DP: personal runner must not execute PR or comment-triggered workflows")
     print("D-122: проверены согласованные сценарии CI и правила публикации Android")
 
 

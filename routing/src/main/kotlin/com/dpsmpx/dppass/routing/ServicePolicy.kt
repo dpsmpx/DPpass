@@ -143,8 +143,9 @@ class ServicePolicy private constructor(
             )
         }
         val confidence = if (strong.any {
-            it.group.id == best.id && (it.selector.conditions.domains.isNotEmpty() || it.selector.conditions.apps.isNotEmpty())
-        }) {
+                it.group.id == best.id && (it.selector.conditions.domains.isNotEmpty() || it.selector.conditions.apps.isNotEmpty())
+            }
+        ) {
             ClassificationConfidence.CONFIRMED_SELECTOR
         } else {
             ClassificationConfidence.EXPLICIT_ENDPOINT
