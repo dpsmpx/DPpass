@@ -130,8 +130,21 @@ object PayloadDecoder {
     }
 
     private fun looksLikeLinkList(text: String): Boolean {
-        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.take(50).toList()
-        return lines.isNotEmpty() && lines.all { ShareLinkParser.isLink(it) }
+        val lines = text.lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .iterator()
+        if (!lines.hasNext()) return false
+        val first = lines.next()
+        // A recognized profile scheme at the beginning is explicit format
+        // evidence: later malformed records can be skipped independently.
+        // Otherwise retain strict URI-only recognition, including unsupported
+        // schemes, without treating arbitrary prose or HTTPS URLs as a list.
+        if (ShareLinkParser.hasSupportedScheme(first)) return true
+        if (!ShareLinkParser.isLink(first)) return false
+        while (lines.hasNext()) {
+            if (!ShareLinkParser.isLink(lines.next())) return false
+        }
+        return true
     }
 
     private fun links(text: String, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
@@ -161,6 +174,10 @@ object PayloadDecoder {
             }
             val path = "entry[$entry]"
             entry++
+            if (!ShareLinkParser.isLink(line)) {
+                notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "запись пропущена: ожидалась URI-ссылка", path)
+                continue
+            }
             when (val r = ShareLinkParser.parse(line, idPrefix)) {
                 is Outcome.Success -> {
                     profiles += r.value
