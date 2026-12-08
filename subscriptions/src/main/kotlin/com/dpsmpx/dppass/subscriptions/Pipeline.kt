@@ -99,6 +99,9 @@ object PayloadDecoder {
         if (root is JsonArray) return ExternalOutbounds.decodeArray(root, idPrefix, maxEntries)
         if (root !is JsonObject) return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался JSON-объект или массив")
         if (root["format"] == JsonString(ConfigFormat.MARKER)) return native(text)
+        if (ExternalOutbounds.hasMixedDocumentKinds(root)) {
+            return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "смешаны несовместимые форматы внешнего документа")
+        }
         if (Sip008Import.isDocument(root)) {
             return Sip008Import.decode(root, idPrefix, maxEntries)
         }

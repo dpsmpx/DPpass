@@ -23,6 +23,14 @@ internal object ExternalOutbounds {
         return decodeEntries(entries, prefix, maxEntries, root.fields.keys.any { it !in setOf("outbounds", "endpoints") })
     }
 
+    /** A root must identify exactly one external document family. */
+    fun hasMixedDocumentKinds(item: JsonObject): Boolean {
+        val xrayOrSingBox = item["outbounds"] != null || item["endpoints"] != null
+        val clash = item["proxies"] != null
+        val sip = item["servers"] != null && item["version"] != null
+        return listOf(xrayOrSingBox, clash, sip).count { it } > 1
+    }
+
     /** Массив конфигураций и отдельных записей разных JSON-диалектов. */
     fun decodeArray(root: JsonArray, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         val entries = root.items.asSequence().flatMapIndexed { index, value ->
@@ -40,6 +48,9 @@ internal object ExternalOutbounds {
                         require(uri.none { it.isISOControl() } && ShareLinkParser.isLink(uri))
                         uri
                     },
+                )
+                item != null && hasMixedDocumentKinds(item) -> sequenceOf(
+                    Record("documents[$index]", value, false) { throw IllegalArgumentException() },
                 )
                 sipDocument != null -> {
                     val convert = Sip008Import.converter()

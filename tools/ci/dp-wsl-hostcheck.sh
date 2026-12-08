@@ -66,8 +66,15 @@ if (( missing )); then
   if [[ -d build/dpv/last ]]; then cp -RL build/dpv/last "$report/static"; fi
   exit 1
 fi
+# Match the former Linux CI: Swing/Wine tests need a virtual display.
+hostcheck=(bash tools/hostcheck/run.sh --full)
+if command -v xvfb-run >/dev/null && command -v xauth >/dev/null; then
+  hostcheck=(xvfb-run --auto-servernum "${hostcheck[@]}")
+else
+  echo 'Xvfb/xauth unavailable: graphical tests may fail without a display.' | tee -a "$report/environment.txt"
+fi
 set +e
-bash tools/hostcheck/run.sh --full 2>&1 | tee "$report/hostcheck.log"
+"${hostcheck[@]}" 2>&1 | tee "$report/hostcheck.log"
 status=${PIPESTATUS[0]}
 set -e
 if [[ -d build/dpv/full ]]; then
