@@ -302,7 +302,7 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
         if (relayOnly) {
             fields.addView(recovery, Ui.matchWidth())
             fields.addView(PersonalVpnRelayDiagnostic.controls(context, host.scope,
-                { origin.text.toString().trim() }, { token.text.toString() },
+                { origin.text.toString().trim() }, { Secret(token.text.toString()) },
                 { visible && epoch == before && identity === client }), Ui.matchWidth())
         }
         refreshDialog?.dismiss()

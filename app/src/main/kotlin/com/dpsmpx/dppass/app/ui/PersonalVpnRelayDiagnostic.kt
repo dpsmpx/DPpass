@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
  */
 internal object PersonalVpnRelayDiagnostic {
     fun controls(context: Context, scope: CoroutineScope, origin: () -> String,
-        token: () -> String, allowed: () -> Boolean,
+        token: () -> Secret, allowed: () -> Boolean,
     ): View {
         val label = Ui.text(context, R.style.Text_DPpass_Secondary,
             context.getString(R.string.personal_vpn_relay_probe_note))
@@ -28,9 +28,9 @@ internal object PersonalVpnRelayDiagnostic {
         button.setOnClickListener {
             if (!allowed() || TunnelState.status.value != TunnelStatus.Idle) return@setOnClickListener
             val address = origin()
-            val raw = token()
+            val credential = token()
             val network = PersonalVpnPhysicalNetwork.select(context.getSystemService(ConnectivityManager::class.java))
-            val probe = network?.let { PersonalVpnRelayProbe.createBound(address, Secret(raw), it::openHttps) }
+            val probe = network?.let { PersonalVpnRelayProbe.createBound(address, credential, it::openHttps) }
             if (network == null || probe == null) {
                 label.setText(R.string.personal_vpn_relay_probe_failed)
                 return@setOnClickListener
@@ -42,7 +42,7 @@ internal object PersonalVpnRelayDiagnostic {
                 if (!button.isAttachedToWindow) return@launch
                 button.isEnabled = true
                 if (!allowed() || TunnelState.status.value != TunnelStatus.Idle ||
-                    origin() != address || token() != raw || !network.current()) {
+                    origin() != address || token() != credential || !network.current()) {
                     label.setText(R.string.personal_vpn_relay_probe_note)
                     return@launch
                 }
