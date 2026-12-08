@@ -16,6 +16,7 @@ import com.dpsmpx.dppass.app.RootHotspotReadiness
 import com.dpsmpx.dppass.app.RootHotspotOffloadEvidence
 import com.dpsmpx.dppass.app.RootHotspotRootAccess
 import com.dpsmpx.dppass.app.RootHotspotWifiReadiness
+import com.dpsmpx.dppass.app.RootHotspotUplinkReadiness
 import com.dpsmpx.dppass.app.TunnelState
 import com.dpsmpx.dppass.app.TunnelStatus
 import com.dpsmpx.dppass.app.hotspotStopTarget
@@ -221,7 +222,8 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
                     if ((TunnelState.snapshot() != before || RootHotspotProcessHost.idleEpoch() != epoch)) {
                         null
                     } else {
-                        RootHotspotWifiReadiness.inspect(app) to RootHotspotReadiness(RootHotspotRootAccess()).inspect()
+                        Triple(RootHotspotWifiReadiness.inspect(app), RootHotspotReadiness(RootHotspotRootAccess()).inspect(),
+                            RootHotspotUplinkReadiness.inspect(app))
                     }
                 }
             }
@@ -234,14 +236,15 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
                 result.setText(R.string.root_share_previous_running)
                 return@survey
             }
-            val (wifi, root) = observation
-            val report = formatSurvey(wifi, root)
+            val (wifi, root, uplink) = observation
+            val report = formatSurvey(wifi, root, uplink)
             exported = RootHotspotDiagnosticReport(before, report, epoch)
             result.text = report
         }
     }
 
-    private fun formatSurvey(wifi: RootHotspotWifiReadiness.Report, root: RootHotspotReadiness.Report): String = buildString {
+    private fun formatSurvey(wifi: RootHotspotWifiReadiness.Report, root: RootHotspotReadiness.Report,
+                             uplink: RootHotspotUplinkReadiness.Report): String = buildString {
         appendLine(context.getString(R.string.root_share_title))
         appendLine(context.getString(R.string.root_share_sdk, Build.VERSION.SDK_INT))
         fun line(id: Int, ok: Boolean) {
@@ -288,6 +291,32 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
         })))
         line(R.string.root_share_offload_check, RootHotspotReadiness.Check.OFFLOAD_DISABLED in root.passed)
         line(R.string.root_share_inventory_check, RootHotspotReadiness.Check.INVENTORY in root.passed)
+        appendLine(context.getString(R.string.root_share_uplink, context.getString(when (uplink.kind) {
+            RootHotspotUplinkReadiness.Kind.NONE -> R.string.root_share_uplink_none
+            RootHotspotUplinkReadiness.Kind.WIFI -> R.string.root_share_uplink_wifi
+            RootHotspotUplinkReadiness.Kind.MOBILE -> R.string.root_share_uplink_mobile
+            RootHotspotUplinkReadiness.Kind.ETHERNET -> R.string.root_share_uplink_ethernet
+            RootHotspotUplinkReadiness.Kind.OTHER -> R.string.root_share_uplink_other
+            RootHotspotUplinkReadiness.Kind.VPN -> R.string.root_share_uplink_vpn
+            RootHotspotUplinkReadiness.Kind.UNKNOWN -> R.string.root_share_check_unconfirmed
+        })))
+        for ((id, observed) in listOf(
+            R.string.root_share_uplink_internet to uplink.internet,
+            R.string.root_share_uplink_validated to uplink.validated,
+            R.string.root_share_uplink_ipv4 to uplink.ipv4Default,
+            R.string.root_share_uplink_ipv6 to uplink.ipv6Default,
+            R.string.root_share_uplink_dns to uplink.dnsConfigured,
+        )) {
+            append(context.getString(id))
+            append(": ")
+            appendLine(context.getString(when (observed) {
+                true -> R.string.root_share_check_ok
+                false -> R.string.root_share_uplink_not_observed
+                null -> R.string.root_share_check_unconfirmed
+            }))
+        }
+        appendLine(context.getString(R.string.root_share_uplink_note))
+        appendLine(context.getString(R.string.root_share_clients_unknown))
         appendLine(context.getString(R.string.root_share_activation_blocked))
         append(context.getString(R.string.root_share_historical))
     }

@@ -90,10 +90,22 @@ object RootHotspotDeviceTests : DeviceSuite {
             device.waitUntil("synthetic READY", 15_000) {
                 host.status.value.state == com.dpsmpx.dppass.app.RootHotspotServiceOwner.State.READY
             }
+            val gate = com.dpsmpx.dppass.app.AppGraph.storageRecovery
+            // No real tunnel start: exercise the exact shared admission in
+            // the running Android process, rather than a detached fixture.
+            val unexpected = gate.acquireTunnel()
+            if (unexpected) gate.releaseTunnel()
+            expect(!unexpected) { "Ordinary tunnel admitted while hotspot owns runtime" }
+            val unexpectedArchive = gate.acquireArchiveImport(com.dpsmpx.dppass.app.TunnelStatus.Idle)
+            if (unexpectedArchive) gate.releaseArchiveImport()
+            expect(!unexpectedArchive) { "Archive import admitted during hotspot ownership" }
             device.main { activity.stopService(serviceIntent) }
             device.waitUntil("exact synthetic cleanup", 15_000) {
                 stopped.get() && host.snapshot().state == owner
             }
+            val released = gate.acquireTunnel()
+            if (released) gate.releaseTunnel()
+            expect(released) { "Tunnel permit not released after confirmed hotspot cleanup" }
         } finally {
             device.main { activity.stopService(serviceIntent) }
             host.snapshot().request?.let { host.coordinator.stop(it) }

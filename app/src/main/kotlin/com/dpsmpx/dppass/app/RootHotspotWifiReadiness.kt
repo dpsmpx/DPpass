@@ -4,7 +4,12 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
+import java.net.Inet4Address
+import java.net.Inet6Address
 import android.os.Build
 
 /** Read permission/capability state only. Never requests permission,
@@ -62,5 +67,66 @@ internal object RootHotspotWifiReadiness {
             }.getOrDefault(false)
         }
         return evaluate(Facts(sdk, hardware, service, granted, location))
+    }
+}
+
+/** Historical default-network evidence, never a proof of client reachability.
+ * Only coarse flags leave the Android sampling boundary. No probes or binds. */
+internal object RootHotspotUplinkReadiness {
+    enum class Kind { NONE, WIFI, MOBILE, ETHERNET, OTHER, VPN, UNKNOWN }
+    data class Report(
+        val kind: Kind,
+        val internet: Boolean? = null,
+        val validated: Boolean? = null,
+        val ipv4Default: Boolean? = null,
+        val ipv6Default: Boolean? = null,
+        val dnsConfigured: Boolean? = null,
+    )
+    data class Facts(
+        val wifi: Boolean, val mobile: Boolean, val ethernet: Boolean,
+        val vpn: Boolean, val notVpn: Boolean,
+        val internet: Boolean, val validated: Boolean,
+        val ipv4Default: Boolean?, val ipv6Default: Boolean?, val dnsConfigured: Boolean?,
+    )
+
+    fun evaluate(facts: Facts): Report {
+        if (facts.vpn) return Report(Kind.VPN)
+        if (!facts.notVpn) return Report(Kind.UNKNOWN)
+        val kinds = listOfNotNull(
+            Kind.WIFI.takeIf { facts.wifi },
+            Kind.MOBILE.takeIf { facts.mobile },
+            Kind.ETHERNET.takeIf { facts.ethernet },
+        )
+        val kind = kinds.singleOrNull() ?: Kind.OTHER
+        return Report(kind, facts.internet, facts.validated, facts.ipv4Default,
+            facts.ipv6Default, facts.dnsConfigured)
+    }
+
+    /** Compare identities internally but never include them in a report. */
+    fun <T> stable(first: Pair<T?, Report>?, second: Pair<T?, Report>?): Report =
+        first?.second?.takeIf { first == second } ?: Report(Kind.UNKNOWN)
+
+    fun inspect(context: Context): Report = try {
+        val manager = context.applicationContext.getSystemService(ConnectivityManager::class.java)
+        if (manager == null) Report(Kind.UNKNOWN) else stable(sample(manager), sample(manager))
+    } catch (_: Exception) { Report(Kind.UNKNOWN) }
+
+    private fun sample(manager: ConnectivityManager): Pair<Network?, Report>? {
+        val network = manager.activeNetwork ?: return (null as Network?) to Report(Kind.NONE)
+        val cap = manager.getNetworkCapabilities(network) ?: return null
+        val link = manager.getLinkProperties(network)
+        val report = evaluate(Facts(
+            wifi = cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+            mobile = cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+            ethernet = cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+            vpn = cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+            notVpn = cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+            internet = cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            validated = cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            ipv4Default = link?.routes?.any { it.isDefaultRoute && it.destination.address is Inet4Address },
+            ipv6Default = link?.routes?.any { it.isDefaultRoute && it.destination.address is Inet6Address },
+            dnsConfigured = link?.dnsServers?.isNotEmpty(),
+        ))
+        return (network to report).takeIf { manager.activeNetwork == network }
     }
 }
