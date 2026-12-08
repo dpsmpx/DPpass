@@ -956,6 +956,17 @@
     <string name="root_share_claim_present">present; requires verification</string>
     <string name="root_share_tether_check">System tethering idle</string>
     <string name="root_share_inventory_check">Stable network inventory</string>
+    <string name="root_share_activity">Tethering activity: %1$s</string>
+    <string name="root_share_activity_idle">idle</string>
+    <string name="root_share_activity_local">isolated local-only hotspot (ownership not established)</string>
+    <string name="root_share_activity_tethered">system tethering active</string>
+    <string name="root_share_activity_other">other or mixed activity</string>
+    <string name="root_share_hw_offload">Hardware offload: %1$s</string>
+    <string name="root_share_bpf_offload">BPF offload: %1$s</string>
+    <string name="root_share_offload_disabled">explicitly disabled</string>
+    <string name="root_share_offload_stopped">HAL stopped, not proven disabled</string>
+    <string name="root_share_offload_enabled">enabled or running</string>
+    <string name="root_share_offload_check">Both offload mechanisms explicitly disabled (necessary, not sufficient)</string>
     <string name="root_share_activation_blocked">Activation remains disabled pending independent isolation checks.</string>
     <string name="root_share_check_failed">Readiness could not be confirmed. The router has not been started.</string>
     <string name="app_update_title">App updates</string>

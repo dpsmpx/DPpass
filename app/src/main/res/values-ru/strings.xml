@@ -985,6 +985,17 @@
     <string name="root_share_claim_present">есть; требуется проверка</string>
     <string name="root_share_tether_check">Отсутствие активной системной раздачи</string>
     <string name="root_share_inventory_check">Стабильное состояние интерфейсов</string>
+    <string name="root_share_activity">Состояние раздачи: %1$s</string>
+    <string name="root_share_activity_idle">неактивна</string>
+    <string name="root_share_activity_local">изолированная локальная точка (владение не подтверждено)</string>
+    <string name="root_share_activity_tethered">активна системная раздача</string>
+    <string name="root_share_activity_other">другая или смешанная активность</string>
+    <string name="root_share_hw_offload">Аппаратный offload: %1$s</string>
+    <string name="root_share_bpf_offload">BPF offload: %1$s</string>
+    <string name="root_share_offload_disabled">явно отключён</string>
+    <string name="root_share_offload_stopped">HAL остановлен, отключение не подтверждено</string>
+    <string name="root_share_offload_enabled">включён или работает</string>
+    <string name="root_share_offload_check">Оба механизма offload явно отключены (необходимое, но недостаточное условие)</string>
     <string name="root_share_activation_blocked">Запуск заблокирован до независимого подтверждения изоляции трафика.</string>
     <string name="root_share_check_failed">Готовность не подтверждена. Роутер не запущен.</string>
     <string name="app_update_title">Обновления приложения</string>
