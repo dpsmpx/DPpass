@@ -40,6 +40,8 @@ class PortableSubscriptionPreview internal constructor(
     private val contextPriors: Map<PortableContextPrior.Executor, JsonObject> = emptyMap(),
 ) {
     val advisorTrainedMillis: Long? get() = advisor?.trainedMillis
+    fun advisorIsFresh(nowMillis: Long): Boolean =
+        advisorTrainedMillis?.let { PortableAdvisor.fresh(it, nowMillis) } == true
     val serverPriorTrainedMillis: Long? get() = serverPrior?.let(PortableServerPrior::trainedMillis)
     fun serverPriorIsFresh(nowMillis: Long): Boolean =
         serverPrior?.let { PortableServerPrior.isFresh(it, nowMillis) } == true
@@ -233,6 +235,7 @@ object PortableSubscriptionArchive {
                     encoded.fill(0)
                 }
             }
+            require(advisor == null || PortableAdvisor.fresh(advisor.trainedMillis, nowMillis))
             val portableServer = serverPrior?.let { PortableServerPrior.inspect(it) }
             require(portableServer == null || PortableServerPrior.isFresh(portableServer, nowMillis))
             val portableContexts = contextPriors.toMap().mapValues { (executor, prior) ->
