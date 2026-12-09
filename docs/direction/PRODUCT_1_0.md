@@ -545,6 +545,12 @@ Windows ktlint/JVM/Desktop compile PASS, WSL static 25/25 PASS; full
 заблокирован отсутствием javac, go, cc, Android SDK/NDK (run 48186210528).
 CI улучшает поиск локального JDK/SDK и диагностику WSL без ослабления
 gate; установка отсутствующих инструментов остаётся за владельцем DP.
+Повтор 904ca71 (run 48187398790, attempt 2): WSL toolchain обнаружен,
+Windows ktlint/JVM/Desktop compile PASS, full — 6 отказов из 37
+и 5 зависимых пропусков. Подтверждена ошибка Go VCS status 128
+в сборке Xray, геоданных и go list JNI. Общий goenv закрепляет
+-buildvcs=false как в нативных артефактах, сохраняя -mod=readonly,
+сверку модулей и проверку точного SHA. Новый CI ожидается.
 
 B3.22: создание неактивного профиля, копирование любого сохранённого
 профиля и переименование неактивного (Android/Desktop). Текущий профиль

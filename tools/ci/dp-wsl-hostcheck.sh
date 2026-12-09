@@ -92,6 +92,14 @@ if (( missing )); then
   if [[ -d build/dpv/last ]]; then cp -RL build/dpv/last "$report/static"; fi
   exit 1
 fi
+# Verify the common Go environment policy before invoking the full gate.
+python3 tools/xray/test_goenv.py 2>&1 | tee "$report/goenv-test.log"
+# Diagnose VCS independently of Go build stamping, retaining the exact SHA gate.
+{
+  git --version
+  git log -1 --format='%H:%ct'
+  git status --porcelain --untracked-files=normal
+} > "$report/git-check.log" 2>&1 || echo 'Git metadata diagnostic failed; see git-check.log.'
 # Match the former Linux CI: Swing/Wine tests need a virtual display.
 hostcheck=(bash tools/hostcheck/run.sh --full)
 if command -v xvfb-run >/dev/null && command -v xauth >/dev/null; then
