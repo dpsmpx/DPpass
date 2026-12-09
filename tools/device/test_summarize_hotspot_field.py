@@ -123,6 +123,68 @@ class HotspotFieldTest(unittest.TestCase):
             self.assertEqual(2, bad.returncode)
             self.assertEqual("", bad.stdout)
 
+    def test_matrix_never_combines_partial_journals(self):
+        a, b = self.journal(), self.journal()
+        b["android_sdk"] = 36
+        for index, context in enumerate(field.CONTEXTS):
+            row = (a if index % 2 == 0 else b)["observations"][context]
+            for case in row:
+                row[case] = "pass"
+        report, result = field.summarize_matrix([a, b], "a" * 64)
+        self.assertEqual("INCOMPLETE", result)
+        self.assertIn("| 1 | 35 |", report)
+        self.assertIn("| 2 | 36 |", report)
+        self.assertIn("не объединяются", report)
+        b["observations"]["vpn_wifi"]["tcp"] = "fail"
+        report, result = field.summarize_matrix([a, b], "a" * 64)
+        self.assertEqual("FAIL", result)
+        self.assertIn("vpn_wifi — FAIL: tcp", report)
+        with self.assertRaises(ValueError):
+            field.summarize_matrix([a, b], "b" * 64)
+        with self.assertRaises(ValueError):
+            field.summarize_matrix([a] * (field.MAX_JOURNALS + 1), "a" * 64)
+
+    def test_matrix_all_pass_is_not_activation(self):
+        value = self.journal()
+        for row in value["observations"].values():
+            for case in row:
+                row[case] = "pass"
+        report, result = field.summarize_matrix([value, value], "a" * 64)
+        self.assertEqual("ALL_REPORTED_PASS", result)
+        self.assertIn("число независимых устройств не подтверждено", report)
+        self.assertIn("не разрешает включение режима", report)
+
+    def test_matrix_cli_identity_and_completion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            apk = root / "candidate.apk"
+            apk.write_bytes(b"fixture")
+            a, b = root / "a.json", root / "b.json"
+            value = field.prepared_template(apk, 35)
+            a.write_text(json.dumps(value), encoding="utf-8")
+            value["android_sdk"] = 36
+            b.write_text(json.dumps(value), encoding="utf-8")
+
+            def run(*args):
+                return subprocess.run([sys.executable, str(Path(field.__file__)), *map(str, args)],
+                                      capture_output=True, text=True, timeout=10)
+
+            report = run("--matrix", a, b, "--apk", apk)
+            self.assertEqual(0, report.returncode, report.stderr)
+            self.assertIn("INCOMPLETE", report.stdout)
+            self.assertEqual(1, run("--matrix", a, b, "--apk", apk, "--require-complete").returncode)
+            self.assertEqual(1, run("--journal", a, "--require-complete").returncode)
+            for args in (("--matrix", a, b), ("--matrix", a, a, "--apk", apk),
+                         ("--matrix", a, b, "--apk", apk, "--sdk", 35)):
+                bad = run(*args)
+                self.assertEqual(2, bad.returncode)
+                self.assertEqual("", bad.stdout)
+            value["candidate_sha256"] = "a" * 64
+            b.write_text(json.dumps(value), encoding="utf-8")
+            bad = run("--matrix", a, b, "--apk", apk)
+            self.assertEqual(2, bad.returncode)
+            self.assertEqual("", bad.stdout)
+
     def test_bounded_strict_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "journal.json"
