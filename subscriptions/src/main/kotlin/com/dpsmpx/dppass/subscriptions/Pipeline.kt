@@ -59,32 +59,23 @@ object PayloadDecoder {
         val raw = strictUtf8(bytes) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "некорректный UTF-8 подписки")
         val text = raw.removePrefix("\uFEFF").trim()
         if (text.isEmpty()) return Outcome.failure(DiagCode.SUBSCRIPTION_EMPTY, "подписка пуста")
-        if (WireGuardImport.looksLike(text)) return WireGuardImport.conf(text, idPrefix, maxEntries)
-        unsupportedFile(text)?.let { return it }
-        if (ClashYaml.looksLikeFlow(text)) return ClashYaml.decode(text, idPrefix, maxEntries)
-        if (ClashYaml.hasUnmarkedCollectionRoot(text)) return document(text, idPrefix, maxEntries)
-        if (looksLikeLinkList(text)) return links(text, idPrefix, maxEntries)
-        if (ClashYaml.looksLike(text)) return ClashYaml.decode(text, idPrefix, maxEntries)
+        recognized(text, idPrefix, maxEntries)?.let { return it }
         val decoded = base64(text) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "формат подписки не распознан")
         val unwrapped = decoded.removePrefix("\uFEFF").trim()
-        if (WireGuardImport.looksLike(unwrapped)) return WireGuardImport.conf(unwrapped, idPrefix, maxEntries)
-        unsupportedFile(unwrapped)?.let { return it }
-        if (ClashYaml.looksLikeFlow(unwrapped)) return ClashYaml.decode(unwrapped, idPrefix, maxEntries)
-        if (ClashYaml.hasUnmarkedCollectionRoot(unwrapped)) return document(unwrapped, idPrefix, maxEntries)
-        if (looksLikeLinkList(unwrapped)) return links(unwrapped, idPrefix, maxEntries)
-        if (ClashYaml.looksLike(unwrapped)) return ClashYaml.decode(unwrapped, idPrefix, maxEntries)
-        return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "после base64 — неизвестный формат")
+        return recognized(unwrapped, idPrefix, maxEntries)
+            ?: Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "после base64 — неизвестный формат")
     }
 
-    /** Узнаём отдельный формат, но не запускаем команды из него и не обещаем поддержку. */
-    private fun unsupportedFile(text: String): Outcome.Failure? {
-        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith(";") }
-        val first = lines.firstOrNull() ?: return null
-        val kind = when {
-            first == "client" && text.lineSequence().any { it.trim().startsWith("remote ") } -> "OpenVPN OVPN"
-            else -> return null
-        }
-        return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "$kind распознан, но сетевой бэкенд пока не реализован")
+    /** Same recognition order for plain and once-decoded input; no format fallback after a recognized failure. */
+    private fun recognized(text: String, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload>? = when {
+        WireGuardImport.looksLike(text) -> WireGuardImport.conf(text, idPrefix, maxEntries)
+        OpenVpnRecognition.looksLike(text) ->
+            Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "OpenVPN OVPN распознан, но сетевой бэкенд пока не реализован")
+        ClashYaml.looksLikeFlow(text) -> ClashYaml.decode(text, idPrefix, maxEntries)
+        ClashYaml.hasUnmarkedCollectionRoot(text) -> document(text, idPrefix, maxEntries)
+        looksLikeLinkList(text) -> links(text, idPrefix, maxEntries)
+        ClashYaml.looksLike(text) -> ClashYaml.decode(text, idPrefix, maxEntries)
+        else -> null
     }
 
     private fun document(text: String, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
