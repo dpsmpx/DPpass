@@ -96,6 +96,7 @@ fi
 python3 tools/xray/test_goenv.py 2>&1 | tee "$report/goenv-test.log"
 python3 tools/desktop/test_windows_deps.py 2>&1 | tee "$report/windows-deps-test.log"
 python3 tools/device/test_summarize_hotspot_field.py 2>&1 | tee "$report/hotspot-field-test.log"
+python3 tools/device/test_summarize_personal_vpn_field.py 2>&1 | tee "$report/personal-vpn-field-test.log"
 # Keep only hash-verified input archives between temporary checkouts.
 export DPPASS_WINDOWS_DOWNLOADS="$HOME/.cache/dppass/windows-downloads"
 mkdir -p "$DPPASS_WINDOWS_DOWNLOADS"

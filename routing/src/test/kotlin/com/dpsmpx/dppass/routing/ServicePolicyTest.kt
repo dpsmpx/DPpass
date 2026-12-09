@@ -109,8 +109,9 @@ class ServicePolicyTest {
                 }
             }
         }
-        val overlap = groups.last().copy(selectors = groups.last().selectors.dropLast(1) +
-            ServiceSelector("overlap", domain("service-0-0.example")))
+        val overlappingSelectors = groups.last().selectors.dropLast(1) +
+            ServiceSelector("overlap", domain("service-0-0.example"))
+        val overlap = groups.last().copy(selectors = overlappingSelectors)
         val combined = policy(*(groups.dropLast(1) + overlap).toTypedArray())
         assertEquals(ServiceAccess.BLOCK, combined.decide(flow("service-0-0.example")).access)
         assertEquals(ClassificationConfidence.UNKNOWN, combined.decide(flow("service-0-0.example", DomainEvidence.DNS_HINT)).confidence)
