@@ -235,6 +235,15 @@ class PersonalVpnFieldTest(unittest.TestCase):
             self.assertEqual(2, bad.returncode)
             self.assertEqual("", bad.stdout)
 
+    def test_journal_requires_nonempty_regular_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "empty.json"
+            path.touch()
+            with self.assertRaises(ValueError):
+                load(path)
+            with self.assertRaises((OSError, ValueError)):
+                load(Path(temp))
+
     def test_file_bounds_and_duplicate_keys(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "journal.json"

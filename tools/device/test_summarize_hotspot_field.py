@@ -185,6 +185,15 @@ class HotspotFieldTest(unittest.TestCase):
             self.assertEqual(2, bad.returncode)
             self.assertEqual("", bad.stdout)
 
+    def test_journal_requires_nonempty_regular_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "empty.json"
+            path.touch()
+            with self.assertRaises(ValueError):
+                field.load(path)
+            with self.assertRaises((OSError, ValueError)):
+                field.load(Path(tmp))
+
     def test_bounded_strict_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "journal.json"

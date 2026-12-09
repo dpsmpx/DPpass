@@ -7,7 +7,7 @@ import json
 import re
 from pathlib import Path
 
-from device_artifact_digest import artifact_digest
+from device_artifact_digest import artifact_digest, read_bounded_file
 
 SCHEMA = "dppass-personal-vpn-field-v1"
 LIMIT = 64 * 1024
@@ -122,10 +122,7 @@ def validate(value):
 
 
 def load(path):
-    with Path(path).open("rb") as stream:
-        raw = stream.read(LIMIT + 1)
-    if len(raw) > LIMIT:
-        raise ValueError("journal exceeds size limit")
+    raw = read_bounded_file(path, LIMIT)
     return validate(json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object))
 
 
