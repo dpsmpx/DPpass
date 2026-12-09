@@ -316,6 +316,16 @@ Android и Desktop отображают общий каталог реализа
 
 ## B2 — перенос подписок и восстановление после переустановки
 
+B2: Desktop readback при экспорте — временный файл после force
+и итоговый файл после move, точное сравнение с исходными байтами
+через 8 KiB buffer, EOF и метаданные. Без overwrite, удаления
+итогового файла при неподтверждённой проверке или повторной записи.
+UI различает неподтверждённое сохранение; два JVM-теста.
+CI 01eea57 (48282466795): formatting FAIL (два нарушения ktlint
+в PortableArchiveDocumentTest), portable JVM PASS, full 1/37
+проверок failed (project.build). Исправлены import ordering и
+expression body. Новый CI ожидается; физическая приёмка открыта.
+
 B2: Android SAF export readback после закрытия output stream:
 точное сравнение зашифрованных байтов, bounded 8 KiB buffer, EOF,
 отдельное предупреждение при неподтверждённой проверке, без удаления

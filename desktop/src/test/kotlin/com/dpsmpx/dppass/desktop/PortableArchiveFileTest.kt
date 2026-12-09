@@ -77,6 +77,43 @@ class PortableArchiveFileTest {
     }
 
     @Test
+    fun readbackMatchesOnlyExactEncryptedBytes() {
+        val bytes = ByteArray(20_001) { it.toByte() }
+        fun matches(actual: ByteArray) = Channels.newChannel(ByteArrayInputStream(actual)).use {
+            PortableArchiveFile.matches(it, bytes)
+        }
+        assertTrue(matches(bytes))
+        assertFalse(matches(bytes.copyOf(bytes.size - 1)))
+        assertFalse(matches(bytes + 1.toByte()))
+        assertFalse(matches(bytes.copyOf().also { it[8192] = 9 }))
+        val stalled = object : ReadableByteChannel {
+            override fun isOpen(): Boolean = true
+            override fun close() = Unit
+            override fun read(dst: ByteBuffer): Int = 0
+        }
+        assertFalse(PortableArchiveFile.matches(stalled, bytes))
+    }
+
+    @Test
+    fun verifiedExportPreservesExistingBackup() {
+        val dir = Files.createTempDirectory("dppsub-export-test")
+        try {
+            val path = dir.resolve("backup.dppsub")
+            val bytes = ByteArray(20_001) { it.toByte() }
+            assertEquals(PortableArchiveFile.WriteResult.VERIFIED, PortableArchiveFile.writeVerified(path, bytes))
+            assertEquals(PortableArchiveFile.WriteResult.WRITE_UNCONFIRMED, PortableArchiveFile.writeVerified(path, byteArrayOf(9)))
+            assertEquals(
+                PortableArchiveFile.WriteResult.WRITE_UNCONFIRMED,
+                PortableArchiveFile.writeVerified(dir.resolve("empty"), byteArrayOf()),
+            )
+            assertContentEquals(bytes, Files.readAllBytes(path))
+            Files.list(dir).use { assertEquals(1L, it.count()) }
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun boundedReadAndNoOverwrite() {
         val dir = Files.createTempDirectory("dppsub-test")
         try {

@@ -62,28 +62,73 @@ internal object PortableArchiveFile {
         }
     }
 
-    fun writeNew(path: Path, encrypted: ByteArray): Boolean {
-        if (encrypted.isEmpty() || encrypted.size > PortableArchiveCipher.MAX_ARCHIVE_BYTES) return false
+    enum class WriteResult { VERIFIED, WRITE_UNCONFIRMED, READBACK_UNCONFIRMED }
+
+    /** Compare an exact encrypted snapshot without allocating another full archive. */
+    internal fun matches(channel: ReadableByteChannel, expected: ByteArray): Boolean {
+        if (expected.size !in 1..PortableArchiveCipher.MAX_ARCHIVE_BYTES) return false
+        val buffer = ByteBuffer.allocate(8192)
+        try {
+            var offset = 0
+            while (offset < expected.size) {
+                buffer.clear()
+                buffer.limit(minOf(buffer.capacity(), expected.size - offset))
+                val count = channel.read(buffer)
+                if (count <= 0) return false
+                for (i in 0 until count) {
+                    if (buffer.get(i) != expected[offset + i]) return false
+                }
+                offset += count
+            }
+            return channel.read(ByteBuffer.allocate(1)) == -1
+        } finally {
+            buffer.array().fill(0)
+        }
+    }
+
+    private fun matchesFile(path: Path, encrypted: ByteArray): Boolean = try {
+        val before = attributes(path)
+        if (!before.isRegularFile || before.size() != encrypted.size.toLong()) {
+            false
+        } else {
+            FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
+                channel.size() == before.size() && sameSnapshot(before, attributes(path)) &&
+                    matches(channel, encrypted) && channel.size() == before.size() &&
+                    sameSnapshot(before, attributes(path))
+            }
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    fun writeNew(path: Path, encrypted: ByteArray): Boolean = writeVerified(path, encrypted) == WriteResult.VERIFIED
+
+    fun writeVerified(path: Path, encrypted: ByteArray): WriteResult {
+        if (encrypted.size !in 1..PortableArchiveCipher.MAX_ARCHIVE_BYTES) return WriteResult.WRITE_UNCONFIRMED
         val target = path.toAbsolutePath().normalize()
-        val parent = target.parent ?: return false
+        val parent = target.parent ?: return WriteResult.WRITE_UNCONFIRMED
+        var published = false
         return try {
             val temporary = Files.createTempFile(parent, ".dppsub-", ".tmp")
             try {
                 FileChannel.open(temporary, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
                     val bytes = ByteBuffer.wrap(encrypted)
-                    while (bytes.hasRemaining()) channel.write(bytes)
+                    while (bytes.hasRemaining()) {
+                        if (channel.write(bytes) <= 0) return WriteResult.WRITE_UNCONFIRMED
+                    }
                     channel.force(true)
                 }
+                if (!matchesFile(temporary, encrypted)) return WriteResult.WRITE_UNCONFIRMED
                 // No REPLACE_EXISTING or ATOMIC_MOVE (whose replacement
-                // semantics are provider-specific). The temp is on the same
-                // filesystem; existing paths, including symlinks, are refused.
+                // semantics are provider-specific). Existing paths are refused.
                 Files.move(temporary, target)
-                true
+                published = true
+                if (matchesFile(target, encrypted)) WriteResult.VERIFIED else WriteResult.READBACK_UNCONFIRMED
             } finally {
                 Files.deleteIfExists(temporary)
             }
         } catch (_: Exception) {
-            false
+            if (published) WriteResult.READBACK_UNCONFIRMED else WriteResult.WRITE_UNCONFIRMED
         }
     }
 }

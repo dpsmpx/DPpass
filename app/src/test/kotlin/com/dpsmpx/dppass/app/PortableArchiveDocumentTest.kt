@@ -3,13 +3,13 @@ package com.dpsmpx.dppass.app
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.io.OutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PortableArchiveDocumentTest {
     @Test
@@ -54,9 +54,7 @@ class PortableArchiveDocumentTest {
         val bytes = byteArrayOf(1, 2, 3)
         val failed = object : OutputStream() {
             override fun write(b: Int) = Unit
-            override fun close() {
-                throw IOException("fixture")
-            }
+            override fun close(): Unit = throw IOException("fixture")
         }
         for (openOutput in listOf<() -> OutputStream?>({ null }, { throw IOException("fixture") }, { failed })) {
             val result = PortableArchiveDocument.writeVerified(bytes, openOutput) { error("must not read") }
