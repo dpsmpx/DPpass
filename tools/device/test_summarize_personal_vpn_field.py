@@ -169,6 +169,39 @@ class PersonalVpnFieldTest(unittest.TestCase):
         self.assertEqual("ALL_REPORTED_PASS", report["result"])
         self.assertFalse(report["release_ready"])
 
+    def test_matrix_measurements_keep_missing_distinct_from_zero(self):
+        a, b, c = (copy.deepcopy(self.value) for _ in range(3))
+        for value, elapsed in ((a, 0), (b, 321)):
+            value["observations"]["roaming"]["wifi_to_mobile"] = "pass"
+            value["recovery_ms"]["wifi_to_mobile"] = elapsed
+        b["observations"]["lifecycle"]["soak"] = "pass"
+        b["soak_minutes"] = 120
+        actual = {key: a[key] for key in ARTIFACT_KEYS}
+        report = summarize_matrix([a, b, c], actual)
+        measurements = report["measurements"]
+        self.assertEqual({"measured": 2, "minimum": 0, "maximum": 321},
+                         measurements["recovery_ms"]["wifi_to_mobile"])
+        self.assertEqual({"measured": 0, "minimum": None, "maximum": None},
+                         measurements["recovery_ms"]["mobile_to_wifi"])
+        self.assertEqual({"measured": 1, "minimum": 120, "maximum": 120},
+                         measurements["soak_minutes"])
+        self.assertEqual("INCOMPLETE", report["result"])
+        self.assertFalse(report["release_ready"])
+        c["observations"]["roaming"]["wifi_to_mobile"] = "fail"
+        failed = summarize_matrix([a, b, c], actual)
+        self.assertEqual("FAIL", failed["result"])
+        self.assertEqual(measurements, failed["measurements"])
+
+    def test_matrix_rejects_unexpected_artifact_fields(self):
+        actual = {key: self.value[key] for key in ARTIFACT_KEYS}
+        actual["unexpected"] = "not a permitted field"
+        with self.assertRaises(ValueError):
+            summarize_matrix([self.value], actual)
+        del actual["unexpected"]
+        del actual[ARTIFACT_KEYS[0]]
+        with self.assertRaises(ValueError):
+            summarize_matrix([self.value], actual)
+
     def test_matrix_cli(self):
         script = Path(__file__).with_name("summarize_personal_vpn_field.py")
         with tempfile.TemporaryDirectory() as temp:

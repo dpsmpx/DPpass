@@ -157,10 +157,20 @@ def summarize(value):
     }
 
 
+def measurement_summary(samples):
+    """Descriptive counts and range; missing measurements are never zero."""
+    return {
+        "measured": len(samples),
+        "minimum": min(samples) if samples else None,
+        "maximum": max(samples) if samples else None,
+    }
+
+
 def summarize_matrix(values, actual):
     """Report each journal independently; never merge partial observations."""
     if not 1 <= len(values) <= MAX_JOURNALS:
         raise ValueError("invalid number of journals")
+    exact_keys(actual, ARTIFACT_KEYS)
     reports = []
     for value in values:
         validate(value)
@@ -176,6 +186,15 @@ def summarize_matrix(values, actual):
         "artifacts": dict(actual),
         "independent_devices_verified": False,
         "journals": reports,
+        "measurements": {
+            "recovery_ms": {
+                case: measurement_summary([value["recovery_ms"][case] for value in values
+                                           if value["recovery_ms"][case] is not None])
+                for case in RECOVERY
+            },
+            "soak_minutes": measurement_summary([value["soak_minutes"] for value in values
+                                                  if value["soak_minutes"] is not None]),
+        },
         "result": result,
         "release_ready": False,
     }
