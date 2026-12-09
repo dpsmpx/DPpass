@@ -493,7 +493,7 @@ class ServiceProfilesDialog(
             }
         }
         actions += "Добавить группу" to { name("Добавить группу", "")?.let { save { editor.addGroup(s, it) } } }
-        if (active.groups.any { editor.copyGroupTargets(s, it.id).isNotEmpty() }) actions += "Копировать группу в профиль" to { copyGroup(s) }
+        if (editor.copyGroupSources(s).isNotEmpty()) actions += "Копировать группу в профиль" to { copyGroup(s) }
         if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }) actions += "Разделить группу" to { splitGroup(s) }
         if (active.groups.any { editor.mergeTargets(s, it.id).isNotEmpty() }) actions += "Объединить группы" to { mergeGroups(s) }
         if (active.groups.any { g ->
@@ -686,11 +686,16 @@ class ServiceProfilesDialog(
     }
 
     private fun copyGroup(s: ServiceProfileState) {
-        val groups = editor.active(s)?.groups.orEmpty().filter { editor.copyGroupTargets(s, it.id).isNotEmpty() }
+        val sources = editor.copyGroupSources(s)
+        if (sources.isEmpty()) return
+        val sourceIndex = if (sources.size == 1) 0 else choose("Исходный профиль", sources.map { it.name })
+        if (sourceIndex < 0) return
+        val source = sources[sourceIndex]
+        val groups = source.groups.filter { editor.copyGroupTargets(s, source.id, it.id).isNotEmpty() }
         val index = choose("Копировать группу", groups.map { it.name })
         if (index < 0) return
         val group = groups[index]
-        val targets = editor.copyGroupTargets(s, group.id)
+        val targets = editor.copyGroupTargets(s, source.id, group.id)
         val target = choose("Профиль назначения", targets.map { it.name })
         if (target < 0) return
         val name = name("Название копии", group.name) ?: return
@@ -699,7 +704,7 @@ class ServiceProfilesDialog(
                     "Возможны пересечения правил. Активный профиль не изменится; наблюдения и автоматическая адаптация будут сброшены.",
             )
         ) {
-            save { editor.copyGroup(s, group.id, targets[target].id, name) }
+            save { editor.copyGroup(s, source.id, group.id, targets[target].id, name) }
         }
     }
 

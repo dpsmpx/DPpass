@@ -28,6 +28,8 @@ class WindowsDepsTest(unittest.TestCase):
         with patch.object(windows_deps.urllib.request, "urlopen", side_effect=[TimeoutError(), io.BytesIO(self.data)]) as fetch:
             path = windows_deps.fetch("wintun")
             self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(fetch.call_args_list[0].args[0], "https://www.wintun.net/builds/wintun-0.14.1.zip")
+            self.assertEqual(fetch.call_args_list[1].args[0], "https://pkgs.netbird.io/wintun/wintun-0.14.1.zip")
             self.assertEqual(windows_deps.fetch("wintun"), path)
             self.assertEqual(fetch.call_count, 2)
         self.assertEqual(os.listdir(self.temp.name), ["wintun-0.14.1.zip"])
@@ -37,6 +39,13 @@ class WindowsDepsTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 windows_deps.fetch("wintun")
             self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(os.listdir(self.temp.name), [])
+
+    def test_bad_mirror_fails_closed(self):
+        with patch.object(windows_deps.urllib.request, "urlopen", side_effect=[TimeoutError(), io.BytesIO(b"wrong")]) as fetch:
+            with self.assertRaises(RuntimeError):
+                windows_deps.fetch("wintun")
+            self.assertEqual(fetch.call_count, 2)
         self.assertEqual(os.listdir(self.temp.name), [])
 
     def test_bad_cache_fails_closed(self):

@@ -482,7 +482,7 @@ class ServiceProfilesDialog(private val host: Host) {
             }
         }
         actions += label(R.string.service_add_group) to { nameDialog(R.string.service_add_group, "") { name -> save { editor.addGroup(state, name) } } }
-        if (active.groups.any { editor.copyGroupTargets(state, it.id).isNotEmpty() }) {
+        if (editor.copyGroupSources(state).isNotEmpty()) {
             actions += label(R.string.service_copy_group) to { copyGroup(editor, state) }
         }
         if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }) {
@@ -677,13 +677,29 @@ class ServiceProfilesDialog(private val host: Host) {
     }
 
     private fun copyGroup(editor: ServiceProfileEditor, state: ServiceProfileState) {
-        val groups = editor.active(state)?.groups.orEmpty().filter { editor.copyGroupTargets(state, it.id).isNotEmpty() }
+        val sources = editor.copyGroupSources(state)
+        if (sources.isEmpty()) return
+        if (sources.size == 1) {
+            copyGroup(editor, state, sources.single().id)
+            return
+        }
+        dialog(
+            AlertDialog.Builder(context).setTitle(R.string.service_duplicate_source)
+                .setItems(sources.map { it.name }.toTypedArray()) { _, i ->
+                    copyGroup(editor, state, sources[i].id)
+                }.setNegativeButton(android.R.string.cancel, null),
+        )
+    }
+
+    private fun copyGroup(editor: ServiceProfileEditor, state: ServiceProfileState, sourceId: String) {
+        val source = state.profiles.singleOrNull { it.id == sourceId } ?: return
+        val groups = source.groups.filter { editor.copyGroupTargets(state, sourceId, it.id).isNotEmpty() }
         if (groups.isEmpty()) return
         dialog(
             AlertDialog.Builder(context).setTitle(R.string.service_copy_group)
                 .setItems(groups.map { it.name }.toTypedArray()) { _, index ->
                     val group = groups[index]
-                    val targets = editor.copyGroupTargets(state, group.id)
+                    val targets = editor.copyGroupTargets(state, sourceId, group.id)
                     dialog(
                         AlertDialog.Builder(context).setTitle(R.string.service_copy_group_target)
                             .setItems(targets.map { it.name }.toTypedArray()) { _, target ->
@@ -692,7 +708,7 @@ class ServiceProfilesDialog(private val host: Host) {
                                         AlertDialog.Builder(context)
                                             .setMessage(context.getString(R.string.service_copy_group_note, targets[target].name))
                                             .setPositiveButton(android.R.string.ok) { _, _ ->
-                                                save { editor.copyGroup(state, group.id, targets[target].id, name) }
+                                                save { editor.copyGroup(state, sourceId, group.id, targets[target].id, name) }
                                             }.setNegativeButton(android.R.string.cancel, null),
                                     )
                                 }

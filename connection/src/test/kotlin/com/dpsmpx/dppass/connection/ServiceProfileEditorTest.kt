@@ -421,6 +421,39 @@ class ServiceProfileEditorTest {
     }
 
     @Test
+    fun copyBetweenInactiveProfilesLeavesActiveAndSourceUnchanged() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val first = assertNotNull(e.create(start, "Draft A", select = false).valueOrNull())
+        val source = first.profiles.last().id
+        val second = assertNotNull(e.create(first, "Draft B", select = false).valueOrNull())
+        val target = second.profiles.last().id
+        val edited = assertNotNull(
+            e.editGroup(
+                second, source, "games", "Game", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 70, "domain=a.example",
+            ).valueOrNull(),
+        )
+        assertEquals(listOf(target), e.copyGroupTargets(edited, source, "games").map { it.id })
+        assertTrue(e.copyGroupSources(edited).any { it.id == source })
+        assertFalse(e.copyGroup(edited, source, "games", edited.activeId, "Copy").isSuccess)
+        assertFalse(e.copyGroup(edited, source, "games", source, "Copy").isSuccess)
+        assertFalse(e.copyGroup(edited, source, "unknown", target, "Copy").isSuccess)
+        assertFalse(e.copyGroup(edited, "missing", "games", target, "Copy").isSuccess)
+        assertEquals(edited, service.state().valueOrNull())
+        val copied = assertNotNull(e.copyGroup(edited, source, "games", target, "Copy").valueOrNull())
+        assertEquals(edited.activeId, copied.activeId)
+        assertEquals(e.active(edited), e.active(copied))
+        assertEquals(edited.profiles.single { it.id == source }, copied.profiles.single { it.id == source })
+        assertEquals(ServiceAccess.BLOCK, e.preview(copied, target, "domain=a.example")?.decision?.access)
+        assertEquals(copied, ServiceProfiles(blobs, clock).state().valueOrNull())
+        assertFalse(e.copyGroup(edited, source, "games", target, "Stale").isSuccess)
+    }
+
+    @Test
     fun prepareAndManageInactiveProfilesWithoutSwitchingSelection() {
         val blobs = InMemoryBlobStore()
         val clock = ManualClock(1_000)

@@ -104,18 +104,30 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
     }
 
     /** Copy an authored group only to another profile with room for its rules. */
-    fun copyGroupTargets(s: ServiceProfileState, groupId: String): List<AdaptiveConnectionProfile> {
-        val group = active(s)?.groups?.singleOrNull { it.id == groupId && it.kind != ServiceKind.UNKNOWN } ?: return emptyList()
+    fun copyGroupTargets(s: ServiceProfileState, groupId: String): List<AdaptiveConnectionProfile> =
+        copyGroupTargets(s, s.activeId, groupId)
+
+    fun copyGroupTargets(s: ServiceProfileState, sourceId: String, groupId: String): List<AdaptiveConnectionProfile> {
+        val source = s.profiles.singleOrNull { it.id == sourceId } ?: return emptyList()
+        val group = source.groups.singleOrNull { it.id == groupId && it.kind != ServiceKind.UNKNOWN } ?: return emptyList()
         return s.profiles.filter { target ->
-            target.id != s.activeId && target.groups.size < ServicePolicy.MAX_GROUPS &&
+            target.id != sourceId && target.id != s.activeId && target.groups.size < ServicePolicy.MAX_GROUPS &&
                 target.groups.sumOf { it.selectors.size } + group.selectors.size <= ServicePolicy.MAX_SELECTORS
         }
     }
 
     /** Preserve access, strategy and priority; allocate independent group/rule identities. */
-    fun copyGroup(s: ServiceProfileState, groupId: String, targetId: String, name: String): Outcome<ServiceProfileState> {
-        val group = active(s)?.groups?.singleOrNull { it.id == groupId } ?: return bad()
-        val target = copyGroupTargets(s, groupId).singleOrNull { it.id == targetId } ?: return bad()
+    fun copyGroup(s: ServiceProfileState, groupId: String, targetId: String, name: String): Outcome<ServiceProfileState> =
+        copyGroup(s, s.activeId, groupId, targetId, name)
+
+    fun copyGroupSources(s: ServiceProfileState): List<AdaptiveConnectionProfile> =
+        s.profiles.filter { p -> p.groups.any { copyGroupTargets(s, p.id, it.id).isNotEmpty() } }
+
+    fun copyGroup(
+        s: ServiceProfileState, sourceId: String, groupId: String, targetId: String, name: String,
+    ): Outcome<ServiceProfileState> {
+        val group = s.profiles.singleOrNull { it.id == sourceId }?.groups?.singleOrNull { it.id == groupId } ?: return bad()
+        val target = copyGroupTargets(s, sourceId, groupId).singleOrNull { it.id == targetId } ?: return bad()
         val copy = group.copy(
             id = id("g"), name = name.trim(), kind = ServiceKind.CUSTOM,
             selectors = group.selectors.map { it.copy(id = id("s")) },

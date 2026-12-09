@@ -85,15 +85,18 @@ def fetch(name):
     """Путь к сверенному архиву name (temurin, wintun)."""
     file, url = archive(name, versions()[name])
     want = recorded_sha(file)
+    # NetBird distributes the same pinned upstream archive; never trust a mirror hash.
+    urls = (url, f"https://pkgs.netbird.io/wintun/{file}") if name == "wintun" else (url,)
     path = os.path.join(DOWNLOADS, file)
     if not os.path.isfile(path):
         os.makedirs(DOWNLOADS, exist_ok=True)
         for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+            source = urls[(attempt - 1) % len(urls)]
             part = None
             try:
                 with tempfile.NamedTemporaryFile(dir=DOWNLOADS, prefix=file + ".", suffix=".part", delete=False) as out:
                     part = out.name
-                    with urllib.request.urlopen(url, timeout=120) as r:
+                    with urllib.request.urlopen(source, timeout=120) as r:
                         while chunk := r.read(1 << 20):
                             out.write(chunk)
                 got = sha256(part)
@@ -103,8 +106,10 @@ def fetch(name):
                 break
             except (urllib.error.URLError, OSError) as e:
                 retryable = not isinstance(e, urllib.error.HTTPError) or e.code in (408, 429, 500, 502, 503, 504)
+                if len(urls) > 1 and isinstance(e, urllib.error.HTTPError) and e.code in (403, 404):
+                    retryable = True
                 if not retryable or attempt == DOWNLOAD_ATTEMPTS:
-                    raise Missing(f"{file}: не скачать с {url} — {e}") from e
+                    raise Missing(f"{file}: не скачать с {source} — {e}") from e
                 print(f"{file}: повтор загрузки ({attempt + 1}/{DOWNLOAD_ATTEMPTS})", file=sys.stderr)
                 time.sleep(2 ** attempt)
             finally:
