@@ -14,10 +14,13 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.FailureKind
 import com.dpsmpx.dppass.network.LatencyResult
+import com.dpsmpx.dppass.subscriptions.ExpiryReminders
 import com.dpsmpx.dppass.subscriptions.RoutingBinding
 import com.dpsmpx.dppass.subscriptions.SubscriptionSource
 import com.dpsmpx.dppass.subscriptions.SubscriptionsState
+import com.dpsmpx.dppass.subscriptions.TrafficInfo
 import com.dpsmpx.dppass.subscriptions.UpdateSchedule
+import java.math.BigInteger
 import java.util.Locale
 import kotlin.math.roundToLong
 
@@ -289,8 +292,8 @@ object SubscriptionList {
         val ok = s.lastSuccessful
         val failed = s.lastFailed?.takeIf { f -> ok == null || f.failedAtMillis >= ok.fetchedAtMillis }
         val traffic = s.metadata.traffic
-        val used = traffic?.let { t -> if (t.uploadBytes == null && t.downloadBytes == null) null else (t.uploadBytes ?: 0) + (t.downloadBytes ?: 0) }
-        val expire = traffic?.expireEpochSeconds?.takeIf { it > 0 }?.let { it * 1000 }
+        val used = traffic?.let(::usedBytes)
+        val expire = ExpiryReminders.expireMillis(s)
         val total = traffic?.totalBytes?.takeIf { it > 0 }
         val active = source == ConfigSource.FromSubscription(s.id)
         SubscriptionRow(
@@ -299,7 +302,7 @@ object SubscriptionList {
             inline = s.source is SubscriptionSource.Inline,
             autoUpdateMinutes = s.updatePolicy.intervalMinutes,
             nextUpdateInMillis = if (active && s.source is SubscriptionSource.Url) UpdateSchedule.waitMillis(s, nowMillis) else null,
-            usedPercent = if (used != null && total != null) ((used * 100) / total).coerceIn(0, 100).toInt() else null,
+            usedPercent = usedPercent(used, total),
             daysLeft = expire?.takeIf { it > nowMillis }?.let { (it - nowMillis) / DAY_MILLIS },
             pageUrl = s.metadata.webPageUrl,
             supportUrl = s.metadata.supportUrl,
@@ -310,7 +313,7 @@ object SubscriptionList {
             failure = failed?.reason,
             usedBytes = used,
             // 0 у поставщиков — «без предела».
-            totalBytes = traffic?.totalBytes?.takeIf { it > 0 },
+            totalBytes = total,
             expireMillis = expire,
             expired = expire != null && expire <= nowMillis,
             deviceIdEnabled = s.deviceId != null,
@@ -321,6 +324,22 @@ object SubscriptionList {
             providerPolicy = s.providerPolicyOffered || s.binding == RoutingBinding.PROVIDER_ROUTING,
             providerPolicyInUse = s.binding == RoutingBinding.PROVIDER_ROUTING,
         )
+    }
+
+    /** Unknown rather than a wrapped or fabricated traffic count. Legacy storage may contain invalid values. */
+    private fun usedBytes(traffic: TrafficInfo): Long? {
+        if (traffic.uploadBytes == null && traffic.downloadBytes == null) return null
+        val upload = traffic.uploadBytes ?: 0L
+        val download = traffic.downloadBytes ?: 0L
+        if (upload < 0 || download < 0 || upload > Long.MAX_VALUE - download) return null
+        return upload + download
+    }
+
+    /** Exact integer percentage even when multiplying a valid Long by 100 would overflow. */
+    private fun usedPercent(used: Long?, total: Long?): Int? {
+        if (used == null || total == null || total <= 0) return null
+        if (used >= total) return 100
+        return BigInteger.valueOf(used).multiply(BigInteger.valueOf(100L)).divide(BigInteger.valueOf(total)).toInt()
     }
 
     /**

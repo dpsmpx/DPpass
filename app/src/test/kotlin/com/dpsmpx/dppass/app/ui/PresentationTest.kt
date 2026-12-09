@@ -129,6 +129,64 @@ class PresentationTest {
     }
 
     @Test
+    fun subscriptionTrafficPercentageIsExactAtLongLimits() {
+        fun row(upload: Long?, download: Long?, total: Long?) = SubscriptionList.rows(
+            SubscriptionsState(
+                listOf(
+                    Subscription(
+                        SubscriptionId("s1"), "S", SubscriptionSource.Url(Secret("https://example.test/sub")),
+                        metadata = SubscriptionMetadata(traffic = TrafficInfo(upload, download, total, null)),
+                    ),
+                ),
+                null,
+            ),
+            ConfigSource.None,
+            0,
+        ).single()
+
+        val nearLimit = row(Long.MAX_VALUE - 1, 0, Long.MAX_VALUE)
+        assertEquals(Long.MAX_VALUE - 1, nearLimit.usedBytes)
+        assertEquals(99, nearLimit.usedPercent)
+        assertEquals(50, row(Long.MAX_VALUE / 2 + 1, null, Long.MAX_VALUE).usedPercent)
+        assertEquals(100, row(Long.MAX_VALUE, null, Long.MAX_VALUE).usedPercent)
+        assertEquals(100, row(100, 1, 100).usedPercent)
+        assertEquals(0, row(0, null, Long.MAX_VALUE).usedPercent)
+        assertNull(row(Long.MAX_VALUE, 1, Long.MAX_VALUE).usedBytes)
+        assertNull(row(Long.MAX_VALUE, 1, Long.MAX_VALUE).usedPercent)
+        assertNull(row(-1, 10, 100).usedBytes)
+        assertNull(row(null, null, 100).usedPercent)
+        assertNull(row(100, null, 0).usedPercent)
+    }
+
+    @Test
+    fun subscriptionCardAndRemindersAgreeOnValidExpiry() {
+        fun row(expiry: Long?) = SubscriptionList.rows(
+            SubscriptionsState(
+                listOf(
+                    Subscription(
+                        SubscriptionId("s1"), "S", SubscriptionSource.Url(Secret("https://example.test/sub")),
+                        metadata = SubscriptionMetadata(traffic = TrafficInfo(null, null, null, expiry)),
+                    ),
+                ),
+                null,
+            ),
+            ConfigSource.None,
+            7_000,
+        ).single()
+
+        for (invalid in listOf(null, 0L, -1L, 253_402_300_800L, Long.MAX_VALUE)) {
+            val result = row(invalid)
+            assertNull(result.expireMillis)
+            assertNull(result.daysLeft)
+            assertFalse(result.expired)
+        }
+        assertEquals(253_402_300_799_000L, row(253_402_300_799L).expireMillis)
+        assertEquals(7_000L, row(7L).expireMillis)
+        assertTrue(row(7L).expired)
+        assertFalse(row(8L).expired)
+    }
+
+    @Test
     fun subscriptionRowShowsUsersNameOverProviderTitle() {
         // D-53: имя, данное пользователем, поставщик не перебивает; окно переименования подставляет его же.
         val s = Subscription(
