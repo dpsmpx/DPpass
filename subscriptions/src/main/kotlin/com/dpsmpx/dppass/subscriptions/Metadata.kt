@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.subscriptions
 
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
+import java.net.URI
 import java.util.Base64
 
 /**
@@ -80,7 +81,13 @@ object MetadataParser {
             notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_METADATA_INVALID, "$key: $why")
         }
 
-        val title = values["profile-title"]?.let(::decodeText)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        fun text(key: String): String? {
+            val value = values[key] ?: return null
+            val decoded = decodeText(value) ?: return null.also { bad(key, "неверный base64 или UTF-8") }
+            return decoded.trim().takeIf { it.isNotEmpty() }
+        }
+
+        val title = text("profile-title")?.let {
             // Правило имени то же, что у SubscriptionService (управляющие — и DEL, и C1):
             // название видно в списке, уведомлении и журнале.
             if (it.length > 64 || it.any { c -> c.isISOControl() }) {
@@ -96,10 +103,26 @@ object MetadataParser {
             parseUserInfo(v) ?: null.also { bad("subscription-userinfo", "неверный формат") }
         }
         fun httpsUrl(key: String): String? = values[key]?.trim()?.let { u ->
-            if (u.startsWith("https://") && u.length <= 512 && u.none { it.isWhitespace() }) u else null.also { bad(key, "принимаются только ссылки https://") }
+            val uri = if (u.length <= 512 && u.none { it.isWhitespace() || it.isISOControl() }) {
+                runCatching { URI(u) }.getOrNull()
+            } else {
+                null
+            }
+            if (uri != null && uri.scheme.equals("https", ignoreCase = true) && uri.host != null &&
+                uri.userInfo == null && uri.port in -1..65535
+            ) {
+                u
+            } else {
+                null.also { bad(key, "ожидалась ссылка https с корректным хостом без userinfo") }
+            }
         }
-        val announce = values["announce"]?.let(::decodeText)?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            if (it.length > 200) it.take(200).also { bad("announce", "обрезано до 200 символов") } else it
+        val announce = text("announce")?.let {
+            when {
+                it.any { c -> c.isISOControl() && c !in setOf('\n', '\r', '\t') } ->
+                    null.also { bad("announce", "недопустимые управляющие символы") }
+                it.length > 200 -> it.take(200).also { bad("announce", "обрезано до 200 символов") }
+                else -> it
+            }
         }
         return Result(SubscriptionMetadata(title, interval, traffic, httpsUrl("support-url"), httpsUrl("profile-web-page-url"), announce), notes)
     }
@@ -110,7 +133,7 @@ object MetadataParser {
     private fun decodeText(v: String): String? {
         val t = v.trim()
         if (!t.startsWith("base64:")) return t
-        return runCatching { String(Base64.getDecoder().decode(t.removePrefix("base64:")), Charsets.UTF_8) }.getOrNull()
+        return runCatching { strictUtf8(Base64.getDecoder().decode(t.removePrefix("base64:"))) }.getOrNull()
     }
 
     internal fun parseUserInfo(v: String): TrafficInfo? {
@@ -121,7 +144,7 @@ object MetadataParser {
             val k = p.substringBefore('=').trim().lowercase()
             val n = p.substringAfter('=', "").trim().toLongOrNull() ?: return null
             if (n < 0 || k !in setOf("upload", "download", "total", "expire")) return null
-            m[k] = n
+            if (m.put(k, n) != null) return null
         }
         return TrafficInfo(m["upload"], m["download"], m["total"], m["expire"]?.takeIf { it > 0 })
     }

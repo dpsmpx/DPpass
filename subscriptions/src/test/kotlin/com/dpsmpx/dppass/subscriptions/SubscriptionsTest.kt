@@ -494,6 +494,49 @@ class MetadataParserTest {
     }
 
     @Test
+    fun encodedMetadataRequiresValidUtf8AndPreservesOrdinaryText() {
+        for (invalid in listOf("base64:/w==", "base64:!!!", "base64:AAE=")) {
+            val result = MetadataParser.parse(
+                mapOf("profile-title" to invalid, "announce" to invalid),
+                emptyMap(),
+            )
+            assertNull(result.metadata.title)
+            assertNull(result.metadata.announce)
+            assertEquals(2, result.notes.count { it.code == DiagCode.SUBSCRIPTION_METADATA_INVALID })
+            assertTrue(result.notes.none { invalid in it.message })
+        }
+        val result = MetadataParser.parse(mapOf("announce" to "Line one\nLine two"), emptyMap())
+        assertEquals("Line one\nLine two", result.metadata.announce)
+    }
+
+    @Test
+    fun supportUrlsRequireValidHttpsAuthorityWithoutUserInfo() {
+        for (invalid in listOf("https://", "https:///help", "https://user:token@example.test/help", "https://example.test:65536/help")) {
+            val result = MetadataParser.parse(mapOf("support-url" to invalid), emptyMap())
+            assertNull(result.metadata.supportUrl)
+            assertEquals(1, result.notes.count { it.code == DiagCode.SUBSCRIPTION_METADATA_INVALID })
+            assertTrue(result.notes.none { invalid in it.message })
+        }
+        val url = "https://example.test:8443/help?q=1#faq"
+        assertEquals(url, MetadataParser.parse(mapOf("support-url" to url), emptyMap()).metadata.supportUrl)
+    }
+
+    @Test
+    fun trafficMetadataRejectsDuplicateKeysIgnoringCase() {
+        for (invalid in listOf("upload=1; upload=1", "total=100; TOTAL=200", "expire=0; expire=300")) {
+            val result = MetadataParser.parse(
+                mapOf("subscription-userinfo" to invalid, "profile-title" to "Valid"),
+                emptyMap(),
+            )
+            assertNull(result.metadata.traffic)
+            assertEquals("Valid", result.metadata.title)
+            assertEquals(1, result.notes.count { it.code == DiagCode.SUBSCRIPTION_METADATA_INVALID })
+        }
+        val result = MetadataParser.parse(mapOf("subscription-userinfo" to "UPLOAD=1; download=2; expire=0"), emptyMap())
+        assertEquals(TrafficInfo(1, 2, null, null), result.metadata.traffic)
+    }
+
+    @Test
     fun nonHttpsLinksAreNotAccepted() {
         val r = MetadataParser.parse(mapOf("support-url" to "http://support.example.com", "profile-web-page-url" to "javascript:alert(1)"), emptyMap())
         assertNull(r.metadata.supportUrl)
