@@ -534,6 +534,46 @@ class ServiceProfileEditorTest {
     }
 
     @Test
+    fun reorganizeInactiveRulesKeepsActiveProfileAndRevisionIsolation() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val draft = assertNotNull(e.create(start, "Draft", select = false).valueOrNull())
+        val profileId = draft.profiles.last().id
+        val edited = assertNotNull(
+            e.editGroup(
+                draft, profileId, "games", "Games", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 70, "domain=a.example\ndomain=b.example",
+            ).valueOrNull(),
+        )
+        val rules = edited.profiles.last().groups.single { it.id == "games" }.selectors
+        val ruleId = rules.first().id
+        assertFalse(e.splitGroup(edited, "missing", "games", setOf(ruleId), "Split").isSuccess)
+        assertFalse(e.splitGroup(edited, profileId, "games", rules.map { it.id }.toSet(), "Split").isSuccess)
+        val split = assertNotNull(e.splitGroup(edited, profileId, "games", setOf(ruleId), "Split").valueOrNull())
+        val child = split.profiles.last().groups.last()
+        assertEquals(ruleId, child.selectors.single().id)
+        assertTrue(e.mergeTargets(split, profileId, child.id).any { it.id == "games" })
+        assertFalse(e.mergeGroups(edited, profileId, child.id, "games").isSuccess)
+        assertFalse(e.moveSelectors(split, profileId, child.id, "unknown", setOf(ruleId)).isSuccess)
+        val merged = assertNotNull(e.mergeGroups(split, profileId, child.id, "games").valueOrNull())
+        val again = assertNotNull(e.splitGroup(merged, profileId, "games", setOf(ruleId), "Again").valueOrNull())
+        val next = again.profiles.last().groups.last()
+        assertTrue(e.moveTargets(again, profileId, next.id, setOf(ruleId)).any { it.id == "games" })
+        val moved = assertNotNull(e.moveSelectors(again, profileId, next.id, "games", setOf(ruleId)).valueOrNull())
+        assertEquals(ServiceAccess.BLOCK, e.preview(moved, profileId, "domain=a.example")?.decision?.access)
+        val removed = assertNotNull(e.removeSelector(moved, profileId, "games", ruleId).valueOrNull())
+        assertEquals(ServiceAccess.KEEP_BASE_POLICY, e.preview(removed, profileId, "domain=a.example")?.decision?.access)
+        assertEquals(ServiceAccess.BLOCK, e.preview(removed, profileId, "domain=b.example")?.decision?.access)
+        assertEquals(e.active(start), e.active(removed))
+        assertEquals(start.activeId, removed.activeId)
+        assertEquals(removed, ServiceProfiles(blobs, clock).state().valueOrNull())
+        assertFalse(e.removeSelector(moved, profileId, "games", ruleId).isSuccess)
+    }
+
+    @Test
     fun invalidSelectorsDoNotSilentlyNormalize() {
         for (text in listOf(
             "ip=203.0.113.4/24", "domain=Example.org", "port=0", "protocol=icmp",

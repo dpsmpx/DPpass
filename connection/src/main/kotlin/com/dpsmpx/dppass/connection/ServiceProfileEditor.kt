@@ -161,8 +161,13 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
     }
 
     /** One atomic edit; selected rules retain IDs, access, strategy and priority. */
-    fun splitGroup(s: ServiceProfileState, groupId: String, selectorIds: Set<String>, name: String): Outcome<ServiceProfileState> {
-        val p = active(s) ?: return bad()
+    fun splitGroup(s: ServiceProfileState, groupId: String, selectorIds: Set<String>, name: String): Outcome<ServiceProfileState> =
+        splitGroup(s, s.activeId, groupId, selectorIds, name)
+
+    fun splitGroup(
+        s: ServiceProfileState, profileId: String, groupId: String, selectorIds: Set<String>, name: String,
+    ): Outcome<ServiceProfileState> {
+        val p = s.profiles.singleOrNull { it.id == profileId } ?: return bad()
         val group = p.groups.singleOrNull { it.id == groupId } ?: return bad()
         if (group.kind == ServiceKind.UNKNOWN || p.groups.size >= ServicePolicy.MAX_GROUPS ||
             selectorIds.isEmpty() || selectorIds.size >= group.selectors.size ||
@@ -173,12 +178,17 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
         val moved = group.selectors.filter { it.id in selectorIds }
         val remaining = group.copy(selectors = group.selectors.filterNot { it.id in selectorIds })
         val child = group.copy(id = id("g"), name = name.trim(), kind = ServiceKind.CUSTOM, selectors = moved)
-        return update(s) { it.copy(groups = it.groups.map { g -> if (g.id == groupId) remaining else g } + child) }
+        return update(s, profileId) { it.copy(groups = it.groups.map { g -> if (g.id == groupId) remaining else g } + child) }
     }
 
     /** Only custom groups may disappear; never implicitly change a selector's policy. */
-    fun mergeTargets(s: ServiceProfileState, sourceId: String): List<ServiceGroup> {
-        val p = active(s) ?: return emptyList()
+    fun mergeTargets(s: ServiceProfileState, sourceId: String): List<ServiceGroup> =
+        mergeTargets(s, s.activeId, sourceId)
+
+    fun mergeTargets(
+        s: ServiceProfileState, profileId: String, sourceId: String,
+    ): List<ServiceGroup> {
+        val p = s.profiles.singleOrNull { it.id == profileId } ?: return emptyList()
         val source = p.groups.singleOrNull { it.id == sourceId && it.kind == ServiceKind.CUSTOM } ?: return emptyList()
         return p.groups.filter { target ->
             target.id != source.id && target.kind != ServiceKind.UNKNOWN &&
@@ -187,11 +197,16 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
         }
     }
 
-    fun mergeGroups(s: ServiceProfileState, sourceId: String, targetId: String): Outcome<ServiceProfileState> {
-        val p = active(s) ?: return bad()
+    fun mergeGroups(s: ServiceProfileState, sourceId: String, targetId: String): Outcome<ServiceProfileState> =
+        mergeGroups(s, s.activeId, sourceId, targetId)
+
+    fun mergeGroups(
+        s: ServiceProfileState, profileId: String, sourceId: String, targetId: String,
+    ): Outcome<ServiceProfileState> {
+        val p = s.profiles.singleOrNull { it.id == profileId } ?: return bad()
         val source = p.groups.singleOrNull { it.id == sourceId } ?: return bad()
-        val target = mergeTargets(s, sourceId).singleOrNull { it.id == targetId } ?: return bad()
-        return update(s) {
+        val target = mergeTargets(s, profileId, sourceId).singleOrNull { it.id == targetId } ?: return bad()
+        return update(s, profileId) {
             it.copy(
                 groups = it.groups.filterNot { g -> g.id == sourceId }.map { g ->
                     if (g.id == targetId) target.copy(selectors = target.selectors + source.selectors) else g
@@ -201,8 +216,13 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
     }
 
     /** Destination may change strategy/priority, never the explicit access setting. */
-    fun moveTargets(s: ServiceProfileState, sourceId: String, selectorIds: Set<String>): List<ServiceGroup> {
-        val p = active(s) ?: return emptyList()
+    fun moveTargets(s: ServiceProfileState, sourceId: String, selectorIds: Set<String>): List<ServiceGroup> =
+        moveTargets(s, s.activeId, sourceId, selectorIds)
+
+    fun moveTargets(
+        s: ServiceProfileState, profileId: String, sourceId: String, selectorIds: Set<String>,
+    ): List<ServiceGroup> {
+        val p = s.profiles.singleOrNull { it.id == profileId } ?: return emptyList()
         val source = p.groups.singleOrNull { it.id == sourceId && it.kind != ServiceKind.UNKNOWN } ?: return emptyList()
         if (selectorIds.isEmpty() || !source.selectors.map { it.id }.containsAll(selectorIds)) return emptyList()
         val moving = source.selectors.filter { it.id in selectorIds }
@@ -213,11 +233,16 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
     }
 
     /** Source group remains even if empty; selected rule IDs are retained. */
-    fun moveSelectors(s: ServiceProfileState, sourceId: String, targetId: String, selectorIds: Set<String>): Outcome<ServiceProfileState> {
-        val p = active(s) ?: return bad()
+    fun moveSelectors(s: ServiceProfileState, sourceId: String, targetId: String, selectorIds: Set<String>): Outcome<ServiceProfileState> =
+        moveSelectors(s, s.activeId, sourceId, targetId, selectorIds)
+
+    fun moveSelectors(
+        s: ServiceProfileState, profileId: String, sourceId: String, targetId: String, selectorIds: Set<String>,
+    ): Outcome<ServiceProfileState> {
+        val p = s.profiles.singleOrNull { it.id == profileId } ?: return bad()
         val source = p.groups.singleOrNull { it.id == sourceId } ?: return bad()
-        val target = moveTargets(s, sourceId, selectorIds).singleOrNull { it.id == targetId } ?: return bad()
-        return update(s) {
+        val target = moveTargets(s, profileId, sourceId, selectorIds).singleOrNull { it.id == targetId } ?: return bad()
+        return update(s, profileId) {
             it.copy(
                 groups = it.groups.map { g ->
                     when (g.id) {
@@ -231,10 +256,15 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
     }
 
     /** Explicit removal of a selector, not an exemption from other matching rules. */
-    fun removeSelector(s: ServiceProfileState, groupId: String, selectorId: String): Outcome<ServiceProfileState> {
-        val group = active(s)?.groups?.singleOrNull { it.id == groupId && it.kind != ServiceKind.UNKNOWN } ?: return bad()
+    fun removeSelector(s: ServiceProfileState, groupId: String, selectorId: String): Outcome<ServiceProfileState> =
+        removeSelector(s, s.activeId, groupId, selectorId)
+
+    fun removeSelector(
+        s: ServiceProfileState, profileId: String, groupId: String, selectorId: String,
+    ): Outcome<ServiceProfileState> {
+        val group = s.profiles.singleOrNull { it.id == profileId }?.groups?.singleOrNull { it.id == groupId && it.kind != ServiceKind.UNKNOWN } ?: return bad()
         if (group.selectors.none { it.id == selectorId }) return bad()
-        return update(s) {
+        return update(s, profileId) {
             it.copy(
                 groups = it.groups.map { g ->
                     if (g.id == groupId) g.copy(selectors = g.selectors.filterNot { rule -> rule.id == selectorId }) else g

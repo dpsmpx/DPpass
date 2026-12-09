@@ -708,8 +708,8 @@ class ServiceProfilesDialog(
         }
     }
 
-    private fun splitGroup(s: ServiceProfileState) {
-        val groups = editor.active(s)?.groups.orEmpty().filter { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }
+    private fun splitGroup(s: ServiceProfileState, profileId: String = s.activeId) {
+        val groups = s.profiles.singleOrNull { it.id == profileId }?.groups.orEmpty().filter { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }
         val i = choose("Разделить группу", groups.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
         if (i < 0) return
         val group = groups[i]
@@ -721,45 +721,45 @@ class ServiceProfilesDialog(
         )
         if (rule < 0) return
         val name = name("Название новой группы", "") ?: return
-        if (confirm(REORGANIZE)) save { editor.splitGroup(s, group.id, setOf(group.selectors[rule].id), name) }
+        if (confirm(REORGANIZE) && (profileId == s.activeId || confirm(PREPARE_PROFILE))) save { editor.splitGroup(s, profileId, group.id, setOf(group.selectors[rule].id), name) }
     }
 
-    private fun mergeGroups(s: ServiceProfileState) {
-        val sources = editor.active(s)?.groups.orEmpty().filter { editor.mergeTargets(s, it.id).isNotEmpty() }
+    private fun mergeGroups(s: ServiceProfileState, profileId: String = s.activeId) {
+        val sources = s.profiles.singleOrNull { it.id == profileId }?.groups.orEmpty().filter { editor.mergeTargets(s, profileId, it.id).isNotEmpty() }
         val i = choose("Объединить группы", sources.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
         if (i < 0) return
         val source = sources[i]
-        val targets = editor.mergeTargets(s, source.id)
+        val targets = editor.mergeTargets(s, profileId, source.id)
         val target = choose("Группа назначения", targets.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
-        if (target >= 0 && confirm(REORGANIZE)) save { editor.mergeGroups(s, source.id, targets[target].id) }
+        if (target >= 0 && confirm(REORGANIZE) && (profileId == s.activeId || confirm(PREPARE_PROFILE))) save { editor.mergeGroups(s, profileId, source.id, targets[target].id) }
     }
 
-    private fun changeRule(s: ServiceProfileState, move: Boolean) {
+    private fun changeRule(s: ServiceProfileState, move: Boolean, profileId: String = s.activeId) {
         val title = if (move) "Перенести правило" else "Исключить правило из группы"
-        val groups = editor.active(s)?.groups.orEmpty().filter { g ->
-            g.kind != ServiceKind.UNKNOWN && g.selectors.any { !move || editor.moveTargets(s, g.id, setOf(it.id)).isNotEmpty() }
+        val groups = s.profiles.singleOrNull { it.id == profileId }?.groups.orEmpty().filter { g ->
+            g.kind != ServiceKind.UNKNOWN && g.selectors.any { !move || editor.moveTargets(s, profileId, g.id, setOf(it.id)).isNotEmpty() }
         }
         if (groups.isEmpty()) return
         val i = choose(title, groups.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
         if (i < 0) return
         val source = groups[i]
-        val rules = source.selectors.filter { !move || editor.moveTargets(s, source.id, setOf(it.id)).isNotEmpty() }
+        val rules = source.selectors.filter { !move || editor.moveTargets(s, profileId, source.id, setOf(it.id)).isNotEmpty() }
         val rule = choose(title, rules.mapIndexed { n, selector -> "${n + 1}. ${ServiceSelectorText.format(listOf(selector))}" })
         if (rule < 0) return
         val id = rules[rule].id
         if (!move) {
-            if (confirm("Удалить это правило? Может исчезнуть его запрет доступа. Другие совпадающие правила сохраняются. Наблюдения будут сброшены.")) {
-                save { editor.removeSelector(s, source.id, id) }
+            if (confirm("Удалить это правило? Может исчезнуть его запрет доступа. Другие совпадающие правила сохраняются. Наблюдения будут сброшены.") && (profileId == s.activeId || confirm(PREPARE_PROFILE))) {
+                save { editor.removeSelector(s, profileId, source.id, id) }
             }
         } else {
-            val targets = editor.moveTargets(s, source.id, setOf(id))
+            val targets = editor.moveTargets(s, profileId, source.id, setOf(id))
             val target = choose("Группа назначения", targets.mapIndexed { n, g -> "${n + 1}. ${g.name} · ${g.priority} · ${g.strategy}" })
             if (target >= 0 && confirm(
                     "Перенести правило? Доступ не изменится, но стратегия, приоритет и классификация могут измениться. " +
                         "Наблюдения будут сброшены.",
-                )
+                ) && (profileId == s.activeId || confirm(PREPARE_PROFILE))
             ) {
-                save { editor.moveSelectors(s, source.id, targets[target].id, setOf(id)) }
+                save { editor.moveSelectors(s, profileId, source.id, targets[target].id, setOf(id)) }
             }
         }
     }
@@ -789,7 +789,18 @@ class ServiceProfilesDialog(
     private fun editInactive(s: ServiceProfileState, profileId: String) {
         val profile = s.profiles.singleOrNull { it.id == profileId && it.id != s.activeId } ?: return
         val groups = profile.groups.filter { it.kind != ServiceKind.UNKNOWN }
-        val choices = listOf("Добавить группу", "Срок хранения наблюдений") + groups.map { it.name }
+        val operations = mutableListOf<Pair<String, () -> Unit>>()
+        if (groups.any { it.selectors.size > 1 }) operations += "Разделить группу" to { splitGroup(s, profileId) }
+        if (groups.any { editor.mergeTargets(s, profileId, it.id).isNotEmpty() }) {
+            operations += "Объединить группы" to { mergeGroups(s, profileId) }
+        }
+        if (groups.any { g -> g.selectors.any { editor.moveTargets(s, profileId, g.id, setOf(it.id)).isNotEmpty() } }) {
+            operations += "Перенести правило" to { changeRule(s, move = true, profileId = profileId) }
+        }
+        if (groups.any { it.selectors.isNotEmpty() }) {
+            operations += "Исключить правило из группы" to { changeRule(s, move = false, profileId = profileId) }
+        }
+        val choices = listOf("Добавить группу", "Срок хранения наблюдений") + operations.map { it.first } + groups.map { it.name }
         val i = choose(profile.name, choices, PREPARE_PROFILE)
         when {
             i < 0 -> return
@@ -804,7 +815,8 @@ class ServiceProfilesDialog(
                     save { editor.observationWindow(s, profileId, minutes[index] * 60_000L) }
                 }
             }
-            else -> group(s, groups[i - 2], profileId)
+            i - 2 < operations.size -> operations[i - 2].second()
+            else -> group(s, groups[i - 2 - operations.size], profileId)
         }
     }
 
