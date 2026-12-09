@@ -316,6 +316,16 @@ Android и Desktop отображают общий каталог реализа
 
 ## B2 — перенос подписок и восстановление после переустановки
 
+B2: Desktop encrypted archive reader — bounded размер до аллокации,
+FileChannel exact read/EOF, отказ zero-progress, NOFOLLOW_LINKS,
+сравнение размера и доступных метаданных до/после. Отказ при
+обнаруженной гонке, без изменения AES-GCM, payload v1–v6 и
+политики импорта. JVM-регрессии short/long/empty/stalled/symlink;
+Android SAF без изменений. CI ожидается.
+B5.41 65bc24a (48264867731) Device resource tools PASS;
+48264867857 formatting/JVM PASS, full выполняется.
+B5.40 b8999a8 (48261934728/48261934661) оба CI PASS.
+
 B2: c24ded9 Android/DPTS/Go PASS, Desktop и Subscription FAIL
 из-за nullable Json.str в новом JVM-тесте; исправлен тип без
 отключения теста. Android UI v6: отдельные выключенные флажки VPN

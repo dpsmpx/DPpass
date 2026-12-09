@@ -1,33 +1,64 @@
 package com.dpsmpx.dppass.desktop
 
 import com.dpsmpx.dppass.storage.PortableArchiveCipher
-import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.channels.ReadableByteChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 
 /** Only encrypted bytes touch the filesystem. Never replace an existing backup. */
 internal object PortableArchiveFile {
     fun read(path: Path, limit: Int = PortableArchiveCipher.MAX_ARCHIVE_BYTES): ByteArray? {
         require(limit in 1..PortableArchiveCipher.MAX_ARCHIVE_BYTES)
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return null
         return try {
-            Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
-                val out = ByteArrayOutputStream(minOf(limit, 8192))
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val count = input.read(buffer, 0, minOf(buffer.size, limit - out.size() + 1))
-                    if (count < 0) break
-                    if (count == 0 || count > limit - out.size()) return null
-                    out.write(buffer, 0, count)
+            val before = attributes(path)
+            if (!before.isRegularFile || before.size() !in 1L..limit.toLong()) return null
+            FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
+                if (channel.size() != before.size() || !sameSnapshot(before, attributes(path))) return null
+                val bytes = readExact(channel, before.size().toInt()) ?: return null
+                try {
+                    if (channel.size() != before.size() || !sameSnapshot(before, attributes(path))) {
+                        bytes.fill(0)
+                        return null
+                    }
+                    bytes
+                } catch (_: Exception) {
+                    bytes.fill(0)
+                    null
                 }
-                out.toByteArray().takeIf { it.isNotEmpty() }
             }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun attributes(path: Path): BasicFileAttributes =
+        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+
+    private fun sameSnapshot(before: BasicFileAttributes, after: BasicFileAttributes): Boolean =
+        after.isRegularFile && before.size() == after.size() &&
+            before.fileKey() == after.fileKey() && before.lastModifiedTime() == after.lastModifiedTime() &&
+            before.creationTime() == after.creationTime()
+
+    /** Exact-length read; a zero-progress channel or trailing byte is not a valid snapshot. */
+    internal fun readExact(channel: ReadableByteChannel, expected: Int): ByteArray? {
+        require(expected in 1..PortableArchiveCipher.MAX_ARCHIVE_BYTES)
+        val bytes = ByteArray(expected)
+        var complete = false
+        try {
+            val buffer = ByteBuffer.wrap(bytes)
+            while (buffer.hasRemaining()) {
+                if (channel.read(buffer) <= 0) return null
+            }
+            if (channel.read(ByteBuffer.allocate(1)) != -1) return null
+            complete = true
+            return bytes
+        } finally {
+            if (!complete) bytes.fill(0)
         }
     }
 
