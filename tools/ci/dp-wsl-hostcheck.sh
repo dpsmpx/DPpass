@@ -94,6 +94,10 @@ if (( missing )); then
 fi
 # Verify the common Go environment policy before invoking the full gate.
 python3 tools/xray/test_goenv.py 2>&1 | tee "$report/goenv-test.log"
+python3 tools/desktop/test_windows_deps.py 2>&1 | tee "$report/windows-deps-test.log"
+# Keep only hash-verified input archives between temporary checkouts.
+export DPPASS_WINDOWS_DOWNLOADS="$HOME/.cache/dppass/windows-downloads"
+mkdir -p "$DPPASS_WINDOWS_DOWNLOADS"
 # Diagnose VCS independently of Go build stamping, retaining the exact SHA gate.
 {
   git --version

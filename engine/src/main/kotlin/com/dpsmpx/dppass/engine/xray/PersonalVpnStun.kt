@@ -50,7 +50,8 @@ object PersonalVpnStun {
                     // Unknown comprehension-required attribute: do not infer a mapping.
                     return null
                 }
-                b.position(end)
+                // Skip unread attribute bytes and padding without the Java 9 covariant Buffer API.
+                repeat(end - b.position()) { b.get() }
             }
             return mapping
         }

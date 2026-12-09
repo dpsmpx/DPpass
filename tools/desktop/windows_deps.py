@@ -6,7 +6,8 @@
 Версии — из каталога (`gradle/libs.versions.toml`: `temurin-windows`,
 `wintun`), SHA-256 — из `docs/PROVENANCE.md`, раздел «Windows». Архив
 скачивается один раз в `build/windows/downloads/` и сверяется при каждом
-обращении: сумма не совпала — файл удаляется и сборка останавливается
+обращении (в том числе из внешнего кеша DPPASS_WINDOWS_DOWNLOADS):
+сумма не совпала — файл удаляется и сборка останавливается
 (T10), а не идёт с подменённым архивом. В репозиторий архивы не кладутся.
 
 Без имён — оба архива. Вызывают `tools/xray/native.py windows` (заголовки
@@ -18,6 +19,8 @@ import hashlib
 import os
 import re
 import sys
+import tempfile
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -27,7 +30,8 @@ PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 CATALOG = os.path.join(PROJ, "gradle", "libs.versions.toml")
 PROVENANCE = os.path.join(PROJ, "docs", "PROVENANCE.md")
 OUT = os.path.join(PROJ, "build", "windows")
-DOWNLOADS = os.path.join(OUT, "downloads")
+DOWNLOADS = os.environ.get("DPPASS_WINDOWS_DOWNLOADS") or os.path.join(OUT, "downloads")
+DOWNLOAD_ATTEMPTS = 3
 
 
 class Missing(Exception):
@@ -84,16 +88,28 @@ def fetch(name):
     path = os.path.join(DOWNLOADS, file)
     if not os.path.isfile(path):
         os.makedirs(DOWNLOADS, exist_ok=True)
-        part = path + ".part"
-        try:
-            with urllib.request.urlopen(url, timeout=120) as r, open(part, "wb") as out:
-                while chunk := r.read(1 << 20):
-                    out.write(chunk)
-        except (urllib.error.URLError, OSError) as e:
-            if os.path.exists(part):
-                os.remove(part)
-            raise Missing(f"{file}: не скачать с {url} — {e}")
-        os.replace(part, path)
+        for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+            part = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=DOWNLOADS, prefix=file + ".", suffix=".part", delete=False) as out:
+                    part = out.name
+                    with urllib.request.urlopen(url, timeout=120) as r:
+                        while chunk := r.read(1 << 20):
+                            out.write(chunk)
+                got = sha256(part)
+                if got != want:
+                    raise RuntimeError(f"{file}: SHA-256 {got}, в PROVENANCE.md — {want}: архив подменён или запись устарела")
+                os.replace(part, path)
+                break
+            except (urllib.error.URLError, OSError) as e:
+                retryable = not isinstance(e, urllib.error.HTTPError) or e.code in (408, 429, 500, 502, 503, 504)
+                if not retryable or attempt == DOWNLOAD_ATTEMPTS:
+                    raise Missing(f"{file}: не скачать с {url} — {e}") from e
+                print(f"{file}: повтор загрузки ({attempt + 1}/{DOWNLOAD_ATTEMPTS})", file=sys.stderr)
+                time.sleep(2 ** attempt)
+            finally:
+                if part is not None and os.path.exists(part):
+                    os.remove(part)
     got = sha256(path)
     if got != want:
         os.remove(path)
