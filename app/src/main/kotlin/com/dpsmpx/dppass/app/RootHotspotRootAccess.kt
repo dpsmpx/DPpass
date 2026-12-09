@@ -97,6 +97,7 @@ internal class RootHotspotRootAccess(
             listOf("ip", "-o", "link", "show"),
             listOf("ip", "-4", "-o", "addr", "show"),
             listOf("ip", "-4", "neigh", "show"),
+            listOf("ip", "-6", "neigh", "show"),
             listOf("dumpsys", "tethering", "--short"),
             listOf("cat", "/proc/sys/kernel/random/boot_id"),
         )

@@ -14,6 +14,7 @@ internal class RootHotspotReadiness(private val root: RootHotspotRootAccess) {
         val hardware: RootHotspotOffloadEvidence.Hardware = RootHotspotOffloadEvidence.Hardware.UNKNOWN,
         val bpf: RootHotspotOffloadEvidence.Bpf = RootHotspotOffloadEvidence.Bpf.UNKNOWN,
         val neighborCounts: RootHotspotNeighborEvidence.Counts? = null,
+        val neighborV6Counts: RootHotspotNeighborEvidence.Counts? = null,
     ) {
         val observationsReady: Boolean get() = failed.isEmpty()
 
@@ -29,6 +30,7 @@ internal class RootHotspotReadiness(private val root: RootHotspotRootAccess) {
         var hardware = RootHotspotOffloadEvidence.Hardware.UNKNOWN
         var bpf = RootHotspotOffloadEvidence.Bpf.UNKNOWN
         var neighborCounts: RootHotspotNeighborEvidence.Counts? = null
+        var neighborV6Counts: RootHotspotNeighborEvidence.Counts? = null
         if (root.baseline()) {
             passed += Check.ROOT_BASELINE
             claim = when (root.inspect()) {
@@ -63,9 +65,17 @@ internal class RootHotspotReadiness(private val root: RootHotspotRootAccess) {
                         { root.read(listOf("ip", "-4", "neigh", "show")) },
                         inventory::stableInventory, root.tethering()::stable,
                     )
+                    if (!Thread.currentThread().isInterrupted) {
+                        neighborV6Counts = RootHotspotNeighborEvidence.observe(
+                            tether, topology,
+                            { root.read(listOf("ip", "-6", "neigh", "show")) },
+                            inventory::stableInventory, root.tethering()::stable,
+                            RootHotspotNeighborEvidence.Family.IPV6,
+                        )
+                    }
                 }
             }
         }
-        return Report(passed.toSet(), Check.entries.toSet() - passed, claim, activity, hardware, bpf, neighborCounts)
+        return Report(passed.toSet(), Check.entries.toSet() - passed, claim, activity, hardware, bpf, neighborCounts, neighborV6Counts)
     }
 }

@@ -21,12 +21,13 @@ class RootHotspotNeighborEvidenceTest {
         first: String, second: String = first,
         after: RootHotspotTetherState.Snapshot? = tether,
         endTopology: RootHotspotInterfaceEvidence.Inventory? = topology(),
+        family: RootHotspotNeighborEvidence.Family = RootHotspotNeighborEvidence.Family.IPV4,
     ): RootHotspotNeighborEvidence.Counts? {
         var calls = 0
         return RootHotspotNeighborEvidence.observe(
             tether, topology(),
             { RootCommandRunner.CompleteResult(0, if (calls++ == 0) first else second) },
-            { endTopology }, { after },
+            { endTopology }, { after }, family,
         )
     }
 
@@ -52,6 +53,24 @@ class RootHotspotNeighborEvidenceTest {
         )) {
             assertNull(observe(bad), bad.take(80))
         }
+    }
+
+    @Test fun ipv6UsesCanonicalNumericAddressesAndIndependentCounts() {
+        val family = RootHotspotNeighborEvidence.Family.IPV6
+        val first = "fe80::2 dev wlan7 lladdr 02:00:00:00:00:02 router REACHABLE\n"
+        val equivalent = first.replace("fe80::2", "FE80:0:0:0:0:0:0:2")
+        val unrelated = "2001:db8::1 dev rmnet0 STALE\n"
+        assertEquals(RootHotspotNeighborEvidence.Counts(1, 1), observe(first + unrelated, equivalent + unrelated, family = family))
+        assertEquals(RootHotspotNeighborEvidence.Counts(0, 0), observe("", family = family))
+        assertNull(observe(first, first.replace("fe80::2", "fe80::3"), family = family))
+        assertNull(observe(first + equivalent, family = family))
+        assertNull(observe(a, family = family))
+        assertNull(observe(first))
+        for (invalid in listOf("fe80::2%wlan7", "[fe80::2]", "fe80:::2", "example.org", "fe80::gg")) {
+            assertNull(observe(first.replace("fe80::2", invalid), family = family))
+        }
+        assertNull(observe(first, after = tether.copy(upstreamWanted = true), family = family))
+        assertNull(observe(first, endTopology = topology(8), family = family))
     }
 
     @Test fun unsupportedTetherAndFailedReadNeverYieldCounts() {

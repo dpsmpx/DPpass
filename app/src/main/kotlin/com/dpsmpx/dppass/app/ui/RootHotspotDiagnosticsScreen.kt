@@ -404,8 +404,13 @@ internal class RootHotspotDiagnosticsScreen(host: Host) : SubScreen(host, R.stri
         }
         root?.neighborCounts?.let { counts ->
             appendLine(context.getString(R.string.root_share_neighbors, counts.entries, counts.reachable))
-            appendLine(context.getString(R.string.root_share_neighbors_note))
         } ?: appendLine(context.getString(R.string.root_share_neighbors_unknown))
+        root?.neighborV6Counts?.let { counts ->
+            appendLine(context.getString(R.string.root_share_neighbors_v6, counts.entries, counts.reachable))
+        } ?: appendLine(context.getString(R.string.root_share_neighbors_v6_unknown))
+        if (root?.neighborCounts != null || root?.neighborV6Counts != null) {
+            appendLine(context.getString(R.string.root_share_neighbors_note))
+        }
         appendLine(context.getString(R.string.root_share_clients_unknown))
         appendLine(context.getString(R.string.root_share_activation_blocked))
         append(context.getString(R.string.root_share_historical))
