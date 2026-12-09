@@ -721,7 +721,9 @@ class ServiceProfilesDialog(
         )
         if (rule < 0) return
         val name = name("Название новой группы", "") ?: return
-        if (confirm(REORGANIZE) && (profileId == s.activeId || confirm(PREPARE_PROFILE))) save { editor.splitGroup(s, profileId, group.id, setOf(group.selectors[rule].id), name) }
+        if (confirm(REORGANIZE) && (profileId == s.activeId || confirm(PREPARE_PROFILE))) {
+            save { editor.splitGroup(s, profileId, group.id, setOf(group.selectors[rule].id), name) }
+        }
     }
 
     private fun mergeGroups(s: ServiceProfileState, profileId: String = s.activeId) {
@@ -731,7 +733,9 @@ class ServiceProfilesDialog(
         val source = sources[i]
         val targets = editor.mergeTargets(s, profileId, source.id)
         val target = choose("Группа назначения", targets.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
-        if (target >= 0 && confirm(REORGANIZE) && (profileId == s.activeId || confirm(PREPARE_PROFILE))) save { editor.mergeGroups(s, profileId, source.id, targets[target].id) }
+        if (target >= 0 && confirm(REORGANIZE) && (profileId == s.activeId || confirm(PREPARE_PROFILE))) {
+            save { editor.mergeGroups(s, profileId, source.id, targets[target].id) }
+        }
     }
 
     private fun changeRule(s: ServiceProfileState, move: Boolean, profileId: String = s.activeId) {
@@ -748,7 +752,11 @@ class ServiceProfilesDialog(
         if (rule < 0) return
         val id = rules[rule].id
         if (!move) {
-            if (confirm("Удалить это правило? Может исчезнуть его запрет доступа. Другие совпадающие правила сохраняются. Наблюдения будут сброшены.") && (profileId == s.activeId || confirm(PREPARE_PROFILE))) {
+            if (confirm(
+                    "Удалить это правило? Может исчезнуть его запрет доступа. Другие совпадающие правила сохраняются. " +
+                        "Наблюдения будут сброшены.",
+                ) && (profileId == s.activeId || confirm(PREPARE_PROFILE))
+            ) {
                 save { editor.removeSelector(s, profileId, source.id, id) }
             }
         } else {
@@ -764,14 +772,15 @@ class ServiceProfilesDialog(
         }
     }
 
-    private fun individualStrategy(s: ServiceProfileState) {
+    private fun individualStrategy(s: ServiceProfileState, profileId: String = s.activeId) {
         val title = "Индивидуальная стратегия сервиса"
-        val groups = editor.active(s)?.groups.orEmpty().filter { editor.individualRules(s, it.id).isNotEmpty() }
+        val profile = s.profiles.singleOrNull { it.id == profileId } ?: return
+        val groups = profile.groups.filter { editor.individualRules(s, profileId, it.id).isNotEmpty() }
         if (groups.isEmpty()) return
         val i = choose(title, groups.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
         if (i < 0) return
         val group = groups[i]
-        val rules = editor.individualRules(s, group.id)
+        val rules = editor.individualRules(s, profileId, group.id)
         val rule = choose(title, rules.mapIndexed { n, selector -> "${n + 1}. ${ServiceSelectorText.format(listOf(selector))}" })
         if (rule < 0) return
         val strategy = choose("Стратегия", listOf("Выключена", "Баланс", "Низкая задержка", "Стабильная передача", "Доступность"))
@@ -780,9 +789,9 @@ class ServiceProfilesDialog(
         if (confirm(
                 "Перенести правило в отдельную группу с приоритетом 100? Запреты сохраняются, равный приоритет отключает адаптацию при пересечении. " +
                     "Наблюдения будут сброшены.",
-            )
+            ) && (profileId == s.activeId || confirm(PREPARE_PROFILE))
         ) {
-            save { editor.individualStrategy(s, group.id, rules[rule].id, name, ServiceStrategy.entries[strategy]) }
+            save { editor.individualStrategy(s, profileId, group.id, rules[rule].id, name, ServiceStrategy.entries[strategy]) }
         }
     }
 
@@ -799,6 +808,9 @@ class ServiceProfilesDialog(
         }
         if (groups.any { it.selectors.isNotEmpty() }) {
             operations += "Исключить правило из группы" to { changeRule(s, move = false, profileId = profileId) }
+        }
+        if (groups.any { editor.individualRules(s, profileId, it.id).isNotEmpty() }) {
+            operations += "Индивидуальная стратегия сервиса" to { individualStrategy(s, profileId) }
         }
         val choices = listOf("Добавить группу", "Срок хранения наблюдений") + operations.map { it.first } + groups.map { it.name }
         val i = choose(profile.name, choices, PREPARE_PROFILE)

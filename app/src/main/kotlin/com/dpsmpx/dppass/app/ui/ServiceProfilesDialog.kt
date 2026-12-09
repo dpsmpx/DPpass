@@ -750,7 +750,9 @@ class ServiceProfilesDialog(private val host: Host) {
                     dialog(
                         AlertDialog.Builder(context).setTitle(R.string.service_merge_target)
                             .setItems(targets.map { it.name }.toTypedArray()) { _, target ->
-                                confirmProfileEdit(state, profileId, R.string.service_reorganize_note) { save { editor.mergeGroups(state, profileId, source.id, targets[target].id) } }
+                                confirmProfileEdit(state, profileId, R.string.service_reorganize_note) {
+                                    save { editor.mergeGroups(state, profileId, source.id, targets[target].id) }
+                                }
                             }.setNegativeButton(android.R.string.cancel, null),
                     )
                 }.setNegativeButton(android.R.string.cancel, null),
@@ -773,7 +775,9 @@ class ServiceProfilesDialog(private val host: Host) {
                             .setItems(rules.map { ServiceSelectorText.format(listOf(it)) }.toTypedArray()) { _, rule ->
                                 val id = rules[rule].id
                                 if (!move) {
-                                    confirmProfileEdit(state, profileId, R.string.service_remove_rule_note) { save { editor.removeSelector(state, profileId, source.id, id) } }
+                                    confirmProfileEdit(state, profileId, R.string.service_remove_rule_note) {
+                                        save { editor.removeSelector(state, profileId, source.id, id) }
+                                    }
                                 } else {
                                     val targets = editor.moveTargets(state, profileId, source.id, setOf(id))
                                     dialog(
@@ -795,14 +799,15 @@ class ServiceProfilesDialog(private val host: Host) {
         )
     }
 
-    private fun individualStrategy(editor: ServiceProfileEditor, state: ServiceProfileState) {
-        val groups = editor.active(state)?.groups.orEmpty().filter { editor.individualRules(state, it.id).isNotEmpty() }
+    private fun individualStrategy(editor: ServiceProfileEditor, state: ServiceProfileState, profileId: String = state.activeId) {
+        val profile = state.profiles.singleOrNull { it.id == profileId } ?: return
+        val groups = profile.groups.filter { editor.individualRules(state, profileId, it.id).isNotEmpty() }
         if (groups.isEmpty()) return
         dialog(
             AlertDialog.Builder(context).setTitle(R.string.service_individual_strategy)
                 .setItems(groups.map { it.name }.toTypedArray()) { _, index ->
                     val group = groups[index]
-                    val rules = editor.individualRules(state, group.id)
+                    val rules = editor.individualRules(state, profileId, group.id)
                     dialog(
                         AlertDialog.Builder(context).setTitle(R.string.service_individual_strategy)
                             .setItems(rules.map { ServiceSelectorText.format(listOf(it)) }.toTypedArray()) { _, rule ->
@@ -810,8 +815,12 @@ class ServiceProfilesDialog(private val host: Host) {
                                     AlertDialog.Builder(context).setTitle(R.string.service_strategy)
                                         .setItems(context.resources.getStringArray(R.array.service_strategies)) { _, strategy ->
                                             nameDialog(R.string.service_individual_strategy, "") { name ->
-                                                confirm(R.string.service_individual_note) {
-                                                    save { editor.individualStrategy(state, group.id, rules[rule].id, name, ServiceStrategy.entries[strategy]) }
+                                                confirmProfileEdit(state, profileId, R.string.service_individual_note) {
+                                                    save {
+                                                        editor.individualStrategy(
+                                                            state, profileId, group.id, rules[rule].id, name, ServiceStrategy.entries[strategy],
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }.setNegativeButton(android.R.string.cancel, null),
@@ -843,6 +852,9 @@ class ServiceProfilesDialog(private val host: Host) {
         if (groups.any { it.selectors.isNotEmpty() }) {
             operations += label(R.string.service_remove_rule) to { changeRule(editor, state, move = false, profileId = profileId) }
         }
+        if (groups.any { editor.individualRules(state, profileId, it.id).isNotEmpty() }) {
+            operations += label(R.string.service_individual_strategy) to { individualStrategy(editor, state, profileId) }
+        }
         val actions = listOf(label(R.string.service_add_group), label(R.string.service_observation_window)) +
             operations.map { it.first } + groups.map { it.name }
         dialog(
@@ -868,8 +880,11 @@ class ServiceProfilesDialog(private val host: Host) {
                         )
                         else -> {
                             val index = i - 2
-                            if (index < operations.size) operations[index].second()
-                            else editGroup(editor, state, groups[index - operations.size], profileId)
+                            if (index < operations.size) {
+                                operations[index].second()
+                            } else {
+                                editGroup(editor, state, groups[index - operations.size], profileId)
+                            }
                         }
                     }
                 }.setNegativeButton(android.R.string.cancel, null),

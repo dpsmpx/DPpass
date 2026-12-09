@@ -274,8 +274,11 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
     }
 
     /** Explicit single-service override using ordinary group priority, never an access grant. */
-    fun individualRules(s: ServiceProfileState, groupId: String): List<ServiceSelector> {
-        val p = active(s) ?: return emptyList()
+    fun individualRules(s: ServiceProfileState, groupId: String): List<ServiceSelector> =
+        individualRules(s, s.activeId, groupId)
+
+    fun individualRules(s: ServiceProfileState, profileId: String, groupId: String): List<ServiceSelector> {
+        val p = s.profiles.singleOrNull { it.id == profileId } ?: return emptyList()
         if (p.groups.size >= ServicePolicy.MAX_GROUPS) return emptyList()
         val g = p.groups.singleOrNull {
             it.id == groupId && it.kind != ServiceKind.UNKNOWN &&
@@ -295,13 +298,18 @@ class ServiceProfileEditor(private val service: ServiceProfiles) {
     fun individualStrategy(
         s: ServiceProfileState, groupId: String, selectorId: String, name: String,
         strategy: ServiceStrategy,
+    ): Outcome<ServiceProfileState> = individualStrategy(s, s.activeId, groupId, selectorId, name, strategy)
+
+    fun individualStrategy(
+        s: ServiceProfileState, profileId: String, groupId: String, selectorId: String, name: String,
+        strategy: ServiceStrategy,
     ): Outcome<ServiceProfileState> {
-        val rule = individualRules(s, groupId).singleOrNull { it.id == selectorId } ?: return bad()
+        val rule = individualRules(s, profileId, groupId).singleOrNull { it.id == selectorId } ?: return bad()
         val child = ServiceGroup(
             id("g"), name.trim(), ServiceKind.CUSTOM, ServiceAccess.KEEP_BASE_POLICY,
             strategy, 100, listOf(rule),
         )
-        return update(s) { p ->
+        return update(s, profileId) { p ->
             p.copy(
                 groups = p.groups.map { g ->
                     if (g.id == groupId) g.copy(selectors = g.selectors.filterNot { it.id == selectorId }) else g

@@ -574,6 +574,46 @@ class ServiceProfileEditorTest {
     }
 
     @Test
+    fun individualStrategyInInactiveProfileKeepsSelectionAndExistingBlocks() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val draft = assertNotNull(e.create(start, "Draft", select = false).valueOrNull())
+        val profileId = draft.profiles.last().id
+        val edited = assertNotNull(
+            e.editGroup(
+                draft, profileId, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
+                ServiceStrategy.LOW_LATENCY, 70, "domain=a.example\nsuffix=example.org",
+            ).valueOrNull(),
+        )
+        val rules = edited.profiles.last().groups.single { it.id == "games" }.selectors
+        assertEquals(listOf(rules.first()), e.individualRules(edited, profileId, "games"))
+        assertTrue(e.individualRules(edited, "missing", "games").isEmpty())
+        assertFalse(e.individualStrategy(edited, profileId, "games", rules.last().id, "Invalid", ServiceStrategy.OFF).isSuccess)
+        val pinned = assertNotNull(
+            e.individualStrategy(edited, profileId, "games", rules.first().id, "Individual", ServiceStrategy.BALANCED).valueOrNull(),
+        )
+        val child = pinned.profiles.last().groups.last()
+        assertEquals(listOf(rules.first()), child.selectors)
+        assertEquals(100, child.priority)
+        assertEquals(ServiceStrategy.BALANCED, e.preview(pinned, profileId, "domain=a.example")?.decision?.strategy)
+        val blocked = assertNotNull(
+            e.editGroup(
+                pinned, profileId, "servers", "Blocked", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 0, "domain=a.example",
+            ).valueOrNull(),
+        )
+        assertEquals(ServiceAccess.BLOCK, e.preview(blocked, profileId, "domain=a.example")?.decision?.access)
+        assertTrue(e.individualRules(blocked, profileId, "servers").isEmpty())
+        assertFalse(e.individualStrategy(edited, profileId, "games", rules.first().id, "Stale", ServiceStrategy.OFF).isSuccess)
+        assertEquals(e.active(start), e.active(blocked))
+        assertEquals(start.activeId, blocked.activeId)
+        assertEquals(blocked, ServiceProfiles(blobs, clock).state().valueOrNull())
+    }
+
+    @Test
     fun invalidSelectorsDoNotSilentlyNormalize() {
         for (text in listOf(
             "ip=203.0.113.4/24", "domain=Example.org", "port=0", "protocol=icmp",
