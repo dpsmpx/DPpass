@@ -1248,6 +1248,8 @@
     <string name="protocol_support_udp_value">UDP приложений: %1$s</string>
     <string name="portable_title">Резервная копия подписок</string>
     <string name="portable_export">Экспорт зашифрованного архива</string>
+    <string name="portable_export_verified">Зашифрованный архив сохранён и проверен повторным чтением.</string>
+    <string name="portable_export_unconfirmed">Проверка архива не пройдена. Файл может существовать, но не полагайтесь на него. Экспортируйте в другое место.</string>
     <string name="portable_import">Импорт зашифрованного архива</string>
     <string name="portable_password">Пароль архива (12–256 символов)</string>
     <string name="portable_repeat">Повторите пароль</string>

@@ -1219,6 +1219,8 @@
     <string name="protocol_support_udp_value">Application UDP: %1$s</string>
     <string name="portable_title">Subscription backup</string>
     <string name="portable_export">Export encrypted backup</string>
+    <string name="portable_export_verified">Encrypted backup saved and read back successfully.</string>
+    <string name="portable_export_unconfirmed">Backup verification failed. The file may exist; do not rely on it. Export to another location.</string>
     <string name="portable_import">Import encrypted backup</string>
     <string name="portable_password">Archive password (12–256 characters)</string>
     <string name="portable_repeat">Repeat password</string>

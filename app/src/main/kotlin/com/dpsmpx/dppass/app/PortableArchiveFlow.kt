@@ -321,9 +321,20 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
             host.scope.launch {
                 try {
                     val written = withContext(Dispatchers.IO) {
-                        runCatching { host.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } != null }.getOrDefault(false)
+                        PortableArchiveDocument.writeVerified(
+                            bytes,
+                            { host.contentResolver.openOutputStream(uri, "wt") },
+                            { host.contentResolver.openInputStream(uri) },
+                        )
                     }
-                    if (!closed) host.toast(host.getString(if (written) R.string.export_done else R.string.export_failed))
+                    if (!closed) {
+                        val message = when (written) {
+                            PortableArchiveDocument.WriteResult.VERIFIED -> R.string.portable_export_verified
+                            PortableArchiveDocument.WriteResult.WRITE_UNCONFIRMED -> R.string.export_failed
+                            PortableArchiveDocument.WriteResult.READBACK_UNCONFIRMED -> R.string.portable_export_unconfirmed
+                        }
+                        host.toast(host.getString(message))
+                    }
                 } finally {
                     bytes.fill(0)
                     busy = false
