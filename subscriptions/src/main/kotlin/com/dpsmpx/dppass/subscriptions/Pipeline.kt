@@ -98,7 +98,7 @@ object PayloadDecoder {
         } ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "некорректный JSON подписки")
         if (root is JsonArray) return ExternalOutbounds.decodeArray(root, idPrefix, maxEntries)
         if (root !is JsonObject) return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался JSON-объект или массив")
-        if (root["format"] == JsonString(ConfigFormat.MARKER)) return native(text)
+        if (root["format"] == JsonString(ConfigFormat.MARKER)) return native(text, maxEntries)
         if (ExternalOutbounds.hasMixedDocumentKinds(root)) {
             return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "смешаны несовместимые форматы внешнего документа")
         }
@@ -119,17 +119,23 @@ object PayloadDecoder {
                 return ExternalOutbounds.decodeArray(Json.arr(listOf(root)), idPrefix, maxEntries)
             }
         }
-        return native(text)
+        return native(text, maxEntries)
     }
 
-    private fun native(text: String): Outcome<DecodedPayload> = when (val r = ConfigLoader().load(text)) {
+    private fun native(text: String, maxEntries: Int): Outcome<DecodedPayload> = when (val r = ConfigLoader().load(text)) {
         is Outcome.Failure -> Outcome.Failure(
             listOf(Diagnostic.error(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "документ DPpass в подписке не прошёл проверку").copy(causes = r.diagnostics)),
         )
-        is Outcome.Success -> Outcome.Success(
-            DecodedPayload(r.value.ir.profiles, emptyMap(), r.value.ir.routing, r.value.ir.dns),
-            r.diagnostics,
-        )
+        is Outcome.Success -> if (r.value.ir.profiles.size > maxEntries) {
+            // A native document is one validated configuration with its own policy.
+            // Never silently truncate it and then offer the original routing/DNS.
+            Outcome.failure(DiagCode.LIMIT_EXCEEDED, "профилей документа DPpass больше $maxEntries")
+        } else {
+            Outcome.Success(
+                DecodedPayload(r.value.ir.profiles, emptyMap(), r.value.ir.routing, r.value.ir.dns),
+                r.diagnostics,
+            )
+        }
     }
 
     private fun looksLikeLinkList(text: String): Boolean {

@@ -985,14 +985,21 @@ class ProviderPolicyBindingTest {
         Subscription(SubscriptionId("sub1"), "Sub", SubscriptionSource.Url(Secret("https://sub.example.com/token123")), binding = binding)
 
     /** Документ DPpass с одним правилом [rule] и сервером DNS [dns] — синтетический (TEST-NET, example). */
-    private fun doc(rule: String = "ads-block", dns: String = "remote") = """
-        {"format":"dppass.config","format_version":2,
-         "profiles":[{"id":"t1","name":"T1","server":"203.0.113.10","port":443,
-           "protocol":{"type":"trojan","password":"test-password"},
-           "security":{"type":"tls","server_name":"t1.example.com"}}],
-         "routing":{"rules":[{"id":"$rule","action":"block","domain_suffix":["ads.example.com"]}]},
-         "dns":{"servers":[{"id":"$dns","type":"https","url":"https://dns.example.net/dns-query","route":"tunnel"}],"default":"$dns"}}
-    """.trimIndent()
+    private fun doc(rule: String = "ads-block", dns: String = "remote", profileCount: Int = 1): String {
+        val profiles = (1..profileCount).joinToString(",") { i ->
+            """
+                {"id":"t$i","name":"T$i","server":"203.0.113.${9 + i}","port":443,
+                 "protocol":{"type":"trojan","password":"test-password"},
+                 "security":{"type":"tls","server_name":"t$i.example.com"}}
+            """.trimIndent()
+        }
+        return """
+            {"format":"dppass.config","format_version":2,
+             "profiles":[$profiles],
+             "routing":{"rules":[{"id":"$rule","action":"block","domain_suffix":["ads.example.com"]}]},
+             "dns":{"servers":[{"id":"$dns","type":"https","url":"https://dns.example.net/dns-query","route":"tunnel"}],"default":"$dns"}}
+        """.trimIndent()
+    }
 
     private suspend fun update(body: String, s: Subscription) =
         SubscriptionUpdater(SubscriptionFetcher { _, _ -> Outcome.Success(FetchedPayload(body.toByteArray(), emptyMap(), clock.nowMillis())) }, clock, "test")
@@ -1012,6 +1019,43 @@ class ProviderPolicyBindingTest {
         assertTrue(bound.diagnostics.none { it.code == DiagCode.SUBSCRIPTION_DIRECTIVE_IGNORED })
         val links = "trojan://p@198.51.100.2:443#B\n"
         assertFalse(assertIs<UpdateResult.Ready>(update(links, sub())).candidate.offersPolicy, "ссылки — не документ")
+    }
+
+    @Test
+    fun nativeDocumentLimitRejectsWholeConfigurationInPlainAndBase64() {
+        val bytes = doc(profileCount = 2).toByteArray()
+        for (encoded in listOf(bytes, Base64.getEncoder().encode(bytes))) {
+            val exact = PayloadDecoder.decode(encoded, "s", 2).valueOrNull()!!
+            assertEquals(listOf("profiles[0]", "profiles[1]"), exact.paths)
+            assertEquals("ads-block", exact.providerRouting?.rules?.single()?.id?.value)
+            assertEquals("remote", exact.providerDns?.defaultServerId)
+            for (limit in listOf(0, 1)) {
+                val failure = assertIs<Outcome.Failure>(PayloadDecoder.decode(encoded, "s", limit))
+                assertEquals(DiagCode.LIMIT_EXCEEDED, failure.errors.single().code)
+                assertFalse(failure.diagnostics.joinToString { it.render() }.contains("test-password"))
+            }
+        }
+    }
+
+    @Test
+    fun nativeDocumentOverBudgetPreservesAcceptedRevisionAndDoesNotFilter() = runBlocking<Unit> {
+        val initial = sub(RoutingBinding.PROVIDER_ROUTING).copy(fetchPolicy = FetchPolicy(maxEntries = 1))
+        val ready = assertIs<UpdateResult.Ready>(update(doc(), initial)).candidate
+        val accepted = ready.subscription.recordSuccess(ready.revision, ready.metadata)
+        val updater = SubscriptionUpdater(
+            SubscriptionFetcher { _, _ ->
+                Outcome.Success(FetchedPayload(doc(profileCount = 2).toByteArray(), emptyMap(), clock.nowMillis()))
+            },
+            clock,
+            "test",
+        )
+        val result = assertIs<UpdateResult.Failed>(
+            updater.update(accepted, ProfileFilter { _, _ -> error("must not filter rejected document") }),
+        )
+        assertEquals(accepted.lastSuccessful, result.subscription.lastSuccessful)
+        assertEquals(accepted.metadata, result.subscription.metadata)
+        assertEquals(accepted.revisionCounter, result.subscription.revisionCounter)
+        assertEquals(DiagCode.LIMIT_EXCEEDED, result.subscription.lastFailed?.reason?.code)
     }
 
     @Test
