@@ -6,6 +6,7 @@ import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.Transpor
 import com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -300,5 +301,120 @@ class PersonalVpnRunOwnerTest {
         targets.clear()
         assertEquals(expected, run.additionalTargets)
         assertEquals(run, owner.take(run.id))
+    }
+
+    @Test
+    fun pendingTicketCannotBeFinishedOrMovedToStopping() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.stopping(run)
+        owner.finish(run, cleaned = false, failed = true)
+        owner.finish(run, cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.PENDING, owner.state.value.phase)
+        assertFalse(run.cancelled.get())
+        assertEquals(run, owner.take(run.id))
+    }
+
+    @Test
+    fun cleanupPendingCannotBeReleasedByDuplicateFinish() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        owner.stopping(run)
+        owner.finish(run, cleaned = false, failed = true)
+        owner.stopping(run)
+        owner.finish(run, cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.CLEANUP_PENDING, owner.state.value.phase)
+        assertNull(owner.offer(51820, "1.1.1.1"))
+        assertEquals(run, owner.retry(run.id))
+        owner.finish(run, cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.IDLE, owner.state.value.phase)
+    }
+
+    @Test
+    fun repeatedStopKeepsCleanupRetryExclusive() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        owner.finish(run, cleaned = false, failed = true)
+        owner.stop(run.id)
+        assertEquals(PersonalVpnRunOwner.Phase.CLEANUP_PENDING, owner.state.value.phase)
+        assertEquals(run, owner.retry(run.id))
+        owner.stop(run.id)
+        assertNull(owner.retry(run.id))
+        owner.finish(run, cleaned = false, failed = true)
+        assertEquals(run, owner.retry(run.id))
+        owner.finish(run, cleaned = true, failed = true)
+        assertEquals(PersonalVpnRunOwner.Phase.FAILED, owner.state.value.phase)
+    }
+
+    @Test
+    fun readyRequiresRelayCapabilityToBeConsumed() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val relay = PersonalVpnRunOwner.RelayOptions("https://relay.example.test", Secret("A".repeat(42) + "E"))
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1", relay = relay))
+        assertEquals(run, owner.take(run.id))
+        assertFalse(owner.ready(run))
+        assertEquals(PersonalVpnRunOwner.Phase.STARTING, owner.state.value.phase)
+        assertEquals(relay, owner.takeRelay(run))
+        assertTrue(owner.ready(run))
+    }
+
+    @Test
+    fun finishedRequestIsRetiredEvenWithoutExplicitStop() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        assertTrue(owner.ready(run))
+        owner.finish(run, cleaned = true, failed = false)
+        assertTrue(run.cancelled.get())
+        assertFalse(owner.ready(run))
+        assertFalse(owner.traffic(run, listOf(PersonalVpnTraffic(2, 1, 1))))
+        assertNotNull(owner.offer(51820, "1.1.1.1"))
+    }
+
+    @Test
+    fun uncertainCleanupRetiresRequestAndRejectsLatePublications() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        assertTrue(owner.ready(run))
+        owner.finish(run, cleaned = false, failed = true)
+        assertTrue(run.cancelled.get())
+        assertFalse(owner.ready(run))
+        assertFalse(owner.traffic(run, listOf(PersonalVpnTraffic(2, 1, 1))))
+        assertFalse(owner.requestRevocation(run.id, 2))
+        assertEquals(PersonalVpnRunOwner.Phase.CLEANUP_PENDING, owner.state.value.phase)
+    }
+
+    @Test
+    fun admittedTargetsCannotBeMutatedThroughRequest() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val target = Target("1.1.1.1", 443, Transport.TCP)
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1", additionalTargets = listOf(target)))
+        assertFailsWith<UnsupportedOperationException> {
+            (run.additionalTargets as MutableList<Target>).clear()
+        }
+        assertEquals(listOf(target), run.additionalTargets)
+    }
+
+    @Test
+    fun publishedTrafficCannotBeMutatedThroughSnapshot() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        assertTrue(owner.ready(run))
+        val peer = PersonalVpnTraffic(2, 1, 1)
+        assertTrue(owner.traffic(run, listOf(peer)))
+        val snapshot = owner.state.value
+        assertFailsWith<UnsupportedOperationException> {
+            (snapshot.traffic as MutableList<PersonalVpnTraffic>).clear()
+        }
+        assertFailsWith<UnsupportedOperationException> {
+            (snapshot.activeSlots as MutableSet<Int>).clear()
+        }
+        assertEquals(listOf(peer), owner.state.value.traffic)
+        assertEquals(setOf(2), owner.state.value.activeSlots)
+        assertFalse(owner.traffic(run, listOf(peer.copy(uplink = 0))))
     }
 }

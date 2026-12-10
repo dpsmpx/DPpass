@@ -9,6 +9,7 @@ import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.Target
 import com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -67,7 +68,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
             return null
         }
         // DNS занимает два отдельных слота; снимок не зависит от списка вызывающего кода.
-        val targets = additionalTargets.toList()
+        val targets = Collections.unmodifiableList(additionalTargets.toList())
         if (targets.size > PersonalVpnProtectedEgressCompiler.MAX_TARGETS - 2 ||
             targets.any { !PersonalVpnProtectedEgressCompiler.isPublicIpv4(it.ip) || it.port !in 1..65535 || it.port == 53 || it.dns } ||
             targets.distinct().size != targets.size
@@ -128,6 +129,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
 
     @Synchronized fun ready(r: Request): Boolean {
         if (current !== r || r.cancelled.get() || flow.value.phase != Phase.STARTING) return false
+        if (r.relayRequested && r.relay != null) return false
         flow.value = Snapshot(
             Phase.READY, r.id, "${r.listenIpv4 ?: "127.0.0.1"}:${r.port}", brokerStatus = if (r.broker == null) BrokerStatus.DISABLED else BrokerStatus.WAITING,
             relayEnabled = r.relayRequested, dualIngress = r.dualIngress,
@@ -168,10 +170,12 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     @Synchronized fun traffic(r: Request, peers: List<PersonalVpnTraffic>): Boolean {
         if (current !== r || flow.value.phase != Phase.READY || r.cancelled.get()) return false
         // Recheck the decoder contract at the owner boundary, before publishing any evidence.
-        if (peers.size !in 1..16 || peers.any { it.slot !in 2..17 || it.uplink < 0 || it.downlink < 0 }) return false
-        if (peers.map { it.slot }.distinct().size != peers.size) return false
+        if (peers.size !in 1..16) return false
+        val sample = peers.toList()
+        if (sample.size !in 1..16 || sample.any { it.slot !in 2..17 || it.uplink < 0 || it.downlink < 0 }) return false
+        if (sample.map { it.slot }.distinct().size != sample.size) return false
         val before = flow.value.traffic
-        val ordered = peers.sortedBy { it.slot }
+        val ordered = Collections.unmodifiableList(sample.sortedBy { it.slot })
         if (before.isNotEmpty() && (
                 before.map { it.slot } != ordered.map { it.slot } ||
                     before.zip(ordered).any { (old, next) -> next.uplink < old.uplink || next.downlink < old.downlink }
@@ -183,7 +187,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
             val old = before.firstOrNull { it.slot == next.slot }
             next.uplink > (old?.uplink ?: 0L) || next.downlink > (old?.downlink ?: 0L)
         }.map { it.slot }.toSet()
-        flow.value = flow.value.copy(traffic = ordered, activeSlots = active)
+        flow.value = flow.value.copy(traffic = ordered, activeSlots = Collections.unmodifiableSet(active))
         return true
     }
 
@@ -199,7 +203,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     }
 
     @Synchronized fun stopping(r: Request) {
-        if (current === r) {
+        if (current === r && flow.value.phase in listOf(Phase.STARTING, Phase.READY, Phase.STOPPING)) {
             r.cancelled.set(true)
             r.broker = null
             r.relay = null
@@ -208,7 +212,8 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     }
 
     @Synchronized fun finish(r: Request, cleaned: Boolean, failed: Boolean) {
-        if (current !== r) return
+        if (current !== r || flow.value.phase !in listOf(Phase.STARTING, Phase.READY, Phase.STOPPING)) return
+        r.cancelled.set(true)
         r.broker = null
         r.relay = null
         if (!cleaned) {
