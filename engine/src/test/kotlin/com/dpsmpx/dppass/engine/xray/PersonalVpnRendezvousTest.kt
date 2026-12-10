@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.engine.xray
 
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.ManualClock
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -43,5 +44,90 @@ class PersonalVpnRendezvousTest {
         assertFalse(changed.complete(changedDns).isSuccess)
         assertFalse(PersonalVpnRendezvous.begin(client, old, "0".repeat(64), clock).isSuccess)
         assertFalse(PersonalVpnRendezvous.answer(client, next, begin().wire()).isSuccess)
+    }
+
+    @Test
+    fun challengeRejectsRollbackAndOverflowWithoutRetry() {
+        val cases = listOf(
+            10_000L to 9_999L,
+            Long.MAX_VALUE to Long.MIN_VALUE,
+            Long.MIN_VALUE to Long.MAX_VALUE,
+            -10_000L to 20_000L,
+        )
+        for ((issued, invalidTime) in cases) {
+            var now = issued
+            val request = assertNotNull(PersonalVpnRendezvous.begin(client, old, old.serverId, Clock { now }).valueOrNull())
+            val response = assertNotNull(PersonalVpnRendezvous.answer(server, next, request.wire()).valueOrNull())
+            now = invalidTime
+            assertFalse(request.complete(response).isSuccess)
+            now = issued
+            assertFalse(request.complete(response).isSuccess)
+        }
+    }
+
+    @Test
+    fun verificationCannotFinishAfterBudgetOrClockRollback() {
+        val cases = listOf(
+            100L to 30_000L,
+            100L to 99L,
+            Long.MAX_VALUE to Long.MIN_VALUE,
+        )
+        for ((started, completed) in cases) {
+            val issued = if (started == Long.MAX_VALUE) started else 0L
+            val samples = listOf(issued, started, completed).iterator()
+            val request = assertNotNull(
+                PersonalVpnRendezvous.begin(client, old, old.serverId, Clock { samples.next() }).valueOrNull(),
+            )
+            val response = assertNotNull(PersonalVpnRendezvous.answer(server, next, request.wire()).valueOrNull())
+            assertFalse(request.complete(response).isSuccess)
+            assertFalse(request.complete(response).isSuccess)
+        }
+    }
+
+    @Test
+    fun verifiedAssignmentCannotReviveAfterExpiryOrRollback() {
+        for (invalidTime in listOf(30_000L, -1L, 9L, Long.MAX_VALUE)) {
+            var now = 0L
+            val request = assertNotNull(PersonalVpnRendezvous.begin(client, old, old.serverId, Clock { now }).valueOrNull())
+            val response = assertNotNull(PersonalVpnRendezvous.answer(server, next, request.wire()).valueOrNull())
+            now = 5L
+            val verified = assertNotNull(request.complete(response).valueOrNull())
+            now = 10L
+            assertTrue(verified.fresh())
+            now = invalidTime
+            assertFalse(verified.fresh())
+            now = 11L
+            assertFalse(verified.fresh())
+        }
+    }
+
+    @Test
+    fun firstFreshCheckCannotPrecedeVerificationCompletion() {
+        var now = 0L
+        val request = assertNotNull(PersonalVpnRendezvous.begin(client, old, old.serverId, Clock { now }).valueOrNull())
+        val response = assertNotNull(PersonalVpnRendezvous.answer(server, next, request.wire()).valueOrNull())
+        now = 10L
+        val verified = assertNotNull(request.complete(response).valueOrNull())
+        now = 9L
+        assertFalse(verified.fresh())
+        now = 10L
+        assertFalse(verified.fresh())
+    }
+
+    @Test
+    fun negativeOriginAndExactLifetimeBoundaryAreSupported() {
+        for (issued in listOf(Long.MIN_VALUE, -30_000L, 0L, Long.MAX_VALUE - PersonalVpnRendezvous.LIFETIME_MS)) {
+            var now = issued
+            val request = assertNotNull(PersonalVpnRendezvous.begin(client, old, old.serverId, Clock { now }).valueOrNull())
+            val response = assertNotNull(PersonalVpnRendezvous.answer(server, next, request.wire()).valueOrNull())
+            now = issued + PersonalVpnRendezvous.LIFETIME_MS - 1
+            val verified = assertNotNull(request.complete(response).valueOrNull())
+            assertTrue(verified.fresh())
+            assertTrue(verified.fresh())
+            now++
+            assertFalse(verified.fresh())
+            now--
+            assertFalse(verified.fresh())
+        }
     }
 }
