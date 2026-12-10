@@ -14,14 +14,37 @@ internal class PersonalVpnDirectReturn(
     private val clock: Clock = Clock.MONOTONIC,
 ) {
     private var used = false
+    private var lastTime = clock.nowMillis()
 
-    @Synchronized fun due(connectedAt: Long): Boolean =
-        enabled && !used && clock.nowMillis() - connectedAt >= MIN_RELAY_MS
+    @Synchronized fun due(connectedAt: Long): Boolean {
+        val now = checkedTime() ?: return false
+        if (now < connectedAt) {
+            used = true
+            return false
+        }
+        val elapsed = now - connectedAt
+        if (elapsed < 0) {
+            used = true
+            return false
+        }
+        return elapsed >= MIN_RELAY_MS
+    }
 
     @Synchronized fun take(networkChanged: Boolean, timed: Boolean, stopped: Boolean, current: Boolean): Boolean {
-        if (!enabled || used || !stopped || !current || (!networkChanged && !timed)) return false
+        if (checkedTime() == null || !stopped || !current || (!networkChanged && !timed)) return false
         used = true
         return true
+    }
+
+    private fun checkedTime(): Long? {
+        if (!enabled || used) return null
+        val now = clock.nowMillis()
+        if (now < lastTime) {
+            used = true
+            return null
+        }
+        lastTime = now
+        return now
     }
 
     companion object {

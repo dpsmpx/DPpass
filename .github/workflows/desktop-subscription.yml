@@ -29,6 +29,12 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # Isolate the desktop dependency set from immutable caches of other jobs.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            **/libs.versions.toml
+            .github/workflows/desktop-subscription.yml
       - name: Test SOCKS4 configuration and compiler
         run: bash tools/ci/gradle-resolution-retry.sh :config:test :engine:test --tests '*XrayCompilerTest' --tests '*ProtocolSupportCatalogTest'
       - name: Test desktop subscription refresh

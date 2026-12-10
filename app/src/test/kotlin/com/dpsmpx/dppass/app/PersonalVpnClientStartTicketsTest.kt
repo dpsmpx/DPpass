@@ -1,12 +1,16 @@
 package com.dpsmpx.dppass.app
 
+import com.dpsmpx.dppass.core.Clock
+import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Secret
+import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PersonalVpnClientStartTicketsTest {
     private val assignment = PersonalVpnClientConfig.Assignment("server", "client", 2, "192.168.1.12", 51820, "1.1.1.1")
@@ -279,5 +283,89 @@ class PersonalVpnClientStartTicketsTest {
         val newId = assertNotNull(tickets.issue(fresh, idle))
         assertNull(tickets.take(oldId, idle))
         assertEquals(request, tickets.take(newId, idle))
+    }
+
+    private fun autoRelay() = assertNotNull(
+        PersonalVpnClientStartTickets.RelayOptions.create(
+            "https://relay.example.test", Secret("A".repeat(42) + "E"), directFirst = true,
+        ),
+    )
+
+    @Test
+    fun initialRelayGrantRejectsOverflowingClockRollback() {
+        var time = Long.MAX_VALUE
+        val policy = PersonalVpnAutoRoute(autoRelay(), Clock { time })
+        time = Long.MIN_VALUE
+        assertNull(policy.take(DiagCode.PAYLOAD_STALLED, EngineState.STOPPED, true))
+        time = Long.MAX_VALUE
+        assertNull(policy.take(DiagCode.PAYLOAD_STALLED, EngineState.STOPPED, true))
+    }
+
+    @Test
+    fun initialRelayGrantAcceptsLastMillisecondOnlyOnce() {
+        var time = -1_000L
+        val options = autoRelay()
+        val policy = PersonalVpnAutoRoute(options, Clock { time })
+        time += PersonalVpnAutoRoute.MAX_LOCAL_AGE_MS - 1
+        assertEquals(options, policy.take(DiagCode.ENDPOINT_UNREACHABLE, EngineState.STOPPED, true))
+        assertNull(policy.take(DiagCode.PAYLOAD_STALLED, EngineState.STOPPED, true))
+    }
+
+    @Test
+    fun initialRelayGrantRetiresAfterUnconfirmedStop() {
+        val policy = PersonalVpnAutoRoute(autoRelay(), Clock { 0 })
+        assertNull(policy.take(DiagCode.HEALTH_CHECK_FAILED, EngineState.RUNNING, true))
+        assertNull(policy.take(DiagCode.HEALTH_CHECK_FAILED, EngineState.STOPPED, true))
+    }
+
+    @Test
+    fun initialRelayGrantRetiresAfterWrongNetwork() {
+        val policy = PersonalVpnAutoRoute(autoRelay(), Clock { 0 })
+        assertNull(policy.take(DiagCode.HEALTH_CHECK_FAILED, EngineState.STOPPED, false))
+        assertNull(policy.take(DiagCode.HEALTH_CHECK_FAILED, EngineState.STOPPED, true))
+    }
+
+    @Test
+    fun directReturnClockRollbackRetiresTimedAndNetworkTrials() {
+        var time = 100L
+        val policy = PersonalVpnDirectReturn(true, Clock { time })
+        time += PersonalVpnDirectReturn.MIN_RELAY_MS
+        assertTrue(policy.due(100))
+        time--
+        assertFalse(policy.take(false, true, true, true))
+        time++
+        assertFalse(policy.due(100))
+        assertFalse(policy.take(true, false, true, true))
+    }
+
+    @Test
+    fun directReturnRejectsFutureConnectionTimestamp() {
+        var time = 100L
+        val policy = PersonalVpnDirectReturn(true, Clock { time })
+        assertFalse(policy.due(101))
+        time += PersonalVpnDirectReturn.MIN_RELAY_MS + 1
+        assertFalse(policy.due(101))
+        assertFalse(policy.take(true, false, true, true))
+    }
+
+    @Test
+    fun directReturnRejectsOverflowInElapsedTime() {
+        val policy = PersonalVpnDirectReturn(true, Clock { Long.MAX_VALUE })
+        assertFalse(policy.due(Long.MIN_VALUE))
+        assertFalse(policy.take(true, false, true, true))
+    }
+
+    @Test
+    fun directReturnAllowsNegativeMonotonicOriginAndExactThreshold() {
+        var time = -PersonalVpnDirectReturn.MIN_RELAY_MS
+        val policy = PersonalVpnDirectReturn(true, Clock { time })
+        val connectedAt = time
+        time = -1
+        assertFalse(policy.due(connectedAt))
+        time = 0
+        assertTrue(policy.due(connectedAt))
+        assertTrue(policy.take(false, true, true, true))
+        assertFalse(policy.due(connectedAt))
+        assertFalse(policy.take(true, false, true, true))
     }
 }
