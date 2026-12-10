@@ -84,6 +84,31 @@ class Sip008ImportTest {
     }
 
     @Test
+    fun mixedDocumentFamiliesCannotSelectAnAlternativeDialect() {
+        val sip = document(entry(1))
+        val socks = """{"type":"socks","server":"192.0.2.1","server_port":1080,"version":"4a"}"""
+        val clash = """{"type":"ss","name":"Example","server":"192.0.2.2","port":8388,"cipher":"aes-128-gcm","password":"test"}"""
+        val mixed = listOf(
+            sip.dropLast(1) + ""","outbounds":[$socks]}""",
+            sip.dropLast(1) + ""","endpoints":[]}""",
+            sip.dropLast(1) + ""","proxies":[$clash]}""",
+            """{"outbounds":[$socks],"proxies":[$clash]}""",
+        )
+        for (root in mixed) {
+            assertIs<Outcome.Failure>(PayloadDecoder.decode(root.toByteArray(), "s", 10))
+            assertIs<Outcome.Failure>(PayloadDecoder.decode(Base64.getEncoder().encode(root.toByteArray()), "s", 10))
+        }
+        val raw = "[${(mixed + sip + socks).joinToString(",")}]"
+        val result = PayloadDecoder.decode(raw.toByteArray(), "s", 10)
+        assertEquals(listOf("documents[4].servers[0]", "outbounds[5]"), result.valueOrNull()!!.paths)
+        assertEquals((0..3).map { "documents[$it]" }, result.diagnostics.mapNotNull { it.path })
+        assertEquals(result.valueOrNull(), PayloadDecoder.decode(Base64.getEncoder().encode(raw.toByteArray()), "s", 10).valueOrNull())
+        val limited = PayloadDecoder.decode(raw.toByteArray(), "s", 4)
+        assertTrue(limited.valueOrNull()!!.profiles.isEmpty())
+        assertTrue(limited.diagnostics.any { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED && it.path == null })
+    }
+
+    @Test
     fun legacyUriPreservesRawPasswordAndIpv6() {
         val authority = "aes-128-gcm:test:pass@word%@[2001:db8::5]:8388"
         val standard = Base64.getEncoder().encodeToString(authority.toByteArray())

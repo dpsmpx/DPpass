@@ -45,3 +45,27 @@ roadmap and service adaptation specification. The source branch is retained.
 A two-parent integration commit records ancestry, with the current
 implementation tree preserved except these documentation updates.
 This does not merge or publish main. Full hostcheck and physical gates remain.
+
+## Follow-up integration — 2026-12-10 (PR #200)
+
+Baseline: 24b1d83685f9f8ad82fde0e3cbc449a4d3d122a7. Source: ci/dp-windows at 00331497981034fec9b291e9f8a059e61c341722,
+34 source-only commits, 73 changed paths. All nine other open PR heads
+(#191–199) are ancestors of the baseline. Inventory: 225 branches, 205 unique
+HEADs; 177 branch refs verified in first 1500 ancestry commits, remaining refs
+compared individually. Six independent artifact-only branches retain their
+original histories. Earlier diverged experimental/release refs remain subject
+to the dispositions above; no blind merge or version rollback.
+
+Windows parallel line: 66 non-overlapping paths incorporated by exact blob,
+two already identical, four overlapping paths reconciled using exact diff
+hunks (Desktop profiles dialog, field acceptance, roadmap and routing test).
+PersonalVpnStun retains the current API-26-compatible Buffer.position path
+rather than restoring an alternate skip implementation. Roadmap retains both
+B5 tracks and prior B5.42–44 changes. New DP workflow remains read-only and
+push-only on ci/dp-windows; no personal runner activation via PR. Maintenance
+ktlint branch is not merged: its temporary workflow is not part of the
+approved build, and current formatter evidence remains the gate.
+
+Current CI baseline: 9/10 PASS; full-hostcheck pending at inspection.
+Combined source awaits full CI; no main merge, release publication or
+physical acceptance is claimed. Preserve branches and open PRs until verified.

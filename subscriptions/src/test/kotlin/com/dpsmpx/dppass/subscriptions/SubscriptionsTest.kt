@@ -483,6 +483,25 @@ class MetadataParserTest {
         assertFalse("x.example.com" in ignored.message, "значения директив не попадают в сообщение")
     }
 
+    @Test
+    fun ignoredDirectiveDiagnosticsUseOnlyFixedLabels() {
+        val privateKey = "dns-private-token"
+        val bodyKey = "private-body-token\nforged-line"
+        val result = MetadataParser.parse(
+            mapOf(privateKey to "private-value", "hide-settings" to "1", "profile-title" to "Valid"),
+            mapOf(bodyKey to "another-value", "new-url" to "https://example.test/private"),
+        )
+        val note = result.notes.single { it.code == DiagCode.SUBSCRIPTION_DIRECTIVE_IGNORED }.message
+        assertTrue("dns-" in note)
+        assertTrue("hide-settings" in note)
+        assertTrue("new-url" in note)
+        assertTrue("прочие поля" in note)
+        for (secret in listOf(privateKey, bodyKey, "private-value", "another-value", "example.test/private")) {
+            assertFalse(secret in note)
+        }
+        assertEquals("Valid", result.metadata.title)
+    }
+
     /** Название поставщика — по тому же правилу, что имя подписки: без управляющих символов, и DEL, и C1. */
     @Test
     fun providerTitleWithControlCharactersIsDropped() {
@@ -491,6 +510,49 @@ class MetadataParserTest {
             assertNull(r.metadata.title, title)
             assertEquals(1, r.notes.count { it.code == DiagCode.SUBSCRIPTION_METADATA_INVALID }, title)
         }
+    }
+
+    @Test
+    fun encodedMetadataRequiresValidUtf8AndPreservesOrdinaryText() {
+        for (invalid in listOf("base64:/w==", "base64:!!!", "base64:AAE=")) {
+            val result = MetadataParser.parse(
+                mapOf("profile-title" to invalid, "announce" to invalid),
+                emptyMap(),
+            )
+            assertNull(result.metadata.title)
+            assertNull(result.metadata.announce)
+            assertEquals(2, result.notes.count { it.code == DiagCode.SUBSCRIPTION_METADATA_INVALID })
+            assertTrue(result.notes.none { invalid in it.message })
+        }
+        val result = MetadataParser.parse(mapOf("announce" to "Line one\nLine two"), emptyMap())
+        assertEquals("Line one\nLine two", result.metadata.announce)
+    }
+
+    @Test
+    fun supportUrlsRequireValidHttpsAuthorityWithoutUserInfo() {
+        for (invalid in listOf("https://", "https:///help", "https://user:token@example.test/help", "https://example.test:65536/help")) {
+            val result = MetadataParser.parse(mapOf("support-url" to invalid), emptyMap())
+            assertNull(result.metadata.supportUrl)
+            assertEquals(1, result.notes.count { it.code == DiagCode.SUBSCRIPTION_METADATA_INVALID })
+            assertTrue(result.notes.none { invalid in it.message })
+        }
+        val url = "https://example.test:8443/help?q=1#faq"
+        assertEquals(url, MetadataParser.parse(mapOf("support-url" to url), emptyMap()).metadata.supportUrl)
+    }
+
+    @Test
+    fun trafficMetadataRejectsDuplicateKeysIgnoringCase() {
+        for (invalid in listOf("upload=1; upload=1", "total=100; TOTAL=200", "expire=0; expire=300")) {
+            val result = MetadataParser.parse(
+                mapOf("subscription-userinfo" to invalid, "profile-title" to "Valid"),
+                emptyMap(),
+            )
+            assertNull(result.metadata.traffic)
+            assertEquals("Valid", result.metadata.title)
+            assertEquals(1, result.notes.count { it.code == DiagCode.SUBSCRIPTION_METADATA_INVALID })
+        }
+        val result = MetadataParser.parse(mapOf("subscription-userinfo" to "UPLOAD=1; download=2; expire=0"), emptyMap())
+        assertEquals(TrafficInfo(1, 2, null, null), result.metadata.traffic)
     }
 
     @Test
@@ -942,14 +1004,21 @@ class ProviderPolicyBindingTest {
         Subscription(SubscriptionId("sub1"), "Sub", SubscriptionSource.Url(Secret("https://sub.example.com/token123")), binding = binding)
 
     /** Документ DPpass с одним правилом [rule] и сервером DNS [dns] — синтетический (TEST-NET, example). */
-    private fun doc(rule: String = "ads-block", dns: String = "remote") = """
-        {"format":"dppass.config","format_version":2,
-         "profiles":[{"id":"t1","name":"T1","server":"203.0.113.10","port":443,
-           "protocol":{"type":"trojan","password":"test-password"},
-           "security":{"type":"tls","server_name":"t1.example.com"}}],
-         "routing":{"rules":[{"id":"$rule","action":"block","domain_suffix":["ads.example.com"]}]},
-         "dns":{"servers":[{"id":"$dns","type":"https","url":"https://dns.example.net/dns-query","route":"tunnel"}],"default":"$dns"}}
-    """.trimIndent()
+    private fun doc(rule: String = "ads-block", dns: String = "remote", profileCount: Int = 1): String {
+        val profiles = (1..profileCount).joinToString(",") { i ->
+            """
+                {"id":"t$i","name":"T$i","server":"203.0.113.${9 + i}","port":443,
+                 "protocol":{"type":"trojan","password":"test-password"},
+                 "security":{"type":"tls","server_name":"t$i.example.com"}}
+            """.trimIndent()
+        }
+        return """
+            {"format":"dppass.config","format_version":2,
+             "profiles":[$profiles],
+             "routing":{"rules":[{"id":"$rule","action":"block","domain_suffix":["ads.example.com"]}]},
+             "dns":{"servers":[{"id":"$dns","type":"https","url":"https://dns.example.net/dns-query","route":"tunnel"}],"default":"$dns"}}
+        """.trimIndent()
+    }
 
     private suspend fun update(body: String, s: Subscription) =
         SubscriptionUpdater(SubscriptionFetcher { _, _ -> Outcome.Success(FetchedPayload(body.toByteArray(), emptyMap(), clock.nowMillis())) }, clock, "test")
@@ -969,6 +1038,43 @@ class ProviderPolicyBindingTest {
         assertTrue(bound.diagnostics.none { it.code == DiagCode.SUBSCRIPTION_DIRECTIVE_IGNORED })
         val links = "trojan://p@198.51.100.2:443#B\n"
         assertFalse(assertIs<UpdateResult.Ready>(update(links, sub())).candidate.offersPolicy, "ссылки — не документ")
+    }
+
+    @Test
+    fun nativeDocumentLimitRejectsWholeConfigurationInPlainAndBase64() {
+        val bytes = doc(profileCount = 2).toByteArray()
+        for (encoded in listOf(bytes, Base64.getEncoder().encode(bytes))) {
+            val exact = PayloadDecoder.decode(encoded, "s", 2).valueOrNull()!!
+            assertEquals(listOf("profiles[0]", "profiles[1]"), exact.paths)
+            assertEquals("ads-block", exact.providerRouting?.rules?.single()?.id?.value)
+            assertEquals("remote", exact.providerDns?.defaultServerId)
+            for (limit in listOf(0, 1)) {
+                val failure = assertIs<Outcome.Failure>(PayloadDecoder.decode(encoded, "s", limit))
+                assertEquals(DiagCode.LIMIT_EXCEEDED, failure.errors.single().code)
+                assertFalse(failure.diagnostics.joinToString { it.render() }.contains("test-password"))
+            }
+        }
+    }
+
+    @Test
+    fun nativeDocumentOverBudgetPreservesAcceptedRevisionAndDoesNotFilter() = runBlocking<Unit> {
+        val initial = sub(RoutingBinding.PROVIDER_ROUTING).copy(fetchPolicy = FetchPolicy(maxEntries = 1))
+        val ready = assertIs<UpdateResult.Ready>(update(doc(), initial)).candidate
+        val accepted = ready.subscription.recordSuccess(ready.revision, ready.metadata)
+        val updater = SubscriptionUpdater(
+            SubscriptionFetcher { _, _ ->
+                Outcome.Success(FetchedPayload(doc(profileCount = 2).toByteArray(), emptyMap(), clock.nowMillis()))
+            },
+            clock,
+            "test",
+        )
+        val result = assertIs<UpdateResult.Failed>(
+            updater.update(accepted, ProfileFilter { _, _ -> error("must not filter rejected document") }),
+        )
+        assertEquals(accepted.lastSuccessful, result.subscription.lastSuccessful)
+        assertEquals(accepted.metadata, result.subscription.metadata)
+        assertEquals(accepted.revisionCounter, result.subscription.revisionCounter)
+        assertEquals(DiagCode.LIMIT_EXCEEDED, result.subscription.lastFailed?.reason?.code)
     }
 
     @Test

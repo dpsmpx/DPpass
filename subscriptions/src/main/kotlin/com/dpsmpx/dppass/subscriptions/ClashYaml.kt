@@ -77,6 +77,7 @@ internal object ClashYaml {
             // Match the JSON dialect fence: never reinterpret mixed native,
             // Xray or sing-box roots as Clash provider documents.
             require(nodes.keys.none { it in setOf("format", "outbounds", "endpoints") })
+            require("servers" !in nodes || "version" !in nodes)
             val proxies = nodes["proxies"] as? SequenceNode ?: throw IllegalArgumentException()
             require(proxies.tag == Tag.SEQ)
             val converted = proxies.value.take(maxEntries.coerceAtLeast(0)).map { node ->

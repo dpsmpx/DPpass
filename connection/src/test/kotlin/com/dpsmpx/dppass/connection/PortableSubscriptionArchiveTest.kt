@@ -95,6 +95,45 @@ class PortableSubscriptionArchiveTest {
     }
 
     @Test
+    fun advisorExportChecksFreshnessAtArchiveBoundaryWithoutBlockingOldArchiveSources() {
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val source = core(1)
+            assertNotNull(source.subscriptions.add("https://a.example.test/token", "A").valueOrNull())
+            val before = assertNotNull(source.subscriptions.state().valueOrNull())
+            val advisor = PortableAdvisor.create(1_000L, List(TransportAdvisor.FEATURES) { 0.5 })
+            fun export(nowMillis: Long, model: PortableAdvisor?) = PortableSubscriptionArchive.export(
+                before, source.activation.state, null, false, password,
+                advisor = model, nowMillis = nowMillis,
+            )
+
+            val boundary = advisor.trainedMillis + PortableAdvisor.MAX_AGE_MILLIS
+            assertIs<Outcome.Failure>(export(999L, advisor))
+            assertIs<Outcome.Failure>(export(boundary + 1, advisor))
+            val fresh = assertNotNull(export(1_000L, advisor).valueOrNull())
+            val lastFresh = assertNotNull(export(boundary, advisor).valueOrNull())
+            for (bytes in listOf(fresh, lastFresh)) {
+                val preview = assertNotNull(PortableSubscriptionArchive.inspect(bytes, password).valueOrNull())
+                assertEquals(1_000L, preview.advisorTrainedMillis)
+                assertFalse(preview.advisorIsFresh(999L))
+                assertTrue(preview.advisorIsFresh(1_000L))
+                assertTrue(preview.advisorIsFresh(boundary))
+                assertFalse(preview.advisorIsFresh(boundary + 1))
+                val destination = core(2)
+                assertTrue(destination.subscriptions.restorePortableSources(preview, PortableRegistrationMode.NEW_REGISTRATION).isSuccess)
+                assertEquals(1, destination.subscriptions.state().valueOrNull()?.items?.size)
+            }
+            val sourcesOnly = assertNotNull(export(boundary + 1, null).valueOrNull())
+            val preview = assertNotNull(PortableSubscriptionArchive.inspect(sourcesOnly, password).valueOrNull())
+            assertFalse(preview.advisorIsFresh(boundary + 1))
+            assertNull(preview.advisorTrainedMillis)
+            assertEquals(before, source.subscriptions.state().valueOrNull())
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
     fun portableContextV6SectionsAreIndependentAndStrict() {
         val password = "synthetic archive password".toCharArray()
         try {

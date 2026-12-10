@@ -1,7 +1,9 @@
 package com.dpsmpx.dppass.app
 
+import com.dpsmpx.dppass.core.IpAddress
+
 /**
- * B4 read-only IPv4 neighbour-cache observation for a sole local-only
+ * B4 read-only IPv4 or IPv6 neighbour-cache observation for a sole local-only
  * downstream interface. This is NOT a Wi-Fi association/client count,
  * AP ownership proof, or a reachability/isolation test.
  * Only aggregate counts may leave this observer; never log raw rows.
@@ -17,22 +19,24 @@ internal object RootHotspotNeighborEvidence {
     )
     private val flags = setOf("router", "proxy", "extern_learn", "offload", "managed", "extern_valid")
 
+    enum class Family { IPV4, IPV6 }
+
     data class Counts(val entries: Int, val reachable: Int) {
         init { require(entries in 0..MAX_ROWS && reachable in 0..entries) }
     }
 
     private data class Entry(val address: String, val state: String, val lladdr: String?, val flags: Set<String>)
 
-    private fun ipv4(value: String): Boolean {
-        val parts = value.split('.')
-        return parts.size == 4 && parts.all { part ->
-            part.toIntOrNull()?.let { it in 0..255 && it.toString() == part } == true
-        }
+    private val ipv6Literal = Regex("[0-9a-fA-F:]{2,39}")
+
+    private fun address(value: String, family: Family): String? = when (family) {
+        Family.IPV4 -> IpAddress.parseV4(value)?.toString()
+        Family.IPV6 -> if (ipv6Literal.matches(value)) IpAddress.parseV6(value)?.toString() else null
     }
 
     // Only the narrow numeric iproute2-style output is admitted. Unknown OEM
     // formats, duplicate keys and partial rows are unavailable, never zero.
-    private fun parse(raw: String, target: String): Set<Entry>? {
+    private fun parse(raw: String, target: String, family: Family): Set<Entry>? {
         if (!ifaceName.matches(target) || target == "lo" || raw.length > MAX_OUTPUT ||
             raw.any { it == '\u0000' || it == '\r' }
         ) {
@@ -46,11 +50,9 @@ internal object RootHotspotNeighborEvidence {
         val entries = mutableSetOf<Entry>()
         for (row in rows) {
             val words = row.trim().split(Regex("\\s+"))
-            if (words.size < 4 || !ipv4(words[0]) || words[1] != "dev" ||
-                !ifaceName.matches(words[2]) || !keys.add(words[2] to words[0])
-            ) {
-                return null
-            }
+            if (words.size < 4 || words[1] != "dev" || !ifaceName.matches(words[2])) return null
+            val address = address(words[0], family) ?: return null
+            if (!keys.add(words[2] to address)) return null
             val state = words.last()
             if (state !in states) return null
             var lladdr: String? = null
@@ -66,7 +68,7 @@ internal object RootHotspotNeighborEvidence {
                 }
             }
             if (state == "REACHABLE" && lladdr == null) return null
-            if (words[2] == target) entries += Entry(words[0], state, lladdr, observedFlags.toSet())
+            if (words[2] == target) entries += Entry(address, state, lladdr, observedFlags.toSet())
         }
         return entries
     }
@@ -80,8 +82,9 @@ internal object RootHotspotNeighborEvidence {
         read: () -> RootCommandRunner.CompleteResult,
         afterTopology: () -> RootHotspotInterfaceEvidence.Inventory?,
         afterTether: () -> RootHotspotTetherState.Snapshot?,
+        family: Family = Family.IPV4,
     ): Counts? = try {
-        sample(before, topology, read, afterTopology, afterTether)
+        sample(before, topology, read, afterTopology, afterTether, family)
     } catch (_: InterruptedException) {
         Thread.currentThread().interrupt()
         null
@@ -93,12 +96,13 @@ internal object RootHotspotNeighborEvidence {
         read: () -> RootCommandRunner.CompleteResult,
         afterTopology: () -> RootHotspotInterfaceEvidence.Inventory?,
         afterTether: () -> RootHotspotTetherState.Snapshot?,
+        family: Family,
     ): Counts? {
         val target = before.isolatedLocalOnly ?: return null
         if (topology.indexOf(target) == null || topology.ipv4(target).isEmpty()) return null
         fun entries(): Set<Entry>? {
             val result = read()
-            return if (result.exitCode == 0) parse(result.stdout, target) else null
+            return if (result.exitCode == 0) parse(result.stdout, target, family) else null
         }
         val first = entries() ?: return null
         val second = entries() ?: return null

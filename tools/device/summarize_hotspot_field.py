@@ -8,10 +8,11 @@ import json
 import re
 from pathlib import Path
 
-from device_artifact_digest import artifact_digest
+from device_artifact_digest import artifact_digest, read_bounded_file
 
 SCHEMA = "dppass-hotspot-field-v1"
 LIMIT = 64 * 1024
+MAX_JOURNALS = 16
 # Проверяем отдельно два uplink; локальный режим не выдаёт себя за VPN.
 CONTEXTS = ("vpn_wifi", "vpn_mobile", "local_wifi", "local_mobile")
 COMMON = (
@@ -90,11 +91,14 @@ def validate(value):
 
 
 def load(path):
-    with Path(path).open("rb") as source:
-        raw = source.read(LIMIT + 1)
-    if len(raw) > LIMIT:
-        raise ValueError("journal exceeds size limit")
+    raw = read_bounded_file(path, LIMIT)
     return validate(json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object))
+
+
+def observation_result(value):
+    validate(value)
+    statuses = [status for row in value["observations"].values() for status in row.values()]
+    return "FAIL" if "fail" in statuses else ("INCOMPLETE" if "not_tested" in statuses else "ALL_REPORTED_PASS")
 
 
 def summarize(value, *, candidate_checked=False, sdk_checked=False):
@@ -121,11 +125,49 @@ def summarize(value, *, candidate_checked=False, sdk_checked=False):
         missing.extend(f"{context}/{case}" for case in cases(context) if row[case] == "not_tested")
     lines += ["", "Отказы: " + (", ".join(failed) or "нет записанных")]
     lines += ["", "Не проверено: " + (", ".join(missing) or "нет")]
-    result = "FAIL" if failed else ("INCOMPLETE" if missing else "ALL_REPORTED_PASS")
+    result = observation_result(value)
     lines += ["", "Итог наблюдений: " + result,
               "", "Ручной журнал не доказывает происхождение APK или сетевой захват. "
               "ALL_REPORTED_PASS не разрешает включение режима и не закрывает B4 автоматически."]
     return "\n".join(lines) + "\n"
+
+
+def summarize_matrix(values, candidate_sha256):
+    """Separate reports, never a union of observations or proof of distinct devices."""
+    if not 1 <= len(values) <= MAX_JOURNALS:
+        raise ValueError("invalid number of journals")
+    for value in values:
+        validate(value)
+        if value["candidate_sha256"] != candidate_sha256:
+            raise ValueError("candidate SHA-256 does not match journal")
+    results = [observation_result(value) for value in values]
+    lines = [
+        "# B4: матрица полевых журналов",
+        "",
+        "Кандидат SHA-256: " + candidate_sha256,
+        "Локальный файл APK: MATCH",
+        "SDK указан оператором; число независимых устройств не подтверждено.",
+        "",
+        "| Журнал | Android SDK | PASS | FAIL | Не проверено | Итог |",
+        "|---|---:|---:|---:|---:|---|",
+    ]
+    for index, (value, result) in enumerate(zip(values, results), 1):
+        statuses = [status for row in value["observations"].values() for status in row.values()]
+        counts = [statuses.count(status) for status in STATUSES]
+        lines.append(f"| {index} | {value['android_sdk']} | {counts[0]} | {counts[1]} | {counts[2]} | {result} |")
+    for index, value in enumerate(values, 1):
+        lines += ["", f"## Журнал {index}", ""]
+        for context in CONTEXTS:
+            row = value["observations"][context]
+            for status, label in (("fail", "FAIL"), ("not_tested", "Не проверено")):
+                pending = [case for case in cases(context) if row[case] == status]
+                if pending:
+                    lines.append(f"- {context} — {label}: " + ", ".join(pending))
+    result = "FAIL" if "FAIL" in results else ("INCOMPLETE" if "INCOMPLETE" in results else "ALL_REPORTED_PASS")
+    lines += ["", "Итог наблюдений: " + result,
+              "", "Результаты журналов не объединяются. ALL_REPORTED_PASS не разрешает включение режима "
+              "и не закрывает B4 автоматически."]
+    return "\n".join(lines) + "\n", result
 
 
 def main():
@@ -133,6 +175,8 @@ def main():
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--template", action="store_true")
     modes.add_argument("--journal", type=Path)
+    modes.add_argument("--matrix", type=Path, nargs="+", help="separate journals of one local APK, max 16")
+    parser.add_argument("--require-complete", action="store_true", help="exit 1 for FAIL or INCOMPLETE, not an activation gate")
     parser.add_argument("--apk", type=Path, help="local candidate file; never unpacked or executed")
     parser.add_argument("--sdk", type=int, help="operator-reported Android SDK")
     args = parser.parse_args()
@@ -140,18 +184,30 @@ def main():
         parser.error("--template requires both --apk and --sdk, or neither")
     if args.journal and args.sdk is not None and args.apk is None:
         parser.error("--sdk verification requires --apk")
+    if args.matrix and (args.apk is None or args.sdk is not None or len(args.matrix) > MAX_JOURNALS):
+        parser.error("--matrix requires --apk, no --sdk and at most 16 journals")
+    if args.template and args.require_complete:
+        parser.error("--require-complete requires --journal or --matrix")
+    result = None
     try:
         if args.template:
             value = prepared_template(args.apk, args.sdk) if args.apk is not None else template()
             print(json.dumps(value, ensure_ascii=False, indent=2))
+        elif args.matrix:
+            digest = artifact_digest(args.apk)
+            if len({path.resolve() for path in args.matrix}) != len(args.matrix):
+                raise ValueError("duplicate journal path")
+            report, result = summarize_matrix([load(path) for path in args.matrix], digest)
+            print(report, end="")
         else:
             value = load(args.journal)
             if args.apk is not None:
                 check_candidate(value, args.apk, args.sdk)
             print(summarize(value, candidate_checked=args.apk is not None, sdk_checked=args.sdk is not None), end="")
+            result = observation_result(value)
     except (OSError, ValueError, RecursionError):
         parser.exit(2, "invalid or unreadable B4 journal/candidate, or identity mismatch\n")
-    return 0
+    return 1 if args.require_complete and result != "ALL_REPORTED_PASS" else 0
 
 
 if __name__ == "__main__":

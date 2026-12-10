@@ -84,6 +84,41 @@ class ServicePolicyTest {
     }
 
     @Test
+    fun fullSizeProfileDecisionsRemainDeterministicAndBlockWins() {
+        val groups = List(ServicePolicy.MAX_GROUPS) { g ->
+            val selectors = List(ServicePolicy.MAX_SELECTORS / ServicePolicy.MAX_GROUPS) { r ->
+                ServiceSelector("rule-$g-$r", domain("service-$g-$r.example"))
+            }
+            ServiceGroup(
+                "group-$g", "Group $g", ServiceKind.CUSTOM,
+                if (g == 0) ServiceAccess.BLOCK else ServiceAccess.KEEP_BASE_POLICY,
+                ServiceStrategy.BALANCED, g, selectors,
+            )
+        }
+        val forward = policy(*groups.toTypedArray())
+        val reversed = policy(*groups.reversed().map { it.copy(selectors = it.selectors.reversed()) }.toTypedArray())
+        repeat(4) {
+            for ((g, group) in groups.withIndex()) {
+                for (r in group.selectors.indices) {
+                    val query = flow("service-$g-$r.example")
+                    val result = forward.decide(query)
+                    assertEquals(result, reversed.decide(query))
+                    assertEquals(listOf("rule-$g-$r"), result.matchedSelectors)
+                    assertEquals(if (g == 0) ServiceAccess.BLOCK else ServiceAccess.KEEP_BASE_POLICY, result.access)
+                    assertEquals(if (g == 0) null else group.id, result.selectedGroup)
+                }
+            }
+        }
+        val overlappingSelectors = groups.last().selectors.dropLast(1) +
+            ServiceSelector("overlap", domain("service-0-0.example"))
+        val overlap = groups.last().copy(selectors = overlappingSelectors)
+        val combined = policy(*(groups.dropLast(1) + overlap).toTypedArray())
+        assertEquals(ServiceAccess.BLOCK, combined.decide(flow("service-0-0.example")).access)
+        assertEquals(ClassificationConfidence.UNKNOWN, combined.decide(flow("service-0-0.example", DomainEvidence.DNS_HINT)).confidence)
+        assertFailsWith<IllegalArgumentException> { policy(*(groups + group("extra", domain("extra.example"))).toTypedArray()) }
+    }
+
+    @Test
     fun snapshotIsolatedFromMutableInputAndInvalidRulesRejected() {
         val domains = mutableListOf<DomainMatcher>(DomainMatcher.Full("game.example"))
         val groups = mutableListOf(group("game", Conditions(domains = domains), block = true))

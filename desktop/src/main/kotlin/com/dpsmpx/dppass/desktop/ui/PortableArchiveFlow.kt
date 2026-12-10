@@ -135,23 +135,26 @@ internal class PortableArchiveFlow(
         busy = true
         scope.launch(Edt, start = CoroutineStart.UNDISPATCHED) {
             try {
-                val ok = withContext(Dispatchers.IO) {
+                val written = withContext(Dispatchers.IO) {
                     val result = graph.core.subscriptions.exportPortable(
                         password, includeRegistration, preferred, ids, includeSnapshot,
                         profileIds.isNotEmpty(), portablePreferences, includeAdvisor,
                         profileIds.takeIf { it.isNotEmpty() }, profileRevision,
                     )
-                    val bytes = result.valueOrNull() ?: return@withContext false
+                    val bytes = result.valueOrNull() ?: return@withContext null
                     try {
-                        PortableArchiveFile.writeNew(target.toPath(), bytes)
+                        PortableArchiveFile.writeVerified(target.toPath(), bytes)
                     } finally {
                         bytes.fill(0)
                     }
                 }
                 info(
                     when {
-                        ok -> "Зашифрованный архив сохранён."
-                        includeAdvisor && !graph.core.portableAdvisorExportAvailable() -> "Нет свежей совместимой модели для экспорта."
+                        written == PortableArchiveFile.WriteResult.VERIFIED -> "Зашифрованный архив сохранён и проверен."
+                        written == PortableArchiveFile.WriteResult.READBACK_UNCONFIRMED ->
+                            "Файл может существовать, но его проверка не пройдена. Экспортируйте архив под новым именем."
+                        written == null && includeAdvisor && !graph.core.portableAdvisorExportAvailable() ->
+                            "Нет свежей совместимой модели для экспорта."
                         else -> "Архив не сохранён. Проверьте пароль, данные и выберите новое имя файла."
                     },
                 )

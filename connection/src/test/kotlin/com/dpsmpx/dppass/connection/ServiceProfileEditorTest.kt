@@ -320,6 +320,300 @@ class ServiceProfileEditorTest {
     }
 
     @Test
+    fun previewInactiveProfileDoesNotSelectOrChangeLivePolicy() {
+        val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val copied = assertNotNull(e.duplicate(start, "Other").valueOrNull())
+        val other = copied.profiles.last().id
+        val selected = assertNotNull(e.select(copied, other).valueOrNull())
+        val edited = assertNotNull(
+            e.editGroup(
+                selected, "games", "Block", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 0, "domain=a.example",
+            ).valueOrNull(),
+        )
+        val original = assertNotNull(e.select(edited, start.activeId).valueOrNull())
+        val text = "domain=a.example; protocol=tcp; port=443"
+        val current = assertNotNull(e.preview(original, text))
+        assertEquals(current, e.preview(original, original.activeId, text))
+        assertEquals(ServiceAccess.KEEP_BASE_POLICY, current.decision.access)
+        val inactive = assertNotNull(e.preview(original, other, text))
+        assertEquals(original.revision, inactive.revision)
+        assertEquals(ServiceAccess.BLOCK, inactive.decision.access)
+        assertEquals(listOf("games"), inactive.groups.map { it.id })
+        assertNull(e.preview(original, "missing", text))
+        assertNull(e.preview(original, other, "port=0"))
+        assertEquals(original, service.state().valueOrNull())
+        assertEquals(start.activeId, service.state().valueOrNull()?.activeId)
+    }
+
+    @Test
+    fun comparesAllSavedProfilesWithTheSameHypotheticalObservation() {
+        val service = ServiceProfiles(InMemoryBlobStore(), ManualClock(1_000))
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val allowed = assertNotNull(
+            e.editGroup(
+                start, "games", "Game", ServiceAccess.KEEP_BASE_POLICY,
+                ServiceStrategy.LOW_LATENCY, 70, "domain=a.example",
+            ).valueOrNull(),
+        )
+        val copied = assertNotNull(e.duplicate(allowed, "Other").valueOrNull())
+        val selected = assertNotNull(e.select(copied, copied.profiles.last().id).valueOrNull())
+        val blocked = assertNotNull(
+            e.editGroup(
+                selected, "games", "Block", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 0, "domain=a.example",
+            ).valueOrNull(),
+        )
+        val text = "domain=a.example; protocol=tcp; port=443"
+        val results = assertNotNull(e.previewAll(blocked, text))
+        assertEquals(blocked.profiles.map { it.id }, results.map { it.decision.profileId })
+        assertTrue(results.all { it.revision == blocked.revision })
+        assertEquals(listOf(ServiceAccess.KEEP_BASE_POLICY, ServiceAccess.BLOCK), results.map { it.decision.access })
+        assertEquals(listOf(ServiceStrategy.LOW_LATENCY, ServiceStrategy.OFF), results.map { it.decision.strategy })
+        assertEquals(blocked.profiles.map { e.preview(blocked, it.id, text) }, results)
+        assertNull(e.previewAll(blocked, "port=0"))
+        assertEquals(blocked, service.state().valueOrNull())
+        assertEquals(selected.activeId, service.state().valueOrNull()?.activeId)
+    }
+
+    @Test
+    fun copyGroupAcrossProfilesPreservesAuthoredPolicyAndIndependentIdentities() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val duplicate = assertNotNull(e.duplicate(start, "Other").valueOrNull())
+        val targetId = duplicate.profiles.last().id
+        val edited = assertNotNull(
+            e.editGroup(
+                duplicate, "games", "Game", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 70, "domain=a.example",
+            ).valueOrNull(),
+        )
+        val original = assertNotNull(e.active(edited))
+        val group = original.groups.single { it.id == "games" }
+        assertEquals(listOf(targetId), e.copyGroupTargets(edited, group.id).map { it.id })
+        assertFalse(e.copyGroup(edited, "unknown", targetId, "Copy").isSuccess)
+        assertFalse(e.copyGroup(edited, group.id, edited.activeId, "Copy").isSuccess)
+        assertFalse(e.copyGroup(edited, group.id, "missing", "Copy").isSuccess)
+        assertFalse(e.copyGroup(edited, group.id, targetId, " ").isSuccess)
+        assertEquals(edited, service.state().valueOrNull())
+        val copied = assertNotNull(e.copyGroup(edited, group.id, targetId, "Copy").valueOrNull())
+        val newGroup = copied.profiles.single { it.id == targetId }.groups.last()
+        assertTrue(newGroup.id != group.id)
+        assertEquals(com.dpsmpx.dppass.routing.ServiceKind.CUSTOM, newGroup.kind)
+        assertEquals(group.access, newGroup.access)
+        assertEquals(group.priority, newGroup.priority)
+        assertEquals(group.strategy, newGroup.strategy)
+        assertEquals(group.selectors.map { it.conditions }, newGroup.selectors.map { it.conditions })
+        assertTrue(newGroup.selectors.single().id != group.selectors.single().id)
+        assertEquals(original, e.active(copied))
+        assertEquals(edited.activeId, copied.activeId)
+        assertEquals(edited.revision + 1, copied.revision)
+        assertEquals(copied, ServiceProfiles(blobs, clock).state().valueOrNull())
+        assertFalse(e.copyGroup(edited, group.id, targetId, "Stale").isSuccess)
+        assertEquals(copied, service.state().valueOrNull())
+        assertEquals(ServiceAccess.BLOCK, e.preview(copied, targetId, "domain=a.example")?.decision?.access)
+    }
+
+    @Test
+    fun copyBetweenInactiveProfilesLeavesActiveAndSourceUnchanged() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val first = assertNotNull(e.create(start, "Draft A", select = false).valueOrNull())
+        val source = first.profiles.last().id
+        val second = assertNotNull(e.create(first, "Draft B", select = false).valueOrNull())
+        val target = second.profiles.last().id
+        val edited = assertNotNull(
+            e.editGroup(
+                second, source, "games", "Game", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 70, "domain=a.example",
+            ).valueOrNull(),
+        )
+        assertEquals(listOf(target), e.copyGroupTargets(edited, source, "games").map { it.id })
+        assertTrue(e.copyGroupSources(edited).any { it.id == source })
+        assertFalse(e.copyGroup(edited, source, "games", edited.activeId, "Copy").isSuccess)
+        assertFalse(e.copyGroup(edited, source, "games", source, "Copy").isSuccess)
+        assertFalse(e.copyGroup(edited, source, "unknown", target, "Copy").isSuccess)
+        assertFalse(e.copyGroup(edited, "missing", "games", target, "Copy").isSuccess)
+        assertEquals(edited, service.state().valueOrNull())
+        val copied = assertNotNull(e.copyGroup(edited, source, "games", target, "Copy").valueOrNull())
+        assertEquals(edited.activeId, copied.activeId)
+        assertEquals(e.active(edited), e.active(copied))
+        assertEquals(edited.profiles.single { it.id == source }, copied.profiles.single { it.id == source })
+        assertEquals(ServiceAccess.BLOCK, e.preview(copied, target, "domain=a.example")?.decision?.access)
+        assertEquals(copied, ServiceProfiles(blobs, clock).state().valueOrNull())
+        assertFalse(e.copyGroup(edited, source, "games", target, "Stale").isSuccess)
+    }
+
+    @Test
+    fun prepareAndManageInactiveProfilesWithoutSwitchingSelection() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val edited = assertNotNull(e.observationWindow(start, 60_000L).valueOrNull())
+        val active = assertNotNull(e.active(edited))
+        val created = assertNotNull(e.create(edited, "Draft", select = false).valueOrNull())
+        val draft = created.profiles.last()
+        assertEquals(edited.activeId, created.activeId)
+        assertEquals(active, e.active(created))
+        assertTrue(draft.observationWindowMillis != active.observationWindowMillis)
+        assertTrue(draft.groups.all { it.selectors.isEmpty() })
+        assertFalse(e.rename(edited, draft.id, "Stale").isSuccess)
+        assertFalse(e.rename(created, "missing", "Invalid").isSuccess)
+        assertFalse(e.rename(created, draft.id, " ").isSuccess)
+        assertEquals(created, service.state().valueOrNull())
+        val renamed = assertNotNull(e.rename(created, draft.id, " Prepared ").valueOrNull())
+        assertEquals(draft.copy(name = "Prepared"), renamed.profiles.last())
+        assertFalse(e.duplicate(renamed, "missing", "Invalid").isSuccess)
+        val copied = assertNotNull(e.duplicate(renamed, draft.id, "Copy").valueOrNull())
+        val copy = copied.profiles.last()
+        assertTrue(copy.id != draft.id)
+        assertEquals(draft.copy(id = copy.id, name = "Copy"), copy)
+        assertEquals(active, e.active(copied))
+        assertEquals(edited.activeId, copied.activeId)
+        assertEquals(edited.revision + 3, copied.revision)
+        assertEquals(copied, ServiceProfiles(blobs, clock).state().valueOrNull())
+        assertFalse(e.duplicate(renamed, draft.id, "Stale").isSuccess)
+        var full = copied
+        repeat(ServiceProfileCodec.MAX_PROFILES - full.profiles.size) { i ->
+            full = assertNotNull(e.create(full, "Draft $i", select = false).valueOrNull())
+        }
+        assertFalse(e.create(full, "Overflow", select = false).isSuccess)
+        assertFalse(e.duplicate(full, draft.id, "Overflow").isSuccess)
+        assertEquals(full, service.state().valueOrNull())
+        assertEquals(active, e.active(full))
+    }
+
+    @Test
+    fun inactiveGroupEditsUseExplicitProfileIdentityWithoutSwitchingSelection() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val created = assertNotNull(e.create(start, "Draft", select = false).valueOrNull())
+        val target = created.profiles.last().id
+        val active = assertNotNull(e.active(created))
+        val added = assertNotNull(e.addGroup(created, target, "Draft group").valueOrNull())
+        val group = added.profiles.last().groups.last()
+        val edited = assertNotNull(
+            e.editGroup(
+                added, target, group.id, "Block", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 90, "domain=a.example",
+            ).valueOrNull(),
+        )
+        assertEquals(ServiceAccess.BLOCK, e.preview(edited, target, "domain=a.example")?.decision?.access)
+        assertEquals(ServiceAccess.KEEP_BASE_POLICY, e.preview(edited, "domain=a.example")?.decision?.access)
+        assertFalse(e.removeGroup(added, target, group.id).isSuccess)
+        assertFalse(e.removeGroup(edited, target, "games").isSuccess)
+        assertFalse(e.removeGroup(edited, edited.activeId, group.id).isSuccess)
+        assertFalse(e.addGroup(edited, "missing", "Invalid").isSuccess)
+        assertFalse(e.observationWindow(edited, target, 59_999L).isSuccess)
+        assertFalse(
+            e.editGroup(edited, target, "unknown", "Invalid", ServiceAccess.BLOCK, ServiceStrategy.OFF, 0, "domain=a.example").isSuccess,
+        )
+        assertEquals(edited, service.state().valueOrNull())
+        val window = assertNotNull(e.observationWindow(edited, target, 60_000L).valueOrNull())
+        assertEquals(60_000L, window.profiles.last().observationWindowMillis)
+        val removed = assertNotNull(e.removeGroup(window, target, group.id).valueOrNull())
+        assertEquals(created.profiles.last().groups, removed.profiles.last().groups)
+        assertEquals(active, e.active(removed))
+        assertEquals(created.activeId, removed.activeId)
+        assertEquals(created.revision + 4, removed.revision)
+        assertEquals(removed, ServiceProfiles(blobs, clock).state().valueOrNull())
+    }
+
+    @Test
+    fun reorganizeInactiveRulesKeepsActiveProfileAndRevisionIsolation() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val draft = assertNotNull(e.create(start, "Draft", select = false).valueOrNull())
+        val profileId = draft.profiles.last().id
+        val edited = assertNotNull(
+            e.editGroup(
+                draft, profileId, "games", "Games", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 70, "domain=a.example\ndomain=b.example",
+            ).valueOrNull(),
+        )
+        val rules = edited.profiles.last().groups.single { it.id == "games" }.selectors
+        val ruleId = rules.first().id
+        assertFalse(e.splitGroup(edited, "missing", "games", setOf(ruleId), "Split").isSuccess)
+        assertFalse(e.splitGroup(edited, profileId, "games", rules.map { it.id }.toSet(), "Split").isSuccess)
+        val split = assertNotNull(e.splitGroup(edited, profileId, "games", setOf(ruleId), "Split").valueOrNull())
+        val child = split.profiles.last().groups.last()
+        assertEquals(ruleId, child.selectors.single().id)
+        assertTrue(e.mergeTargets(split, profileId, child.id).any { it.id == "games" })
+        assertFalse(e.mergeGroups(edited, profileId, child.id, "games").isSuccess)
+        assertFalse(e.moveSelectors(split, profileId, child.id, "unknown", setOf(ruleId)).isSuccess)
+        val merged = assertNotNull(e.mergeGroups(split, profileId, child.id, "games").valueOrNull())
+        val again = assertNotNull(e.splitGroup(merged, profileId, "games", setOf(ruleId), "Again").valueOrNull())
+        val next = again.profiles.last().groups.last()
+        assertTrue(e.moveTargets(again, profileId, next.id, setOf(ruleId)).any { it.id == "games" })
+        val moved = assertNotNull(e.moveSelectors(again, profileId, next.id, "games", setOf(ruleId)).valueOrNull())
+        assertEquals(ServiceAccess.BLOCK, e.preview(moved, profileId, "domain=a.example")?.decision?.access)
+        val removed = assertNotNull(e.removeSelector(moved, profileId, "games", ruleId).valueOrNull())
+        assertEquals(ServiceAccess.KEEP_BASE_POLICY, e.preview(removed, profileId, "domain=a.example")?.decision?.access)
+        assertEquals(ServiceAccess.BLOCK, e.preview(removed, profileId, "domain=b.example")?.decision?.access)
+        assertEquals(e.active(start), e.active(removed))
+        assertEquals(start.activeId, removed.activeId)
+        assertEquals(removed, ServiceProfiles(blobs, clock).state().valueOrNull())
+        assertFalse(e.removeSelector(moved, profileId, "games", ruleId).isSuccess)
+    }
+
+    @Test
+    fun individualStrategyInInactiveProfileKeepsSelectionAndExistingBlocks() {
+        val blobs = InMemoryBlobStore()
+        val clock = ManualClock(1_000)
+        val service = ServiceProfiles(blobs, clock)
+        val e = ServiceProfileEditor(service)
+        val start = assertNotNull(service.state().valueOrNull())
+        val draft = assertNotNull(e.create(start, "Draft", select = false).valueOrNull())
+        val profileId = draft.profiles.last().id
+        val edited = assertNotNull(
+            e.editGroup(
+                draft, profileId, "games", "Games", ServiceAccess.KEEP_BASE_POLICY,
+                ServiceStrategy.LOW_LATENCY, 70, "domain=a.example\nsuffix=example.org",
+            ).valueOrNull(),
+        )
+        val rules = edited.profiles.last().groups.single { it.id == "games" }.selectors
+        assertEquals(listOf(rules.first()), e.individualRules(edited, profileId, "games"))
+        assertTrue(e.individualRules(edited, "missing", "games").isEmpty())
+        assertFalse(e.individualStrategy(edited, profileId, "games", rules.last().id, "Invalid", ServiceStrategy.OFF).isSuccess)
+        val pinned = assertNotNull(
+            e.individualStrategy(edited, profileId, "games", rules.first().id, "Individual", ServiceStrategy.BALANCED).valueOrNull(),
+        )
+        val child = pinned.profiles.last().groups.last()
+        assertEquals(listOf(rules.first()), child.selectors)
+        assertEquals(100, child.priority)
+        assertEquals(ServiceStrategy.BALANCED, e.preview(pinned, profileId, "domain=a.example")?.decision?.strategy)
+        val blocked = assertNotNull(
+            e.editGroup(
+                pinned, profileId, "servers", "Blocked", ServiceAccess.BLOCK,
+                ServiceStrategy.OFF, 0, "domain=a.example",
+            ).valueOrNull(),
+        )
+        assertEquals(ServiceAccess.BLOCK, e.preview(blocked, profileId, "domain=a.example")?.decision?.access)
+        assertTrue(e.individualRules(blocked, profileId, "servers").isEmpty())
+        assertFalse(e.individualStrategy(edited, profileId, "games", rules.first().id, "Stale", ServiceStrategy.OFF).isSuccess)
+        assertEquals(e.active(start), e.active(blocked))
+        assertEquals(start.activeId, blocked.activeId)
+        assertEquals(blocked, ServiceProfiles(blobs, clock).state().valueOrNull())
+    }
+
+    @Test
     fun invalidSelectorsDoNotSilentlyNormalize() {
         for (text in listOf(
             "ip=203.0.113.4/24", "domain=Example.org", "port=0", "protocol=icmp",

@@ -120,6 +120,9 @@
     <string name="import_links_title">Your servers</string>
     <string name="import_links_note">Saved encrypted on this phone as “your servers” — they work like a subscription, without a network source.</string>
     <string name="import_links_add">Add and apply</string>
+    <string name="import_links_limited_summary">Parsed %1$d of %2$d examined entries.</string>
+    <string name="import_links_skipped_count">Skipped among examined entries: %1$d.</string>
+    <string name="import_links_limit_note">Entry limit reached. Remaining entries were not examined.</string>
     <string name="import_no_usable">No usable servers in the links</string>
     <string name="own_servers_default_name">My servers</string>
     <string name="reconnecting">Reconnecting…</string>
@@ -1219,6 +1222,8 @@
     <string name="protocol_support_udp_value">Application UDP: %1$s</string>
     <string name="portable_title">Subscription backup</string>
     <string name="portable_export">Export encrypted backup</string>
+    <string name="portable_export_verified">Encrypted backup saved and read back successfully.</string>
+    <string name="portable_export_unconfirmed">Backup verification failed. The file may exist; do not rely on it. Export to another location.</string>
     <string name="portable_import">Import encrypted backup</string>
     <string name="portable_password">Archive password (12–256 characters)</string>
     <string name="portable_repeat">Repeat password</string>
@@ -1329,6 +1334,11 @@
     <string name="service_switch">Select profile</string>
     <string name="service_create">Create profile</string>
     <string name="service_duplicate">Duplicate profile</string>
+    <string name="service_create_inactive">Create without selecting</string>
+    <string name="service_duplicate_source">Source profile</string>
+    <string name="service_rename_inactive">Rename inactive profile</string>
+    <string name="service_edit_inactive">Edit inactive profile</string>
+    <string name="service_prepare_note">The current profile stays selected. Observations will be reset and automatic adaptation disabled.</string>
     <string name="service_duplicate_note">Create an independent copy of rules and groups? The current profile stays selected. Observations will be reset and automatic adaptation disabled.</string>
     <string name="service_rename">Rename profile</string>
     <string name="service_remove">Delete current profile?</string>
@@ -1353,6 +1363,10 @@
     <string name="service_review_accept">Save Balanced</string>
     <string name="service_review_dismiss">Dismiss</string>
     <string name="service_preview_title">Classification preview</string>
+    <string name="service_preview_all">Compare all profiles</string>
+    <string name="service_copy_group">Copy group to profile</string>
+    <string name="service_copy_group_target">Destination profile</string>
+    <string name="service_copy_group_note">Copy the group and its rules to %1$s? Access, strategy and priority are preserved. Rules may overlap. The active profile stays selected; observations and automatic adaptation are reset.</string>
     <string name="service_preview_input">domain=example.org; port=443; protocol=tcp</string>
     <string name="service_preview_note">Offline simulation of the saved revision, not the live firewall. Fields: domain, ip, app, port, protocol. Omitted values remain unknown.</string>
     <string name="service_preview_result">Saved revision: %1$d; group: %2$s\nStrategy: %3$s; confidence: %4$s</string>
@@ -1537,6 +1551,8 @@
     <string name="root_share_neighbors">IPv4 neighbour cache: entries: %1$d; REACHABLE: %2$d</string>
     <string name="root_share_neighbors_note">Historical cache on a sole local-only interface, not the number of connected Wi-Fi clients. No network probes were sent.</string>
     <string name="root_share_neighbors_unknown">IPv4 neighbour cache: not confirmed or not checked.</string>
+    <string name="root_share_neighbors_v6">IPv6 neighbour cache: entries: %1$d; REACHABLE: %2$d</string>
+    <string name="root_share_neighbors_v6_unknown">IPv6 neighbour cache: not confirmed or not checked.</string>
     <string name="portable_numbered_item">%1$d. %2$s</string>
     <string name="portable_numbered_conflict">%1$d. %2$s — %3$s</string>
 </resources>

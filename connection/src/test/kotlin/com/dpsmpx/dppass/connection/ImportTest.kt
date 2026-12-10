@@ -5,6 +5,7 @@ import java.io.File
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -99,6 +100,36 @@ class ImportClassifierTest {
         assertEquals(preview, ImportClassifier.classify(Base64.getEncoder().encodeToString(raw.toByteArray())))
         assertIs<ImportKind.Unrecognized>(ImportClassifier.classify("https://example.com/sub\nnot a profile"))
         assertIs<ImportKind.Unrecognized>(ImportClassifier.classify("arbitrary text\n$raw"))
+    }
+
+    @Test
+    fun previewDistinguishesEntryBudgetFromCompleteList() {
+        val link = "trojan://synthetic-password@example.test:443#Fixture"
+        val exact = List(1000) { link }.joinToString("\n")
+        val partial = "$link\nbroken-record-secret\n" + List(999) { link }.joinToString("\n")
+        val complete = assertIs<ImportKind.Links>(ImportClassifier.classify(exact))
+        assertEquals(1000, complete.total)
+        assertFalse(complete.truncated)
+        assertEquals(0, complete.skipped)
+        for (text in listOf(partial, Base64.getEncoder().encodeToString(partial.toByteArray()))) {
+            val preview = assertIs<ImportKind.Links>(ImportClassifier.classify(text))
+            assertEquals(999, preview.usable)
+            assertEquals(1000, preview.total)
+            assertEquals(1, preview.skipped)
+            assertTrue(preview.truncated)
+            assertTrue(preview.problems.none { "broken-record-secret" in it.message })
+        }
+    }
+
+    @Test
+    fun externalJsonBudgetUsesSamePreviewContract() {
+        val entry = """{"type":"trojan","server":"example.test","server_port":443,"password":"synthetic-password"}"""
+        val raw = """{"outbounds":[${List(1001) { entry }.joinToString(",")}]}"""
+        val preview = assertIs<ImportKind.Links>(ImportClassifier.classify(raw))
+        assertEquals(1000, preview.total)
+        assertTrue(preview.truncated)
+        assertEquals(preview.total - preview.usable, preview.skipped)
+        assertEquals(preview, ImportClassifier.classify(Base64.getEncoder().encodeToString(raw.toByteArray())))
     }
 
     @Test

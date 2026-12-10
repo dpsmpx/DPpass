@@ -372,15 +372,21 @@ class ServiceProfilesDialog(
             val selected = choose("Профиль", labels)
             if (selected >= 0) save { editor.select(s, s.profiles[selected].id) }
         }
-        actions += "Создать профиль" to { name("Создать профиль", "")?.let { save { editor.create(s, it) } } }
         if (s.profiles.size < com.dpsmpx.dppass.connection.ServiceProfileCodec.MAX_PROFILES) {
+            actions += "Создать профиль" to { name("Создать профиль", "")?.let { save { editor.create(s, it) } } }
+            actions += "Создать без активации" to {
+                if (confirm(PREPARE_PROFILE)) {
+                    name("Создать без активации", "")?.let { save { editor.create(s, it, select = false) } }
+                }
+            }
             actions += "Копировать профиль" to {
-                if (confirm(
+                val i = choose("Исходный профиль", s.profiles.map { it.name })
+                if (i >= 0 && confirm(
                         "Создать независимую копию правил и групп? Текущий профиль останется выбранным. " +
                             "Наблюдения будут сброшены, автоматическая адаптация отключена.",
                     )
                 ) {
-                    name("Копировать профиль", "")?.let { save { editor.duplicate(s, it) } }
+                    name("Копировать профиль", "")?.let { save { editor.duplicate(s, s.profiles[i].id, it) } }
                 }
             }
         }
@@ -392,6 +398,16 @@ class ServiceProfilesDialog(
         }
         val inactive = s.profiles.filterNot { it.id == s.activeId }
         if (inactive.isNotEmpty()) {
+            actions += "Редактировать неактивный профиль" to {
+                val i = choose("Редактировать неактивный профиль", inactive.map { it.name })
+                if (i >= 0) editInactive(s, inactive[i].id)
+            }
+            actions += "Переименовать неактивный профиль" to {
+                val i = choose("Переименовать неактивный профиль", inactive.map { it.name })
+                if (i >= 0 && confirm(PREPARE_PROFILE)) {
+                    name("Название профиля", inactive[i].name)?.let { save { editor.rename(s, inactive[i].id, it) } }
+                }
+            }
             actions += "Удалить неактивный профиль" to {
                 val i = choose("Удалить неактивный профиль", inactive.mapIndexed { n, p -> "${n + 1}. ${p.name}" })
                 if (i >= 0 && confirm(
@@ -463,8 +479,21 @@ class ServiceProfilesDialog(
                 }
             }
         }
-        actions += "Предпросмотр классификации" to { preview(s) }
+        actions += "Предпросмотр классификации" to {
+            val profiles = s.profiles
+            val i = if (profiles.size == 1) {
+                0
+            } else {
+                val labels = profiles.map { p -> p.name + if (p.id == s.activeId) " (текущий)" else "" }
+                choose("Профиль для предпросмотра", labels + "Сравнить все профили")
+            }
+            if (i >= 0) {
+                val p = profiles.getOrNull(i)
+                preview(s, p?.id, p?.name ?: "Сравнить все профили")
+            }
+        }
         actions += "Добавить группу" to { name("Добавить группу", "")?.let { save { editor.addGroup(s, it) } } }
+        if (editor.copyGroupSources(s).isNotEmpty()) actions += "Копировать группу в профиль" to { copyGroup(s) }
         if (active.groups.any { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }) actions += "Разделить группу" to { splitGroup(s) }
         if (active.groups.any { editor.mergeTargets(s, it.id).isNotEmpty() }) actions += "Объединить группы" to { mergeGroups(s) }
         if (active.groups.any { g ->
@@ -599,13 +628,31 @@ class ServiceProfilesDialog(
         }
     }
 
-    private fun preview(s: ServiceProfileState) {
+    private fun preview(s: ServiceProfileState, profileId: String?, profileName: String) {
         val text = JOptionPane.showInputDialog(
             parent,
             "Офлайн-проверка сохранённой ревизии, не живой фаервол. Например domain=example.org; port=443; protocol=tcp. Поля: domain, ip, app, port, protocol.",
             "Предпросмотр классификации", JOptionPane.PLAIN_MESSAGE,
         ) ?: return
-        val result = editor.preview(s, text)
+        if (profileId == null) {
+            val results = editor.previewAll(s, text)
+            if (results == null) { error("Некорректные поля предпросмотра"); return }
+            val report = results.joinToString("\n\n") { result ->
+                val d = result.decision
+                val p = s.profiles.first { it.id == d.profileId }
+                val selected = result.groups.firstOrNull { it.id == d.selectedGroup }?.name ?: "—"
+                val current = if (p.id == s.activeId) " (текущий)" else ""
+                "${p.name}$current\nРевизия: ${result.revision}; группа: $selected\n" +
+                    "${d.access} · ${d.strategy} · ${d.confidence}"
+            }
+            JOptionPane.showMessageDialog(
+                parent,
+                JScrollPane(JTextArea(report, 15, 55).apply { isEditable = false; lineWrap = true; wrapStyleWord = true }),
+                "Сравнить все профили", JOptionPane.INFORMATION_MESSAGE,
+            )
+            return
+        }
+        val result = editor.preview(s, profileId, text)
         if (result == null) { error("Некорректные поля предпросмотра"); return }
         val d = result.decision
         val selected = result.groups.firstOrNull { it.id == d.selectedGroup }?.name ?: "—"
@@ -616,6 +663,7 @@ class ServiceProfilesDialog(
             else -> "Нет надёжного совпадения: базовая политика, без адаптации."
         }
         val report = buildString {
+            appendLine(profileName)
             appendLine("Сохранённая ревизия: ${result.revision}; группа: $selected")
             appendLine("Стратегия: ${d.strategy}; достоверность: ${d.confidence}")
             appendLine(reason)
@@ -637,8 +685,31 @@ class ServiceProfilesDialog(
         )
     }
 
-    private fun splitGroup(s: ServiceProfileState) {
-        val groups = editor.active(s)?.groups.orEmpty().filter { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }
+    private fun copyGroup(s: ServiceProfileState) {
+        val sources = editor.copyGroupSources(s)
+        if (sources.isEmpty()) return
+        val sourceIndex = if (sources.size == 1) 0 else choose("Исходный профиль", sources.map { it.name })
+        if (sourceIndex < 0) return
+        val source = sources[sourceIndex]
+        val groups = source.groups.filter { editor.copyGroupTargets(s, source.id, it.id).isNotEmpty() }
+        val index = choose("Копировать группу", groups.map { it.name })
+        if (index < 0) return
+        val group = groups[index]
+        val targets = editor.copyGroupTargets(s, source.id, group.id)
+        val target = choose("Профиль назначения", targets.map { it.name })
+        if (target < 0) return
+        val name = name("Название копии", group.name) ?: return
+        if (confirm(
+                "Скопировать группу и её правила в «${targets[target].name}»? Доступ, стратегия и приоритет сохранятся. " +
+                    "Возможны пересечения правил. Активный профиль не изменится; наблюдения и автоматическая адаптация будут сброшены.",
+            )
+        ) {
+            save { editor.copyGroup(s, source.id, group.id, targets[target].id, name) }
+        }
+    }
+
+    private fun splitGroup(s: ServiceProfileState, profileId: String = s.activeId) {
+        val groups = s.profiles.singleOrNull { it.id == profileId }?.groups.orEmpty().filter { it.kind != ServiceKind.UNKNOWN && it.selectors.size > 1 }
         val i = choose("Разделить группу", groups.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
         if (i < 0) return
         val group = groups[i]
@@ -650,57 +721,66 @@ class ServiceProfilesDialog(
         )
         if (rule < 0) return
         val name = name("Название новой группы", "") ?: return
-        if (confirm(REORGANIZE)) save { editor.splitGroup(s, group.id, setOf(group.selectors[rule].id), name) }
+        if (confirm(REORGANIZE) && (profileId == s.activeId || confirm(PREPARE_PROFILE))) {
+            save { editor.splitGroup(s, profileId, group.id, setOf(group.selectors[rule].id), name) }
+        }
     }
 
-    private fun mergeGroups(s: ServiceProfileState) {
-        val sources = editor.active(s)?.groups.orEmpty().filter { editor.mergeTargets(s, it.id).isNotEmpty() }
+    private fun mergeGroups(s: ServiceProfileState, profileId: String = s.activeId) {
+        val sources = s.profiles.singleOrNull { it.id == profileId }?.groups.orEmpty().filter { editor.mergeTargets(s, profileId, it.id).isNotEmpty() }
         val i = choose("Объединить группы", sources.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
         if (i < 0) return
         val source = sources[i]
-        val targets = editor.mergeTargets(s, source.id)
+        val targets = editor.mergeTargets(s, profileId, source.id)
         val target = choose("Группа назначения", targets.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
-        if (target >= 0 && confirm(REORGANIZE)) save { editor.mergeGroups(s, source.id, targets[target].id) }
+        if (target >= 0 && confirm(REORGANIZE) && (profileId == s.activeId || confirm(PREPARE_PROFILE))) {
+            save { editor.mergeGroups(s, profileId, source.id, targets[target].id) }
+        }
     }
 
-    private fun changeRule(s: ServiceProfileState, move: Boolean) {
+    private fun changeRule(s: ServiceProfileState, move: Boolean, profileId: String = s.activeId) {
         val title = if (move) "Перенести правило" else "Исключить правило из группы"
-        val groups = editor.active(s)?.groups.orEmpty().filter { g ->
-            g.kind != ServiceKind.UNKNOWN && g.selectors.any { !move || editor.moveTargets(s, g.id, setOf(it.id)).isNotEmpty() }
+        val groups = s.profiles.singleOrNull { it.id == profileId }?.groups.orEmpty().filter { g ->
+            g.kind != ServiceKind.UNKNOWN && g.selectors.any { !move || editor.moveTargets(s, profileId, g.id, setOf(it.id)).isNotEmpty() }
         }
         if (groups.isEmpty()) return
         val i = choose(title, groups.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
         if (i < 0) return
         val source = groups[i]
-        val rules = source.selectors.filter { !move || editor.moveTargets(s, source.id, setOf(it.id)).isNotEmpty() }
+        val rules = source.selectors.filter { !move || editor.moveTargets(s, profileId, source.id, setOf(it.id)).isNotEmpty() }
         val rule = choose(title, rules.mapIndexed { n, selector -> "${n + 1}. ${ServiceSelectorText.format(listOf(selector))}" })
         if (rule < 0) return
         val id = rules[rule].id
         if (!move) {
-            if (confirm("Удалить это правило? Может исчезнуть его запрет доступа. Другие совпадающие правила сохраняются. Наблюдения будут сброшены.")) {
-                save { editor.removeSelector(s, source.id, id) }
+            if (confirm(
+                    "Удалить это правило? Может исчезнуть его запрет доступа. Другие совпадающие правила сохраняются. " +
+                        "Наблюдения будут сброшены.",
+                ) && (profileId == s.activeId || confirm(PREPARE_PROFILE))
+            ) {
+                save { editor.removeSelector(s, profileId, source.id, id) }
             }
         } else {
-            val targets = editor.moveTargets(s, source.id, setOf(id))
+            val targets = editor.moveTargets(s, profileId, source.id, setOf(id))
             val target = choose("Группа назначения", targets.mapIndexed { n, g -> "${n + 1}. ${g.name} · ${g.priority} · ${g.strategy}" })
             if (target >= 0 && confirm(
                     "Перенести правило? Доступ не изменится, но стратегия, приоритет и классификация могут измениться. " +
                         "Наблюдения будут сброшены.",
-                )
+                ) && (profileId == s.activeId || confirm(PREPARE_PROFILE))
             ) {
-                save { editor.moveSelectors(s, source.id, targets[target].id, setOf(id)) }
+                save { editor.moveSelectors(s, profileId, source.id, targets[target].id, setOf(id)) }
             }
         }
     }
 
-    private fun individualStrategy(s: ServiceProfileState) {
+    private fun individualStrategy(s: ServiceProfileState, profileId: String = s.activeId) {
         val title = "Индивидуальная стратегия сервиса"
-        val groups = editor.active(s)?.groups.orEmpty().filter { editor.individualRules(s, it.id).isNotEmpty() }
+        val profile = s.profiles.singleOrNull { it.id == profileId } ?: return
+        val groups = profile.groups.filter { editor.individualRules(s, profileId, it.id).isNotEmpty() }
         if (groups.isEmpty()) return
         val i = choose(title, groups.mapIndexed { n, g -> "${n + 1}. ${g.name}" })
         if (i < 0) return
         val group = groups[i]
-        val rules = editor.individualRules(s, group.id)
+        val rules = editor.individualRules(s, profileId, group.id)
         val rule = choose(title, rules.mapIndexed { n, selector -> "${n + 1}. ${ServiceSelectorText.format(listOf(selector))}" })
         if (rule < 0) return
         val strategy = choose("Стратегия", listOf("Выключена", "Баланс", "Низкая задержка", "Стабильная передача", "Доступность"))
@@ -709,13 +789,50 @@ class ServiceProfilesDialog(
         if (confirm(
                 "Перенести правило в отдельную группу с приоритетом 100? Запреты сохраняются, равный приоритет отключает адаптацию при пересечении. " +
                     "Наблюдения будут сброшены.",
-            )
+            ) && (profileId == s.activeId || confirm(PREPARE_PROFILE))
         ) {
-            save { editor.individualStrategy(s, group.id, rules[rule].id, name, ServiceStrategy.entries[strategy]) }
+            save { editor.individualStrategy(s, profileId, group.id, rules[rule].id, name, ServiceStrategy.entries[strategy]) }
         }
     }
 
-    private fun group(s: ServiceProfileState, g: ServiceGroup) {
+    private fun editInactive(s: ServiceProfileState, profileId: String) {
+        val profile = s.profiles.singleOrNull { it.id == profileId && it.id != s.activeId } ?: return
+        val groups = profile.groups.filter { it.kind != ServiceKind.UNKNOWN }
+        val operations = mutableListOf<Pair<String, () -> Unit>>()
+        if (groups.any { it.selectors.size > 1 }) operations += "Разделить группу" to { splitGroup(s, profileId) }
+        if (groups.any { editor.mergeTargets(s, profileId, it.id).isNotEmpty() }) {
+            operations += "Объединить группы" to { mergeGroups(s, profileId) }
+        }
+        if (groups.any { g -> g.selectors.any { editor.moveTargets(s, profileId, g.id, setOf(it.id)).isNotEmpty() } }) {
+            operations += "Перенести правило" to { changeRule(s, move = true, profileId = profileId) }
+        }
+        if (groups.any { it.selectors.isNotEmpty() }) {
+            operations += "Исключить правило из группы" to { changeRule(s, move = false, profileId = profileId) }
+        }
+        if (groups.any { editor.individualRules(s, profileId, it.id).isNotEmpty() }) {
+            operations += "Индивидуальная стратегия сервиса" to { individualStrategy(s, profileId) }
+        }
+        val choices = listOf("Добавить группу", "Срок хранения наблюдений") + operations.map { it.first } + groups.map { it.name }
+        val i = choose(profile.name, choices, PREPARE_PROFILE)
+        when {
+            i < 0 -> return
+            i == 0 -> name("Добавить группу", "")?.let {
+                if (confirm(PREPARE_PROFILE)) save { editor.addGroup(s, profileId, it) }
+            }
+            i == 1 -> {
+                val minutes = listOf(1L, 60L, 1440L, 4320L, 10080L, 20160L, 43200L)
+                val labels = minutes.map { "$it мин" + if (it * 60_000L == profile.observationWindowMillis) " (текущий)" else "" }
+                val index = choose("Срок хранения наблюдений", labels, PREPARE_PROFILE)
+                if (index >= 0 && minutes[index] * 60_000L != profile.observationWindowMillis && confirm(PREPARE_PROFILE)) {
+                    save { editor.observationWindow(s, profileId, minutes[index] * 60_000L) }
+                }
+            }
+            i - 2 < operations.size -> operations[i - 2].second()
+            else -> group(s, groups[i - 2 - operations.size], profileId)
+        }
+    }
+
+    private fun group(s: ServiceProfileState, g: ServiceGroup, profileId: String = s.activeId) {
         val name = JTextField(g.name, 32)
         val priority = JSpinner(SpinnerNumberModel(g.priority, 0, 100, 1))
         val strategy = JComboBox(arrayOf("Выключена", "Баланс", "Низкая задержка", "Стабильная передача", "Доступность")).apply {
@@ -746,9 +863,13 @@ class ServiceProfilesDialog(
                 val a = if (block.isSelected) ServiceAccess.BLOCK else ServiceAccess.KEEP_BASE_POLICY
                 val st = ServiceStrategy.entries[strategy.selectedIndex]
                 val text = rules.text
-                save { editor.editGroup(s, g.id, n, a, st, p, text) }
+                if (profileId == s.activeId || confirm(PREPARE_PROFILE)) {
+                    save { editor.editGroup(s, profileId, g.id, n, a, st, p, text) }
+                }
             }
-            2 -> if (confirm("Удалить группу и её правила?")) save { editor.removeGroup(s, g.id) }
+            2 -> if (confirm("Удалить группу и её правила?") && (profileId == s.activeId || confirm(PREPARE_PROFILE))) {
+                save { editor.removeGroup(s, profileId, g.id) }
+            }
         }
     }
 
@@ -759,6 +880,7 @@ class ServiceProfilesDialog(
     private fun error(text: String) = JOptionPane.showMessageDialog(parent, text, "Не сохранено", JOptionPane.WARNING_MESSAGE)
 
     companion object {
+        private const val PREPARE_PROFILE = "Текущий профиль останется выбранным. Наблюдения будут сброшены, автоматическая адаптация отключена."
         private const val PROBE_UNAVAILABLE = "Нужны обычное подключение Xray в режиме локального прокси, " +
             "включённое обучение и точный разрешённый домен в активном профиле."
         private const val WARNING = "Эксперимент: обычный Xray, в TUN только IP, в локальном прокси IP и явное имя назначения. " +

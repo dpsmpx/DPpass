@@ -45,6 +45,46 @@ class StorageTest {
         }
     }
 
+    @Test
+    fun concurrentReaderSeesOnlyCompleteRecordsFromIndependentWriters() {
+        val dir = Files.createTempDirectory("dppass-store-reader").toFile()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
+        val start = java.util.concurrent.CountDownLatch(1)
+        try {
+            val seed = ByteArray(4096) { 1 }
+            assertTrue(FileBlobStore(dir).write("shared/key", seed).isSuccess)
+            val writers = (2..3).map { n ->
+                pool.submit {
+                    start.await()
+                    val store = FileBlobStore(dir)
+                    repeat(40) {
+                        val outcome = store.write("shared/key", ByteArray(4096) { n.toByte() })
+                        assertTrue(outcome.isSuccess, outcome.errors.toString())
+                    }
+                }
+            }
+            val reader = pool.submit {
+                start.await()
+                val store = FileBlobStore(dir)
+                repeat(100) {
+                    val result = store.read("shared/key")
+                    assertTrue(result.isSuccess, result.errors.toString())
+                    val data = checkNotNull(result.valueOrNull())
+                    assertEquals(4096, data.size)
+                    assertTrue(data.all { it == data[0] })
+                    assertTrue(data[0].toInt() in 1..3)
+                }
+            }
+            start.countDown()
+            writers.forEach { it.get() }
+            reader.get()
+            assertFalse(dir.walkTopDown().any { it.name.endsWith(".tmp") })
+        } finally {
+            pool.shutdownNow()
+            dir.deleteRecursively()
+        }
+    }
+
     private val key = KeyProvider { Outcome.Success(ByteArray(32) { it.toByte() }) }
 
     @Test

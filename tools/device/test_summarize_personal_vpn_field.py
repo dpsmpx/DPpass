@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 import subprocess
@@ -8,7 +9,7 @@ from pathlib import Path
 
 from summarize_personal_vpn_field import (
     ARTIFACT_KEYS, CASES, RECOVERY, artifact_digest, check_artifacts,
-    load, prepared_template, summarize, template,
+    load, prepared_template, summarize, summarize_matrix, template,
 )
 
 
@@ -133,6 +134,115 @@ class PersonalVpnFieldTest(unittest.TestCase):
             self.assertEqual(2, mismatch.returncode)
             self.assertEqual("", mismatch.stdout)
             self.assertNotIn(temp, mismatch.stderr)
+
+    def test_matrix_does_not_merge_partial_journals(self):
+        a, b = copy.deepcopy(self.value), copy.deepcopy(self.value)
+        b["client_android_sdk"] = 36
+        for index, context in enumerate(CASES):
+            if context in ("roaming", "lifecycle"):
+                continue
+            row = (a if index % 2 == 0 else b)["observations"][context]
+            for case in row:
+                row[case] = "pass"
+        actual = {key: a[key] for key in ARTIFACT_KEYS}
+        report = summarize_matrix([a, b], actual)
+        self.assertEqual("INCOMPLETE", report["result"])
+        self.assertFalse(report["release_ready"])
+        self.assertFalse(report["independent_devices_verified"])
+        self.assertEqual([35, 36], [r["artifacts"]["client_android_sdk"] for r in report["journals"]])
+        b["observations"]["wan_relay"]["trusted_tls"] = "fail"
+        self.assertEqual("FAIL", summarize_matrix([a, b], actual)["result"])
+        b["relay_distribution_sha256"] = "b" * 64
+        with self.assertRaises(ValueError):
+            summarize_matrix([a, b], actual)
+        with self.assertRaises(ValueError):
+            summarize_matrix([a] * 17, actual)
+
+    def test_matrix_all_pass_is_not_release(self):
+        for row in self.value["observations"].values():
+            for case in row:
+                row[case] = "pass"
+        self.value["recovery_ms"] = dict.fromkeys(RECOVERY, 123)
+        self.value["soak_minutes"] = 60
+        actual = {key: self.value[key] for key in ARTIFACT_KEYS}
+        report = summarize_matrix([self.value, self.value], actual)
+        self.assertEqual("ALL_REPORTED_PASS", report["result"])
+        self.assertFalse(report["release_ready"])
+
+    def test_matrix_measurements_keep_missing_distinct_from_zero(self):
+        a, b, c = (copy.deepcopy(self.value) for _ in range(3))
+        for value, elapsed in ((a, 0), (b, 321)):
+            value["observations"]["roaming"]["wifi_to_mobile"] = "pass"
+            value["recovery_ms"]["wifi_to_mobile"] = elapsed
+        b["observations"]["lifecycle"]["soak"] = "pass"
+        b["soak_minutes"] = 120
+        actual = {key: a[key] for key in ARTIFACT_KEYS}
+        report = summarize_matrix([a, b, c], actual)
+        measurements = report["measurements"]
+        self.assertEqual({"measured": 2, "minimum": 0, "maximum": 321},
+                         measurements["recovery_ms"]["wifi_to_mobile"])
+        self.assertEqual({"measured": 0, "minimum": None, "maximum": None},
+                         measurements["recovery_ms"]["mobile_to_wifi"])
+        self.assertEqual({"measured": 1, "minimum": 120, "maximum": 120},
+                         measurements["soak_minutes"])
+        self.assertEqual("INCOMPLETE", report["result"])
+        self.assertFalse(report["release_ready"])
+        c["observations"]["roaming"]["wifi_to_mobile"] = "fail"
+        failed = summarize_matrix([a, b, c], actual)
+        self.assertEqual("FAIL", failed["result"])
+        self.assertEqual(measurements, failed["measurements"])
+
+    def test_matrix_rejects_unexpected_artifact_fields(self):
+        actual = {key: self.value[key] for key in ARTIFACT_KEYS}
+        actual["unexpected"] = "not a permitted field"
+        with self.assertRaises(ValueError):
+            summarize_matrix([self.value], actual)
+        del actual["unexpected"]
+        del actual[ARTIFACT_KEYS[0]]
+        with self.assertRaises(ValueError):
+            summarize_matrix([self.value], actual)
+
+    def test_matrix_cli(self):
+        script = Path(__file__).with_name("summarize_personal_vpn_field.py")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paths = [root / name for name in ("client.apk", "server.apk", "relay.zip")]
+            for index, path in enumerate(paths):
+                path.write_bytes(bytes([index + 1]))
+            value = prepared_template(paths, 35, 31)
+            a, b = root / "a.json", root / "b.json"
+            a.write_text(json.dumps(value), encoding="utf-8")
+            b.write_text(json.dumps(value), encoding="utf-8")
+            artifacts = ["--artifacts", *map(str, paths)]
+
+            def cli(*args):
+                return subprocess.run([sys.executable, str(script), *map(str, args)],
+                                      capture_output=True, text=True, timeout=10)
+
+            result = cli("--matrix", a, b, *artifacts)
+            self.assertEqual(1, result.returncode, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual("MATCH", report["local_artifact_bytes"])
+            self.assertEqual(2, len(report["journals"]))
+            self.assertNotIn(temp, result.stdout)
+            for args in (("--matrix", a, b), ("--matrix", a, a, *artifacts),
+                         ("--matrix", a, b, *artifacts, "--client-sdk", 35)):
+                bad = cli(*args)
+                self.assertEqual(2, bad.returncode)
+                self.assertEqual("", bad.stdout)
+            paths[2].write_bytes(b"changed")
+            bad = cli("--matrix", a, b, *artifacts)
+            self.assertEqual(2, bad.returncode)
+            self.assertEqual("", bad.stdout)
+
+    def test_journal_requires_nonempty_regular_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "empty.json"
+            path.touch()
+            with self.assertRaises(ValueError):
+                load(path)
+            with self.assertRaises((OSError, ValueError)):
+                load(Path(temp))
 
     def test_file_bounds_and_duplicate_keys(self):
         with tempfile.TemporaryDirectory() as temp:

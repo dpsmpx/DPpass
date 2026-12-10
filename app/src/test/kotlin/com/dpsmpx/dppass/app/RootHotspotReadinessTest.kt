@@ -72,6 +72,7 @@ class RootHotspotReadinessTest {
 
     @Test fun localOnlyNeighborCacheIsReadOnlyAndNeverClaimsClients() {
         var reads = 0
+        var v6Reads = 0
         val root = RootHotspotRootAccess({ args, _ ->
             val script = args.last()
             val output = when {
@@ -87,13 +88,20 @@ class RootHotspotReadinessTest {
                     reads++
                     "192.168.43.2 dev wlan7 lladdr 02:00:00:00:00:02 REACHABLE\n"
                 }
+                "ip -6 neigh show" in script -> {
+                    v6Reads++
+                    "fe80::2 dev wlan7 lladdr 02:00:00:00:00:02 REACHABLE\n"
+                }
                 else -> error("unexpected mutation")
             }
             RootCommandRunner.CompleteResult(0, output)
         })
         val report = RootHotspotReadiness(root).inspect()
         assertEquals(2, reads)
+        assertEquals(2, v6Reads)
         assertEquals(RootHotspotNeighborEvidence.Counts(1, 1), report.neighborCounts)
+        assertEquals(RootHotspotNeighborEvidence.Counts(1, 1), report.neighborV6Counts)
+        assertFalse(report.toString().contains("fe80"))
         assertFalse(report.toString().contains("192.168"))
         assertFalse(report.toString().contains("02:00"))
         assertFalse(report.observationsReady)

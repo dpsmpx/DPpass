@@ -100,6 +100,11 @@ case "$MODE" in
     fi
     exit 8
     ;;
+  missingCompiler)
+    echo 'Could not resolve all dependencies for configuration classpath'
+    echo 'Toolchain installation does not provide the required capabilities: [JAVA_COMPILER]'
+    exit 7
+    ;;
   other)
     echo 'compilation error'
     exit 6
@@ -141,5 +146,6 @@ check config403 7 1
 check mixed429403 7 2
 check verification429 8 1
 check kept_going_compile429 8 1
+check missingCompiler 7 1
 check other 6 1
 echo 'Gradle resolution retry fixtures passed'

@@ -427,7 +427,7 @@ class DPpassCore(
 
     /** UI hint only: import rechecks freshness and both local stores. */
     fun portableAdvisorIsFresh(preview: PortableSubscriptionPreview): Boolean =
-        preview.advisorTrainedMillis?.let { PortableAdvisor.fresh(it, clock.nowMillis()) } == true
+        preview.advisorIsFresh(clock.nowMillis())
 
     /** Explicit offline import; callers must hold the platform archive gate. */
     fun importPortableAdvisor(preview: PortableSubscriptionPreview): Outcome<Unit> {

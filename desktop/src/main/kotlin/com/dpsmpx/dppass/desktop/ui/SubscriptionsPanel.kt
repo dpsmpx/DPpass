@@ -6,6 +6,7 @@ import com.dpsmpx.dppass.desktop.DesktopGraph
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.subscriptions.Subscription
 import com.dpsmpx.dppass.subscriptions.SubscriptionSource
+import com.dpsmpx.dppass.subscriptions.TrafficSummary
 import com.dpsmpx.dppass.subscriptions.UpdatePolicy
 import com.dpsmpx.dppass.subscriptions.UpdateSchedule
 import kotlinx.coroutines.CoroutineScope
@@ -219,6 +220,7 @@ class SubscriptionsPanel(
                 (s.lastCheckedMillis ?: s.lastSuccessful?.fetchedAtMillis)?.let { add("проверена ${Format.date(it)}") }
                 s.lastFailed?.let { add("ошибка: ${it.reason.message}") }
                 if (s.source is SubscriptionSource.Url) add(autoUpdate(s))
+                addAll(subscriptionMetadataParts(s, graph.core.clock.nowMillis()))
                 if (s.providerProfile != null) add(if (s.useProviderLists) "списки поставщика включены" else "списки поставщика получены")
             }
             val active = when {
@@ -226,7 +228,7 @@ class SubscriptionsPanel(
                 s.id == activeId -> " — применена"
                 else -> ""
             }
-            text = "<html><b>${esc(s.name)}</b>${esc(active)}<br><span>${esc(parts.joinToString(" · "))}</span></html>"
+            text = "<html><b>${esc(s.displayName)}</b>${esc(active)}<br><span>${esc(parts.joinToString(" · "))}</span></html>"
             border = Widgets.pad(2)
             return c
         }
@@ -248,5 +250,25 @@ class SubscriptionsPanel(
         fun interval(minutes: Long?): String = if (minutes == null) "выключено" else "каждые ${minutes / 60} ч"
 
         fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    }
+}
+
+/** Only provider-reported metadata; unknown and unlimited are distinct. No network or storage access. */
+internal fun subscriptionMetadataParts(subscription: Subscription, nowMillis: Long): List<String> {
+    val traffic = TrafficSummary.of(subscription, nowMillis)
+    return buildList {
+        val used = traffic.usedBytes
+        val total = traffic.totalBytes
+        val percent = traffic.usedPercent
+        when {
+            used != null && total != null -> add("трафик: ${Format.bytes(used)} / ${Format.bytes(total)} ($percent%)")
+            used != null && traffic.unlimited -> add("трафик: ${Format.bytes(used)}, без лимита")
+            used != null -> add("трафик: ${Format.bytes(used)}, лимит неизвестен")
+            total != null -> add("лимит: ${Format.bytes(total)}, расход неизвестен")
+            traffic.unlimited -> add("без лимита трафика")
+        }
+        traffic.expireMillis?.let {
+            add(if (traffic.expired) "срок истёк: ${Format.date(it)}" else "действует до ${Format.date(it)}")
+        }
     }
 }

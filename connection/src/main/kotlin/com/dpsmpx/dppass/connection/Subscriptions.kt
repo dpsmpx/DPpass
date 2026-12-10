@@ -230,15 +230,16 @@ class SubscriptionService(
         } else {
             null
         }
+        val nowMillis = clock.nowMillis()
         val advisor = if (includeAdvisor) {
-            core.stability.portableAdvisor(clock.nowMillis())
+            core.stability.portableAdvisor(nowMillis)
                 ?: return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "нет свежей совместимой модели для экспорта")
         } else {
             null
         }
         return PortableSubscriptionArchive.export(
             subscriptions, activation, selected, includeRegistration, password, ids, includeAcceptedConfig, serviceProfiles, preferences, advisor,
-            serverPrior, clock.nowMillis(), contextPriors,
+            serverPrior, nowMillis, contextPriors,
         )
     }
 

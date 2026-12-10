@@ -23,10 +23,18 @@ sealed interface ImportKind {
 
     /**
      * Ссылки, внешние JSON/YAML или их список в base64.
-     * [usable] — сколько из [total] записей разобралось; [problems] —
-     * почему остальные нет (без значений из ссылок).
+     * [usable] — сколько из [total] рассмотренных записей разобралось;
+     * [problems] — почему остальные нет (без значений из ссылок).
+     * При [truncated] полный размер списка неизвестен.
      */
-    data class Links(val usable: Int, val total: Int, val problems: List<Diagnostic>) : ImportKind
+    data class Links(val usable: Int, val total: Int, val problems: List<Diagnostic>) : ImportKind {
+        // The shared decoders emit a pathless skipped warning only when
+        // the entry budget stops traversal, not for individual records.
+        val truncated: Boolean
+            get() = problems.any { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED && it.path == null }
+
+        val skipped: Int get() = (total - usable).coerceAtLeast(0)
+    }
 
     /**
      * Вход раздачи другого DPpass (`socks5://…`, D-55): не сервер подписки, а

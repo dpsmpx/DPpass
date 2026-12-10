@@ -7,10 +7,11 @@ import json
 import re
 from pathlib import Path
 
-from device_artifact_digest import artifact_digest
+from device_artifact_digest import artifact_digest, read_bounded_file
 
 SCHEMA = "dppass-personal-vpn-field-v1"
 LIMIT = 64 * 1024
+MAX_JOURNALS = 16
 STATUSES = ("pass", "fail", "not_tested")
 PAYLOAD = ("authenticated_handshake", "tcp", "udp", "dns", "expected_egress",
            "ipv6_no_direct_leak", "client_isolation")
@@ -121,10 +122,7 @@ def validate(value):
 
 
 def load(path):
-    with Path(path).open("rb") as stream:
-        raw = stream.read(LIMIT + 1)
-    if len(raw) > LIMIT:
-        raise ValueError("journal exceeds size limit")
+    raw = read_bounded_file(path, LIMIT)
     return validate(json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object))
 
 
@@ -156,11 +154,55 @@ def summarize(value):
     }
 
 
+def measurement_summary(samples):
+    """Descriptive counts and range; missing measurements are never zero."""
+    return {
+        "measured": len(samples),
+        "minimum": min(samples) if samples else None,
+        "maximum": max(samples) if samples else None,
+    }
+
+
+def summarize_matrix(values, actual):
+    """Report each journal independently; never merge partial observations."""
+    if not 1 <= len(values) <= MAX_JOURNALS:
+        raise ValueError("invalid number of journals")
+    exact_keys(actual, ARTIFACT_KEYS)
+    reports = []
+    for value in values:
+        validate(value)
+        if any(value[key] != actual[key] for key in ARTIFACT_KEYS):
+            raise ValueError("artifact SHA-256 mismatch")
+        reports.append(summarize(value))
+    results = [report["result"] for report in reports]
+    result = "FAIL" if "FAIL" in results else "INCOMPLETE" if "INCOMPLETE" in results else "ALL_REPORTED_PASS"
+    return {
+        "schema": SCHEMA + "-matrix",
+        "scope": "separate_operator_reported_journals_only",
+        "local_artifact_bytes": "MATCH",
+        "artifacts": dict(actual),
+        "independent_devices_verified": False,
+        "journals": reports,
+        "measurements": {
+            "recovery_ms": {
+                case: measurement_summary([value["recovery_ms"][case] for value in values
+                                           if value["recovery_ms"][case] is not None])
+                for case in RECOVERY
+            },
+            "soak_minutes": measurement_summary([value["soak_minutes"] for value in values
+                                                  if value["soak_minutes"] is not None]),
+        },
+        "result": result,
+        "release_ready": False,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--template", action="store_true")
     modes.add_argument("--journal", type=Path)
+    modes.add_argument("--matrix", type=Path, nargs="+", help="separate journals of the same three artifacts, max 16")
     parser.add_argument("--artifacts", nargs=3, type=Path,
                         metavar=("CLIENT_APK", "SERVER_APK", "RELAY_DISTRIBUTION"))
     parser.add_argument("--client-sdk", type=int)
@@ -180,11 +222,19 @@ def main():
         return 0
     if sdk_given:
         parser.error("SDK options belong to --template; journal SDKs are not overwritten")
+    if args.matrix and (not args.artifacts or len(args.matrix) > MAX_JOURNALS):
+        parser.error("--matrix requires all three artifacts and at most 16 journals")
     try:
-        value = load(args.journal)
-        if args.artifacts:
-            check_artifacts(value, args.artifacts)
-        report = summarize(value)
+        if args.matrix:
+            if len({path.resolve() for path in args.matrix}) != len(args.matrix):
+                raise ValueError("duplicate journal path")
+            actual = artifact_digests(args.artifacts)
+            report = summarize_matrix([load(path) for path in args.matrix], actual)
+        else:
+            value = load(args.journal)
+            if args.artifacts:
+                check_artifacts(value, args.artifacts)
+            report = summarize(value)
     except (OSError, ValueError, RecursionError):
         parser.exit(2, "invalid or unreadable B5 journal/artifacts, or SHA-256 mismatch\n")
     report["local_artifact_bytes"] = "MATCH" if args.artifacts else "NOT_CHECKED"

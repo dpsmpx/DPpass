@@ -23,6 +23,21 @@ internal object ExternalOutbounds {
         return decodeEntries(entries, prefix, maxEntries, root.fields.keys.any { it !in setOf("outbounds", "endpoints") })
     }
 
+    /** A root must identify exactly one external document family. */
+    fun hasMixedDocumentKinds(item: JsonObject): Boolean {
+        val xrayOrSingBox = item["outbounds"] != null || item["endpoints"] != null
+        val clash = item["proxies"] != null
+        val sip = item["servers"] != null && item["version"] != null
+        return listOf(xrayOrSingBox, clash, sip).count { it } > 1
+    }
+
+    private fun hasDocumentFields(item: JsonObject): Boolean =
+        item["outbounds"] != null || item["endpoints"] != null || item["proxies"] != null ||
+            (item["servers"] != null && item["version"] != null)
+
+    private fun rejectedDocument(index: Int, value: JsonValue): Sequence<Record> =
+        sequenceOf(Record("documents[$index]", value, false) { throw IllegalArgumentException() })
+
     /** Массив конфигураций и отдельных записей разных JSON-диалектов. */
     fun decodeArray(root: JsonArray, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
         val entries = root.items.asSequence().flatMapIndexed { index, value ->
@@ -41,18 +56,20 @@ internal object ExternalOutbounds {
                         uri
                     },
                 )
+                item != null && hasMixedDocumentKinds(item) -> rejectedDocument(index, value)
+                item != null && hasDocumentFields(item) && item["format"] != null -> rejectedDocument(index, value)
                 sipDocument != null -> {
                     val convert = Sip008Import.converter()
                     sipServers?.items?.asSequence()?.mapIndexed { serverIndex, entry ->
                         Record("documents[$index].servers[$serverIndex]", entry, false, convert)
-                    }?.ifEmpty { sequenceOf(Record("documents[$index]", value, false) { throw IllegalArgumentException() }) }
-                        ?: sequenceOf(Record("documents[$index]", value, false) { throw IllegalArgumentException() })
+                    }?.ifEmpty { rejectedDocument(index, value) } ?: rejectedDocument(index, value)
                 }
                 records != null -> records.map { (path, entry) -> Record("documents[$index].$path", entry, false) }
-                    .ifEmpty { sequenceOf(Record("documents[$index]", value, false)) }
+                    .ifEmpty { rejectedDocument(index, value) }
                 proxies != null -> proxies.items.asSequence().mapIndexed { proxyIndex, entry ->
                     Record("documents[$index].proxies[$proxyIndex]", entry, true)
-                }.ifEmpty { sequenceOf(Record("documents[$index]", value, false)) }
+                }.ifEmpty { rejectedDocument(index, value) }
+                item != null && hasDocumentFields(item) -> rejectedDocument(index, value)
                 item != null && isStandaloneClash(item) -> sequenceOf(Record("proxies[$index]", value, true))
                 else -> sequenceOf(Record("outbounds[$index]", value, false))
             }
@@ -61,8 +78,7 @@ internal object ExternalOutbounds {
             entries, prefix, maxEntries,
             root.items.any {
                 val item = it as? JsonObject
-                item?.get("outbounds") != null || item?.get("endpoints") != null || item?.get("proxies") != null ||
-                    (item != null && Sip008Import.isDocument(item))
+                item != null && hasDocumentFields(item)
             },
         )
     }
@@ -89,6 +105,9 @@ internal object ExternalOutbounds {
     }
 
     fun decodeClash(root: JsonObject, prefix: String, maxEntries: Int): Outcome<DecodedPayload> {
+        if (hasMixedDocumentKinds(root) || root["format"] != null) {
+            return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "смешаны несовместимые форматы внешнего документа")
+        }
         val entries = (root["proxies"] as? JsonArray)?.items
             ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался массив proxies")
         return decodeRecords(
@@ -206,13 +225,14 @@ internal object ExternalOutbounds {
                     server = settings.single("vnext")
                     server.only("address", "port", "users")
                     user = server.single("users")
-                    user.only("id", "security", "alterId", "level")
+                    user.only("id", "security", "alterId", "level", "email")
                 } else {
-                    settings.only("address", "port", "id", "security", "alterId", "level")
+                    settings.only("address", "port", "id", "security", "alterId", "level", "email")
                     server = settings
                     user = settings
                 }
-                require(user["alterId"] in setOf(null, JsonNumber("0")) && user["level"] in setOf(null, JsonNumber("0")))
+                require(user["alterId"] in setOf(null, JsonNumber("0")))
+                user.defaultAccountMetadata()
                 password = user.required("id")
                 q["encryption"] = user.string("security") ?: "auto"
             }
@@ -222,14 +242,14 @@ internal object ExternalOutbounds {
                     server = settings.single("vnext")
                     server.only("address", "port", "users")
                     val user = server.single("users")
-                    user.only("id", "encryption", "flow", "level")
-                    require(user["level"] == null || user["level"] == JsonNumber("0"))
+                    user.only("id", "encryption", "flow", "level", "email")
+                    user.defaultAccountMetadata()
                     password = user.required("id")
                     require(user.required("encryption") == "none")
                     user.string("flow")?.let { q["flow"] = it }
                 } else {
-                    settings.only("address", "port", "id", "encryption", "flow", "level")
-                    require(settings["level"] in setOf(null, JsonNumber("0")))
+                    settings.only("address", "port", "id", "encryption", "flow", "level", "email")
+                    settings.defaultAccountMetadata()
                     server = settings
                     password = settings.required("id")
                     require(settings.required("encryption") == "none")

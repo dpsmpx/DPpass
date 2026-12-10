@@ -17,6 +17,7 @@ import com.dpsmpx.dppass.network.LatencyResult
 import com.dpsmpx.dppass.subscriptions.RoutingBinding
 import com.dpsmpx.dppass.subscriptions.SubscriptionSource
 import com.dpsmpx.dppass.subscriptions.SubscriptionsState
+import com.dpsmpx.dppass.subscriptions.TrafficSummary
 import com.dpsmpx.dppass.subscriptions.UpdateSchedule
 import java.util.Locale
 import kotlin.math.roundToLong
@@ -288,10 +289,8 @@ object SubscriptionList {
     ): List<SubscriptionRow> = state.items.map { s ->
         val ok = s.lastSuccessful
         val failed = s.lastFailed?.takeIf { f -> ok == null || f.failedAtMillis >= ok.fetchedAtMillis }
-        val traffic = s.metadata.traffic
-        val used = traffic?.let { t -> if (t.uploadBytes == null && t.downloadBytes == null) null else (t.uploadBytes ?: 0) + (t.downloadBytes ?: 0) }
-        val expire = traffic?.expireEpochSeconds?.takeIf { it > 0 }?.let { it * 1000 }
-        val total = traffic?.totalBytes?.takeIf { it > 0 }
+        val traffic = TrafficSummary.of(s, nowMillis)
+        val expire = traffic.expireMillis
         val active = source == ConfigSource.FromSubscription(s.id)
         SubscriptionRow(
             id = s.id,
@@ -299,7 +298,7 @@ object SubscriptionList {
             inline = s.source is SubscriptionSource.Inline,
             autoUpdateMinutes = s.updatePolicy.intervalMinutes,
             nextUpdateInMillis = if (active && s.source is SubscriptionSource.Url) UpdateSchedule.waitMillis(s, nowMillis) else null,
-            usedPercent = if (used != null && total != null) ((used * 100) / total).coerceIn(0, 100).toInt() else null,
+            usedPercent = traffic.usedPercent,
             daysLeft = expire?.takeIf { it > nowMillis }?.let { (it - nowMillis) / DAY_MILLIS },
             pageUrl = s.metadata.webPageUrl,
             supportUrl = s.metadata.supportUrl,
@@ -308,11 +307,11 @@ object SubscriptionList {
             profileCount = ok?.profileCount,
             updatedAtMillis = ok?.fetchedAtMillis,
             failure = failed?.reason,
-            usedBytes = used,
+            usedBytes = traffic.usedBytes,
             // 0 у поставщиков — «без предела».
-            totalBytes = traffic?.totalBytes?.takeIf { it > 0 },
+            totalBytes = traffic.totalBytes,
             expireMillis = expire,
-            expired = expire != null && expire <= nowMillis,
+            expired = traffic.expired,
             deviceIdEnabled = s.deviceId != null,
             announce = s.metadata.announce?.let(::plain)?.takeIf { it.isNotEmpty() },
             skipped = skipped(s.id),
