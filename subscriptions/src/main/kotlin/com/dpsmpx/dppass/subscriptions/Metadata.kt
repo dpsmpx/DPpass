@@ -50,6 +50,7 @@ object MetadataParser {
         val notes = mutableListOf<Diagnostic>()
         val values = LinkedHashMap<String, String>()
         val ignored = sortedSetOf<String>()
+        var unknownDirective = false
         // Пустое значение — «не задано», а не неверное значение и не директива: панели
         // (Remnawave) шлют незаполненные поля пустыми заголовками.
         for ((rawKey, value) in headers) {
@@ -58,7 +59,10 @@ object MetadataParser {
             when {
                 key in SAFE -> values[key] = value
                 key == ROUTING -> Unit
-                isControl(key) -> ignored += key
+                isControl(key) -> {
+                    val category = controlCategory(key)
+                    if (category != null) ignored += category else unknownDirective = true
+                }
             }
         }
         // В теле поставщик может передать то же, что в заголовках; тело не перекрывает заголовок.
@@ -68,9 +72,13 @@ object MetadataParser {
             when (key) {
                 in SAFE -> values.putIfAbsent(key, value)
                 ROUTING -> Unit
-                else -> ignored += key
+                else -> {
+                    val category = controlCategory(key)
+                    if (category != null) ignored += category else unknownDirective = true
+                }
             }
         }
+        if (unknownDirective) ignored += "прочие поля"
         if (ignored.isNotEmpty()) {
             notes += Diagnostic.warning(
                 DiagCode.SUBSCRIPTION_DIRECTIVE_IGNORED,
@@ -128,6 +136,13 @@ object MetadataParser {
     }
 
     private fun isControl(key: String): Boolean = CONTROL_PREFIXES.any { key.startsWith(it) }
+
+    // Only fixed labels may enter diagnostics. A provider can put secrets
+    // or control characters in arbitrary field names as well as values.
+    private val knownControlNames = setOf("new-url", "hide-settings", "dns-override")
+
+    private fun controlCategory(key: String): String? =
+        if (key in knownControlNames) key else CONTROL_PREFIXES.firstOrNull { key.startsWith(it) }
 
     /** Текст или `base64:…` (так передают не-ASCII в заголовках). */
     private fun decodeText(v: String): String? {

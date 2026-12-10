@@ -483,6 +483,25 @@ class MetadataParserTest {
         assertFalse("x.example.com" in ignored.message, "значения директив не попадают в сообщение")
     }
 
+    @Test
+    fun ignoredDirectiveDiagnosticsUseOnlyFixedLabels() {
+        val privateKey = "dns-private-token"
+        val bodyKey = "private-body-token\nforged-line"
+        val result = MetadataParser.parse(
+            mapOf(privateKey to "private-value", "hide-settings" to "1", "profile-title" to "Valid"),
+            mapOf(bodyKey to "another-value", "new-url" to "https://example.test/private"),
+        )
+        val note = result.notes.single { it.code == DiagCode.SUBSCRIPTION_DIRECTIVE_IGNORED }.message
+        assertTrue("dns-" in note)
+        assertTrue("hide-settings" in note)
+        assertTrue("new-url" in note)
+        assertTrue("прочие поля" in note)
+        for (secret in listOf(privateKey, bodyKey, "private-value", "another-value", "example.test/private")) {
+            assertFalse(secret in note)
+        }
+        assertEquals("Valid", result.metadata.title)
+    }
+
     /** Название поставщика — по тому же правилу, что имя подписки: без управляющих символов, и DEL, и C1. */
     @Test
     fun providerTitleWithControlCharactersIsDropped() {

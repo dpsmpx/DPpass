@@ -49,6 +49,6 @@ internal object OpenVpnRecognition {
         }
         // Client/remote is the old explicit signature. Also recognize common
         // standalone profiles without client shorthand, but not a remote line alone.
-        return block == null && remote && (client || device && protocol)
+        return block == null && remote && (client || (device && protocol))
     }
 }
