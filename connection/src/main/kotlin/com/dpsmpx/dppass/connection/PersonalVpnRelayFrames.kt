@@ -47,6 +47,9 @@ object PersonalVpnRelayFrames {
         return Frame(kind, body.copyOfRange(HEADER_BYTES, body.size))
     }
 
+    /** Typed transport adapters must honor the same bounds as wire decoding. */
+    internal fun valid(frame: Frame): Boolean = validSize(frame.kind, frame.payload.size)
+
     private fun validSize(kind: Kind, size: Int): Boolean = when (kind) {
         Kind.SEND, Kind.DATAGRAM, Kind.SEND_RECEIVE, Kind.ACCEPTED_DATAGRAM, Kind.DROPPED_DATAGRAM ->
             size in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES

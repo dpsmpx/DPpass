@@ -147,7 +147,7 @@ class PersonalVpnRelayDatagram private constructor(
     }
 
     private fun request(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? = try {
-        exchange(kind, payload)
+        exchange(kind, payload)?.takeIf(PersonalVpnRelayFrames::valid)
     } catch (_: IOException) {
         null
     }

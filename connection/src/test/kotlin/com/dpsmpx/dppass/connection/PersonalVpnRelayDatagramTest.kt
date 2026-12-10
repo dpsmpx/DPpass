@@ -131,4 +131,75 @@ class PersonalVpnRelayDatagramTest {
             }
         }
     }
+
+    @Test
+    fun malformedTypedRepliesFailClosedWithoutRetry() {
+        val cases = listOf(
+            Kind.SEND to PersonalVpnRelayFrames.Frame(Kind.ACCEPTED, byteArrayOf(1)),
+            Kind.SEND to PersonalVpnRelayFrames.Frame(Kind.UNAVAILABLE, byteArrayOf(1)),
+            Kind.RECEIVE to PersonalVpnRelayFrames.Frame(Kind.UNAVAILABLE, byteArrayOf(1)),
+            Kind.RECEIVE to PersonalVpnRelayFrames.Frame(Kind.DATAGRAM, ByteArray(31)),
+            Kind.RECEIVE to PersonalVpnRelayFrames.Frame(Kind.DATAGRAM, ByteArray(2049)),
+            Kind.SEND_RECEIVE to PersonalVpnRelayFrames.Frame(Kind.ACCEPTED, byteArrayOf(1)),
+            Kind.SEND_RECEIVE to PersonalVpnRelayFrames.Frame(Kind.UNAVAILABLE, byteArrayOf(1)),
+            Kind.SEND_RECEIVE to PersonalVpnRelayFrames.Frame(Kind.ACCEPTED_DATAGRAM, ByteArray(31)),
+            Kind.SEND_RECEIVE to PersonalVpnRelayFrames.Frame(Kind.DROPPED_DATAGRAM, ByteArray(2049)),
+            Kind.BATCH to PersonalVpnRelayFrames.Frame(Kind.BATCH_RESULT, ByteArray(2)),
+            Kind.BATCH to PersonalVpnRelayFrames.Frame(Kind.BATCH_RESULT, ByteArray(PersonalVpnRelayBatch.MAX_PAYLOAD + 1)),
+        )
+        for ((operation, malformed) in cases) {
+            udp().use { peer ->
+                udp().use { bridge ->
+                    connect(peer, bridge)
+                    var calls = 0
+                    val adapter = assertNotNull(
+                        PersonalVpnRelayDatagram.create(bridge) { kind, _ ->
+                            assertEquals(operation, kind)
+                            calls++
+                            malformed
+                        },
+                    )
+                    adapter.use {
+                        if (operation != Kind.RECEIVE) send(peer, ByteArray(64))
+                        val result = when (operation) {
+                            Kind.SEND -> adapter.upload()
+                            Kind.RECEIVE -> adapter.download()
+                            Kind.SEND_RECEIVE -> adapter.duplexStep().first
+                            Kind.BATCH -> adapter.batchStep().upload
+                            else -> error("unexpected operation")
+                        }
+                        assertEquals(Result.FAILED, result, operation.name)
+                        assertTrue(bridge.isClosed, operation.name)
+                        assertEquals(Result.CLOSED, adapter.upload())
+                        assertEquals(Result.CLOSED, adapter.download())
+                        assertEquals(1, calls, operation.name)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun validEmptyTypedRepliesKeepExistingSemantics() {
+        udp().use { peer ->
+            udp().use { bridge ->
+                connect(peer, bridge)
+                val adapter = assertNotNull(
+                    PersonalVpnRelayDatagram.create(bridge) { kind, _ ->
+                        PersonalVpnRelayFrames.Frame(
+                            if (kind == Kind.RECEIVE) Kind.UNAVAILABLE else Kind.ACCEPTED,
+                            ByteArray(0),
+                        )
+                    },
+                )
+                adapter.use {
+                    send(peer, ByteArray(64))
+                    assertEquals(Result.FORWARDED, adapter.upload())
+                    assertEquals(Result.IDLE, adapter.download())
+                    send(peer, ByteArray(64))
+                    assertEquals(Result.FORWARDED to Result.IDLE, adapter.duplexStep())
+                }
+            }
+        }
+    }
 }
