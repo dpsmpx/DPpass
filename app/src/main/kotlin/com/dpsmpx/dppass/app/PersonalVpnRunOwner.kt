@@ -154,19 +154,23 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
 
     @Synchronized fun traffic(r: Request, peers: List<PersonalVpnTraffic>): Boolean {
         if (current !== r || flow.value.phase != Phase.READY || r.cancelled.get()) return false
+        // Recheck the decoder contract at the owner boundary, before publishing any evidence.
+        if (peers.size !in 1..16 || peers.any { it.slot !in 2..17 || it.uplink < 0 || it.downlink < 0 }) return false
+        if (peers.map { it.slot }.distinct().size != peers.size) return false
         val before = flow.value.traffic
+        val ordered = peers.sortedBy { it.slot }
         if (before.isNotEmpty() && (
-                before.map { it.slot } != peers.map { it.slot } ||
-                    before.zip(peers).any { (old, next) -> next.uplink < old.uplink || next.downlink < old.downlink }
+                before.map { it.slot } != ordered.map { it.slot } ||
+                    before.zip(ordered).any { (old, next) -> next.uplink < old.uplink || next.downlink < old.downlink }
                 )
         ) {
             return false
         }
-        val active = peers.filter { next ->
+        val active = ordered.filter { next ->
             val old = before.firstOrNull { it.slot == next.slot }
             next.uplink > (old?.uplink ?: 0L) || next.downlink > (old?.downlink ?: 0L)
         }.map { it.slot }.toSet()
-        flow.value = flow.value.copy(traffic = peers.toList(), activeSlots = active)
+        flow.value = flow.value.copy(traffic = ordered, activeSlots = active)
         return true
     }
 

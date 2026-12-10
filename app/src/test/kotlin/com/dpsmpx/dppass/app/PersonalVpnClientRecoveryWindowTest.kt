@@ -49,10 +49,12 @@ class PersonalVpnClientRecoveryWindowTest {
         val clock = ManualClock()
         val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
         var calls = 0
-        assertNull(window.await({
-            if (++calls == 3) clock.advance(PersonalVpnClientRecoveryWindow.WAIT_MS)
-            "wifi"
-        }, { true }, { true }))
+        assertNull(
+            window.await({
+                if (++calls == 3) clock.advance(PersonalVpnClientRecoveryWindow.WAIT_MS)
+                "wifi"
+            }, { true }, { true }),
+        )
         assertEquals(3, calls)
         assertEquals("wifi", window.await({ "wifi" }, { true }, { true }))
     }
@@ -62,10 +64,13 @@ class PersonalVpnClientRecoveryWindowTest {
         val clock = ManualClock()
         val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
         var calls = 0
-        assertEquals("wifi", window.await({
-            if (++calls == 1) clock.advance(5_000)
-            "wifi"
-        }, { true }, { true }))
+        assertEquals(
+            "wifi",
+            window.await({
+                if (++calls == 1) clock.advance(5_000)
+                "wifi"
+            }, { true }, { true }),
+        )
         assertEquals(3, calls)
         assertEquals(7_000L, clock.nowMillis())
     }
@@ -75,10 +80,12 @@ class PersonalVpnClientRecoveryWindowTest {
         val clock = ManualClock()
         val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
         var validations = 0
-        assertNull(window.await({ "wifi" }, {
-            if (++validations == 4) clock.advance(PersonalVpnClientRecoveryWindow.WAIT_MS)
-            true
-        }, { true }))
+        assertNull(
+            window.await({ "wifi" }, {
+                if (++validations == 4) clock.advance(PersonalVpnClientRecoveryWindow.WAIT_MS)
+                true
+            }, { true }),
+        )
         repeat(PersonalVpnClientRecoveryWindow.MAX_REATTACHES) {
             assertEquals("wifi", window.await({ "wifi" }, { true }, { true }))
         }
@@ -99,7 +106,7 @@ class PersonalVpnClientRecoveryWindowTest {
         val clock = ManualClock()
         var active = true
         val window = PersonalVpnClientRecoveryWindow(clock) { error("must not poll") }
-        assertNull(window.await({ active = false; "wifi" }, { true }, { active }))
+        assertNull(window.await({ active = false; "wifi" }, { error("must not validate after Stop") }, { active }))
     }
 
     @Test
@@ -108,10 +115,12 @@ class PersonalVpnClientRecoveryWindowTest {
         val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
         var active = true
         var validations = 0
-        assertNull(window.await({ "wifi" }, {
-            if (++validations == 4) active = false
-            true
-        }, { active }))
+        assertNull(
+            window.await({ "wifi" }, {
+                if (++validations == 4) active = false
+                true
+            }, { active }),
+        )
         assertEquals(2_000L, clock.nowMillis())
     }
 
@@ -130,7 +139,8 @@ class PersonalVpnClientRecoveryWindowTest {
     fun exactDeadlineIsExclusive() = runBlocking {
         val clock = ManualClock()
         val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
-        assertNull(window.await({ clock.advance(PersonalVpnClientRecoveryWindow.WAIT_MS); "wifi" }, { true }, { true }))
+        val select = { clock.advance(PersonalVpnClientRecoveryWindow.WAIT_MS); "wifi" }
+        assertNull(window.await(select, { error("must not validate after deadline") }, { true }))
     }
 
     @Test
@@ -142,7 +152,7 @@ class PersonalVpnClientRecoveryWindowTest {
         try {
             assertFailsWith<CancellationException> {
                 kotlinx.coroutines.withContext(job) {
-                    window.await({ job.cancel(); "wifi" }, { true }, { true })
+                    window.await({ job.cancel(); "wifi" }, { error("must not validate after cancellation") }, { true })
                 }
             }
         } finally {

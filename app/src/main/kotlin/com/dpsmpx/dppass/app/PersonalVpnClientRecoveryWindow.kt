@@ -33,7 +33,10 @@ internal class PersonalVpnClientRecoveryWindow(
         repeat(MAX_SAMPLES) {
             context.ensureActive()
             if (!active() || sampleTime() == null) return null
-            val selected = select()?.takeIf(current)
+            val offered = select()
+            context.ensureActive()
+            if (!active() || sampleTime() == null) return null
+            val selected = offered?.takeIf(current)
             context.ensureActive()
             if (!active()) return null
             val observed = sampleTime() ?: return null

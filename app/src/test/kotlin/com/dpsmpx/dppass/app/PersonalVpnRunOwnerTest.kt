@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.diagnostics.Secret
+import com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -191,5 +192,64 @@ class PersonalVpnRunOwnerTest {
         o.finish(r, cleaned = true, failed = false)
         assertTrue(o.ready(n))
         assertEquals(n.id, o.state.value.id)
+    }
+
+    @Test
+    fun malformedInitialTrafficCannotBecomeRevocationEvidence() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        assertTrue(owner.ready(run))
+        val peer = PersonalVpnTraffic(2, 1, 1)
+        val invalid = listOf(emptyList(), listOf(peer, peer), listOf(peer.copy(slot = 1)), listOf(peer.copy(slot = 18)))
+        for (sample in invalid) {
+            assertFalse(owner.traffic(run, sample))
+            assertTrue(owner.state.value.traffic.isEmpty())
+            assertFalse(owner.requestRevocation(run.id, 2))
+        }
+    }
+
+    @Test
+    fun negativeCountersCannotReplaceValidEvidence() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        assertTrue(owner.ready(run))
+        val peer = PersonalVpnTraffic(2, 10, 20)
+        assertTrue(owner.traffic(run, listOf(peer)))
+        val before = owner.state.value
+        assertFalse(owner.traffic(run, listOf(peer.copy(uplink = -1))))
+        assertFalse(owner.traffic(run, listOf(peer.copy(downlink = -1))))
+        assertEquals(before, owner.state.value)
+    }
+
+    @Test
+    fun reorderedPeersRetainExactCounterIdentity() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        assertTrue(owner.ready(run))
+        val first = PersonalVpnTraffic(2, 10, 20)
+        val last = PersonalVpnTraffic(17, 30, 40)
+        assertTrue(owner.traffic(run, listOf(last, first)))
+        assertEquals(listOf(first, last), owner.state.value.traffic)
+        assertTrue(owner.traffic(run, listOf(last.copy(downlink = 41), first)))
+        assertEquals(setOf(17), owner.state.value.activeSlots)
+        assertFalse(owner.traffic(run, listOf(last, first)))
+    }
+
+    @Test
+    fun maximumPeerCountAndImmutableSnapshot() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        assertTrue(owner.ready(run))
+        val peers = (2..17).map { PersonalVpnTraffic(it, 0, 0) }.toMutableList()
+        assertTrue(owner.traffic(run, peers))
+        peers.clear()
+        assertEquals(16, owner.state.value.traffic.size)
+        assertFalse(owner.traffic(run, emptyList()))
+        assertFalse(owner.traffic(run, owner.state.value.traffic + PersonalVpnTraffic(18, 0, 0)))
+        assertEquals(16, owner.state.value.traffic.size)
     }
 }
