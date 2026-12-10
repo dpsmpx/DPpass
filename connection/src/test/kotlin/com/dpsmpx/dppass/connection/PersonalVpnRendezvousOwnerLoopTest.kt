@@ -189,4 +189,142 @@ class PersonalVpnRendezvousOwnerLoopTest {
         assertEquals(listOf(2_000L, 4_000L, 1_000L, 2_000L), waits)
         assertEquals(results.size, index)
     }
+
+    private class OwnerFixture {
+        val clock = ManualClock()
+        val manager = PersonalVpnManagement(
+            EncryptingBlobStore(InMemoryBlobStore(), KeyProvider { Outcome.Success(ByteArray(32) { 34 }) }),
+        )
+        val roster = assertNotNull(manager.initialize().valueOrNull())
+        val client = assertNotNull(PersonalVpnIdentity.generate().valueOrNull())
+        val assignment = PersonalVpnClientConfig.Assignment(
+            roster.serverPublicKey, client.publicKey, 2, "192.168.1.10", 51820, "1.1.1.1",
+        )
+        val broker = PersonalVpnRendezvousBroker(clock)
+        val api = PersonalVpnRendezvousBrokerApi(broker)
+        val owner = assertNotNull(broker.register(roster.serverPublicKey))
+        val grant = assertNotNull(broker.issue(roster.serverPublicKey, owner, client.publicKey))
+        val step = PersonalVpnRendezvousOwnerStep(manager)
+
+        init {
+            assertTrue(manager.approveLocal(client.publicKey).isSuccess)
+        }
+
+        fun request(): PersonalVpnRendezvousBrokerSession =
+            PersonalVpnRendezvousBrokerSession { path, body -> api.post(path, grant, body) }.also {
+                val challenge = assertNotNull(
+                    PersonalVpnRendezvous.begin(client, assignment, assignment.serverId, clock).valueOrNull(),
+                )
+                assertNotNull(it.submit(challenge.wire()))
+            }
+
+        fun ownerSession(after: (String) -> Unit = {}): PersonalVpnRendezvousBrokerSession =
+            PersonalVpnRendezvousBrokerSession { path, body ->
+                api.post(path, owner, body).also { after(path) }
+            }
+    }
+
+    @Test
+    fun invalidEndpointDnsAndPortNeverPoll() {
+        val fixture = OwnerFixture()
+        val noIo = PersonalVpnRendezvousBrokerSession { _, _ -> error("invalid configuration must not poll") }
+        val invalidEndpoints = listOf("", "example.org", "::1", "127.0.0.1", "0.0.0.0", "224.0.0.1")
+        for (endpoint in invalidEndpoints) {
+            assertEquals(
+                PersonalVpnRendezvousOwnerStep.Result.REFUSED,
+                fixture.step.step(noIo, endpoint, 51820, "1.1.1.1"),
+            )
+        }
+        for (dns in listOf("", "192.168.1.1", "8.8.8.999", "::1")) {
+            assertEquals(
+                PersonalVpnRendezvousOwnerStep.Result.REFUSED,
+                fixture.step.step(noIo, "192.168.1.10", 51820, dns),
+            )
+        }
+        for (port in listOf(0, 1023, 65536)) {
+            assertEquals(
+                PersonalVpnRendezvousOwnerStep.Result.REFUSED,
+                fixture.step.step(noIo, "192.168.1.10", port, "1.1.1.1"),
+            )
+        }
+        assertEquals(
+            PersonalVpnRendezvousOwnerStep.Result.NO_REQUEST,
+            fixture.step.step(fixture.ownerSession(), "192.168.1.10", 51820, "1.1.1.1"),
+        )
+    }
+
+    @Test
+    fun revokeAndReapproveDuringPollCannotRespondToOldDelivery() {
+        val fixture = OwnerFixture()
+        fixture.request()
+        val calls = mutableListOf<String>()
+        val session = fixture.ownerSession { path ->
+            calls += path
+            if (path == "/v1/poll") {
+                assertTrue(fixture.manager.revoke(fixture.client.publicKey).isSuccess)
+                assertTrue(fixture.manager.approveLocal(fixture.client.publicKey).isSuccess)
+            }
+        }
+        assertEquals(
+            PersonalVpnRendezvousOwnerStep.Result.REFUSED,
+            fixture.step.step(session, "192.168.1.11", 51820, "1.1.1.1"),
+        )
+        assertEquals(listOf("/v1/poll"), calls)
+    }
+
+    @Test
+    fun rosterChangeAfterAnswerPreparationSuppressesRespond() {
+        val fixture = OwnerFixture()
+        fixture.request()
+        var checks = 0
+        val calls = mutableListOf<String>()
+        assertEquals(
+            PersonalVpnRendezvousOwnerStep.Result.REFUSED,
+            fixture.step.step(fixture.ownerSession { calls += it }, "192.168.1.11", 51820, "1.1.1.1") {
+                if (++checks == 4) {
+                    assertTrue(fixture.manager.revoke(fixture.client.publicKey).isSuccess)
+                    assertTrue(fixture.manager.approveLocal(fixture.client.publicKey).isSuccess)
+                }
+                true
+            },
+        )
+        assertEquals(listOf("/v1/poll"), calls)
+    }
+
+    @Test
+    fun generationChangeBeforePollLeavesRequestAvailableForNewStep() {
+        val fixture = OwnerFixture()
+        fixture.request()
+        var checks = 0
+        assertEquals(
+            PersonalVpnRendezvousOwnerStep.Result.REFUSED,
+            fixture.step.step(
+                PersonalVpnRendezvousBrokerSession { _, _ -> error("stale poll") },
+                "192.168.1.11", 51820, "1.1.1.1",
+            ) {
+                if (++checks == 2) assertTrue(fixture.manager.initialize().isSuccess)
+                true
+            },
+        )
+        assertEquals(
+            PersonalVpnRendezvousOwnerStep.Result.ANSWERED,
+            fixture.step.step(fixture.ownerSession(), "192.168.1.11", 51820, "1.1.1.1"),
+        )
+    }
+
+    @Test
+    fun mutationDuringRespondDoesNotPublishAnsweredStatus() {
+        val fixture = OwnerFixture()
+        fixture.request()
+        val calls = mutableListOf<String>()
+        val session = fixture.ownerSession { path ->
+            calls += path
+            if (path == "/v1/respond") assertTrue(fixture.manager.revoke(fixture.client.publicKey).isSuccess)
+        }
+        assertEquals(
+            PersonalVpnRendezvousOwnerStep.Result.REFUSED,
+            fixture.step.step(session, "192.168.1.11", 51820, "1.1.1.1"),
+        )
+        assertEquals(listOf("/v1/poll", "/v1/respond"), calls)
+    }
 }

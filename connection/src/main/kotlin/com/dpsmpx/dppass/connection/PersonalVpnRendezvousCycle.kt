@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.connection
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
 import com.dpsmpx.dppass.engine.xray.PersonalVpnRendezvous
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -145,12 +146,23 @@ class PersonalVpnRendezvousOwnerStep(private val management: PersonalVpnManageme
         dnsIpv4: String,
         current: () -> Boolean = { true },
     ): Result {
-        if (!current()) return Result.STALE
-        if (port !in 1024..65535 || endpoint.isBlank() || dnsIpv4.isBlank()) return Result.REFUSED
+        val generation = management.rendezvousGeneration()
+        fun refusal(): Result? = when {
+            !current() -> Result.STALE
+            management.rendezvousGeneration() !== generation -> Result.REFUSED
+            else -> null
+        }
+        refusal()?.let { return it }
+        if (port !in 1024..65535 ||
+            !(PersonalVpnProtectedEgressCompiler.isPublicIpv4(endpoint) || PersonalVpnProtectedEgressCompiler.isLanIpv4(endpoint)) ||
+            !PersonalVpnProtectedEgressCompiler.isPublicIpv4(dnsIpv4)
+        ) {
+            return Result.REFUSED
+        }
         val roster = management.inspect().valueOrNull() ?: return Result.REFUSED
-        if (!current()) return Result.STALE
+        refusal()?.let { return it }
         val polled = session.pollResult(roster.serverPublicKey)
-        if (!current()) return Result.STALE
+        refusal()?.let { return it }
         val delivery = when (polled) {
             PersonalVpnRendezvousBrokerSession.PollResult.Empty -> return Result.NO_REQUEST
             PersonalVpnRendezvousBrokerSession.PollResult.Refused -> return Result.TRANSPORT_FAILED
@@ -158,14 +170,9 @@ class PersonalVpnRendezvousOwnerStep(private val management: PersonalVpnManageme
         }
         val reply = management.answerRendezvous(delivery.wire(), endpoint, port, dnsIpv4).valueOrNull()
             ?: return Result.REFUSED
-        if (!current()) return Result.STALE
+        refusal()?.let { return it }
         val sent = session.respond(roster.serverPublicKey, delivery, reply)
-        return if (!current()) {
-            Result.STALE
-        } else if (sent) {
-            Result.ANSWERED
-        } else {
-            Result.TRANSPORT_FAILED
-        }
+        refusal()?.let { return it }
+        return if (sent) Result.ANSWERED else Result.TRANSPORT_FAILED
     }
 }

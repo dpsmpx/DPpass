@@ -12,6 +12,11 @@ import com.dpsmpx.dppass.storage.EncryptingBlobStore
 class PersonalVpnManagement(blobs: EncryptingBlobStore) {
     private val identities = PersonalVpnIdentityStore(blobs)
     private val peers = PersonalVpnPeerStore(blobs)
+    // Process-only token for one graph-owned management instance. A local
+    // mutation invalidates replies prepared from the previous roster.
+    private var rendezvousGeneration = Any()
+
+    @Synchronized internal fun rendezvousGeneration(): Any = rendezvousGeneration
 
     @Synchronized
     fun inspect(): Outcome<PersonalVpnRoster?> = when (val identity = identities.load()) {
@@ -26,7 +31,10 @@ class PersonalVpnManagement(blobs: EncryptingBlobStore) {
     @Synchronized
     fun initialize(): Outcome<PersonalVpnRoster> = when (val identity = identities.initialize()) {
         is Outcome.Failure -> identity
-        is Outcome.Success -> peers.load(identity.value.publicKey)
+        is Outcome.Success -> {
+            rendezvousGeneration = Any()
+            peers.load(identity.value.publicKey)
+        }
     }
 
     @Synchronized
@@ -115,7 +123,10 @@ class PersonalVpnManagement(blobs: EncryptingBlobStore) {
         val enrollment = PersonalVpnEnrollment(peers, identity.publicKey)
         return when (val result = action(enrollment)) {
             is Outcome.Failure -> result
-            is Outcome.Success -> enrollment.current()
+            is Outcome.Success -> {
+                rendezvousGeneration = Any()
+                enrollment.current()
+            }
         }
     }
 }
