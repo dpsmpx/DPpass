@@ -51,10 +51,11 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         internal val revokeSlot = AtomicInteger(0)
     }
 
+    class CleanupAttempt internal constructor(val request: Request)
+
     private val flow = MutableStateFlow(Snapshot(Phase.IDLE))
     val state = flow.asStateFlow()
     private var current: Request? = null
-    class CleanupAttempt internal constructor(val request: Request)
     private var cleanup: CleanupAttempt? = null
 
     @Synchronized
@@ -250,7 +251,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         val r = current ?: return
         if (flow.value.phase != Phase.PENDING) return
         val time = now()
-        if (time < r.issued || time - r.issued >= 30_000L) {
+        if (time < r.issued || time - r.issued !in 0L until 30_000L) {
             r.cancelled.set(true)
             r.broker = null
             r.relay = null

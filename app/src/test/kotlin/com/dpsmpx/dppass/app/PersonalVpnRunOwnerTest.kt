@@ -496,4 +496,48 @@ class PersonalVpnRunOwnerTest {
         assertEquals(PersonalVpnRunOwner.Phase.CLEANUP_PENDING, owner.state.value.phase)
         assertNotNull(owner.retry(run.id))
     }
+
+    @Test
+    fun cleanupTokenFromAnotherOwnerCannotFinishThisOwner() {
+        val first = PersonalVpnRunOwner { 0 }
+        val second = PersonalVpnRunOwner { 0 }
+        val a = assertNotNull(first.offer(51820, "1.1.1.1"))
+        val b = assertNotNull(second.offer(51820, "1.1.1.1"))
+        first.take(a.id)
+        second.take(b.id)
+        first.finish(a, cleaned = false, failed = true)
+        second.finish(b, cleaned = false, failed = true)
+        val tokenA = assertNotNull(first.retry(a.id))
+        val tokenB = assertNotNull(second.retry(b.id))
+        first.finishRetry(tokenB, cleaned = true, failed = false)
+        second.finishRetry(tokenA, cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.STOPPING, first.state.value.phase)
+        assertEquals(PersonalVpnRunOwner.Phase.STOPPING, second.state.value.phase)
+        first.finishRetry(tokenA, cleaned = true, failed = false)
+        second.finishRetry(tokenB, cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.IDLE, first.state.value.phase)
+        assertEquals(PersonalVpnRunOwner.Phase.IDLE, second.state.value.phase)
+    }
+
+    @Test
+    fun pendingTicketRejectsOverflowingElapsedTime() {
+        var time = Long.MIN_VALUE
+        val owner = PersonalVpnRunOwner { time }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        time = Long.MAX_VALUE
+        assertNull(owner.take(run.id))
+        assertTrue(run.cancelled.get())
+        assertEquals(PersonalVpnRunOwner.Phase.FAILED, owner.state.value.phase)
+        assertNotNull(owner.offer(51820, "1.1.1.1"))
+    }
+
+    @Test
+    fun pendingTicketAcceptsLastMillisecondAcrossNegativeClockOrigin() {
+        var time = -30_000L
+        val owner = PersonalVpnRunOwner { time }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        time = -1
+        assertEquals(run, owner.take(run.id))
+        assertFalse(run.cancelled.get())
+    }
 }

@@ -118,6 +118,7 @@ class PersonalVpnRelayRuntimeOwner private constructor(
             transport: PersonalVpnRelaySession.Transport, protection: SocketProtector, physicalCurrent: () -> Boolean,
         ): PersonalVpnRelayRuntimeOwner? {
             val retired = AtomicBoolean(false)
+
             // A lost physical generation cannot become current again in this attempt.
             fun live(): Boolean {
                 if (retired.get()) return false

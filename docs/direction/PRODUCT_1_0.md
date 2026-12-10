@@ -1107,7 +1107,14 @@ ProcessHost отменяет и дожидается broker/relay workers до n
 revocation и освобождения storage lease; завершающая транзакция
 выполняется в NonCancellable. Неопределённый native stop по-прежнему
 удерживает lease. Физическая приёмка и новый CI остаются открытыми.
-CI a912ab7: 9/10 PASS, Go/Windows/V2Fly PASS, full-hostcheck выполнялся.
+CI a912ab7: 9/10 PASS, Go/Windows/V2Fly PASS; full-hostcheck
+48605487939: 34/37 PASS, один отказ ktlint и два зависимых пропуска.
+Android Lint: 0 ошибок/предупреждений; экраны API 36/26/29,
+debug/release APK и Windows package PASS. Применён точный патч
+форматтера (пустая строка). B5.46 интегрирован fast-forward;
+добавлены три регрессии изоляции чужого cleanup token и границ
+монотонного срока pending ticket (всего восемь новых JVM-тестов).
+Новый CI ожидается.
 
 B5.45 (relay runtime owner): потеря физического поколения необратима
 для попытки; повторные проверки после callback исключают синхронные
