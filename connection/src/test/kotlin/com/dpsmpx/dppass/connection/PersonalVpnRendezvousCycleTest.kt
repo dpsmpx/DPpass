@@ -224,4 +224,117 @@ class PersonalVpnRendezvousCycleTest {
         }
         assertEquals(old, pairs.load().valueOrNull()?.assignment)
     }
+
+    @Test
+    fun forgottenPairDuringSubmitPreventsReceiveAndCancel() = runBlocking {
+        pair()
+        val calls = mutableListOf<String>()
+        val counting = PersonalVpnRendezvousBrokerSession { path, body ->
+            calls += path
+            api.post(path, grant, body).also {
+                assertTrue(pairs.forget(client.publicKey, old.serverId).isSuccess)
+            }
+        }
+        val cycle = PersonalVpnRendezvousCycle(pairs, clock) { error("unexpected wait") }
+        assertFalse(cycle.refresh(counting).isSuccess)
+        assertEquals(listOf("/v1/submit"), calls)
+        assertEquals(null, pairs.load().valueOrNull())
+    }
+
+    @Test
+    fun identicalRepairInsideAdmissionCallbackPreventsSubmit() = runBlocking {
+        pair()
+        var checks = 0
+        val counting = PersonalVpnRendezvousBrokerSession { _, _ -> error("stale I/O") }
+        val cycle = PersonalVpnRendezvousCycle(pairs, clock)
+        assertFalse(
+            cycle.refreshGuarded(
+                counting,
+                {
+                    if (++checks == 2) {
+                        assertTrue(pairs.forget(client.publicKey, old.serverId).isSuccess)
+                        assertTrue(pairs.pair(client, old, old.serverId).isSuccess)
+                    }
+                    true
+                },
+                pairs::refresh,
+            ).isSuccess,
+        )
+        assertEquals(old, pairs.load().valueOrNull()?.assignment)
+    }
+
+    @Test
+    fun replacedPairDuringReceiveCannotCommitOrCancelOldReceipt() = runBlocking {
+        pair()
+        val calls = mutableListOf<String>()
+        val counting = PersonalVpnRendezvousBrokerSession { path, body ->
+            calls += path
+            api.post(path, grant, body).also {
+                if (path == "/v1/receive") {
+                    assertTrue(pairs.forget(client.publicKey, old.serverId).isSuccess)
+                    assertTrue(pairs.pair(client, next, next.serverId).isSuccess)
+                }
+            }
+        }
+        val cycle = PersonalVpnRendezvousCycle(pairs, clock) { error("unexpected wait") }
+        assertFalse(cycle.refreshGuarded(counting, { true }) { _, _ -> error("stale commit") }.isSuccess)
+        assertEquals(listOf("/v1/submit", "/v1/receive"), calls)
+        assertEquals(next, pairs.load().valueOrNull()?.assignment)
+    }
+
+    @Test
+    fun identicalRepairInFirstOwnerCheckCannotSubmit() = runBlocking {
+        pair()
+        val counting = PersonalVpnRendezvousBrokerSession { _, _ -> error("stale I/O") }
+        val cycle = PersonalVpnRendezvousCycle(pairs, clock)
+        assertFalse(
+            cycle.refreshGuarded(
+                counting,
+                {
+                    assertTrue(pairs.forget(client.publicKey, old.serverId).isSuccess)
+                    assertTrue(pairs.pair(client, old, old.serverId).isSuccess)
+                    true
+                },
+                pairs::refresh,
+            ).isSuccess,
+        )
+        assertEquals(old, pairs.load().valueOrNull()?.assignment)
+    }
+
+    @Test
+    fun firstOwnerCheckConsumesBudget() = runBlocking {
+        pair()
+        val counting = PersonalVpnRendezvousBrokerSession { _, _ -> error("expired I/O") }
+        val cycle = PersonalVpnRendezvousCycle(pairs, clock)
+        assertFalse(
+            cycle.refreshGuarded(
+                counting,
+                {
+                    clock.advance(PersonalVpnRendezvousCycle.BUDGET_MS)
+                    true
+                },
+                pairs::refresh,
+            ).isSuccess,
+        )
+        assertEquals(old, pairs.load().valueOrNull()?.assignment)
+    }
+
+    @Test
+    fun clockRollbackInFirstOwnerCheckCannotSubmit() = runBlocking {
+        pair()
+        var time = 10_000L
+        val counting = PersonalVpnRendezvousBrokerSession { _, _ -> error("stale I/O") }
+        val cycle = PersonalVpnRendezvousCycle(pairs, Clock { time })
+        assertFalse(
+            cycle.refreshGuarded(
+                counting,
+                {
+                    time--
+                    true
+                },
+                pairs::refresh,
+            ).isSuccess,
+        )
+        assertEquals(old, pairs.load().valueOrNull()?.assignment)
+    }
 }

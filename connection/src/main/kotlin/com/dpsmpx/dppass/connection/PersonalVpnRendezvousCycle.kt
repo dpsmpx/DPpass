@@ -33,14 +33,21 @@ class PersonalVpnRendezvousCycle(
     ): Outcome<PersonalVpnClientPairStore.Pairing> {
         val context = currentCoroutineContext()
         context.ensureActive()
-        if (!current()) return refused()
+        // Pin both the pair and the budget before invoking the first external callback.
+        val generation = pairs.generationToken()
+        val started = clock.nowMillis()
+        val initiallyOwned = current()
+        context.ensureActive()
+        val first = clock.nowMillis()
+        if (!initiallyOwned || first < started || first - started !in 0L until BUDGET_MS) return refused()
+        if (pairs.generationToken() !== generation) return refused()
         val snapshot = when (val loaded = pairs.snapshot()) {
             is Outcome.Failure -> return loaded
             is Outcome.Success -> loaded.value ?: return refused()
         }
+        if (snapshot.generation !== generation) return refused()
         val pair = snapshot.pair
-        val started = clock.nowMillis()
-        var last = started
+        var last = first
         var retired = false
 
         // Проверка внутри IO dispatch исключает запуск операции после смены владельца
@@ -48,10 +55,14 @@ class PersonalVpnRendezvousCycle(
         fun admitted(): Boolean {
             context.ensureActive()
             if (retired) return false
+            if (pairs.generationToken() !== snapshot.generation) {
+                retired = true
+                return false
+            }
             val owned = current()
             context.ensureActive()
             val now = clock.nowMillis()
-            if (!owned || now < last || now - started !in 0L until BUDGET_MS) {
+            if (!owned || pairs.generationToken() !== snapshot.generation || now < last || now - started !in 0L until BUDGET_MS) {
                 retired = true
                 return false
             }

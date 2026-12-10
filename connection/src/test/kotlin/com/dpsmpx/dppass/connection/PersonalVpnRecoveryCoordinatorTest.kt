@@ -8,6 +8,9 @@ import com.dpsmpx.dppass.engine.xray.PersonalVpnIdentity
 import com.dpsmpx.dppass.storage.EncryptingBlobStore
 import com.dpsmpx.dppass.storage.InMemoryBlobStore
 import com.dpsmpx.dppass.storage.KeyProvider
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -97,5 +100,92 @@ class PersonalVpnRecoveryCoordinatorTest {
         recovery.stop()
         assertNull(recovery.state(generation))
         assertFalse(recovery.refresh(generation, session(grant)).isSuccess)
+    }
+
+    @Test
+    fun staleGenerationDoesNotInvokePhysicalCallback() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val oldGeneration = recovery.beginNetwork()
+        val generation = recovery.beginNetwork()
+        assertFalse(recovery.refresh(oldGeneration, session(grant)) { error("stale callback") }.isSuccess)
+        assertTrue(recovery.refresh(generation, session(grant)).isSuccess)
+    }
+
+    @Test
+    fun reentrantStopDuringPhysicalAdmissionCannotSubmit() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        val counting = PersonalVpnRendezvousBrokerSession { _, _ -> error("stale I/O") }
+        var checks = 0
+        assertFalse(
+            recovery.refresh(generation, counting) {
+                if (++checks == 2) recovery.stop()
+                true
+            }.isSuccess,
+        )
+        assertNull(recovery.state(generation))
+        assertEquals(old, pairs.load().valueOrNull()?.assignment)
+    }
+
+    @Test
+    fun physicalLossRequiresFreshNetworkGeneration() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        val counting = PersonalVpnRendezvousBrokerSession { _, _ -> error("stale I/O") }
+        assertFalse(recovery.refresh(generation, counting) { false }.isSuccess)
+        assertNull(recovery.state(generation))
+        assertFalse(recovery.refresh(generation, counting) { error("retired callback") }.isSuccess)
+        assertTrue(recovery.refresh(recovery.beginNetwork(), session(grant)).isSuccess)
+    }
+
+    @Test
+    fun oldPhysicalCallbackCannotRetireReplacementGeneration() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        val counting = PersonalVpnRendezvousBrokerSession { _, _ -> error("stale I/O") }
+        var replacement: PersonalVpnRecoveryCoordinator.NetworkGeneration? = null
+        assertFalse(
+            recovery.refresh(generation, counting) {
+                replacement = recovery.beginNetwork()
+                false
+            }.isSuccess,
+        )
+        assertNull(recovery.state(generation))
+        assertTrue(recovery.refresh(assertNotNull(replacement), session(grant)).isSuccess)
+    }
+
+    @Test
+    fun cancelledRefreshDoesNotReserveOrInvokePhysicalCallback() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        val counting = PersonalVpnRendezvousBrokerSession { _, _ -> error("stale I/O") }
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            cancel()
+            recovery.refresh(generation, counting) { error("cancelled callback") }
+        }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertTrue(recovery.refresh(generation, session(grant)).isSuccess)
+    }
+
+    @Test
+    fun pairReplacementInFirstPhysicalCallbackCannotSubmit() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        val counting = PersonalVpnRendezvousBrokerSession { _, _ -> error("stale I/O") }
+        assertFalse(
+            recovery.refresh(generation, counting) {
+                assertTrue(pairs.forget(client.publicKey, old.serverId).isSuccess)
+                assertTrue(pairs.pair(client, next, next.serverId).isSuccess)
+                true
+            }.isSuccess,
+        )
+        assertEquals(next, pairs.load().valueOrNull()?.assignment)
     }
 }
