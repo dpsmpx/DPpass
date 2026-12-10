@@ -1,7 +1,10 @@
 package com.dpsmpx.dppass.app
 
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.ManualClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,5 +42,111 @@ class PersonalVpnClientRecoveryWindowTest {
         assertNull(frozen.await({ error("stopped") }, { true }, { false }))
         val cancelled = PersonalVpnClientRecoveryWindow(clock) { throw CancellationException("fixture") }
         assertFailsWith<CancellationException> { cancelled.await({ "wifi" }, { true }, { true }) }
+    }
+
+    @Test
+    fun slowSelectionCannotReturnExpiredNetwork() = runBlocking {
+        val clock = ManualClock()
+        val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
+        var calls = 0
+        assertNull(window.await({
+            if (++calls == 3) clock.advance(PersonalVpnClientRecoveryWindow.WAIT_MS)
+            "wifi"
+        }, { true }, { true }))
+        assertEquals(3, calls)
+        assertEquals("wifi", window.await({ "wifi" }, { true }, { true }))
+    }
+
+    @Test
+    fun firstObservationIsTimedAfterSelection() = runBlocking {
+        val clock = ManualClock()
+        val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
+        var calls = 0
+        assertEquals("wifi", window.await({
+            if (++calls == 1) clock.advance(5_000)
+            "wifi"
+        }, { true }, { true }))
+        assertEquals(3, calls)
+        assertEquals(7_000L, clock.nowMillis())
+    }
+
+    @Test
+    fun slowFinalValidationCannotConsumeAnExpiredAttempt() = runBlocking {
+        val clock = ManualClock()
+        val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
+        var validations = 0
+        assertNull(window.await({ "wifi" }, {
+            if (++validations == 4) clock.advance(PersonalVpnClientRecoveryWindow.WAIT_MS)
+            true
+        }, { true }))
+        repeat(PersonalVpnClientRecoveryWindow.MAX_REATTACHES) {
+            assertEquals("wifi", window.await({ "wifi" }, { true }, { true }))
+        }
+        assertNull(window.await({ error("exhausted") }, { true }, { true }))
+    }
+
+    @Test
+    fun failedFinalValidationRestartsStabilityWindow() = runBlocking {
+        val clock = ManualClock()
+        val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
+        var validations = 0
+        assertEquals("wifi", window.await({ "wifi" }, { ++validations != 4 }, { true }))
+        assertEquals(5_000L, clock.nowMillis())
+    }
+
+    @Test
+    fun stopDuringSelectionReturnsWithoutPolling() = runBlocking {
+        val clock = ManualClock()
+        var active = true
+        val window = PersonalVpnClientRecoveryWindow(clock) { error("must not poll") }
+        assertNull(window.await({ active = false; "wifi" }, { true }, { active }))
+    }
+
+    @Test
+    fun stopDuringFinalValidationDoesNotAdmitNetwork() = runBlocking {
+        val clock = ManualClock()
+        val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
+        var active = true
+        var validations = 0
+        assertNull(window.await({ "wifi" }, {
+            if (++validations == 4) active = false
+            true
+        }, { active }))
+        assertEquals(2_000L, clock.nowMillis())
+    }
+
+    @Test
+    fun clockRollbackAbortsRatherThanExtendingDeadline() = runBlocking {
+        var time = 10_000L
+        var polls = 0
+        val window = PersonalVpnClientRecoveryWindow(Clock { time }) {
+            time += if (++polls == 2) -500L else it
+        }
+        assertNull(window.await({ "wifi" }, { true }, { true }))
+        assertEquals(2, polls)
+    }
+
+    @Test
+    fun exactDeadlineIsExclusive() = runBlocking {
+        val clock = ManualClock()
+        val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
+        assertNull(window.await({ clock.advance(PersonalVpnClientRecoveryWindow.WAIT_MS); "wifi" }, { true }, { true }))
+    }
+
+    @Test
+    fun coroutineCancellationInsideSelectionPreventsAdmission(): Unit = runBlocking {
+        val parent = currentCoroutineContext()[Job]
+        val job = Job(parent)
+        val clock = ManualClock()
+        val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
+        try {
+            assertFailsWith<CancellationException> {
+                kotlinx.coroutines.withContext(job) {
+                    window.await({ job.cancel(); "wifi" }, { true }, { true })
+                }
+            }
+        } finally {
+            job.cancel()
+        }
     }
 }

@@ -31,6 +31,12 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # Separate Robolectric/API 29 and ARM64 caches from JVM-only jobs.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            **/libs.versions.toml
+            .github/workflows/android-portable-model.yml
       - uses: actions/setup-go@v5
         with:
           go-version-file: tools/xray/go.mod

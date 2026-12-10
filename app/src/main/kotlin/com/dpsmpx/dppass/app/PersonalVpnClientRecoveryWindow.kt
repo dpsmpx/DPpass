@@ -23,18 +23,35 @@ internal class PersonalVpnClientRecoveryWindow(
         val started = clock.nowMillis()
         var candidate: T? = null
         var since = started
+        var previous = started
+        fun sampleTime(): Long? {
+            val now = clock.nowMillis()
+            if (now < previous || now - started !in 0L until WAIT_MS) return null
+            previous = now
+            return now
+        }
         repeat(MAX_SAMPLES) {
             context.ensureActive()
-            if (!active()) return null
-            val now = clock.nowMillis()
-            if (now - started !in 0L until WAIT_MS) return null
+            if (!active() || sampleTime() == null) return null
             val selected = select()?.takeIf(current)
-            if (selected == null || selected != candidate || now < since) {
+            context.ensureActive()
+            if (!active()) return null
+            val observed = sampleTime() ?: return null
+            if (selected == null || selected != candidate) {
                 candidate = selected
-                since = now
-            } else if (now - since >= STABLE_MS && current(selected) && active()) {
-                attempts++
-                return selected
+                since = observed
+            } else if (observed - since >= STABLE_MS) {
+                // A failed final check breaks continuity even if the same network
+                // appears on the next poll. No attempt is charged in that case.
+                val validated = current(selected)
+                context.ensureActive()
+                if (!active() || sampleTime() == null) return null
+                context.ensureActive()
+                if (validated) {
+                    attempts++
+                    return selected
+                }
+                candidate = null
             }
             pause(POLL_MS)
         }
