@@ -9,9 +9,14 @@ import com.dpsmpx.dppass.engine.xray.PersonalVpnRendezvous
 import com.dpsmpx.dppass.storage.EncryptingBlobStore
 import com.dpsmpx.dppass.storage.InMemoryBlobStore
 import com.dpsmpx.dppass.storage.KeyProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -85,5 +90,103 @@ class PersonalVpnRendezvousOwnerLoopTest {
         assertEquals(PersonalVpnRendezvousBrokerSession.PollResult.Refused, rejected.pollResult(server.publicKey))
         val empty = PersonalVpnRendezvousBrokerSession { _, _ -> PersonalVpnRendezvousBrokerApi.Reply(204) }
         assertEquals(PersonalVpnRendezvousBrokerSession.PollResult.Empty, empty.pollResult(server.publicKey))
+    }
+
+    @Test
+    fun staleResultDoesNotReportOrPause() = runBlocking {
+        var calls = 0
+        PersonalVpnRendezvousOwnerLoop { error("unexpected wait") }.run(
+            { true },
+            { calls++; PersonalVpnRendezvousOwnerStep.Result.STALE },
+            { error("stale report") },
+        )
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun ownershipLossDuringStepDiscardsResult() = runBlocking {
+        var active = true
+        var calls = 0
+        PersonalVpnRendezvousOwnerLoop { error("unexpected wait") }.run(
+            { active },
+            { calls++; active = false; PersonalVpnRendezvousOwnerStep.Result.ANSWERED },
+            { error("stale report") },
+        )
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun ownershipLossDuringReportDoesNotWaitBackoff() = runBlocking {
+        var active = true
+        var reports = 0
+        PersonalVpnRendezvousOwnerLoop { error("unexpected wait") }.run(
+            { active },
+            { PersonalVpnRendezvousOwnerStep.Result.TRANSPORT_FAILED },
+            { reports++; active = false },
+        )
+        assertEquals(1, reports)
+    }
+
+    @Test
+    fun ownershipLossDuringPausePreventsAnotherStep() = runBlocking {
+        var active = true
+        var calls = 0
+        val waits = mutableListOf<Long>()
+        PersonalVpnRendezvousOwnerLoop { waits += it; active = false }.run(
+            { active },
+            { calls++; PersonalVpnRendezvousOwnerStep.Result.NO_REQUEST },
+        )
+        assertEquals(1, calls)
+        assertEquals(listOf(1_000L), waits)
+    }
+
+    @Test
+    fun cancellationDuringReportPreventsBackoff(): Unit = runBlocking {
+        val job = Job(currentCoroutineContext()[Job])
+        try {
+            assertFailsWith<CancellationException> {
+                withContext(job) {
+                    PersonalVpnRendezvousOwnerLoop { error("unexpected wait") }.run(
+                        { true },
+                        { PersonalVpnRendezvousOwnerStep.Result.TRANSPORT_FAILED },
+                        { job.cancel() },
+                    )
+                }
+            }
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun cancellationDuringOwnershipCheckPreventsIo(): Unit = runBlocking {
+        val job = Job(currentCoroutineContext()[Job])
+        try {
+            assertFailsWith<CancellationException> {
+                withContext(job) {
+                    PersonalVpnRendezvousOwnerLoop { error("unexpected wait") }.run(
+                        { job.cancel(); true },
+                        { error("unexpected I/O") },
+                    )
+                }
+            }
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun failureBackoffResetsAfterNonTransportResult() = runBlocking {
+        val failed = PersonalVpnRendezvousOwnerStep.Result.TRANSPORT_FAILED
+        val results = listOf(failed, failed, PersonalVpnRendezvousOwnerStep.Result.REFUSED, failed)
+        val waits = mutableListOf<Long>()
+        var index = 0
+        var active = true
+        PersonalVpnRendezvousOwnerLoop {
+            waits += it
+            active = index < results.size
+        }.run({ active }, { results[index++] })
+        assertEquals(listOf(2_000L, 4_000L, 1_000L, 2_000L), waits)
+        assertEquals(results.size, index)
     }
 }

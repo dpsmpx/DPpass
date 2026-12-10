@@ -22,14 +22,24 @@ class PersonalVpnRendezvousOwnerLoop(
     ) {
         val context = currentCoroutineContext()
         var failures = 0
-        while (current()) {
+        while (true) {
+            context.ensureActive()
+            if (!current()) return
             context.ensureActive()
             val result = runInterruptible(Dispatchers.IO) {
-                if (current()) step() else PersonalVpnRendezvousOwnerStep.Result.STALE
+                context.ensureActive()
+                val owned = current()
+                context.ensureActive()
+                if (owned) step() else PersonalVpnRendezvousOwnerStep.Result.STALE
             }
             context.ensureActive()
-            if (!current() || result == PersonalVpnRendezvousOwnerStep.Result.STALE) return
+            if (result == PersonalVpnRendezvousOwnerStep.Result.STALE || !current()) return
+            context.ensureActive()
             report(result)
+            // Отчёт может синхронно остановить владельца; тогда не ждём backoff.
+            context.ensureActive()
+            if (!current()) return
+            context.ensureActive()
             if (result == PersonalVpnRendezvousOwnerStep.Result.TRANSPORT_FAILED) {
                 failures = (failures + 1).coerceAtMost(4)
                 pause(1_000L shl failures)
