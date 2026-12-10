@@ -98,4 +98,123 @@ class ServicePolicyTest {
         assertFailsWith<IllegalArgumentException> { policy(unknown) }
         assertTrue(policy(group("a", domain("a.example"))).decide(flow("b.example")).matchedGroups.isEmpty())
     }
+
+    @Test
+    fun resolvedAddressDoesNotAuthorizeEndpointRule() {
+        val p = policy(group("endpoint", Conditions(ipCidrs = listOf(Cidr.of(ip, 32))), block = true))
+        val query = RouteQuery(domain = "service.example", resolvedIp = ip)
+        val decision = p.decide(ServiceObservation(query, DomainEvidence.FLOW_NAME))
+        assertEquals(ServiceAccess.KEEP_BASE_POLICY, decision.access)
+        assertEquals(ClassificationConfidence.UNKNOWN, decision.confidence)
+        assertTrue(decision.matchedSelectors.isEmpty())
+    }
+
+    @Test
+    fun exactDomainDoesNotMatchSubdomain() {
+        val p = policy(group("exact", Conditions(domains = listOf(DomainMatcher.Full("service.example"))), block = true))
+        assertEquals(ServiceAccess.BLOCK, p.decide(flow("service.example")).access)
+        assertEquals(ServiceAccess.KEEP_BASE_POLICY, p.decide(flow("cdn.service.example")).access)
+    }
+
+    @Test
+    fun protocolAndDomainBothRequired() {
+        val c = domain("service.example").copy(protocols = setOf(TransportProtocol.TCP))
+        val p = policy(group("tcp", c, block = true))
+        val tcp = flow("service.example")
+        assertEquals(ServiceAccess.BLOCK, p.decide(tcp).access)
+        for (protocol in listOf(TransportProtocol.UDP, null)) {
+            val decision = p.decide(tcp.copy(query = tcp.query.copy(protocol = protocol)))
+            assertEquals(ServiceAccess.KEEP_BASE_POLICY, decision.access)
+        }
+    }
+
+    @Test
+    fun multipleSelectorsInOneGroupAreNotAmbiguous() {
+        val g = group("game", domain("service.example"), 8)
+        val p = policy(g.copy(selectors = g.selectors + ServiceSelector("rule-other", domain("service.example"))))
+        val decision = p.decide(flow("service.example"))
+        assertEquals("game", decision.selectedGroup)
+        assertEquals(listOf("game"), decision.matchedGroups)
+        assertEquals(listOf("rule-game", "rule-other"), decision.matchedSelectors)
+        assertEquals(ServiceDecisionReason.CLASSIFIED, decision.reason)
+    }
+
+    @Test
+    fun weakHighPriorityDoesNotDisplaceConfirmedGroup() {
+        val weak = group("weak", Conditions(ports = listOf(PortRange(443, 443))), 100)
+        val confirmed = group("confirmed", domain("service.example"), 1)
+        val decision = policy(weak, confirmed).decide(flow("service.example"))
+        assertEquals("confirmed", decision.selectedGroup)
+        assertEquals(listOf("weak", "confirmed"), decision.matchedGroups)
+        assertEquals(ClassificationConfidence.CONFIRMED_SELECTOR, decision.confidence)
+    }
+
+    @Test
+    fun equalPriorityDecisionIsIndependentOfInputOrder() {
+        val a = group("alpha", domain("service.example"), 10)
+        val z = group("zeta", domain("service.example"), 10)
+        val query = flow("service.example")
+        val decision = policy(z, a).decide(query)
+        assertEquals(decision, policy(a, z).decide(query))
+        assertEquals(listOf("alpha", "zeta"), decision.matchedGroups)
+        assertEquals(listOf("rule-alpha", "rule-zeta"), decision.matchedSelectors)
+        assertEquals(ServiceDecisionReason.AMBIGUOUS, decision.reason)
+    }
+
+    @Test
+    fun invalidGroupPriorityIsRejected() {
+        for (priority in listOf(-1, 101)) {
+            assertFailsWith<IllegalArgumentException> { policy(group("game", domain("game.example"), priority)) }
+        }
+        for (priority in listOf(0, 100)) {
+            val decision = policy(group("game", domain("game.example"), priority)).decide(flow("game.example"))
+            assertEquals(priority, decision.priority)
+        }
+    }
+
+    @Test
+    fun duplicateGroupIdentityIsRejected() {
+        val g = group("game", domain("game.example"))
+        assertFailsWith<IllegalArgumentException> { policy(g, g.copy(name = "Other")) }
+    }
+
+    @Test
+    fun duplicateSelectorIdentityAcrossGroupsIsRejected() {
+        val first = group("first", domain("first.example"))
+        val second = group("second", domain("second.example"))
+        val duplicate = second.selectors.single().copy(id = first.selectors.single().id)
+        assertFailsWith<IllegalArgumentException> { policy(first, second.copy(selectors = listOf(duplicate))) }
+    }
+
+    @Test
+    fun observationWindowBoundariesAreEnforced() {
+        val groups = listOf(group("game", domain("game.example")))
+        for (window in listOf(60_000L, ServicePolicy.MAX_WINDOW_MILLIS)) {
+            ServicePolicy.compile(AdaptiveConnectionProfile("p1", "Profile", groups, window))
+        }
+        for (window in listOf(59_999L, ServicePolicy.MAX_WINDOW_MILLIS + 1)) {
+            assertFailsWith<IllegalArgumentException> {
+                ServicePolicy.compile(AdaptiveConnectionProfile("p1", "Profile", groups, window))
+            }
+        }
+    }
+
+    @Test
+    fun groupCountBoundariesAreEnforced() {
+        val groups = List(ServicePolicy.MAX_GROUPS) { index -> group("group-$index", domain("service.example")) }
+        ServicePolicy.compile(AdaptiveConnectionProfile("p1", "Profile", groups))
+        assertFailsWith<IllegalArgumentException> { policy() }
+        assertFailsWith<IllegalArgumentException> {
+            ServicePolicy.compile(AdaptiveConnectionProfile("p1", "Profile", groups + group("extra", domain("service.example"))))
+        }
+    }
+
+    @Test
+    fun selectorValueLimitIsEnforced() {
+        val names = List(ServicePolicy.MAX_VALUES) { index -> DomainMatcher.Full("host$index.example") }
+        val allowed = group("game", Conditions(domains = names))
+        assertEquals("game", policy(allowed).decide(flow("host0.example")).selectedGroup)
+        val oversized = Conditions(domains = names + DomainMatcher.Full("extra.example"))
+        assertFailsWith<IllegalArgumentException> { policy(group("game", oversized)) }
+    }
 }
