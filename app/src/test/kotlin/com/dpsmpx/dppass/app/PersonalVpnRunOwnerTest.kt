@@ -1,6 +1,8 @@
 package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.diagnostics.Secret
+import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.Target
+import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.Transport
 import com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -251,5 +253,52 @@ class PersonalVpnRunOwnerTest {
         assertFalse(owner.traffic(run, emptyList()))
         assertFalse(owner.traffic(run, owner.state.value.traffic + PersonalVpnTraffic(18, 0, 0)))
         assertEquals(16, owner.state.value.traffic.size)
+    }
+
+    @Test
+    fun rejectsInvalidPortDnsAndListenerBeforeAllocatingOwner() {
+        val owner = PersonalVpnRunOwner { 0 }
+        for (port in listOf(0, 1023, 65536)) {
+            assertNull(owner.offer(port, "1.1.1.1"))
+        }
+        for (dns in listOf("127.0.0.1", "192.168.1.1", "::1", "example.test")) {
+            assertNull(owner.offer(51820, dns))
+        }
+        for (listener in listOf("0.0.0.0", "127.0.0.1", "10.214.128.1")) {
+            assertNull(owner.offer(51820, "1.1.1.1", listener))
+        }
+        assertEquals(PersonalVpnRunOwner.Phase.IDLE, owner.state.value.phase)
+        assertNotNull(owner.offer(1024, "1.1.1.1"))
+    }
+
+    @Test
+    fun rejectsMalformedAdditionalTargetsBeforeAllocatingOwner() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val target = Target("1.1.1.1", 443, Transport.TCP)
+        for (invalid in listOf(
+            target.copy(ip = "192.168.1.1"),
+            target.copy(port = 0),
+            target.copy(port = 65536),
+            target.copy(port = 53),
+            target.copy(dns = true),
+        )) {
+            assertNull(owner.offer(51820, "1.1.1.1", additionalTargets = listOf(invalid)))
+        }
+        assertNull(owner.offer(51820, "1.1.1.1", additionalTargets = listOf(target, target)))
+        assertEquals(PersonalVpnRunOwner.Phase.IDLE, owner.state.value.phase)
+        assertNotNull(owner.offer(51820, "1.1.1.1", additionalTargets = listOf(target)))
+    }
+
+    @Test
+    fun reservesTwoDnsSlotsAndCopiesCallerTargets() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val targets = (1024..1053).map { Target("1.1.1.1", it, Transport.TCP) }.toMutableList()
+        val extra = Target("1.1.1.1", 1054, Transport.TCP)
+        assertNull(owner.offer(51820, "1.1.1.1", additionalTargets = targets + extra))
+        val expected = targets.toList()
+        val run = assertNotNull(owner.offer(65535, "1.1.1.1", additionalTargets = targets))
+        targets.clear()
+        assertEquals(expected, run.additionalTargets)
+        assertEquals(run, owner.take(run.id))
     }
 }

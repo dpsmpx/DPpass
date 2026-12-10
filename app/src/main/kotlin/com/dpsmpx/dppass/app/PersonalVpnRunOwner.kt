@@ -4,6 +4,7 @@ import com.dpsmpx.dppass.connection.PersonalVpnRelayHttps
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
 import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
+import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.Target
 import com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,18 +60,30 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         broker: BrokerOptions? = null, relay: RelayOptions? = null,
     ): Request? {
         expirePending()
-        if (current != null || (
-                broker != null && (
-                    listenIpv4 == null ||
-                        !PersonalVpnRendezvousBrokerHttps.validConfiguration(broker.origin, broker.capability)
-                    )
+        if (current != null || port !in 1024..65535 || !PersonalVpnProtectedEgressCompiler.isPublicIpv4(dns) ||
+            (listenIpv4 != null && !PersonalVpnProtectedEgressCompiler.isLanIpv4(listenIpv4)) ||
+            additionalTargets.size > PersonalVpnProtectedEgressCompiler.MAX_TARGETS - 2
+        ) {
+            return null
+        }
+        // DNS занимает два отдельных слота; снимок не зависит от списка вызывающего кода.
+        val targets = additionalTargets.toList()
+        if (targets.size > PersonalVpnProtectedEgressCompiler.MAX_TARGETS - 2 ||
+            targets.any { !PersonalVpnProtectedEgressCompiler.isPublicIpv4(it.ip) || it.port !in 1..65535 || it.port == 53 || it.dns } ||
+            targets.distinct().size != targets.size
+        ) {
+            return null
+        }
+        if (
+            broker != null && (
+                listenIpv4 == null ||
+                    !PersonalVpnRendezvousBrokerHttps.validConfiguration(broker.origin, broker.capability)
                 )
         ) {
             return null
         }
         if (relay != null && (
                 (listenIpv4 != null) != relay.dualIngress ||
-                    (listenIpv4 != null && !com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.isLanIpv4(listenIpv4)) ||
                     relay.assignment?.let {
                         it.port != port || it.dnsIpv4 != dns ||
                             PersonalVpnClientConfig.encode(it).valueOrNull() == null ||
@@ -85,7 +98,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         ) {
             return null
         }
-        return Request(UUID.randomUUID().toString(), port, dns, now(), listenIpv4, additionalTargets.toList(), broker, relay).also {
+        return Request(UUID.randomUUID().toString(), port, dns, now(), listenIpv4, targets, broker, relay).also {
             current = it
             flow.value = Snapshot(Phase.PENDING, it.id)
         }
