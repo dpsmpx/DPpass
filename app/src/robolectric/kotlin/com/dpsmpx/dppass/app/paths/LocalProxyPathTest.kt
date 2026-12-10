@@ -58,16 +58,36 @@ class LocalProxyPathTest {
             val asked = act.d.main { shadowOf(a).nextStartedActivityForResult }
             expect(asked == null) { "без VPN снова спросили согласие на VPN: ${asked?.intent} код ${asked?.requestCode}" }
 
-            val service = act.d.main { Robolectric.buildService(DPpassVpnService::class.java, intent).create().startCommand(0, 1) }
-            val port = core.localProxy.current().valueOrNull()!!.port
-            act.d.waitUntil("ядро запущено с локальным прокси", 15_000) {
-                DeviceLog.memory.snapshot().any { it.event == "local_proxy_up" && it.fields["port"] == port.toString() }
+            val before = DeviceLog.memory.snapshot().toSet()
+            val original = core.localProxy.current().valueOrNull()!!
+            val service = act.d.main { Robolectric.buildService(DPpassVpnService::class.java, intent).create() }
+            val port = try {
+                act.d.main { service.startCommand(0, 1) }
+                // prepare() может заменить занятый порт и сохранить его уже после startCommand.
+                // Сравниваем с актуальным сохранённым портом, а не со снимком до prepare().
+                try {
+                    act.d.waitUntil("выбран локальный прокси вместо TUN", 15_000) {
+                        val currentPort = core.localProxy.current().valueOrNull()?.port
+                        currentPort != null && DeviceLog.memory.snapshot().any {
+                            it !in before && it.event == "local_proxy_up" && it.fields["port"] == currentPort.toString()
+                        }
+                    }
+                } catch (e: AssertionError) {
+                    val status = TunnelState.status.value
+                    val code = (status as? TunnelStatus.Failed)?.reason?.code
+                    val events = DeviceLog.memory.snapshot().filter { it !in before }.takeLast(30).map { it.event }
+                    throw AssertionError("${e.message}; state=${status::class.simpleName}; code=$code; events=$events", e)
+                }
+                val prepared = core.localProxy.current().valueOrNull()!!
+                expect(prepared.user == original.user && prepared.password == original.password) { "сменились учётные данные прокси" }
+                act.d.waitUntil("попытка закончилась", 60_000) { TunnelState.status.value is TunnelStatus.Failed }
+                val reason = (TunnelState.status.value as TunnelStatus.Failed).reason
+                expect(reason.code != DiagCode.TUN_ESTABLISH_FAILED) { "без VPN отказ — TUN: $reason" }
+                expect(DeviceLog.memory.snapshot().none { it !in before && it.event == "tunnel_up" }) { "без VPN поднят TUN" }
+                prepared.port
+            } finally {
+                act.d.main { service.destroy() }
             }
-            act.d.waitUntil("попытка закончилась", 60_000) { TunnelState.status.value is TunnelStatus.Failed }
-            val reason = (TunnelState.status.value as TunnelStatus.Failed).reason
-            expect(reason.code != DiagCode.TUN_ESTABLISH_FAILED) { "без VPN отказ — TUN: $reason" }
-            expect(DeviceLog.memory.snapshot().none { it.event == "tunnel_up" }) { "без VPN поднят TUN" }
-            act.d.main { service.destroy() }
 
             // Экран прокси: адрес, порт, логин и пароль; выключение — снова через VPN.
             act.waitFor(a, c.getString(R.string.local_proxy_row_on, port))
