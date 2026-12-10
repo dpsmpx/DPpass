@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.connection
 
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
@@ -138,5 +139,100 @@ class PersonalVpnRendezvousFlowTest {
         val restored = assertNotNull(recovery.next(false))
         assertTrue(recovery.complete(restored, authenticated = true))
         assertEquals(PersonalVpnRecoveryPlan.State.CONNECTED, recovery.state)
+    }
+
+    private fun verifiedAssignment(): PersonalVpnRendezvous.VerifiedAssignment {
+        assertTrue(manager.approveLocal(client.publicKey).isSuccess)
+        val challenge = begin()
+        return assertNotNull(challenge.complete(assertNotNull(answer(challenge.wire()).valueOrNull())).valueOrNull())
+    }
+
+    @Test
+    fun rollbackBeforeDirectAdmissionRetiresPlan() {
+        var time = 100L
+        val recovery = PersonalVpnRecoveryPlan(old, Clock { time })
+        assertTrue(recovery.refresh(verifiedAssignment()))
+        time = 99
+        assertNull(recovery.next(true))
+        assertEquals(PersonalVpnRecoveryPlan.State.UNREACHABLE, recovery.state)
+        time = 200
+        assertNull(recovery.next(true))
+    }
+
+    @Test
+    fun rollbackRejectsAuthenticatedCompletion() {
+        var time = 100L
+        val recovery = PersonalVpnRecoveryPlan(old, Clock { time })
+        assertTrue(recovery.refresh(verifiedAssignment()))
+        val attempt = assertNotNull(recovery.next(false))
+        time = 99
+        assertFalse(recovery.complete(attempt, true))
+        assertEquals(PersonalVpnRecoveryPlan.State.UNREACHABLE, recovery.state)
+        time = 100
+        assertFalse(recovery.complete(attempt, true))
+    }
+
+    @Test
+    fun rollbackDuringBackoffCannotAdmitAnotherAttempt() {
+        var time = 100L
+        val recovery = PersonalVpnRecoveryPlan(old, Clock { time })
+        assertTrue(recovery.refresh(verifiedAssignment()))
+        assertTrue(recovery.complete(assertNotNull(recovery.next(false)), false))
+        assertNull(recovery.next(false))
+        time = 99
+        assertNull(recovery.next(false))
+        time = 10_000
+        assertNull(recovery.next(true))
+        assertEquals(PersonalVpnRecoveryPlan.State.UNREACHABLE, recovery.state)
+    }
+
+    @Test
+    fun clockRetirementRequiresExplicitNetworkChange() {
+        var time = 100L
+        val recovery = PersonalVpnRecoveryPlan(old, Clock { time })
+        val verified = verifiedAssignment()
+        assertTrue(recovery.refresh(verified))
+        time = 99
+        assertNull(recovery.next(true))
+        recovery.networkChanged()
+        assertEquals(PersonalVpnRecoveryPlan.State.UNREACHABLE, recovery.state)
+        time = 100
+        assertFalse(recovery.refresh(verified))
+        recovery.networkChanged()
+        assertEquals(PersonalVpnRecoveryPlan.State.WAITING_ASSIGNMENT, recovery.state)
+        assertFalse(recovery.refresh(verified))
+    }
+
+    @Test
+    fun backoffNearLongMaximumDoesNotWrapIntoImmediateRetry() {
+        var time = Long.MAX_VALUE - 500
+        val recovery = PersonalVpnRecoveryPlan(old, Clock { time })
+        assertTrue(recovery.refresh(verifiedAssignment()))
+        assertTrue(recovery.complete(assertNotNull(recovery.next(false)), false))
+        assertNull(recovery.next(false))
+        time = Long.MAX_VALUE
+        assertNull(recovery.next(false))
+        assertEquals(PersonalVpnRecoveryPlan.State.BACKOFF, recovery.state)
+        time = Long.MIN_VALUE
+        assertNull(recovery.next(false))
+        assertEquals(PersonalVpnRecoveryPlan.State.UNREACHABLE, recovery.state)
+    }
+
+    @Test
+    fun backoffUsesExactElapsedBoundary() {
+        var time = 100L
+        val recovery = PersonalVpnRecoveryPlan(old, Clock { time })
+        assertTrue(recovery.refresh(verifiedAssignment()))
+        assertTrue(recovery.complete(assertNotNull(recovery.next(false)), false))
+        assertNull(recovery.next(false))
+        time = 1_099
+        assertNull(recovery.next(false))
+        time = 1_100
+        assertTrue(recovery.complete(assertNotNull(recovery.next(false)), false))
+        assertNull(recovery.next(false))
+        time = 5_099
+        assertNull(recovery.next(false))
+        time = 5_100
+        assertNotNull(recovery.next(false))
     }
 }

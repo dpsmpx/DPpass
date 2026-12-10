@@ -20,7 +20,10 @@ class PersonalVpnRecoveryPlan(
     private var generation = 0L
     private var assignment = pinned
     private var attempts = 0
-    private var nextAt = 0L
+    private var backoffStarted = 0L
+    private var backoffMillis = 0L
+    private var lastTime = clock.nowMillis()
+    private var clockRetired = false
     private var current: Attempt? = null
     private var lastVerified: PersonalVpnRendezvous.VerifiedAssignment? = null
     private var earliestIssued = Long.MIN_VALUE
@@ -31,6 +34,7 @@ class PersonalVpnRecoveryPlan(
     /** New authenticated assignment after network change. Do not retry
      * old endpoint or mutate identity. Relay permission is explicit. */
     @Synchronized fun refresh(verified: PersonalVpnRendezvous.VerifiedAssignment): Boolean {
+        if (checkedTime() == null) return false
         val updated = verified.assignment
         if (!verified.fresh() || verified === lastVerified || !verified.issuedAtOrAfter(earliestIssued) ||
             verified.previous != assignment || updated.copy(endpoint = pinned.endpoint, port = pinned.port) != pinned
@@ -47,13 +51,19 @@ class PersonalVpnRecoveryPlan(
     }
 
     @Synchronized fun next(relayAvailable: Boolean): Attempt? {
+        val now = checkedTime() ?: return null
         if (current != null) return null
         if (state == State.BACKOFF) {
-            if (clock.nowMillis() < nextAt) return null
+            val elapsed = now - backoffStarted
+            if (elapsed < 0) {
+                retireClock()
+                return null
+            }
+            if (elapsed < backoffMillis) return null
             state = State.DIRECT
         }
         if (state == State.RELAY && !relayAvailable) {
-            failCycle()
+            failCycle(now)
             return null
         }
         val route = when (state) {
@@ -65,6 +75,7 @@ class PersonalVpnRecoveryPlan(
     }
 
     @Synchronized fun complete(attempt: Attempt, authenticated: Boolean): Boolean {
+        val now = checkedTime() ?: return false
         if (current !== attempt) return false
         current = null
         if (authenticated) {
@@ -72,7 +83,7 @@ class PersonalVpnRecoveryPlan(
         } else if (attempt.route == Route.DIRECT) {
             state = State.RELAY
         } else {
-            failCycle()
+            failCycle(now)
         }
         return true
     }
@@ -80,16 +91,41 @@ class PersonalVpnRecoveryPlan(
     @Synchronized fun networkChanged() {
         current = null
         generation++
-        earliestIssued = clock.nowMillis()
+        val now = clock.nowMillis()
+        if (now < lastTime) {
+            retireClock()
+            return
+        }
+        lastTime = now
+        clockRetired = false
+        earliestIssued = now
         state = State.WAITING_ASSIGNMENT
     }
 
-    private fun failCycle() {
+    private fun checkedTime(): Long? {
+        if (clockRetired) return null
+        val now = clock.nowMillis()
+        if (now < lastTime) {
+            retireClock()
+            return null
+        }
+        lastTime = now
+        return now
+    }
+
+    private fun retireClock() {
+        clockRetired = true
+        current = null
+        state = State.UNREACHABLE
+    }
+
+    private fun failCycle(now: Long) {
         attempts++
         if (attempts >= 3) {
             state = State.UNREACHABLE
         } else {
-            nextAt = clock.nowMillis() + if (attempts == 1) 1_000 else 4_000
+            backoffStarted = now
+            backoffMillis = if (attempts == 1) 1_000 else 4_000
             state = State.BACKOFF
         }
     }
