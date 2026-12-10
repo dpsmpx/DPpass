@@ -43,63 +43,73 @@ class PersonalVpnRelayRuntimeOwner private constructor(
     /** Single pump, caller-owned scope. Network loss or cancellation retires
      * the local socket; no stale-network DETACH. Explicit requestStop allows
      * one graceful DETACH on the still-current generation. */
-    suspend fun pump(): PersonalVpnRelaySession.Cleanup = withContext(Dispatchers.IO) {
-        if (!pumping.compareAndSet(false, true)) return@withContext PersonalVpnRelaySession.Cleanup.ALREADY_CLOSED
-        try {
-            var local: PersonalVpnRelaySession? = null
-            for (sample in 0 until 400) {
-                currentCoroutineContext().ensureActive()
-                if (current()) {
-                    val socket = handoff.takeSocket()
-                    if (socket != null) {
-                        // takeSocket transfers ownership; even a throwing callback must not leak it.
-                        try {
-                            local = PersonalVpnRelaySession.startAttached(socket, transport, physicalCurrent)
-                        } finally {
-                            if (local == null) socket.close()
-                        }
-                        if (local == null) return@withContext PersonalVpnRelaySession.Cleanup.UNCONFIRMED
-                        session = local
-                        if (retired.get() || !physicalCurrent()) {
-                            local.invalidate()
-                            return@withContext PersonalVpnRelaySession.Cleanup.UNCONFIRMED
-                        }
-                    }
-                }
-                if (local != null || !current()) break
-                delay(25)
-            }
-            val active = local
-            if (active == null) {
-                // No native source arrived. Graceful retirement is still
-                // possible, because ATTACH was confirmed before startup.
-                currentCoroutineContext().ensureActive()
-                if (stopRequested.get() && !retired.get() && physicalCurrent()) {
-                    handoff.close()
-                    currentCoroutineContext().ensureActive()
-                    if (!physicalCurrent()) return@withContext PersonalVpnRelaySession.Cleanup.UNCONFIRMED
-                    val reply = try { transport.exchange(Kind.DETACH, ByteArray(0)) } catch (_: IOException) { null }
-                    return@withContext if (physicalCurrent() && reply?.kind == Kind.ACCEPTED && reply.payload.isEmpty()) {
-                        PersonalVpnRelaySession.Cleanup.CONFIRMED
-                    } else {
-                        PersonalVpnRelaySession.Cleanup.UNCONFIRMED
-                    }
-                }
-                return@withContext PersonalVpnRelaySession.Cleanup.UNCONFIRMED
-            }
-            while (current()) {
-                currentCoroutineContext().ensureActive()
-                if (active.step().state != PersonalVpnRelaySession.State.ACTIVE) break
-            }
-            currentCoroutineContext().ensureActive()
-            if (stopRequested.get() && !retired.get() && physicalCurrent()) {
-                currentCoroutineContext().ensureActive()
-                active.stop()
-            } else {
-                PersonalVpnRelaySession.Cleanup.UNCONFIRMED
-            }
+    suspend fun pump(): PersonalVpnRelaySession.Cleanup {
+        if (!pumping.compareAndSet(false, true)) return PersonalVpnRelaySession.Cleanup.ALREADY_CLOSED
+        // Claim and cleanup surround dispatch: cancellation before IO entry must
+        // release the reserved socket too. Duplicate callers never own cleanup.
+        return try {
+            withContext(Dispatchers.IO) { pumpOwned() }
         } finally {
             close()
+        }
+    }
+
+    private suspend fun pumpOwned(): PersonalVpnRelaySession.Cleanup {
+        var local: PersonalVpnRelaySession? = null
+        for (sample in 0 until 400) {
+            currentCoroutineContext().ensureActive()
+            if (current()) {
+                val socket = handoff.takeSocket()
+                if (socket != null) {
+                    // takeSocket transfers ownership; even a throwing callback must not leak it.
+                    try {
+                        local = PersonalVpnRelaySession.startAttached(socket, transport, physicalCurrent)
+                    } finally {
+                        if (local == null) socket.close()
+                    }
+                    if (local == null) return PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+                    session = local
+                    if (retired.get() || !physicalCurrent()) {
+                        local.invalidate()
+                        return PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+                    }
+                }
+            }
+            if (local != null || !current()) break
+            delay(25)
+        }
+        val active = local
+        if (active == null) {
+            // No native source arrived. Graceful retirement is still
+            // possible, because ATTACH was confirmed before startup.
+            currentCoroutineContext().ensureActive()
+            if (stopRequested.get() && !retired.get() && physicalCurrent()) {
+                handoff.close()
+                currentCoroutineContext().ensureActive()
+                if (!physicalCurrent()) return PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+                currentCoroutineContext().ensureActive()
+                val reply = try { transport.exchange(Kind.DETACH, ByteArray(0)) } catch (_: IOException) { null }
+                currentCoroutineContext().ensureActive()
+                return if (physicalCurrent() && reply?.kind == Kind.ACCEPTED && reply.payload.isEmpty()) {
+                    PersonalVpnRelaySession.Cleanup.CONFIRMED
+                } else {
+                    PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+                }
+            }
+            return PersonalVpnRelaySession.Cleanup.UNCONFIRMED
+        }
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (!current()) break
+            currentCoroutineContext().ensureActive()
+            if (active.step().state != PersonalVpnRelaySession.State.ACTIVE) break
+        }
+        currentCoroutineContext().ensureActive()
+        return if (stopRequested.get() && !retired.get() && physicalCurrent()) {
+            currentCoroutineContext().ensureActive()
+            active.stop()
+        } else {
+            PersonalVpnRelaySession.Cleanup.UNCONFIRMED
         }
     }
 

@@ -132,7 +132,11 @@ class PersonalVpnRelaySession private constructor(
             attach: Boolean, localAddress: InetAddress? = null,
         ): PersonalVpnRelaySession? {
             val invalid = AtomicBoolean(false)
-            fun live() = !invalid.get() && current() && !invalid.get()
+            fun live(): Boolean {
+                if (invalid.get()) return false
+                if (!current()) invalid.set(true)
+                return !invalid.get()
+            }
             if (!live()) return null
             val localPort = socket.localPort
             val exchange: (Kind, ByteArray) -> PersonalVpnRelayFrames.Frame? = { kind, payload ->
@@ -152,7 +156,7 @@ class PersonalVpnRelaySession private constructor(
             var retained = false
             try {
                 if (!live() || (attach && !transport.attach()) || !live()) return null
-                val session = PersonalVpnRelaySession(adapter, transport, current, invalid, localPort)
+                val session = PersonalVpnRelaySession(adapter, transport, ::live, invalid, localPort)
                 retained = true
                 return session
             } catch (_: IOException) {

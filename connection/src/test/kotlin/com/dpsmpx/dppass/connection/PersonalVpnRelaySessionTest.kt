@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -217,6 +218,69 @@ class PersonalVpnRelaySessionTest {
                     assertEquals(listOf(Kind.DETACH), transport.operations)
                     assertTrue(socket.isClosed)
                 }
+            }
+        }
+    }
+
+    @Test
+    fun transientPhysicalLossDuringExchangePermanentlyRetiresSession() {
+        for (operation in listOf(Kind.SEND, Kind.RECEIVE, Kind.SEND_RECEIVE, Kind.BATCH)) {
+            udp().use { peer ->
+                udp().use { socket ->
+                    connect(peer, socket)
+                    val operations = mutableListOf<Kind>()
+                    var failNextCheck = false
+                    var checks = 0
+                    val transport = object : PersonalVpnRelaySession.Transport {
+                        override val duplex = operation == Kind.SEND_RECEIVE
+                        override val batching = operation == Kind.BATCH
+                        override fun attach() = true
+                        override fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? {
+                            operations.add(kind)
+                            assertEquals(operation, kind)
+                            failNextCheck = true
+                            return frame(Kind.UNAVAILABLE)
+                        }
+                    }
+                    val session = assertNotNull(
+                        PersonalVpnRelaySession.start(socket, transport) {
+                            checks++
+                            if (failNextCheck) {
+                                failNextCheck = false
+                                false
+                            } else {
+                                true
+                            }
+                        },
+                    )
+                    session.use {
+                        if (operation != Kind.RECEIVE) {
+                            val packet = ByteArray(64)
+                            peer.send(DatagramPacket(packet, packet.size, loop, socket.localPort))
+                        }
+                        assertEquals(State.STALE, session.step().state, operation.name)
+                        assertTrue(socket.isClosed)
+                        val retiredChecks = checks
+                        assertEquals(State.STALE, session.step().state)
+                        assertEquals(Cleanup.ALREADY_CLOSED, session.stop())
+                        assertEquals(retiredChecks, checks)
+                        assertEquals(listOf(operation), operations)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun rejectedInitialAdmissionLeavesSocketWithCaller() {
+        udp().use { peer ->
+            udp().use { socket ->
+                connect(peer, socket)
+                val transport = Fake { _, _ -> error("stale exchange") }
+                assertNull(PersonalVpnRelaySession.start(socket, transport) { false })
+                assertFalse(socket.isClosed)
+                assertEquals(0, transport.attaches)
+                assertTrue(transport.operations.isEmpty())
             }
         }
     }

@@ -2,8 +2,11 @@ package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
 import com.dpsmpx.dppass.engine.SocketProtector
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.net.DatagramPacket
@@ -260,6 +263,60 @@ class PersonalVpnRelayRuntimeOwnerTest {
             assertEquals(PersonalVpnRelaySession.Cleanup.UNCONFIRMED, owner.pump())
             assertEquals(PersonalVpnRelaySession.Cleanup.ALREADY_CLOSED, owner.pump())
             assertEquals(1, transport.detaches.get())
+        }
+    }
+
+    @Test
+    fun cancelledFirstPumpReleasesReservedPortWithoutRemoteCleanup() = runBlocking {
+        for (bind in listOf(false, true)) {
+            val transport = CleanupTransport { error("cancelled exchange") }
+            val owner = assertNotNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }) { true })
+            owner.use {
+                val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+                DatagramSocket(InetSocketAddress(loop, 0)).use { peer ->
+                    if (bind) {
+                        assertTrue(owner.claimRuntime())
+                        assertTrue(owner.relaySocketBound(peer.localPort))
+                    }
+                    val job = launch(start = CoroutineStart.UNDISPATCHED) {
+                        cancel()
+                        owner.pump()
+                    }
+                    job.join()
+                    assertTrue(job.isCancelled)
+                    assertFalse(owner.current())
+                    DatagramSocket(InetSocketAddress(loop, owner.relayPort)).use {
+                        assertEquals(owner.relayPort, it.localPort)
+                    }
+                    assertEquals(PersonalVpnRelaySession.Cleanup.ALREADY_CLOSED, owner.pump())
+                    assertEquals(0, transport.detaches.get())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun duplicatePumpDoesNotRetireFirstOwner() = runBlocking {
+        val transport = CleanupTransport { reply(Kind.ACCEPTED) }
+        val owner = assertNotNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }) { true })
+        owner.use {
+            val first = async(start = CoroutineStart.UNDISPATCHED) { owner.pump() }
+            try {
+                assertEquals(PersonalVpnRelaySession.Cleanup.ALREADY_CLOSED, owner.pump())
+                assertTrue(owner.current())
+                val duplicate = launch(start = CoroutineStart.UNDISPATCHED) {
+                    cancel()
+                    owner.pump()
+                }
+                duplicate.join()
+                assertTrue(owner.current())
+                owner.requestStop()
+                assertEquals(PersonalVpnRelaySession.Cleanup.CONFIRMED, withTimeout(3_000) { first.await() })
+                assertEquals(1, transport.detaches.get())
+            } finally {
+                owner.close()
+                first.cancel()
+            }
         }
     }
 }
