@@ -32,7 +32,7 @@ class PersonalVpnRelayRuntimeOwner private constructor(
 
     internal fun current(): Boolean = !retired.get() && !stopRequested.get() && physicalCurrent() && !retired.get() && !stopRequested.get()
     internal fun claimRuntime(): Boolean = current() && claimed.compareAndSet(false, true) && current()
-    internal fun ready(): Boolean = current() && session?.runtimeCurrent() == true
+    internal fun ready(): Boolean = current() && session?.runtimeCurrent() == true && current()
 
     /** Local transport liveness only; never a WireGuard authentication proof. */
     fun isReady(): Boolean = ready()

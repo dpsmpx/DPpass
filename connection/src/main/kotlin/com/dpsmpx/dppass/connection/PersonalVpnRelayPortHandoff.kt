@@ -25,13 +25,13 @@ class PersonalVpnRelayPortHandoff private constructor(
     private var closed = false
 
     @Synchronized override fun protect(socketFd: Int): Boolean =
-        !closed && current() && protection.protect(socketFd) && current()
+        !closed && current() && !closed && protection.protect(socketFd) && current() && !closed
 
     @Synchronized override fun relaySocketBound(sourcePort: Int): Boolean {
-        if (closed || bound || !current() || sourcePort !in 1024..65535 || sourcePort == relayPort) return false
+        if (closed || bound || sourcePort !in 1024..65535 || sourcePort == relayPort || !current() || closed || bound) return false
         return try {
             socket.connect(InetSocketAddress(LOOP, sourcePort))
-            if (!socket.isConnected || !current()) {
+            if (!socket.isConnected || !current() || closed || socket.isClosed) {
                 close()
                 false
             } else {
@@ -46,7 +46,7 @@ class PersonalVpnRelayPortHandoff private constructor(
 
     /** Ownership transfers exactly once. Caller owns close thereafter. */
     @Synchronized fun takeSocket(): DatagramSocket? {
-        if (closed || taken || !bound || !current()) return null
+        if (closed || taken || !bound || !current() || closed || taken || socket.isClosed) return null
         taken = true
         return socket
     }
@@ -63,11 +63,12 @@ class PersonalVpnRelayPortHandoff private constructor(
             if (!current()) return null
             return try {
                 val socket = DatagramSocket(InetSocketAddress(LOOP, 0))
-                if (socket.localPort < 1024 || !current()) {
-                    socket.close()
-                    null
-                } else {
-                    PersonalVpnRelayPortHandoff(socket, protection, current)
+                var retained = false
+                try {
+                    if (socket.localPort < 1024 || !current()) return null
+                    PersonalVpnRelayPortHandoff(socket, protection, current).also { retained = true }
+                } finally {
+                    if (!retained) socket.close()
                 }
             } catch (_: SocketException) {
                 null

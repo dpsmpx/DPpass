@@ -55,4 +55,50 @@ class PersonalVpnRelayPortHandoffTest {
         assertFalse(h.relaySocketBound(43123))
         DatagramSocket(InetSocketAddress(loop, h.relayPort)).use { assertEquals(h.relayPort, it.localPort) }
     }
+
+    @Test
+    fun reentrantCloseDuringProtectionCannotReportSuccess() {
+        lateinit var handoff: PersonalVpnRelayPortHandoff
+        handoff = assertNotNull(
+            PersonalVpnRelayPortHandoff.create(SocketProtector { handoff.close(); true }) { true },
+        )
+        handoff.use {
+            assertFalse(handoff.protect(42))
+            assertNull(handoff.takeSocket())
+        }
+    }
+
+    @Test
+    fun reentrantCloseDuringPortCheckCannotBindClosedSocket() {
+        var callback: () -> Unit = {}
+        val handoff = assertNotNull(
+            PersonalVpnRelayPortHandoff.create(SocketProtector { true }) {
+                callback()
+                true
+            },
+        )
+        handoff.use {
+            callback = handoff::close
+            assertFalse(handoff.relaySocketBound(43123))
+            assertNull(handoff.takeSocket())
+        }
+    }
+
+    @Test
+    fun reentrantCloseDuringTransferCannotReturnClosedSocket() {
+        DatagramSocket(InetSocketAddress(loop, 0)).use { peer ->
+            var callback: () -> Unit = {}
+            val handoff = assertNotNull(
+                PersonalVpnRelayPortHandoff.create(SocketProtector { true }) {
+                    callback()
+                    true
+                },
+            )
+            handoff.use {
+                assertTrue(handoff.relaySocketBound(peer.localPort))
+                callback = handoff::close
+                assertNull(handoff.takeSocket())
+            }
+        }
+    }
 }

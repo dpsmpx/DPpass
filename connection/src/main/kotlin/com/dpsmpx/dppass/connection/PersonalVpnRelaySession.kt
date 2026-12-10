@@ -43,7 +43,7 @@ class PersonalVpnRelaySession private constructor(
     private val claimed = AtomicBoolean(false)
     val state: State get() = status.get()
 
-    private fun live(): Boolean = !invalid.get() && current()
+    private fun live(): Boolean = !invalid.get() && current() && !invalid.get()
 
     private fun checkCurrent(): Boolean {
         if (state != State.ACTIVE) return false
@@ -106,7 +106,7 @@ class PersonalVpnRelaySession private constructor(
         adapter.close()
         if (!live()) return Cleanup.UNCONFIRMED
         val reply = try { transport.exchange(Kind.DETACH, ByteArray(0)) } catch (_: IOException) { null }
-        return if (live() && reply?.kind == Kind.ACCEPTED) Cleanup.CONFIRMED else Cleanup.UNCONFIRMED
+        return if (live() && reply?.kind == Kind.ACCEPTED && reply.payload.isEmpty()) Cleanup.CONFIRMED else Cleanup.UNCONFIRMED
     }
 
     /** Nonblocking local retirement only; remote cleanup is explicit stop. */
@@ -132,7 +132,7 @@ class PersonalVpnRelaySession private constructor(
             attach: Boolean, localAddress: InetAddress? = null,
         ): PersonalVpnRelaySession? {
             val invalid = AtomicBoolean(false)
-            fun live() = !invalid.get() && current()
+            fun live() = !invalid.get() && current() && !invalid.get()
             if (!live()) return null
             val localPort = socket.localPort
             val exchange: (Kind, ByteArray) -> PersonalVpnRelayFrames.Frame? = { kind, payload ->

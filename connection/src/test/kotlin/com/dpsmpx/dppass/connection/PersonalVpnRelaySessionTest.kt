@@ -182,4 +182,42 @@ class PersonalVpnRelaySessionTest {
             }
         }
     }
+
+    @Test
+    fun malformedAcceptedDetachDoesNotConfirmCleanup() {
+        udp().use { peer ->
+            udp().use { socket ->
+                connect(peer, socket)
+                val transport = Fake { _, _ -> PersonalVpnRelayFrames.Frame(Kind.ACCEPTED, byteArrayOf(1)) }
+                val session = assertNotNull(PersonalVpnRelaySession.start(socket, transport) { true })
+                session.use {
+                    assertEquals(Cleanup.UNCONFIRMED, session.stop())
+                    assertEquals(Cleanup.ALREADY_CLOSED, session.stop())
+                    assertEquals(listOf(Kind.DETACH), transport.operations)
+                    assertTrue(socket.isClosed)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun invalidatedDuringDetachCannotConfirmCleanup() {
+        udp().use { peer ->
+            udp().use { socket ->
+                connect(peer, socket)
+                lateinit var session: PersonalVpnRelaySession
+                val transport = Fake { _, _ ->
+                    session.invalidate()
+                    frame(Kind.ACCEPTED)
+                }
+                session = assertNotNull(PersonalVpnRelaySession.start(socket, transport) { true })
+                session.use {
+                    assertEquals(Cleanup.UNCONFIRMED, session.stop())
+                    assertEquals(Cleanup.ALREADY_CLOSED, session.stop())
+                    assertEquals(listOf(Kind.DETACH), transport.operations)
+                    assertTrue(socket.isClosed)
+                }
+            }
+        }
+    }
 }
