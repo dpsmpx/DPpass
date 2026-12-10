@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.connection
 
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Secret
@@ -132,6 +133,95 @@ class PersonalVpnRendezvousCycleTest {
             ownerStep()
         }
         assertFalse(revoked.refresh(session(grant)).isSuccess)
+        assertEquals(old, pairs.load().valueOrNull()?.assignment)
+    }
+
+    @Test
+    fun lostOwnershipDuringSubmitPreventsReceiveAndCleanup() = runBlocking {
+        pair()
+        var active = true
+        val calls = mutableListOf<String>()
+        val counting = PersonalVpnRendezvousBrokerSession { path, body ->
+            calls += path
+            api.post(path, grant, body).also { active = false }
+        }
+        val cycle = PersonalVpnRendezvousCycle(pairs, clock) { error("unexpected wait") }
+        val result = cycle.refreshGuarded(counting, { active }, pairs::refresh)
+        assertFalse(result.isSuccess)
+        assertEquals(listOf("/v1/submit"), calls)
+        assertEquals(old, pairs.load().valueOrNull()?.assignment)
+    }
+
+    @Test
+    fun lostOwnershipDuringReceiveCannotPublishVerifiedAssignment() = runBlocking {
+        pair()
+        var active = true
+        val calls = mutableListOf<String>()
+        val counting = PersonalVpnRendezvousBrokerSession { path, body ->
+            calls += path
+            if (path == "/v1/receive") {
+                assertEquals(PersonalVpnRendezvousOwnerStep.Result.ANSWERED, ownerStep())
+                active = false
+            }
+            api.post(path, grant, body)
+        }
+        val cycle = PersonalVpnRendezvousCycle(pairs, clock) { error("unexpected wait") }
+        val result = cycle.refreshGuarded(counting, { active }) { _, _ -> error("stale commit") }
+        assertFalse(result.isSuccess)
+        assertEquals(listOf("/v1/submit", "/v1/receive"), calls)
+        assertEquals(old, pairs.load().valueOrNull()?.assignment)
+    }
+
+    @Test
+    fun budgetExpiryInsideOwnerCheckPreventsSubmit() = runBlocking {
+        pair()
+        var checks = 0
+        val counting = PersonalVpnRendezvousBrokerSession { _, _ -> error("unexpected I/O") }
+        val cycle = PersonalVpnRendezvousCycle(pairs, clock) { error("unexpected wait") }
+        val result = cycle.refreshGuarded(
+            counting,
+            {
+                if (++checks == 2) clock.advance(PersonalVpnRendezvousCycle.BUDGET_MS)
+                true
+            },
+            pairs::refresh,
+        )
+        assertFalse(result.isSuccess)
+        assertEquals(old, pairs.load().valueOrNull()?.assignment)
+    }
+
+    @Test
+    fun clockRollbackAfterReceiveRetiresCycleWithoutCleanup() = runBlocking {
+        pair()
+        var time = 10_000L
+        val calls = mutableListOf<String>()
+        val counting = PersonalVpnRendezvousBrokerSession { path, body ->
+            calls += path
+            if (path == "/v1/receive") time--
+            api.post(path, grant, body)
+        }
+        val cycle = PersonalVpnRendezvousCycle(pairs, Clock { time }) { error("unexpected wait") }
+        assertFalse(cycle.refresh(counting).isSuccess)
+        assertEquals(listOf("/v1/submit", "/v1/receive"), calls)
+        assertEquals(old, pairs.load().valueOrNull()?.assignment)
+    }
+
+    @Test
+    fun cancellationDuringOwnerCheckPreventsSubmit() = runBlocking {
+        pair()
+        var checks = 0
+        val counting = PersonalVpnRendezvousBrokerSession { _, _ -> error("unexpected I/O") }
+        val cycle = PersonalVpnRendezvousCycle(pairs, clock)
+        assertFailsWith<CancellationException> {
+            cycle.refreshGuarded(
+                counting,
+                {
+                    if (++checks == 2) throw CancellationException("fixture cancellation")
+                    true
+                },
+                pairs::refresh,
+            )
+        }
         assertEquals(old, pairs.load().valueOrNull()?.assignment)
     }
 }
