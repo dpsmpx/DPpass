@@ -53,8 +53,8 @@ class PersonalVpnRelayRuntimeOwner private constructor(
                     val socket = handoff.takeSocket()
                     if (socket != null) {
                         // takeSocket transfers ownership; even a throwing callback must not leak it.
-                        local = try {
-                            PersonalVpnRelaySession.startAttached(socket, transport, physicalCurrent)
+                        try {
+                            local = PersonalVpnRelaySession.startAttached(socket, transport, physicalCurrent)
                         } finally {
                             if (local == null) socket.close()
                         }
