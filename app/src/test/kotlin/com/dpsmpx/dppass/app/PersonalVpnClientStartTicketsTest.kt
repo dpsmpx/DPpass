@@ -4,6 +4,7 @@ import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -30,7 +31,9 @@ class PersonalVpnClientStartTicketsTest {
         val accepted = assertNotNull(tickets.issue(fresh, idle))
         assertNull(tickets.take(accepted, replacement))
         assertNull(tickets.take(accepted, idle))
-        val next = assertNotNull(tickets.issue(fresh, idle))
+        assertNull(tickets.issue(fresh, idle))
+        val renewed = PersonalVpnClientStartTickets.Confirmation(request, idle, time)
+        val next = assertNotNull(tickets.issue(renewed, idle))
         assertEquals(request, tickets.take(next, idle))
     }
 
@@ -181,5 +184,100 @@ class PersonalVpnClientStartTicketsTest {
         val third = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Request(assignment), time))
         tickets.clear()
         assertNull(tickets.take(third))
+    }
+
+    @Test
+    fun consumedConfirmationCannotIssueAfterSuccessfulTake() {
+        val tickets = PersonalVpnClientStartTickets { 0 }
+        val request = PersonalVpnClientStartTickets.Request(assignment)
+        val confirmation = PersonalVpnClientStartTickets.Confirmation(request, idle, 0)
+        val id = assertNotNull(tickets.issue(confirmation, idle))
+        assertEquals(request, tickets.take(id, idle))
+        assertFalse(confirmation.current(idle, 0))
+        assertNull(tickets.issue(confirmation, idle))
+    }
+
+    @Test
+    fun discardedTicketRequiresNewConfirmation() {
+        val tickets = PersonalVpnClientStartTickets { 0 }
+        val request = PersonalVpnClientStartTickets.Request(assignment)
+        val confirmation = PersonalVpnClientStartTickets.Confirmation(request, idle, 0)
+        val id = assertNotNull(tickets.issue(confirmation, idle))
+        tickets.discard(id)
+        assertNull(tickets.take(id, idle))
+        assertNull(tickets.issue(confirmation, idle))
+        assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Confirmation(request, idle, 0), idle))
+    }
+
+    @Test
+    fun clearDoesNotRestoreConsumedConfirmation() {
+        val tickets = PersonalVpnClientStartTickets { 0 }
+        val request = PersonalVpnClientStartTickets.Request(assignment)
+        val confirmation = PersonalVpnClientStartTickets.Confirmation(request, idle, 0)
+        val id = assertNotNull(tickets.issue(confirmation, idle))
+        tickets.clear()
+        assertNull(tickets.take(id, idle))
+        assertNull(tickets.issue(confirmation, idle))
+    }
+
+    @Test
+    fun oneConfirmationCannotBeIssuedByTwoOwners() {
+        val first = PersonalVpnClientStartTickets { 0 }
+        val second = PersonalVpnClientStartTickets { 0 }
+        val request = PersonalVpnClientStartTickets.Request(assignment)
+        val confirmation = PersonalVpnClientStartTickets.Confirmation(request, idle, 0)
+        assertNotNull(first.issue(confirmation, idle))
+        assertNull(second.issue(confirmation, idle))
+    }
+
+    @Test
+    fun occupiedTicketDoesNotConsumeUnissuedConfirmation() {
+        val tickets = PersonalVpnClientStartTickets { 0 }
+        val request = PersonalVpnClientStartTickets.Request(assignment)
+        val first = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Confirmation(request, idle, 0), idle))
+        val next = PersonalVpnClientStartTickets.Confirmation(request, idle, 0)
+        assertNull(tickets.issue(next, idle))
+        assertEquals(request, tickets.take(first, idle))
+        assertNotNull(tickets.issue(next, idle))
+    }
+
+    @Test
+    fun issueReadsClockOnceAndDoesNotExtendDeadline() {
+        var time = 29_999L
+        var reads = 0
+        val tickets = PersonalVpnClientStartTickets { reads++; time }
+        val request = PersonalVpnClientStartTickets.Request(assignment)
+        val confirmation = PersonalVpnClientStartTickets.Confirmation(request, idle, 0)
+        val id = assertNotNull(tickets.issue(confirmation, idle))
+        assertEquals(1, reads)
+        time++
+        assertNull(tickets.take(id, idle))
+        assertEquals(2, reads)
+        assertNull(tickets.issue(confirmation, idle))
+    }
+
+    @Test
+    fun staleRevisionNeverReusesAnIssuedConfirmation() {
+        val tickets = PersonalVpnClientStartTickets { 0 }
+        val request = PersonalVpnClientStartTickets.Request(assignment)
+        val confirmation = PersonalVpnClientStartTickets.Confirmation(request, idle, 0)
+        val id = assertNotNull(tickets.issue(confirmation, idle))
+        assertNull(tickets.take(id, idle.copy(revision = 2)))
+        assertNull(tickets.issue(confirmation, idle))
+        assertNull(tickets.take(id, idle))
+    }
+
+    @Test
+    fun expiredTicketDoesNotBlockFreshExplicitConfirmation() {
+        var time = 0L
+        val tickets = PersonalVpnClientStartTickets { time }
+        val request = PersonalVpnClientStartTickets.Request(assignment)
+        val old = PersonalVpnClientStartTickets.Confirmation(request, idle, time)
+        val oldId = assertNotNull(tickets.issue(old, idle))
+        time = PersonalVpnClientStartTickets.CONFIRMATION_TTL_MS
+        val fresh = PersonalVpnClientStartTickets.Confirmation(request, idle, time)
+        val newId = assertNotNull(tickets.issue(fresh, idle))
+        assertNull(tickets.take(oldId, idle))
+        assertEquals(request, tickets.take(newId, idle))
     }
 }

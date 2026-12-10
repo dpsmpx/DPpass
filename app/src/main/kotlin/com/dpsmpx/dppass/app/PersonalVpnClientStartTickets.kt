@@ -5,6 +5,7 @@ import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
 import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Process-only, exact confirmed assignment. No key/assignment in Intent. */
 internal class PersonalVpnClientStartTickets(private val now: () -> Long) {
@@ -50,24 +51,30 @@ internal class PersonalVpnClientStartTickets(private val now: () -> Long) {
     /** Confirmation starts before the Android consent dialog, not after it.
      * Returning to an equal-valued Idle state does not renew confirmation. */
     class Confirmation(val request: Request, val snapshot: TunnelState.StatusSnapshot, val issued: Long) {
+        private val consumed = AtomicBoolean(false)
+
         fun current(snapshot: TunnelState.StatusSnapshot, now: Long): Boolean =
-            this.snapshot.status == TunnelStatus.Idle && this.snapshot == snapshot &&
+            !consumed.get() && this.snapshot.status == TunnelStatus.Idle && this.snapshot == snapshot &&
                 validAge(issued, now)
+
+        internal fun consume(snapshot: TunnelState.StatusSnapshot, now: Long): Boolean =
+            current(snapshot, now) && consumed.compareAndSet(false, true)
     }
 
     private class Ticket(val id: String, val issued: Long, val revision: Long, val request: Request)
     private var pending: Ticket? = null
 
     @Synchronized fun issue(confirmation: Confirmation, current: TunnelState.StatusSnapshot): String? {
-        expire()
-        if (pending != null || !confirmation.current(current, now())) return null
+        val time = now()
+        expire(time)
+        if (pending != null || !confirmation.consume(current, time)) return null
         return UUID.randomUUID().toString().also {
             pending = Ticket(it, confirmation.issued, current.revision, confirmation.request)
         }
     }
 
     @Synchronized fun take(id: String?, current: TunnelState.StatusSnapshot): Request? {
-        expire()
+        expire(now())
         val ticket = pending ?: return null
         if (ticket.id != id) return null
         pending = null
@@ -80,9 +87,9 @@ internal class PersonalVpnClientStartTickets(private val now: () -> Long) {
 
     @Synchronized fun clear() { pending = null }
 
-    private fun expire() {
+    private fun expire(time: Long) {
         val ticket = pending ?: return
-        if (!validAge(ticket.issued, now())) pending = null
+        if (!validAge(ticket.issued, time)) pending = null
     }
 
     companion object {
