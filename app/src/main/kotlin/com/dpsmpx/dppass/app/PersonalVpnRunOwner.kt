@@ -54,6 +54,8 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     private val flow = MutableStateFlow(Snapshot(Phase.IDLE))
     val state = flow.asStateFlow()
     private var current: Request? = null
+    class CleanupAttempt internal constructor(val request: Request)
+    private var cleanup: CleanupAttempt? = null
 
     @Synchronized
     fun offer(
@@ -203,7 +205,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     }
 
     @Synchronized fun stopping(r: Request) {
-        if (current === r && flow.value.phase in listOf(Phase.STARTING, Phase.READY, Phase.STOPPING)) {
+        if (current === r && cleanup == null && flow.value.phase in listOf(Phase.STARTING, Phase.READY, Phase.STOPPING)) {
             r.cancelled.set(true)
             r.broker = null
             r.relay = null
@@ -212,7 +214,18 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     }
 
     @Synchronized fun finish(r: Request, cleaned: Boolean, failed: Boolean) {
-        if (current !== r || flow.value.phase !in listOf(Phase.STARTING, Phase.READY, Phase.STOPPING)) return
+        if (current !== r || cleanup != null || flow.value.phase !in listOf(Phase.STARTING, Phase.READY, Phase.STOPPING)) return
+        finishCurrent(r, cleaned, failed)
+    }
+
+    /** Only the exact retry token may publish completion of a retry. */
+    @Synchronized fun finishRetry(attempt: CleanupAttempt, cleaned: Boolean, failed: Boolean) {
+        if (cleanup !== attempt || current !== attempt.request || flow.value.phase != Phase.STOPPING) return
+        cleanup = null
+        finishCurrent(attempt.request, cleaned, failed)
+    }
+
+    private fun finishCurrent(r: Request, cleaned: Boolean, failed: Boolean) {
         r.cancelled.set(true)
         r.broker = null
         r.relay = null
@@ -224,11 +237,13 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         flow.value = Snapshot(if (failed) Phase.FAILED else Phase.IDLE)
     }
 
-    @Synchronized fun retry(id: String?): Request? {
+    @Synchronized fun retry(id: String?): CleanupAttempt? {
         val r = current ?: return null
-        if (r.id != id || flow.value.phase != Phase.CLEANUP_PENDING) return null
-        flow.value = Snapshot(Phase.STOPPING, r.id)
-        return r
+        if (r.id != id || flow.value.phase != Phase.CLEANUP_PENDING || cleanup != null) return null
+        return CleanupAttempt(r).also {
+            cleanup = it
+            flow.value = Snapshot(Phase.STOPPING, r.id)
+        }
     }
 
     @Synchronized fun expirePending() {

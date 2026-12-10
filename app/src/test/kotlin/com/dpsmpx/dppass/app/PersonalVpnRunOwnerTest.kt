@@ -151,7 +151,7 @@ class PersonalVpnRunOwnerTest {
         assertFalse(o.traffic(r, listOf(peer)))
         assertFalse(o.requestRevocation(r.id, 2))
         o.finish(r, cleaned = false, failed = false)
-        assertEquals(r, o.retry(r.id))
+        assertEquals(r, assertNotNull(o.retry(r.id)).request)
         assertEquals(2, r.revokeSlot.get())
     }
 
@@ -177,9 +177,10 @@ class PersonalVpnRunOwnerTest {
         o.finish(r, cleaned = false, failed = true)
         assertEquals(PersonalVpnRunOwner.Phase.CLEANUP_PENDING, o.state.value.phase)
         assertNull(o.offer(51820, "1.1.1.1"))
-        assertEquals(r, o.retry(r.id))
+        val retry = assertNotNull(o.retry(r.id))
+        assertEquals(r, retry.request)
         assertNull(o.retry(r.id))
-        o.finish(r, cleaned = true, failed = false)
+        o.finishRetry(retry, cleaned = true, failed = false)
         assertEquals(PersonalVpnRunOwner.Phase.IDLE, o.state.value.phase)
     }
 
@@ -326,8 +327,9 @@ class PersonalVpnRunOwnerTest {
         owner.finish(run, cleaned = true, failed = false)
         assertEquals(PersonalVpnRunOwner.Phase.CLEANUP_PENDING, owner.state.value.phase)
         assertNull(owner.offer(51820, "1.1.1.1"))
-        assertEquals(run, owner.retry(run.id))
-        owner.finish(run, cleaned = true, failed = false)
+        val retry = assertNotNull(owner.retry(run.id))
+        assertEquals(run, retry.request)
+        owner.finishRetry(retry, cleaned = true, failed = false)
         assertEquals(PersonalVpnRunOwner.Phase.IDLE, owner.state.value.phase)
     }
 
@@ -339,12 +341,14 @@ class PersonalVpnRunOwnerTest {
         owner.finish(run, cleaned = false, failed = true)
         owner.stop(run.id)
         assertEquals(PersonalVpnRunOwner.Phase.CLEANUP_PENDING, owner.state.value.phase)
-        assertEquals(run, owner.retry(run.id))
+        val first = assertNotNull(owner.retry(run.id))
+        assertEquals(run, first.request)
         owner.stop(run.id)
         assertNull(owner.retry(run.id))
-        owner.finish(run, cleaned = false, failed = true)
-        assertEquals(run, owner.retry(run.id))
-        owner.finish(run, cleaned = true, failed = true)
+        owner.finishRetry(first, cleaned = false, failed = true)
+        val second = assertNotNull(owner.retry(run.id))
+        assertEquals(run, second.request)
+        owner.finishRetry(second, cleaned = true, failed = true)
         assertEquals(PersonalVpnRunOwner.Phase.FAILED, owner.state.value.phase)
     }
 
@@ -416,5 +420,80 @@ class PersonalVpnRunOwnerTest {
         assertEquals(listOf(peer), owner.state.value.traffic)
         assertEquals(setOf(2), owner.state.value.activeSlots)
         assertFalse(owner.traffic(run, listOf(peer.copy(uplink = 0))))
+    }
+
+    @Test
+    fun originalWorkerCannotFinishActiveCleanupRetry() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        owner.finish(run, cleaned = false, failed = true)
+        val retry = assertNotNull(owner.retry(run.id))
+        owner.stopping(run)
+        owner.finish(run, cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.STOPPING, owner.state.value.phase)
+        assertNull(owner.offer(51820, "1.1.1.1"))
+        owner.finishRetry(retry, cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.IDLE, owner.state.value.phase)
+    }
+
+    @Test
+    fun oldRetryCannotReleaseNewRetry() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        owner.finish(run, cleaned = false, failed = true)
+        val first = assertNotNull(owner.retry(run.id))
+        owner.finishRetry(first, cleaned = false, failed = true)
+        val second = assertNotNull(owner.retry(run.id))
+        assertTrue(first !== second)
+        owner.finishRetry(first, cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.STOPPING, owner.state.value.phase)
+        assertNull(owner.offer(51820, "1.1.1.1"))
+        owner.finishRetry(second, cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.IDLE, owner.state.value.phase)
+    }
+
+    @Test
+    fun forgedCleanupAttemptCannotReleaseOwner() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        owner.finish(run, cleaned = false, failed = true)
+        val actual = assertNotNull(owner.retry(run.id))
+        owner.finishRetry(PersonalVpnRunOwner.CleanupAttempt(run), cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.STOPPING, owner.state.value.phase)
+        owner.finishRetry(actual, cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.IDLE, owner.state.value.phase)
+    }
+
+    @Test
+    fun completedRetryCannotRetireReplacementRequest() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        owner.finish(run, cleaned = false, failed = true)
+        val retry = assertNotNull(owner.retry(run.id))
+        owner.finishRetry(retry, cleaned = true, failed = false)
+        val next = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(next.id)
+        owner.finishRetry(retry, cleaned = false, failed = true)
+        assertEquals(PersonalVpnRunOwner.Phase.STARTING, owner.state.value.phase)
+        assertEquals(next.id, owner.state.value.id)
+        assertFalse(next.cancelled.get())
+    }
+
+    @Test
+    fun retryCannotStartForWrongIdOrBeforeCleanupPending() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        assertNull(owner.retry(run.id))
+        owner.take(run.id)
+        assertNull(owner.retry(run.id))
+        owner.finish(run, cleaned = false, failed = true)
+        assertNull(owner.retry("wrong"))
+        assertNull(owner.retry(null))
+        assertEquals(PersonalVpnRunOwner.Phase.CLEANUP_PENDING, owner.state.value.phase)
+        assertNotNull(owner.retry(run.id))
     }
 }

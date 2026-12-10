@@ -251,16 +251,21 @@ internal object PersonalVpnProcessHost {
                 failed = true
             } finally {
                 owner.stopping(r)
-                brokerJob?.cancel()
-                relaySession?.invalidate()
-                persistent?.close()
-                withContext(NonCancellable) { relayJob?.cancelAndJoin() }
-                val cleaned = !attempted || stopNative()
-                if (cleaned && lease) {
-                    if (!revokeAfterStop(r)) failed = true
-                    AppGraph.storageRecovery.releasePersonalVpnServer()
+                withContext(NonCancellable) {
+                    brokerJob?.cancel()
+                    relaySession?.invalidate()
+                    persistent?.close()
+                    relayJob?.cancel()
+                    // Both workers must be retired before native teardown or lease release.
+                    brokerJob?.join()
+                    relayJob?.join()
+                    val cleaned = !attempted || stopNative()
+                    if (cleaned && lease) {
+                        if (!revokeAfterStop(r)) failed = true
+                        AppGraph.storageRecovery.releasePersonalVpnServer()
+                    }
+                    owner.finish(r, cleaned, failed)
                 }
-                owner.finish(r, cleaned, failed)
             }
         }
     }
@@ -286,12 +291,14 @@ internal object PersonalVpnProcessHost {
 
     fun stop(id: String?) {
         owner.stop(id)
-        val r = owner.retry(id) ?: return
+        val attempt = owner.retry(id) ?: return
         scope.launch {
-            val cleaned = stopNative()
-            val revoked = if (cleaned) revokeAfterStop(r) else false
-            if (cleaned) AppGraph.storageRecovery.releasePersonalVpnServer()
-            owner.finish(r, cleaned, failed = cleaned && !revoked)
+            withContext(NonCancellable) {
+                val cleaned = stopNative()
+                val revoked = if (cleaned) revokeAfterStop(attempt.request) else false
+                if (cleaned) AppGraph.storageRecovery.releasePersonalVpnServer()
+                owner.finishRetry(attempt, cleaned, failed = cleaned && !revoked)
+            }
         }
     }
 }
