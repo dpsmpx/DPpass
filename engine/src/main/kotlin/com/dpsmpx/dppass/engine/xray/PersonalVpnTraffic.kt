@@ -11,8 +11,7 @@ data class PersonalVpnTraffic(val slot: Int, val uplink: Long, val downlink: Lon
             if (bytes.size !in 19..274 || bytes[0] != 1.toByte()) return null
             val count = bytes[1].toInt() and 255
             if (count !in 1..16 || bytes.size != 2 + count * 17) return null
-            val input = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
-            input.position(2)
+            val input = ByteBuffer.wrap(bytes, 2, bytes.size - 2).order(ByteOrder.BIG_ENDIAN)
             val peers = ArrayList<PersonalVpnTraffic>(count)
             repeat(count) {
                 val slot = input.get().toInt() and 255

@@ -39,6 +39,12 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # Do not share an immutable, incomplete cache with unrelated JVM jobs.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            **/libs.versions.toml
+            .github/workflows/subscription-fetch.yml
       - name: Verify IR and Xray compiler
         run: bash tools/ci/gradle-resolution-retry.sh :routing:test :config:test :engine:test
       - name: Verify subscription fetch and decoding

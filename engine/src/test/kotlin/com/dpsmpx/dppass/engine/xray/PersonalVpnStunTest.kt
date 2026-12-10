@@ -72,4 +72,72 @@ class PersonalVpnStunTest {
         assertTrue(r.carrierRangeObserved)
         assertEquals(PersonalVpnStun.Mapping.INSUFFICIENT_EVIDENCE, r.mapping)
     }
+
+    private fun attribute(type: Int, body: ByteArray): ByteArray =
+        ByteBuffer.allocate(4 + ((body.size + 3) and -4)).putShort(type.toShort()).putShort(body.size.toShort()).put(body).array()
+
+    private fun withAttributes(wire: ByteArray, vararg attrs: ByteArray): ByteArray {
+        val size = attrs.sumOf { it.size }
+        val b = ByteBuffer.allocate(20 + size).put(wire, 0, 20)
+        b.putShort(2, size.toShort())
+        attrs.forEach { b.put(it) }
+        return b.array()
+    }
+
+    @Test
+    fun paddedOptionalAttributeBeforeMappingIsSkipped() {
+        val req = PersonalVpnStun.request()
+        val address = ip(203, 0, 113, 9)
+        val wire = response(req.wire(), address, 43123)
+        val mapping = wire.copyOfRange(20, wire.size)
+        val optional = attribute(0x8022, byteArrayOf(1, 2, 3))
+        assertEquals(InetSocketAddress(address, 43123), req.decode(withAttributes(wire, optional, mapping)))
+    }
+
+    @Test
+    fun optionalAttributeAfterMappingIsSkipped() {
+        val req = PersonalVpnStun.request()
+        val address = ip(203, 0, 113, 9)
+        val wire = response(req.wire(), address, 43123)
+        val mapping = wire.copyOfRange(20, wire.size)
+        assertEquals(InetSocketAddress(address, 43123), req.decode(withAttributes(wire, mapping, attribute(0x8022, byteArrayOf(1)))))
+    }
+
+    @Test
+    fun duplicateMappingIsRejected() {
+        val req = PersonalVpnStun.request()
+        val wire = response(req.wire(), ip(203, 0, 113, 9), 43123)
+        val mapping = wire.copyOfRange(20, wire.size)
+        assertNull(req.decode(withAttributes(wire, mapping, mapping)))
+    }
+
+    @Test
+    fun unknownRequiredAttributeIsRejected() {
+        val req = PersonalVpnStun.request()
+        val wire = response(req.wire(), ip(203, 0, 113, 9), 43123)
+        assertNull(req.decode(withAttributes(wire, attribute(0x000f, byteArrayOf()), wire.copyOfRange(20, wire.size))))
+    }
+
+    @Test
+    fun missingMappingIsRejected() {
+        val req = PersonalVpnStun.request()
+        val wire = response(req.wire(), ip(203, 0, 113, 9), 43123)
+        assertNull(req.decode(withAttributes(wire, attribute(0x8022, byteArrayOf(1)))))
+    }
+
+    @Test
+    fun truncatedAttributeBodyIsRejected() {
+        val req = PersonalVpnStun.request()
+        val wire = response(req.wire(), ip(203, 0, 113, 9), 43123)
+        val truncated = attribute(0x8022, byteArrayOf(1, 2, 3)).copyOf(4)
+        assertNull(req.decode(withAttributes(wire, wire.copyOfRange(20, wire.size), truncated)))
+    }
+
+    @Test
+    fun zeroPortAndUnsupportedFamilyAreRejected() {
+        val req = PersonalVpnStun.request()
+        assertNull(req.decode(response(req.wire(), ip(203, 0, 113, 9), 0)))
+        val wire = response(req.wire(), ip(203, 0, 113, 9), 43123)
+        assertNull(req.decode(wire.copyOf().apply { this[25] = 3 }))
+    }
 }

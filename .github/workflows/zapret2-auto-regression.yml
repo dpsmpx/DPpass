@@ -405,6 +405,14 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # Separate full-check cache from smaller JVM and candidate build jobs.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            **/libs.versions.toml
+            .github/workflows/zapret2-auto-regression.yml
+            tools/dpverify.toml
+            tools/hostcheck/steps.sh
       - uses: actions/setup-go@v5
         with:
           go-version-file: tools/xray/go.mod

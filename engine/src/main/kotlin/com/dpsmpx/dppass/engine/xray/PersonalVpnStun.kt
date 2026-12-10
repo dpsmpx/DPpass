@@ -5,6 +5,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
+import java.nio.Buffer
 import java.nio.ByteBuffer
 import java.security.SecureRandom
 
@@ -21,6 +22,8 @@ object PersonalVpnStun {
         fun decode(response: ByteArray): InetSocketAddress? {
             if (response.size !in 20..MAX) return null
             val b = ByteBuffer.wrap(response)
+            // Buffer.position(int) is available on API 26; the covariant ByteBuffer method is not.
+            val cursor: Buffer = b
             if (b.short.toInt() != 0x0101) return null
             val size = b.short.toInt() and 65535
             if (size != response.size - 20 || size % 4 != 0 || b.int != COOKIE) return null
@@ -50,7 +53,7 @@ object PersonalVpnStun {
                     // Unknown comprehension-required attribute: do not infer a mapping.
                     return null
                 }
-                b.position(end)
+                cursor.position(end)
             }
             return mapping
         }
