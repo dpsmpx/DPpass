@@ -119,6 +119,9 @@
     <string name="import_links_title">Свои серверы</string>
     <string name="import_links_note">Сохраняются зашифрованными на телефоне как «свои серверы» — работают как подписка, только без источника в сети.</string>
     <string name="import_links_add">Добавить и применить</string>
+    <string name="import_links_limited_summary">Разобралось %1$d из %2$d рассмотренных записей.</string>
+    <string name="import_links_skipped_count">Пропущено среди рассмотренных записей: %1$d.</string>
+    <string name="import_links_limit_note">Достигнут лимит записей. Остальные не проверялись.</string>
     <string name="import_no_usable">В ссылках нет пригодных серверов</string>
     <string name="own_servers_default_name">Мои серверы</string>
     <string name="reconnecting">Переподключение…</string>

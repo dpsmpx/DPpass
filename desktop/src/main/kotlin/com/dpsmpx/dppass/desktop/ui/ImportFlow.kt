@@ -69,7 +69,14 @@ class ImportFlow(
             is ImportKind.SubscriptionUrl -> subscriptions.addByUrl(kind.url)
             is ImportKind.Links -> {
                 val skipped = kind.problems.take(PROBLEMS_SHOWN).joinToString("\n") { "• " + it.message }
-                val question = "Профили серверов: разобралось ${kind.usable} из ${kind.total}." +
+                val summary = if (kind.truncated) {
+                    "Профили серверов: разобралось ${kind.usable} из ${kind.total} рассмотренных записей."
+                } else {
+                    "Профили серверов: разобралось ${kind.usable} из ${kind.total}."
+                }
+                val question = summary +
+                    (if (kind.skipped > 0) "\nПропущено среди рассмотренных: ${kind.skipped}." else "") +
+                    (if (kind.truncated) "\nДостигнут лимит записей; остальные не проверялись." else "") +
                     (if (skipped.isEmpty()) "" else "\n\nЗамечания импорта:\n$skipped") +
                     "\n\nДобавить их как «Свои серверы» и применить?"
                 when {

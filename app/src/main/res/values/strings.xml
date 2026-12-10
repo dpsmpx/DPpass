@@ -120,6 +120,9 @@
     <string name="import_links_title">Your servers</string>
     <string name="import_links_note">Saved encrypted on this phone as “your servers” — they work like a subscription, without a network source.</string>
     <string name="import_links_add">Add and apply</string>
+    <string name="import_links_limited_summary">Parsed %1$d of %2$d examined entries.</string>
+    <string name="import_links_skipped_count">Skipped among examined entries: %1$d.</string>
+    <string name="import_links_limit_note">Entry limit reached. Remaining entries were not examined.</string>
     <string name="import_no_usable">No usable servers in the links</string>
     <string name="own_servers_default_name">My servers</string>
     <string name="reconnecting">Reconnecting…</string>

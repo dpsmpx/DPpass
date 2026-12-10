@@ -232,7 +232,18 @@ internal object ImportFlow {
         val name = Ui.field(c, R.string.subs_name_hint).apply { setText(R.string.own_servers_default_name) }
         lateinit var sheet: Dialog
         val body = Ui.column(c, 12).apply {
-            addView(Ui.text(c, R.style.Text_DPpass_Body, c.resources.getQuantityString(R.plurals.import_links_summary, kind.total, kind.usable, kind.total)))
+            val summary = if (kind.truncated) {
+                c.getString(R.string.import_links_limited_summary, kind.usable, kind.total)
+            } else {
+                c.resources.getQuantityString(R.plurals.import_links_summary, kind.total, kind.usable, kind.total)
+            }
+            addView(Ui.text(c, R.style.Text_DPpass_Body, summary))
+            if (kind.skipped > 0) {
+                addView(Ui.text(c, R.style.Text_DPpass_Caption, c.getString(R.string.import_links_skipped_count, kind.skipped)))
+            }
+            if (kind.truncated) {
+                addView(Ui.text(c, R.style.Text_DPpass_Caption, c.getString(R.string.import_links_limit_note)))
+            }
             if (kind.problems.isNotEmpty()) {
                 // Причины пропуска — по коду, без значений из ссылок (D-22). Они в глубине
                 // цепочки: запись → ссылка → схема или параметр (D-90: тест пути нашёл).
