@@ -35,7 +35,11 @@ class PersonalVpnRecoveryCoordinator(
         pairGeneration = null
     }
 
-    @Synchronized private fun current(generation: NetworkGeneration): Boolean = network === generation
+    @Synchronized private fun current(generation: NetworkGeneration): Boolean = network === generation && refreshing === generation
+
+    @Synchronized private fun retire(generation: NetworkGeneration) {
+        if (network === generation) stop()
+    }
 
     @Synchronized private fun start(generation: NetworkGeneration): Boolean {
         if (network !== generation || refreshing != null || plan != null) return false
@@ -52,12 +56,24 @@ class PersonalVpnRecoveryCoordinator(
         session: PersonalVpnRendezvousBrokerSession,
         physicalCurrent: () -> Boolean = { true },
     ): Outcome<PersonalVpnClientPairStore.Pairing> {
-        if (!physicalCurrent() || !start(generation)) return refused()
+        // Reserve before invoking a caller callback; a stale or competing
+        // refresh must not execute that callback or touch the broker.
+        if (!start(generation)) return refused()
+
+        fun admitted(): Boolean {
+            if (!current(generation)) return false
+            if (!physicalCurrent()) {
+                retire(generation)
+                return false
+            }
+            return current(generation)
+        }
         return try {
+            if (!admitted()) return refused()
             cycle.refreshGuarded(
                 session,
-                { current(generation) && physicalCurrent() },
-                { snapshot, verified -> commit(generation, snapshot, verified, physicalCurrent) },
+                ::admitted,
+                { snapshot, verified -> commit(generation, snapshot, verified, ::admitted) },
             )
         } finally { finish(generation) }
     }

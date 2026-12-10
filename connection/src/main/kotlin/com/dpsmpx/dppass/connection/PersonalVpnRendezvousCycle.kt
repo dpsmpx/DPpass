@@ -48,10 +48,14 @@ class PersonalVpnRendezvousCycle(
         fun admitted(): Boolean {
             context.ensureActive()
             if (retired) return false
+            if (pairs.generationToken() !== snapshot.generation) {
+                retired = true
+                return false
+            }
             val owned = current()
             context.ensureActive()
             val now = clock.nowMillis()
-            if (!owned || now < last || now - started !in 0L until BUDGET_MS) {
+            if (!owned || pairs.generationToken() !== snapshot.generation || now < last || now - started !in 0L until BUDGET_MS) {
                 retired = true
                 return false
             }
