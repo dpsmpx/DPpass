@@ -42,6 +42,7 @@ class PersonalVpnRendezvousCycle(
         val started = clock.nowMillis()
         var last = started
         var retired = false
+
         // Проверка внутри IO dispatch исключает запуск операции после смены владельца
         // или истечения бюджета, пока coroutine ожидала свободный IO поток.
         fun admitted(): Boolean {
