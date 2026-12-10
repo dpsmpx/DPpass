@@ -57,6 +57,13 @@ class PersonalVpnRelayPortHandoff private constructor(
         if (!taken) socket.close()
     }
 
+    /** Runtime owner also owns the transferred session socket. Retire it
+     * during the handoff-to-session gap, without changing ordinary close(). */
+    @Synchronized internal fun retireRuntimeSocket() {
+        closed = true
+        socket.close()
+    }
+
     companion object {
         private val LOOP = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         fun create(protection: SocketProtector, current: () -> Boolean): PersonalVpnRelayPortHandoff? {

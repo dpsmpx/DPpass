@@ -200,6 +200,58 @@ class PersonalVpnRelayRuntimeOwnerTest {
     }
 
     @Test
+    fun closeBeforePumpReleasesReservedPortWithoutDetach() = runBlocking {
+        val transport = CleanupTransport { error("closed exchange") }
+        val owner = assertNotNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }) { true })
+        owner.use {
+            owner.close()
+            val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+            DatagramSocket(InetSocketAddress(loop, owner.relayPort)).use {
+                assertEquals(owner.relayPort, it.localPort)
+            }
+            owner.requestStop()
+            assertEquals(PersonalVpnRelaySession.Cleanup.UNCONFIRMED, owner.pump())
+            assertEquals(0, transport.detaches.get())
+        }
+    }
+
+    @Test
+    fun closeBoundOwnerBeforePumpReleasesPortWithoutDetach() = runBlocking {
+        val transport = CleanupTransport { error("closed exchange") }
+        val owner = assertNotNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }) { true })
+        owner.use {
+            val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+            DatagramSocket(InetSocketAddress(loop, 0)).use { peer ->
+                assertTrue(owner.claimRuntime())
+                assertTrue(owner.relaySocketBound(peer.localPort))
+                owner.close()
+                assertFalse(owner.ready())
+                assertFalse(owner.relaySocketBound(peer.localPort))
+                DatagramSocket(InetSocketAddress(loop, owner.relayPort)).use {
+                    assertEquals(owner.relayPort, it.localPort)
+                }
+                assertEquals(PersonalVpnRelaySession.Cleanup.UNCONFIRMED, owner.pump())
+                assertEquals(0, transport.detaches.get())
+            }
+        }
+    }
+
+    @Test
+    fun closeDuringDetachCannotConfirmRemoteCleanup() = runBlocking {
+        lateinit var owner: PersonalVpnRelayRuntimeOwner
+        val transport = CleanupTransport {
+            owner.close()
+            reply(Kind.ACCEPTED)
+        }
+        owner = assertNotNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }) { true })
+        owner.use {
+            owner.requestStop()
+            assertEquals(PersonalVpnRelaySession.Cleanup.UNCONFIRMED, owner.pump())
+            assertEquals(1, transport.detaches.get())
+        }
+    }
+
+    @Test
     fun ambiguousDetachBeforeHandoffIsNotRetried() = runBlocking {
         val transport = CleanupTransport { null }
         val owner = assertNotNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }) { true })

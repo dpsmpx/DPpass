@@ -57,6 +57,40 @@ class PersonalVpnRelayPortHandoffTest {
     }
 
     @Test
+    fun runtimeRetirementClosesTransferredSocketEvenAfterHandoffClose() {
+        DatagramSocket(InetSocketAddress(loop, 0)).use { peer ->
+            val h = assertNotNull(PersonalVpnRelayPortHandoff.create(SocketProtector { true }) { true })
+            h.use {
+                assertTrue(h.relaySocketBound(peer.localPort))
+                assertNotNull(h.takeSocket()).use { socket ->
+                    h.close()
+                    assertFalse(socket.isClosed)
+                    h.retireRuntimeSocket()
+                    h.retireRuntimeSocket()
+                    assertTrue(socket.isClosed)
+                    assertFalse(h.protect(42))
+                    assertNull(h.takeSocket())
+                    DatagramSocket(InetSocketAddress(loop, h.relayPort)).use {
+                        assertEquals(h.relayPort, it.localPort)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun runtimeRetirementBeforeTransferRejectsNativeAdmission() {
+        val h = assertNotNull(PersonalVpnRelayPortHandoff.create(SocketProtector { true }) { true })
+        h.use {
+            h.retireRuntimeSocket()
+            assertFalse(h.relaySocketBound(43123))
+            assertFalse(h.protect(42))
+            assertNull(h.takeSocket())
+            DatagramSocket(InetSocketAddress(loop, h.relayPort)).use { assertEquals(h.relayPort, it.localPort) }
+        }
+    }
+
+    @Test
     fun reentrantCloseDuringProtectionCannotReportSuccess() {
         lateinit var handoff: PersonalVpnRelayPortHandoff
         handoff = assertNotNull(

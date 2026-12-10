@@ -107,7 +107,7 @@ class PersonalVpnRelayRuntimeOwner private constructor(
 
     override fun close() {
         retired.set(true)
-        handoff.close()
+        handoff.retireRuntimeSocket()
         session?.invalidate()
     }
 
