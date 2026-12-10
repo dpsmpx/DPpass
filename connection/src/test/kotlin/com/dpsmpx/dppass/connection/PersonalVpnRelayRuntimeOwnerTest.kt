@@ -11,6 +11,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -82,5 +83,131 @@ class PersonalVpnRelayRuntimeOwnerTest {
             override fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? = error("no exchange")
         }
         assertNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }) { true })
+    }
+
+    private class CleanupTransport(private val response: () -> PersonalVpnRelayFrames.Frame?) : PersonalVpnRelaySession.Transport {
+        val detaches = AtomicInteger()
+        override fun attach() = true
+        override fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? {
+            check(kind == Kind.DETACH && payload.isEmpty())
+            detaches.incrementAndGet()
+            return response()
+        }
+    }
+
+    @Test
+    fun lostPhysicalGenerationCannotBecomeCurrentAgain() {
+        val physical = AtomicBoolean(true)
+        val transport = CleanupTransport { error("stale exchange") }
+        val owner = assertNotNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }, physical::get))
+        owner.use {
+            physical.set(false)
+            assertFalse(owner.current())
+            physical.set(true)
+            assertFalse(owner.current())
+            assertFalse(owner.claimRuntime())
+            assertFalse(owner.protect(1))
+        }
+    }
+
+    @Test
+    fun synchronousCloseDuringPhysicalCheckRefusesAdmission() {
+        var callback: () -> Unit = {}
+        val owner = assertNotNull(
+            PersonalVpnRelayRuntimeOwner.create(CleanupTransport { error("stale exchange") }, SocketProtector { true }) {
+                callback()
+                true
+            },
+        )
+        owner.use {
+            callback = owner::close
+            assertFalse(owner.current())
+            assertFalse(owner.claimRuntime())
+        }
+    }
+
+    @Test
+    fun synchronousStopDuringPhysicalCheckRefusesNativeAdmission() {
+        var callback: () -> Unit = {}
+        val owner = assertNotNull(
+            PersonalVpnRelayRuntimeOwner.create(CleanupTransport { error("stale exchange") }, SocketProtector { true }) {
+                callback()
+                true
+            },
+        )
+        owner.use {
+            callback = owner::requestStop
+            assertFalse(owner.current())
+            assertFalse(owner.claimRuntime())
+            assertFalse(owner.protect(1))
+        }
+    }
+
+    @Test
+    fun explicitStopBeforeNativeHandoffDetachesOnlyOnce() = runBlocking {
+        val transport = CleanupTransport { reply(Kind.ACCEPTED) }
+        val owner = assertNotNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }) { true })
+        owner.use {
+            owner.requestStop()
+            assertEquals(PersonalVpnRelaySession.Cleanup.CONFIRMED, owner.pump())
+            assertEquals(PersonalVpnRelaySession.Cleanup.ALREADY_CLOSED, owner.pump())
+            assertEquals(1, transport.detaches.get())
+            assertFalse(owner.current())
+        }
+    }
+
+    @Test
+    fun staleGenerationBeforePumpNeverDetaches() = runBlocking {
+        val physical = AtomicBoolean(true)
+        val transport = CleanupTransport { error("stale exchange") }
+        val owner = assertNotNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }, physical::get))
+        owner.use {
+            physical.set(false)
+            assertFalse(owner.current())
+            physical.set(true)
+            owner.requestStop()
+            assertEquals(PersonalVpnRelaySession.Cleanup.UNCONFIRMED, owner.pump())
+            assertEquals(0, transport.detaches.get())
+        }
+    }
+
+    @Test
+    fun lateAcceptedDetachAfterNetworkLossIsUnconfirmed() = runBlocking {
+        val physical = AtomicBoolean(true)
+        val transport = CleanupTransport {
+            physical.set(false)
+            reply(Kind.ACCEPTED)
+        }
+        val owner = assertNotNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }, physical::get))
+        owner.use {
+            owner.requestStop()
+            assertEquals(PersonalVpnRelaySession.Cleanup.UNCONFIRMED, owner.pump())
+            physical.set(true)
+            assertFalse(owner.current())
+            assertEquals(1, transport.detaches.get())
+        }
+    }
+
+    @Test
+    fun malformedDetachAcknowledgementIsUnconfirmed() = runBlocking {
+        val transport = CleanupTransport { PersonalVpnRelayFrames.Frame(Kind.ACCEPTED, byteArrayOf(1)) }
+        val owner = assertNotNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }) { true })
+        owner.use {
+            owner.requestStop()
+            assertEquals(PersonalVpnRelaySession.Cleanup.UNCONFIRMED, owner.pump())
+            assertEquals(1, transport.detaches.get())
+        }
+    }
+
+    @Test
+    fun ambiguousDetachBeforeHandoffIsNotRetried() = runBlocking {
+        val transport = CleanupTransport { null }
+        val owner = assertNotNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }) { true })
+        owner.use {
+            owner.requestStop()
+            assertEquals(PersonalVpnRelaySession.Cleanup.UNCONFIRMED, owner.pump())
+            assertEquals(PersonalVpnRelaySession.Cleanup.ALREADY_CLOSED, owner.pump())
+            assertEquals(1, transport.detaches.get())
+        }
     }
 }

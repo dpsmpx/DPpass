@@ -30,7 +30,7 @@ class PersonalVpnRelayRuntimeOwner private constructor(
     @Volatile private var session: PersonalVpnRelaySession? = null
     override val relayPort: Int get() = handoff.relayPort
 
-    internal fun current(): Boolean = !retired.get() && !stopRequested.get() && physicalCurrent()
+    internal fun current(): Boolean = !retired.get() && !stopRequested.get() && physicalCurrent() && !retired.get() && !stopRequested.get()
     internal fun claimRuntime(): Boolean = current() && claimed.compareAndSet(false, true) && current()
     internal fun ready(): Boolean = current() && session?.runtimeCurrent() == true
 
@@ -52,13 +52,13 @@ class PersonalVpnRelayRuntimeOwner private constructor(
                 if (current()) {
                     val socket = handoff.takeSocket()
                     if (socket != null) {
-                        local = PersonalVpnRelaySession.startAttached(socket, transport) {
-                            !retired.get() && physicalCurrent()
+                        // takeSocket transfers ownership; even a throwing callback must not leak it.
+                        local = try {
+                            PersonalVpnRelaySession.startAttached(socket, transport, physicalCurrent)
+                        } finally {
+                            if (local == null) socket.close()
                         }
-                        if (local == null) {
-                            socket.close()
-                            return@withContext PersonalVpnRelaySession.Cleanup.UNCONFIRMED
-                        }
+                        if (local == null) return@withContext PersonalVpnRelaySession.Cleanup.UNCONFIRMED
                         session = local
                         if (retired.get() || !physicalCurrent()) {
                             local.invalidate()
@@ -73,9 +73,13 @@ class PersonalVpnRelayRuntimeOwner private constructor(
             if (active == null) {
                 // No native source arrived. Graceful retirement is still
                 // possible, because ATTACH was confirmed before startup.
+                currentCoroutineContext().ensureActive()
                 if (stopRequested.get() && !retired.get() && physicalCurrent()) {
+                    handoff.close()
+                    currentCoroutineContext().ensureActive()
+                    if (!physicalCurrent()) return@withContext PersonalVpnRelaySession.Cleanup.UNCONFIRMED
                     val reply = try { transport.exchange(Kind.DETACH, ByteArray(0)) } catch (_: IOException) { null }
-                    return@withContext if (!retired.get() && physicalCurrent() && reply?.kind == Kind.ACCEPTED) {
+                    return@withContext if (physicalCurrent() && reply?.kind == Kind.ACCEPTED && reply.payload.isEmpty()) {
                         PersonalVpnRelaySession.Cleanup.CONFIRMED
                     } else {
                         PersonalVpnRelaySession.Cleanup.UNCONFIRMED
@@ -87,7 +91,9 @@ class PersonalVpnRelayRuntimeOwner private constructor(
                 currentCoroutineContext().ensureActive()
                 if (active.step().state != PersonalVpnRelaySession.State.ACTIVE) break
             }
+            currentCoroutineContext().ensureActive()
             if (stopRequested.get() && !retired.get() && physicalCurrent()) {
+                currentCoroutineContext().ensureActive()
                 active.stop()
             } else {
                 PersonalVpnRelaySession.Cleanup.UNCONFIRMED
@@ -112,11 +118,17 @@ class PersonalVpnRelayRuntimeOwner private constructor(
             transport: PersonalVpnRelaySession.Transport, protection: SocketProtector, physicalCurrent: () -> Boolean,
         ): PersonalVpnRelayRuntimeOwner? {
             val retired = AtomicBoolean(false)
-            val h = PersonalVpnRelayPortHandoff.create(protection) { !retired.get() && physicalCurrent() } ?: return null
+            // A lost physical generation cannot become current again in this attempt.
+            fun live(): Boolean {
+                if (retired.get()) return false
+                if (!physicalCurrent()) retired.set(true)
+                return !retired.get()
+            }
+            val h = PersonalVpnRelayPortHandoff.create(protection, ::live) ?: return null
             var retained = false
             try {
-                if (!physicalCurrent() || !transport.attach() || !physicalCurrent()) return null
-                val result = PersonalVpnRelayRuntimeOwner(h, transport, physicalCurrent, retired)
+                if (!live() || !transport.attach() || !live()) return null
+                val result = PersonalVpnRelayRuntimeOwner(h, transport, ::live, retired)
                 retained = true
                 return result
             } catch (_: IOException) {
