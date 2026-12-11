@@ -40,18 +40,33 @@ class PersonalVpnRelayPersistent private constructor(
     private var input: BufferedInputStream? = null
     private val retired = AtomicBoolean(false)
     private var openedAt = 0L
-    private fun live() = !retired.get() && current()
+    private fun live(): Boolean {
+        if (retired.get()) return false
+        if (!current()) {
+            close()
+            return false
+        }
+        return !retired.get()
+    }
     private var attached = false
 
     override fun attach(): Boolean {
-        if (!live() || attached) return false
+        if (!live()) {
+            retireWorker()
+            return false
+        }
+        if (attached) return false
         val accepted = post(PersonalVpnRelayApi.ATTACH, byteArrayOf(1))?.kind == Kind.ACCEPTED
-        if (!accepted) close() else attached = true
+        if (!accepted) retireWorker() else attached = true
         return accepted
     }
 
     override fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? {
-        if (!attached || !live()) return null
+        if (!live()) {
+            retireWorker()
+            return null
+        }
+        if (!attached) return null
         val allowed = when (kind) {
             Kind.SEND, Kind.SEND_RECEIVE -> payload.size in 32..2048
             Kind.RECEIVE, Kind.DETACH -> payload.isEmpty()
@@ -72,7 +87,7 @@ class PersonalVpnRelayPersistent private constructor(
             Kind.SEND, Kind.DETACH -> reply?.kind in setOf(Kind.ACCEPTED, Kind.UNAVAILABLE)
             else -> false
         }
-        if (!valid || kind == Kind.DETACH) close()
+        if (!valid || kind == Kind.DETACH) retireWorker()
         return reply.takeIf { valid }
     }
 
@@ -89,31 +104,41 @@ class PersonalVpnRelayPersistent private constructor(
         if (!live() || socket.isConnected || socket.isClosed) throw IOException("invalid relay socket")
         openedAt = Clock.MONOTONIC.nowMillis()
         socket.connect(InetSocketAddress(address, port), 3_000)
+        if (!live()) throw IOException("stale relay")
         socket.tcpNoDelay = lowLatency
         socket.soTimeout = 12_000
-        val ssl = factory.createSocket(socket, host, port, true) as SSLSocket
+        val layered = factory.createSocket(socket, host, port, true)
+        val ssl = layered as? SSLSocket ?: run {
+            layered.close()
+            throw IOException("TLS socket required")
+        }
+        // Publish to the worker before any potentially failing TLS setup.
+        tls = ssl
+        if (!live()) throw IOException("stale relay")
         ssl.sslParameters = ssl.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
         ssl.enabledProtocols = ssl.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
         ssl.startHandshake()
         if (!live()) throw IOException("stale relay")
-        tls = ssl
         input = BufferedInputStream(ssl.inputStream)
         return ssl
     }
 
     private fun post(path: String, body: ByteArray): PersonalVpnRelayFrames.Frame? {
-        if (!live()) { close(); return null }
+        if (!live()) {
+            retireWorker()
+            return null
+        }
         // Rotate at a confirmed operation boundary before the server's 10s
         // hard connection lifetime, not after a failed in-flight operation.
         if (tls != null && Clock.MONOTONIC.nowMillis() - openedAt >= TimeUnit.SECONDS.toMillis(6)) disconnect()
-        val expired = AtomicBoolean(false)
+        val deadline = PersonalVpnRelayOperationDeadline()
         val timer = deadlines.schedule({
-            expired.set(true)
-            close()
+            if (deadline.expire()) close()
         }, 8, TimeUnit.SECONDS)
+        var completed = false
         return try {
             val ssl = connect()
-            if (!live() || expired.get()) throw IOException("stale relay")
+            if (!live() || !deadline.pending) throw IOException("stale relay")
             val header = "POST $path HTTP/1.1\r\nHost: $host:$port\r\n" +
                 "Authorization: Bearer ${credential.reveal()}\r\nContent-Type: application/octet-stream\r\n" +
                 "Content-Length: ${body.size}\r\nConnection: keep-alive\r\nX-DPpass-Relay-Reuse: 1\r\n\r\n"
@@ -127,21 +152,33 @@ class PersonalVpnRelayPersistent private constructor(
                 flush()
             }
             val reply = readPersistentReply(checkNotNull(input)) ?: throw IOException("invalid relay reply")
-            if (!live() || expired.get()) throw IOException("stale relay")
+            if (!live() || !deadline.complete()) throw IOException("stale relay")
             if (!reply.keep) disconnect()
+            completed = true
             reply.frame
         } catch (_: IOException) {
-            close()
             null
         } finally {
+            // Disarm before cancelling: a scheduled callback may already
+            // have started and must not retire a completed operation.
+            deadline.complete()
             timer.cancel(false)
+            if (!completed) retireWorker()
         }
     }
 
     private fun disconnect() {
+        // Close raw first to interrupt I/O without a TLS close-notify wait.
         try { raw.getAndSet(null)?.close() } catch (_: IOException) { }
+        val ssl = tls
         tls = null
         input = null
+        try { ssl?.close() } catch (_: IOException) { }
+    }
+
+    private fun retireWorker() {
+        close()
+        disconnect()
     }
 
     override fun close() {
@@ -173,6 +210,20 @@ class PersonalVpnRelayPersistent private constructor(
             )
         }
     }
+}
+
+/** One operation owns its timeout. Completion and expiry are mutually
+ * exclusive even when a scheduled callback has already begun running.
+ */
+internal class PersonalVpnRelayOperationDeadline {
+    private enum class State { PENDING, COMPLETED, EXPIRED }
+
+    private val state = AtomicReference(State.PENDING)
+    val pending: Boolean get() = state.get() == State.PENDING
+
+    fun complete(): Boolean = state.compareAndSet(State.PENDING, State.COMPLETED)
+
+    fun expire(): Boolean = state.compareAndSet(State.PENDING, State.EXPIRED)
 }
 
 internal class PersistentReply(val frame: PersonalVpnRelayFrames.Frame, val keep: Boolean)
