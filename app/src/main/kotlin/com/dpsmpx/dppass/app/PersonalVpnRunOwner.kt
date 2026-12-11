@@ -293,6 +293,8 @@ internal class PersonalVpnServerGeneration(
     private val retired = AtomicBoolean(false)
     private val lost = AtomicBoolean(false)
 
+    enum class Health { ACTIVE, NETWORK_LOST, UNAVAILABLE }
+
     val networkLost: Boolean get() = lost.get()
 
     private fun ownerCurrent(): Boolean {
@@ -306,6 +308,17 @@ internal class PersonalVpnServerGeneration(
         if (!physical()) lost.set(true)
         return ownerCurrent()
     }
+
+    /** Recheck after native/relay sampling: a worker leaving after observed
+     * physical loss must not mask bounded recovery as independent failure. */
+    fun health(sample: () -> Boolean): Health {
+        if (!current()) return unavailable()
+        val healthy = sample()
+        if (!current()) return unavailable()
+        return if (healthy) Health.ACTIVE else Health.UNAVAILABLE
+    }
+
+    private fun unavailable(): Health = if (networkLost) Health.NETWORK_LOST else Health.UNAVAILABLE
 
     /** Native protection is admitted on the same generation as the pump.
      * A late successful bind cannot restore a retired generation. */

@@ -1099,6 +1099,19 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.60: DP b757fa0: formatting и Windows JVM PASS, WSL full
+hostcheck 33/37 (compileDebugUnitTestKotlin: deprecated launch(Job)
+при -Werror, три зависимых пропуска). Исправлено без ослабления
+компилятора: structured child launch, явный cancel, worker fixtures
+стартуют до отмены. Сведён зелёный PR #208 (CI 48803264106 PASS)
+с B5.58–59: health sample повторно проверяет generation, наблюдавшаяся
+потеря сети не маскируется отказом relay; независимый worker failure
+не вызывает recovery. Guard native bind и renewal сохранены.
+При ошибке retirement сохраняются exact worker resources до повторной
+попытки, native stop и освобождение lease только после barrier.
+Пять дополнительных health-тестов и сценарий retry close. Новый
+DP CI и физическая приёмка ожидаются; integration PR не изменён.
+
 B5.59: CI B5.58 commit d482184: DP trusted Windows + WSL PASS
 (formatting, portable JVM suite, full Linux/Android hostcheck; report
 artifact 16527844678). Recovery previously invalidated and joined relay

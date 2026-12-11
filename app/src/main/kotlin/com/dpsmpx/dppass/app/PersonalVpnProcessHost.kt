@@ -33,6 +33,16 @@ internal object PersonalVpnProcessHost {
     val state = owner.state
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private class PendingWorkers(
+        val request: PersonalVpnRunOwner.Request,
+        val broker: Job?,
+        val relay: Job?,
+        val closeRelay: () -> Unit,
+    ) {
+        suspend fun retire(): Boolean = retirePersonalVpnWorkers(broker, relay, closeRelay)
+    }
+
+    @Volatile private var pendingWorkers: PendingWorkers? = null
     @Volatile private var appContext: Context? = null
 
     fun start(context: Context, r: PersonalVpnRunOwner.Request) {
@@ -185,15 +195,13 @@ internal object PersonalVpnProcessHost {
                     }
                     var lostNetwork = false
                     while (!r.cancelled.get()) {
-                        if (!attempt.current()) {
-                            lostNetwork = attempt.networkLost
-                            failed = !lostNetwork && !r.cancelled.get()
-                            break
+                        val health = attempt.health {
+                            PersonalVpnNative.running() &&
+                                (!relayRequested || (relayJob?.isActive == true && relaySession?.state == PersonalVpnRelaySession.State.ACTIVE))
                         }
-                        if (!PersonalVpnNative.running() || TunnelState.status.value != TunnelStatus.Idle ||
-                            (relayRequested && (relayJob?.isActive != true || relaySession?.state != PersonalVpnRelaySession.State.ACTIVE))
-                        ) {
-                            failed = true
+                        if (health != PersonalVpnServerGeneration.Health.ACTIVE) {
+                            lostNetwork = health == PersonalVpnServerGeneration.Health.NETWORK_LOST
+                            failed = !lostNetwork && !r.cancelled.get()
                             break
                         }
                         val traffic = PersonalVpnNative.snapshot()
@@ -223,14 +231,15 @@ internal object PersonalVpnProcessHost {
                             persistent?.close()
                         }
                     }
+                    if (!workersRetired) {
+                        // Final cleanup must retry the exact old worker resources.
+                        failed = true
+                        break
+                    }
                     brokerJob = null
                     relaySession = null
                     relayJob = null
                     persistent = null
-                    if (!workersRetired) {
-                        failed = !r.cancelled.get()
-                        break
-                    }
                     val stopped = stopNative()
                     if (stopped) attempted = false
                     if (!owner.recovering(r, stopped)) {
@@ -279,15 +288,16 @@ internal object PersonalVpnProcessHost {
                 owner.stopping(r)
                 withContext(NonCancellable) {
                     // Recovery and final teardown share the same worker barrier.
-                    val workersRetired = retirePersonalVpnWorkers(brokerJob, relayJob) {
+                    val workers = PendingWorkers(r, brokerJob, relayJob) {
                         try {
                             relaySession?.invalidate()
                         } finally {
                             persistent?.close()
                         }
                     }
-                    val nativeStopped = !attempted || stopNative()
-                    val cleaned = workersRetired && nativeStopped
+                    val workersRetired = workers.retire()
+                    pendingWorkers = if (workersRetired) null else workers
+                    val cleaned = workersRetired && (!attempted || stopNative())
                     if (cleaned && lease) {
                         if (!revokeAfterStop(r)) failed = true
                         AppGraph.storageRecovery.releasePersonalVpnServer()
@@ -322,7 +332,10 @@ internal object PersonalVpnProcessHost {
         val attempt = owner.retry(id) ?: return
         scope.launch {
             withContext(NonCancellable) {
-                val cleaned = stopNative()
+                val workers = pendingWorkers
+                val workersRetired = workers == null || (workers.request === attempt.request && workers.retire())
+                if (workersRetired) pendingWorkers = null
+                val cleaned = workersRetired && stopNative()
                 val revoked = if (cleaned) revokeAfterStop(attempt.request) else false
                 if (cleaned) AppGraph.storageRecovery.releasePersonalVpnServer()
                 owner.finishRetry(attempt, cleaned, failed = cleaned && !revoked)

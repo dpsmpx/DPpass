@@ -1,15 +1,15 @@
 package com.dpsmpx.dppass.app
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -18,14 +18,14 @@ class PersonalVpnWorkerRetirementTest {
     fun recoveryBarrierWaitsForBrokerAndRelayBeforeReturning() = runBlocking {
         val brokerStopped = CompletableDeferred<Unit>()
         val relayStopped = CompletableDeferred<Unit>()
-        val broker = launch {
+        val broker = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
                 brokerStopped.complete(Unit)
             }
         }
-        val relay = launch {
+        val relay = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
@@ -51,14 +51,14 @@ class PersonalVpnWorkerRetirementTest {
     fun relayRetirementFailureStillCancelsAndJoinsBothWorkers() = runBlocking {
         val brokerStopped = CompletableDeferred<Unit>()
         val relayStopped = CompletableDeferred<Unit>()
-        val broker = launch {
+        val broker = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
                 brokerStopped.complete(Unit)
             }
         }
-        val relay = launch {
+        val relay = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
@@ -83,7 +83,7 @@ class PersonalVpnWorkerRetirementTest {
         val releaseRelay = CompletableDeferred<Unit>()
         val brokerStopped = CompletableDeferred<Unit>()
         val relayStopped = CompletableDeferred<Unit>()
-        val broker = launch {
+        val broker = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
@@ -93,7 +93,7 @@ class PersonalVpnWorkerRetirementTest {
                 }
             }
         }
-        val relay = launch {
+        val relay = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
@@ -103,21 +103,36 @@ class PersonalVpnWorkerRetirementTest {
                 }
             }
         }
-        val parent = Job()
-        val retirement = launch(parent) {
+        val retirement = launch {
             retirePersonalVpnWorkers(broker, relay) {
                 entered.complete(Unit)
             }
         }
         entered.await()
-        parent.cancel()
-        assertFalse(retirement.isCompleted)
-        releaseBroker.complete(Unit)
-        releaseRelay.complete(Unit)
+        retirement.cancel()
+        try {
+            assertFalse(retirement.isCompleted)
+        } finally {
+            releaseBroker.complete(Unit)
+            releaseRelay.complete(Unit)
+        }
         retirement.join()
         assertTrue(brokerStopped.isCompleted)
         assertTrue(relayStopped.isCompleted)
         assertFalse(broker.isActive)
         assertFalse(relay.isActive)
+    }
+
+    @Test
+    fun failedCloseCanBeRetriedAfterWorkerCompletion() = runBlocking {
+        var calls = 0
+        val broker = launch(start = CoroutineStart.UNDISPATCHED) { awaitCancellation() }
+        val relay = launch(start = CoroutineStart.UNDISPATCHED) { awaitCancellation() }
+        val closeRelay: () -> Unit = { if (++calls == 1) throw IOException("first close failed") }
+        assertFalse(retirePersonalVpnWorkers(broker, relay, closeRelay))
+        assertTrue(broker.isCompleted)
+        assertTrue(relay.isCompleted)
+        assertTrue(retirePersonalVpnWorkers(broker, relay, closeRelay))
+        assertEquals(2, calls)
     }
 }
