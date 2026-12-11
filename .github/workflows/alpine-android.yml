@@ -117,6 +117,11 @@ on:
           - stable
         default: artifact
         required: true
+      physical_acceptance_confirmed:
+        description: 'For stable 0.9.1 only: physical-device acceptance and signed upgrade verified'
+        type: boolean
+        default: false
+        required: false
 
 concurrency:
   group: alpine-android-${{ github.ref }}
@@ -132,7 +137,10 @@ env:
 
 jobs:
   unified-android:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/dppass-v0.9.0' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/b1-json-subscriptions' && inputs.publication == 'artifact')
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/dppass-v0.9.0' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/dppass-v0.9.1' && (inputs.publication == 'artifact' || inputs.publication == 'stable')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/b1-json-subscriptions' && inputs.publication == 'artifact')
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -146,6 +154,23 @@ jobs:
         with:
           go-version-file: tools/xray/go.mod
           cache-dependency-path: tools/xray/go.sum
+      - name: Require exact DP CI and acceptance before 0.9.1 signing
+        if: github.ref == 'refs/heads/release/dppass-v0.9.1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLICATION: ${{ inputs.publication }}
+          PHYSICAL_ACCEPTANCE: ${{ inputs.physical_acceptance_confirmed }}
+        run: |
+          set -euo pipefail
+          [[ "$PUBLICATION" == artifact || "$PUBLICATION" == stable ]]
+          if [[ "$PUBLICATION" == stable ]]; then
+            [[ "$PHYSICAL_ACCEPTANCE" == true ]]
+          fi
+          grep -Fx '        versionName = "0.9.1"' app/build.gradle.kts
+          grep -Fx '        versionCode = 175' app/build.gradle.kts
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/dp-windows-ci.yml/runs" \
+            -f branch=ci/dp-windows -f event=push -f status=success -f head_sha="$GITHUB_SHA" |
+            jq -e --arg sha "$GITHUB_SHA" 'any(.workflow_runs[]; .head_branch == "ci/dp-windows" and .event == "push" and .status == "completed" and .conclusion == "success" and .head_sha == $sha)'
       - name: Check release version and build inputs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -213,7 +238,7 @@ jobs:
           if-no-files-found: error
 
   publish-unified-android:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/dppass-v0.9.0' && inputs.publication == 'stable'
+    if: github.event_name == 'workflow_dispatch' && inputs.publication == 'stable' && (github.ref == 'refs/heads/release/dppass-v0.9.0' || (github.ref == 'refs/heads/release/dppass-v0.9.1' && inputs.physical_acceptance_confirmed))
     needs: unified-android
     runs-on: ubuntu-24.04
     permissions:
@@ -233,19 +258,25 @@ jobs:
           grep -Fx "Commit: $GITHUB_SHA" BUILD_SOURCE.txt
           grep -Fx "Actions run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" BUILD_SOURCE.txt
           mapfile -t version < UPDATE_VERSION.txt
-          [[ ${#version[@]} -eq 2 && ${version[1]} == 0.9.0 ]]
+          [[ ${#version[@]} -eq 2 ]]
+          [[ "$GITHUB_REF_NAME" == "release/dppass-v${version[1]}" ]]
+          case "${version[1]}" in
+            0.9.0) notes="Подписанный Android ARM64. Единый локальный AUTO с встроенным VpnService и адаптивным ROOT Socket. Прежние исполняемые файлы Zapret2 и ByeDPI удалены из APK. Сравнение режимов сети доступно в DPTS. Физические испытания запланированы отдельно. Версия 1.0.0 остаётся будущим этапом проекта." ;;
+            0.9.1) notes="Подписанный Android ARM64. Накопленные изменения после 0.9.0: расширение импорта подписок и поддерживаемых транспортов, обновление Xray, управление профилями и адаптацией сервисов, DPTS и диагностика, защита жизненного цикла, хранения и встроенного обновления, разработка персонального VPN-сервера. Экспериментальные возможности B1–B5 не означают завершения всех критериев 1.0.0; доступность зависит от режима и устройства. Полная история изменений: https://github.com/dpsmpx/DPpass/compare/v0.9.0...v0.9.1" ;;
+            *) exit 1 ;;
+          esac
           tag="v${version[1]}"
           if gh release view "$tag" --json isDraft,targetCommitish --jq '[.isDraft,.targetCommitish]|@tsv' > "$RUNNER_TEMP/release-state"; then
             [[ "$(cat "$RUNNER_TEMP/release-state")" == "$(printf 'true\t%s' "$GITHUB_SHA")" ]]
           else
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "DPpass ${version[1]} — Android ARM64" --notes "Подписанный Android ARM64. Единый локальный AUTO с встроенным VpnService и адаптивным ROOT Socket. Прежние исполняемые файлы Zapret2 и ByeDPI удалены из APK. Сравнение режимов сети доступно в DPTS. Физические испытания запланированы отдельно. Версия 1.0.0 остаётся будущим этапом проекта."
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "DPpass ${version[1]} — Android ARM64" --notes "$notes"
           fi
           gh release upload "$tag" ./* --clobber
           gh release edit "$tag" --draft=false --prerelease=false --latest
           gh release view "$tag" --json url,isDraft,isPrerelease,assets
 
   alpine-android:
-    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/dppass-v0.9.0' && github.ref != 'refs/heads/feat/b1-json-subscriptions' && inputs.publication != 'stable'
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/dppass-v0.9.0' && github.ref != 'refs/heads/release/dppass-v0.9.1' && github.ref != 'refs/heads/feat/b1-json-subscriptions' && inputs.publication != 'stable'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:

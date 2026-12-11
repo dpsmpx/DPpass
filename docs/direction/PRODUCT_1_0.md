@@ -1099,6 +1099,11 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+Подготовка 0.9.1: DP 40d1afb (48808266778) Windows JVM PASS,
+WSL Android, экраны и APK PASS, full FAIL на ktlint; исправлен
+пробел между аннотированными объявлениями. Новый DP CI ожидается.
+Публикация и физическая приёмка не подтверждены.
+
 B5.60: DP b757fa0: formatting и Windows JVM PASS, WSL full
 hostcheck 33/37 (compileDebugUnitTestKotlin: deprecated launch(Job)
 при -Werror, три зависимых пропуска). Исправлено без ослабления

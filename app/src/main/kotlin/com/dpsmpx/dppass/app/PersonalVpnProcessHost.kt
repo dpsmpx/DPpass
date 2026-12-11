@@ -43,6 +43,7 @@ internal object PersonalVpnProcessHost {
     }
 
     @Volatile private var pendingWorkers: PendingWorkers? = null
+
     @Volatile private var appContext: Context? = null
 
     fun start(context: Context, r: PersonalVpnRunOwner.Request) {
