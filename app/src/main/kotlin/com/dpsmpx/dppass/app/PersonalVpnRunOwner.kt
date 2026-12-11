@@ -57,6 +57,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     val state = flow.asStateFlow()
     private var current: Request? = null
     private var cleanup: CleanupAttempt? = null
+    private var pendingObserved = 0L
 
     @Synchronized
     fun offer(
@@ -103,6 +104,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
             return null
         }
         return Request(UUID.randomUUID().toString(), port, dns, now(), listenIpv4, targets, broker, relay).also {
+            pendingObserved = it.issued
             current = it
             flow.value = Snapshot(Phase.PENDING, it.id)
         }
@@ -251,12 +253,18 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         val r = current ?: return
         if (flow.value.phase != Phase.PENDING) return
         val time = now()
-        if (time < r.issued || time - r.issued !in 0L until 30_000L) {
+        if (time < pendingObserved || time < r.issued || time - r.issued !in 0L until PENDING_TTL_MS) {
             r.cancelled.set(true)
             r.broker = null
             r.relay = null
             current = null
             flow.value = Snapshot(Phase.FAILED)
+        } else {
+            pendingObserved = time
         }
+    }
+
+    companion object {
+        const val PENDING_TTL_MS = 30_000L
     }
 }

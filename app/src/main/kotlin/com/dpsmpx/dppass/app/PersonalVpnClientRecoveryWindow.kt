@@ -42,6 +42,7 @@ internal class PersonalVpnClientRecoveryWindow(
             previous = now
             return now
         }
+
         // active is also an external callback: cancellation inside it must
         // not admit a subsequent selector or validation.
         fun admittedTime(): Long? {

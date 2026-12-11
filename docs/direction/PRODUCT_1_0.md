@@ -1099,6 +1099,17 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.56: CI 28785ca: hosted 9/10 PASS; full-hostcheck 36/37,
+DP formatting/WSL FAIL на том же ktlint, Windows JVM PASS.
+Применён точный formatter patch. Для PENDING server owner запоминает
+последний наблюдаемый отсчёт, в том числе при неверном ID и повторном
+offer. Откат внутри исходных 30 s отзывает запрос и оба вида временных
+credentials; старый ID не оживает и не влияет на новый запуск.
+Проверка срока не применяется к STARTING/READY. Шесть JVM-тестов
+(10 сценариев), включая signed clock origins, границы TTL,
+повторное наблюдение, замену и обе конфигурации credentials.
+Новые проверки DP и hosted CI ожидаются; физическая приёмка открыта.
+
 B5.55 (D-187): confirmation и pending ticket учитывают последний
 наблюдаемый monotonic timestamp; наблюдаемое истечение срока или откат
 часов необратимо отзывает confirmation, а ticket удаляется даже при

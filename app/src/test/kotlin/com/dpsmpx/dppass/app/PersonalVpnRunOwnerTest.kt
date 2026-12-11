@@ -540,4 +540,105 @@ class PersonalVpnRunOwnerTest {
         assertEquals(run, owner.take(run.id))
         assertFalse(run.cancelled.get())
     }
+
+    @Test
+    fun observedRollbackWithinServerTicketLifetimeRetiresCredentials() {
+        val token = Secret("A".repeat(42) + "E")
+        val broker = PersonalVpnRunOwner.BrokerOptions("https://broker.example.test", token)
+        val relay = PersonalVpnRunOwner.RelayOptions("https://relay.example.test", token)
+        for (relayMode in listOf(false, true)) {
+            var time = 100L
+            val owner = PersonalVpnRunOwner { time }
+            val run = assertNotNull(
+                if (relayMode) {
+                    owner.offer(51820, "1.1.1.1", relay = relay)
+                } else {
+                    owner.offer(51820, "1.1.1.1", "192.168.1.12", broker = broker)
+                },
+            )
+            time = 200
+            owner.expirePending()
+            assertEquals(PersonalVpnRunOwner.Phase.PENDING, owner.state.value.phase)
+            time = 199
+            assertNull(owner.take(run.id))
+            assertTrue(run.cancelled.get())
+            assertNull(run.broker)
+            assertNull(run.relay)
+            assertEquals(PersonalVpnRunOwner.Phase.FAILED, owner.state.value.phase)
+            time = 201
+            assertNull(owner.take(run.id))
+            val fresh = assertNotNull(owner.offer(51820, "1.1.1.1"))
+            assertEquals(fresh, owner.take(fresh.id))
+        }
+    }
+
+    @Test
+    fun rejectedServerTicketIdStillRecordsLatestClockObservation() {
+        var time = 100L
+        val owner = PersonalVpnRunOwner { time }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        time = 200
+        assertNull(owner.take("wrong"))
+        assertNull(owner.take(null))
+        time--
+        assertNull(owner.take(run.id))
+        assertTrue(run.cancelled.get())
+    }
+
+    @Test
+    fun blockedOfferCannotExtendPendingServerDeadline() {
+        var time = 100L
+        val owner = PersonalVpnRunOwner { time }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        time += PersonalVpnRunOwner.PENDING_TTL_MS - 1
+        assertNull(owner.offer(51821, "1.1.1.1"))
+        time++
+        assertNull(owner.take(run.id))
+        time--
+        assertNull(owner.take(run.id))
+        assertTrue(run.cancelled.get())
+    }
+
+    @Test
+    fun validServerTicketAcceptsLastMillisecondAtSignedClockOrigins() {
+        for (origin in listOf(Long.MIN_VALUE, -30_000L, 0L, Long.MAX_VALUE - PersonalVpnRunOwner.PENDING_TTL_MS)) {
+            var time = origin
+            val owner = PersonalVpnRunOwner { time }
+            val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+            time += PersonalVpnRunOwner.PENDING_TTL_MS - 1
+            owner.expirePending()
+            owner.expirePending()
+            assertEquals(run, owner.take(run.id))
+            assertFalse(run.cancelled.get())
+        }
+    }
+
+    @Test
+    fun runningServerIsNotRetiredByPendingExpiryCheck() {
+        var time = 100L
+        val owner = PersonalVpnRunOwner { time }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        assertEquals(run, owner.take(run.id))
+        time = Long.MIN_VALUE
+        owner.expirePending()
+        assertTrue(owner.ready(run))
+        time = Long.MAX_VALUE
+        owner.expirePending()
+        assertEquals(PersonalVpnRunOwner.Phase.READY, owner.state.value.phase)
+        assertFalse(run.cancelled.get())
+    }
+
+    @Test
+    fun expiredPendingServerTicketCannotAffectReplacement() {
+        var time = 0L
+        val owner = PersonalVpnRunOwner { time }
+        val first = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        time = PersonalVpnRunOwner.PENDING_TTL_MS
+        val second = assertNotNull(owner.offer(51821, "1.1.1.1"))
+        assertTrue(first.cancelled.get())
+        owner.stop(first.id)
+        assertNull(owner.take(first.id))
+        assertEquals(second, owner.take(second.id))
+        assertTrue(owner.ready(second))
+    }
 }
