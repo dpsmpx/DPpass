@@ -1099,6 +1099,19 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.67: DP 17f3d0b (48884096586) formatting, Windows JVM и WSL full
+hostcheck PASS; report artifact 16575369936. Personal runtime captures
+exact engine immediately on start, before health/current checks and
+cancellable return; cancellation retains ownership and attempts stop,
+original exception preserved. Android worker publishes session before
+health, clears only confirmed STOPPED; all route acceptance checks exact
+session. Destruction retains process cleanup slot and exclusive storage
+permit on uncertain stop; explicit Stop retries exact slot, no new
+client or storage reset admitted. Ordinary VPN unchanged. Pending cleanup
+retains old service until confirmed; process death and native start
+failure without returned session remain outside this guarantee.
+Ten JVM regression tests; new DP CI and physical acceptance pending.
+
 B5.66: DP ace200e (48877140516) formatting, Windows JVM и WSL full
 hostcheck PASS; report artifact 16573895367. CONNECTED, recovery и
 traffic привязаны к exact revision TunnelState; recovery отзывает
@@ -1111,7 +1124,7 @@ cancel/join worker вне state mutex, затем stop точного engine;
 Обычный VPN shutdown не изменён. Десять JVM-тестов state transitions.
 Остаются отдельные задачи: захват engine до health callback и
 process-owned cleanup после принудительного уничтожения сервиса.
-Новый DP CI и физическая приёмка ожидаются.
+DP 17f3d0b (48884096586) PASS; физическая приёмка открыта.
 
 B5.65: DP 4358631 (48869609835) formatting, Windows JVM и WSL full
 hostcheck PASS; report artifact 16570635389. Клиентский pinned physical

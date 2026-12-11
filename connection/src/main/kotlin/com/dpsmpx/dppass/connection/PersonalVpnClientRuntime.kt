@@ -4,11 +4,18 @@ import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.engine.CompiledConfig
+import com.dpsmpx.dppass.engine.EngineSession
+import com.dpsmpx.dppass.engine.EngineState
+import com.dpsmpx.dppass.engine.ProxyEngine
+import com.dpsmpx.dppass.engine.TunInput
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
 import com.dpsmpx.dppass.tunnel.Ipv6Mode
 import com.dpsmpx.dppass.tunnel.TunnelHandle
 import com.dpsmpx.dppass.tunnel.TunnelSpec
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -103,6 +110,16 @@ class PersonalVpnClientRuntime(
         handle: TunnelHandle,
         checker: HealthChecker,
         physicalCurrent: () -> Boolean,
+    ): Outcome<ConnectionReport> = connect(prepared, handle, checker, {}, physicalCurrent)
+
+    /** Publish the exact engine before any health callback or cancellable
+     * return. The platform retains it until STOPPED is confirmed. */
+    suspend fun connect(
+        prepared: Prepared,
+        handle: TunnelHandle,
+        checker: HealthChecker,
+        onStarted: (EngineSession) -> Unit,
+        physicalCurrent: () -> Boolean,
     ): Outcome<ConnectionReport> {
         // A preconnected laboratory socket cannot select the native relay dialer.
         if (prepared.relay != null || !claim(prepared, handle, physicalCurrent)) return refused()
@@ -123,8 +140,25 @@ class PersonalVpnClientRuntime(
                 }
             }
         }
+        val context = currentCoroutineContext()
+        var started: EngineSession? = null
+        val ownedEngine = object : ProxyEngine by core.engine {
+            override suspend fun start(config: CompiledConfig, tun: TunInput?): Outcome<EngineSession> = withContext(NonCancellable) {
+                context.ensureActive()
+                if (!current(prepared, physicalCurrent)) {
+                    return@withContext refused()
+                }
+                val result = core.engine.start(config, tun)
+                if (result is Outcome.Success) {
+                    started = result.value
+                    onStarted(result.value)
+                }
+                context.ensureActive()
+                result
+            }
+        }
         val orchestrator = ConnectionOrchestrator(
-            core.compiler, core.engine, checked, HealthBook(core.policy), core.clock, core.log, core.policy,
+            core.compiler, ownedEngine, checked, HealthBook(core.policy), core.clock, core.log, core.policy,
             pause = { error("personal VPN has only one attempt") },
         )
         val input = handle.toTunInput()
@@ -143,17 +177,29 @@ class PersonalVpnClientRuntime(
             }
         }
         val protected = input.copy(protector = protector)
-        val result = orchestrator.connect(prepared.ir, plan, protected)
-        if (result is ConnectionReport.Connected && !current(prepared, physicalCurrent)) {
-            withContext(NonCancellable) { result.session.stop() }
-            return Outcome.Success(
-                ConnectionReport.Failed(
-                    Diagnostic.error(DiagCode.PAIRING_REFUSED, "поколение сети или клиентская пара изменились"),
-                    result.attempts, plan,
-                ),
-            )
+        try {
+            val result = orchestrator.connect(prepared.ir, plan, protected)
+            context.ensureActive()
+            if (result is ConnectionReport.Connected && !current(prepared, physicalCurrent)) {
+                withContext(NonCancellable) { result.session.stop() }
+                return Outcome.Success(
+                    ConnectionReport.Failed(
+                        Diagnostic.error(DiagCode.PAIRING_REFUSED, "поколение сети или клиентская пара изменились"),
+                        result.attempts, plan,
+                    ),
+                )
+            }
+            return Outcome.Success(result)
+        } catch (failure: Throwable) {
+            withContext(NonCancellable) {
+                try {
+                    started?.let { if (it.state() != EngineState.STOPPED) it.stop() }
+                } catch (cleanup: Throwable) {
+                    if (cleanup !== failure) failure.addSuppressed(cleanup)
+                }
+            }
+            throw failure
         }
-        return Outcome.Success(result)
     }
 
     private fun refused() = Outcome.failure(DiagCode.PAIRING_REFUSED, "запуск сохранённой пары не подтверждён")

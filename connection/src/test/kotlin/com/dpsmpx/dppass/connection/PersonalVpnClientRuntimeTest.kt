@@ -3,6 +3,11 @@ package com.dpsmpx.dppass.connection
 import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.engine.CompiledConfig
+import com.dpsmpx.dppass.engine.EngineSession
+import com.dpsmpx.dppass.engine.EngineState
+import com.dpsmpx.dppass.engine.ProxyEngine
+import com.dpsmpx.dppass.engine.TunInput
 import com.dpsmpx.dppass.engine.mock.MockBackendCompiler
 import com.dpsmpx.dppass.engine.mock.MockProxyEngine
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
@@ -13,12 +18,17 @@ import com.dpsmpx.dppass.storage.KeyProvider
 import com.dpsmpx.dppass.tunnel.FakeTunnelProvider
 import com.dpsmpx.dppass.tunnel.Ipv6Mode
 import com.dpsmpx.dppass.tunnel.PlatformTraits
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -173,5 +183,126 @@ class PersonalVpnClientRuntimeTest {
                 assertNull(core.activation.state.activeConfig)
             } finally { tun.close() }
         }
+    }
+
+    private fun runtimeWith(engine: ProxyEngine): PersonalVpnClientRuntime = DPpassCore(
+        MockBackendCompiler(), engine, InMemoryBlobStore(), ManualClock(),
+        "com.dpsmpx.dppass", PlatformTraits(true),
+    ).personalVpnClientRuntime(pairs)
+
+    @Test
+    fun engineCapturedBeforeHealth() = runBlocking {
+        pair()
+        val prepared = assertNotNull(runtime.prepare(assignment.serverId).valueOrNull())
+        val tun = assertNotNull(FakeTunnelProvider().establish(prepared.tunnelSpec).valueOrNull())
+        var captured: EngineSession? = null
+        try {
+            val result = assertIs<ConnectionReport.Connected>(
+                runtime.connect(
+                    prepared, tun,
+                    HealthChecker { session, _ ->
+                        assertTrue(captured === session)
+                        Outcome.Success(Unit)
+                    },
+                    { captured = it }, { true },
+                ).valueOrNull(),
+            )
+            assertTrue(result.session === captured)
+        } finally {
+            captured?.stop()
+            tun.close()
+        }
+    }
+
+    @Test
+    fun engineCapturedWhenNetworkLostDuringStart() = runBlocking {
+        pair()
+        val mock = MockProxyEngine()
+        var online = true
+        val engine = object : ProxyEngine by mock {
+            override suspend fun start(config: CompiledConfig, tun: TunInput?): Outcome<EngineSession> =
+                mock.start(config, tun).also { online = false }
+        }
+        val clientRuntime = runtimeWith(engine)
+        val prepared = assertNotNull(clientRuntime.prepare(assignment.serverId).valueOrNull())
+        val tun = assertNotNull(FakeTunnelProvider().establish(prepared.tunnelSpec).valueOrNull())
+        var captured: EngineSession? = null
+        try {
+            assertIs<ConnectionReport.Failed>(
+                clientRuntime.connect(
+                    prepared, tun, HealthChecker { _, _ -> error("stale health") },
+                    { captured = it }, { online },
+                ).valueOrNull(),
+            )
+            assertEquals(EngineState.STOPPED, assertNotNull(captured).state())
+        } finally { tun.close() }
+    }
+
+    @Test
+    fun cancellationDuringStartStillCapturesAndStopsEngine() = runBlocking {
+        pair()
+        val mock = MockProxyEngine()
+        var cancelStart: () -> Unit = {}
+        val engine = object : ProxyEngine by mock {
+            override suspend fun start(config: CompiledConfig, tun: TunInput?): Outcome<EngineSession> =
+                mock.start(config, tun).also { cancelStart() }
+        }
+        val clientRuntime = runtimeWith(engine)
+        val prepared = assertNotNull(clientRuntime.prepare(assignment.serverId).valueOrNull())
+        val tun = assertNotNull(FakeTunnelProvider().establish(prepared.tunnelSpec).valueOrNull())
+        var captured: EngineSession? = null
+        try {
+            val worker = launch {
+                val context = currentCoroutineContext()
+                cancelStart = { context.cancel() }
+                clientRuntime.connect(
+                    prepared, tun, HealthChecker { _, _ -> error("cancelled health") },
+                    { captured = it }, { true },
+                )
+            }
+            worker.join()
+            assertTrue(worker.isCancelled)
+            assertEquals(EngineState.STOPPED, assertNotNull(captured).state())
+        } finally { tun.close() }
+    }
+
+    @Test
+    fun throwingOwnershipCallbackStopsEngine() = runBlocking {
+        pair()
+        val prepared = assertNotNull(runtime.prepare(assignment.serverId).valueOrNull())
+        val tun = assertNotNull(FakeTunnelProvider().establish(prepared.tunnelSpec).valueOrNull())
+        var captured: EngineSession? = null
+        try {
+            val failure = IllegalStateException("fixture")
+            val thrown = assertFailsWith<IllegalStateException> {
+                runtime.connect(
+                    prepared, tun, HealthChecker { _, _ -> error("unexpected health") },
+                    {
+                        captured = it
+                        throw failure
+                    },
+                    { true },
+                )
+            }
+            assertTrue(thrown === failure)
+            assertEquals(EngineState.STOPPED, assertNotNull(captured).state())
+        } finally { tun.close() }
+    }
+
+    @Test
+    fun cancellationInHealthRetainsExactSessionEvidence() = runBlocking {
+        pair()
+        val prepared = assertNotNull(runtime.prepare(assignment.serverId).valueOrNull())
+        val tun = assertNotNull(FakeTunnelProvider().establish(prepared.tunnelSpec).valueOrNull())
+        var captured: EngineSession? = null
+        try {
+            assertFailsWith<CancellationException> {
+                runtime.connect(
+                    prepared, tun, HealthChecker { _, _ -> throw CancellationException("fixture") },
+                    { captured = it }, { true },
+                )
+            }
+            assertEquals(EngineState.STOPPED, assertNotNull(captured).state())
+        } finally { tun.close() }
     }
 }
