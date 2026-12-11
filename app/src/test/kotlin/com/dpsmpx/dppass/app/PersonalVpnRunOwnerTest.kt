@@ -641,4 +641,118 @@ class PersonalVpnRunOwnerTest {
         assertEquals(second, owner.take(second.id))
         assertTrue(owner.ready(second))
     }
+
+    @Test
+    fun dispatchRequiresTakenRequestAndIsOneShot() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        assertFalse(owner.claimWorker(run))
+        assertEquals(run, owner.take(run.id))
+        assertTrue(owner.claimWorker(run))
+        assertFalse(owner.claimWorker(run))
+        assertTrue(owner.ready(run))
+        assertFalse(owner.claimWorker(run))
+        owner.finish(run, cleaned = true, failed = false)
+        val next = assertNotNull(owner.offer(51821, "1.1.1.1"))
+        owner.take(next.id)
+        assertFalse(owner.claimWorker(run))
+        assertTrue(owner.claimWorker(next))
+    }
+
+    @Test
+    fun stopBeforeDispatchPermitsExactlyOneCleanupWorker() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        owner.stop(run.id)
+        assertTrue(run.cancelled.get())
+        assertTrue(owner.claimWorker(run))
+        assertFalse(owner.claimWorker(run))
+        assertFalse(owner.ready(run))
+        owner.finish(run, cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.IDLE, owner.state.value.phase)
+    }
+
+    @Test
+    fun stoppedPendingAndCleanupRetryRejectDispatch() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val pending = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.stop(pending.id)
+        assertFalse(owner.claimWorker(pending))
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        assertTrue(owner.claimWorker(run))
+        owner.finish(run, cleaned = false, failed = true)
+        assertFalse(owner.claimWorker(run))
+        val retry = assertNotNull(owner.retry(run.id))
+        assertFalse(owner.claimWorker(run))
+        owner.finishRetry(retry, cleaned = true, failed = false)
+        assertFalse(owner.claimWorker(run))
+    }
+
+    @Test
+    fun dispatchCannotClaimRequestFromAnotherOwner() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val other = PersonalVpnRunOwner { 0 }
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1"))
+        val foreign = assertNotNull(other.offer(51820, "1.1.1.1"))
+        owner.take(run.id)
+        other.take(foreign.id)
+        assertFalse(owner.claimWorker(foreign))
+        assertFalse(other.claimWorker(run))
+        assertTrue(owner.claimWorker(run))
+        assertTrue(other.claimWorker(foreign))
+    }
+
+    @Test
+    fun observedPhysicalLossNeverRevivesOldServerGeneration() {
+        var physical = true
+        var checks = 0
+        val attempt = PersonalVpnServerGeneration({ true }, { checks++; physical })
+        assertTrue(attempt.current())
+        physical = false
+        assertFalse(attempt.current())
+        assertTrue(attempt.networkLost)
+        physical = true
+        assertFalse(attempt.current())
+        assertEquals(2, checks)
+        assertTrue(PersonalVpnServerGeneration({ true }, { physical }).current())
+    }
+
+    @Test
+    fun ownerStopDuringNetworkCheckPreventsAdmission() {
+        var owned = true
+        val attempt = PersonalVpnServerGeneration({ owned }, { owned = false; true })
+        assertFalse(attempt.current())
+        assertFalse(attempt.networkLost)
+    }
+
+    @Test
+    fun retiredGenerationCannotCallPhysicalPredicate() {
+        var checks = 0
+        val attempt = PersonalVpnServerGeneration({ true }, { checks++; true })
+        assertTrue(attempt.current())
+        attempt.retire()
+        assertFalse(attempt.current())
+        attempt.retire()
+        assertFalse(attempt.current())
+        assertEquals(1, checks)
+        assertFalse(attempt.networkLost)
+    }
+
+    @Test
+    fun retirementDuringPhysicalCallbackRejectsLateSuccess() {
+        lateinit var attempt: PersonalVpnServerGeneration
+        attempt = PersonalVpnServerGeneration({ true }, { attempt.retire(); true })
+        assertFalse(attempt.current())
+        assertFalse(attempt.current())
+        assertFalse(attempt.networkLost)
+    }
+
+    @Test
+    fun unownedGenerationNeverSamplesPhysicalNetwork() {
+        val attempt = PersonalVpnServerGeneration({ false }, { error("stale physical check") })
+        assertFalse(attempt.current())
+        assertFalse(attempt.networkLost)
+    }
 }

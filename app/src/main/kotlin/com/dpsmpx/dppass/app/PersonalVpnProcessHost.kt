@@ -36,6 +36,7 @@ internal object PersonalVpnProcessHost {
     @Volatile private var appContext: Context? = null
 
     fun start(context: Context, r: PersonalVpnRunOwner.Request) {
+        if (!owner.claimWorker(r)) return
         val app = context.applicationContext
         appContext = app
         scope.launch {
@@ -46,6 +47,7 @@ internal object PersonalVpnProcessHost {
             var relayJob: Job? = null
             var relaySession: PersonalVpnRelaySession? = null
             var persistent: PersonalVpnRelayPersistent? = null
+            var generation: PersonalVpnServerGeneration? = null
             try {
                 if (r.cancelled.get()) return@launch
                 if (TunnelState.status.value != TunnelStatus.Idle ||
@@ -91,20 +93,19 @@ internal object PersonalVpnProcessHost {
                 while (owned()) {
                     val physical = selectedNetwork
                     val activeRelay = selectedOptions
-                    if (r.cancelled.get()) return@launch
-                    if (!physical.current() || TunnelState.status.value != TunnelStatus.Idle) {
-                        failed = true
+                    val attempt = PersonalVpnServerGeneration(::owned, physical::current)
+                    generation = attempt
+                    if (!attempt.current()) {
+                        failed = !r.cancelled.get()
                         return@launch
                     }
                     attempted = true
-                    if (!PersonalVpnNative.start(artifact, plan, physical.protector())) {
-                        failed = true
+                    if (!PersonalVpnNative.start(artifact, plan, physical.protector()) || !attempt.current()) {
+                        failed = !r.cancelled.get()
                         return@launch
                     }
                     if (activeRelay != null) {
-                        fun relayCurrent() = !r.cancelled.get() && physical.current() &&
-                            owner.state.value.id == r.id && TunnelState.status.value == TunnelStatus.Idle &&
-                            PersonalVpnNative.running()
+                        fun relayCurrent() = attempt.current() && PersonalVpnNative.running() && attempt.current()
                         fun attach(transport: PersonalVpnRelaySession.Transport): PersonalVpnRelaySession? {
                             val lan = r.listenIpv4
                             return if (r.dualIngress) {
@@ -144,6 +145,10 @@ internal object PersonalVpnProcessHost {
                             } finally { attached.invalidate() }
                         }
                     }
+                    if (!attempt.current() || !PersonalVpnNative.running() || !attempt.current()) {
+                        failed = !r.cancelled.get()
+                        return@launch
+                    }
                     if (!owner.ready(r)) return@launch
                     val options = owner.brokerOptions(r)
                     val endpoint = r.listenIpv4
@@ -155,9 +160,8 @@ internal object PersonalVpnProcessHost {
                             owner.brokerStatus(r, PersonalVpnRunOwner.BrokerStatus.UNAVAILABLE)
                         } else {
                             val step = PersonalVpnRendezvousOwnerStep(graph.personalVpn)
-                            fun current() = !r.cancelled.get() && physical.current() &&
-                                owner.state.value.id == r.id && owner.state.value.phase == PersonalVpnRunOwner.Phase.READY &&
-                                TunnelState.status.value == TunnelStatus.Idle && PersonalVpnNative.running()
+                            fun current() = attempt.current() && owner.state.value.phase == PersonalVpnRunOwner.Phase.READY &&
+                                PersonalVpnNative.running() && attempt.current()
                             brokerJob = launch {
                                 PersonalVpnRendezvousOwnerLoop().run(
                                     ::current,
@@ -179,8 +183,9 @@ internal object PersonalVpnProcessHost {
                     }
                     var lostNetwork = false
                     while (!r.cancelled.get()) {
-                        if (!physical.current()) {
-                            lostNetwork = true
+                        if (!attempt.current()) {
+                            lostNetwork = attempt.networkLost
+                            failed = !lostNetwork && !r.cancelled.get()
                             break
                         }
                         if (!PersonalVpnNative.running() || TunnelState.status.value != TunnelStatus.Idle ||
@@ -190,6 +195,11 @@ internal object PersonalVpnProcessHost {
                             break
                         }
                         val traffic = PersonalVpnNative.snapshot()
+                        if (!attempt.current()) {
+                            lostNetwork = attempt.networkLost
+                            failed = !lostNetwork && !r.cancelled.get()
+                            break
+                        }
                         if (traffic == null || traffic.map { it.slot } != expectedSlots || !owner.traffic(r, traffic)) {
                             failed = !r.cancelled.get()
                             break
@@ -202,7 +212,8 @@ internal object PersonalVpnProcessHost {
                         failed = failed || lostNetwork
                         break
                     }
-                    // Never keep a worker using the retired physical protector.
+                    // Never keep a worker using the retired physical generation.
+                    attempt.retire()
                     relaySession?.invalidate()
                     persistent?.close()
                     withContext(NonCancellable) { relayJob?.cancelAndJoin() }
@@ -250,6 +261,7 @@ internal object PersonalVpnProcessHost {
             } catch (_: Exception) {
                 failed = true
             } finally {
+                generation?.retire()
                 owner.stopping(r)
                 withContext(NonCancellable) {
                     brokerJob?.cancel()

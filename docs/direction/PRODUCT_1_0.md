@@ -1099,6 +1099,18 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.57: CI 05d721f 10/10 PASS; DP 48778010298 PASS
+(formatting, Windows JVM, WSL full hostcheck). Native server dispatch
+теперь требует одноразового claim точного принятого Request; Stop
+между take и dispatch сохраняет возможность единственной cleanup.
+Отдельный sticky guard физической сети на каждую native generation
+используется до/после запуска, relay, broker, READY и snapshot.
+Наблюдавшаяся потеря сети не оживает; guard отзывается до остановки
+workers и при завершении. Уже начатый native/network вызов не
+отменяется этим guard; native teardown остаётся обязательным.
+Девять JVM-тестов ownership и generation. Новые CI/физическая
+приёмка пока открыты.
+
 B5.56: CI 28785ca: hosted 9/10 PASS; full-hostcheck 36/37,
 DP formatting/WSL FAIL на том же ktlint, Windows JVM PASS.
 Применён точный formatter patch. Для PENDING server owner запоминает

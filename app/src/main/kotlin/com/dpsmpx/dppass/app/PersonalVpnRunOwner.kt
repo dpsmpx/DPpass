@@ -58,6 +58,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     private var current: Request? = null
     private var cleanup: CleanupAttempt? = null
     private var pendingObserved = 0L
+    private var workerClaimed = false
 
     @Synchronized
     fun offer(
@@ -105,6 +106,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         }
         return Request(UUID.randomUUID().toString(), port, dns, now(), listenIpv4, targets, broker, relay).also {
             pendingObserved = it.issued
+            workerClaimed = false
             current = it
             flow.value = Snapshot(Phase.PENDING, it.id)
         }
@@ -116,6 +118,18 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         if (r.id != id || flow.value.phase != Phase.PENDING) return null
         flow.value = Snapshot(Phase.STARTING, r.id)
         return r
+    }
+
+    /** One dispatch per accepted request. Stop between take and dispatch
+     * still needs a worker to finish the cancelled request. */
+    @Synchronized fun claimWorker(r: Request): Boolean {
+        if (current !== r || workerClaimed || cleanup != null ||
+            flow.value.phase !in listOf(Phase.STARTING, Phase.STOPPING)
+        ) {
+            return false
+        }
+        workerClaimed = true
+        return true
     }
 
     @Synchronized fun stop(id: String?) {
@@ -266,5 +280,28 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
 
     companion object {
         const val PENDING_TTL_MS = 30_000L
+    }
+}
+
+/** One native generation, shared by worker and transport callbacks.
+ * An observed loss is sticky even if the same Network becomes available.
+ * Only an explicit new attempt creates a new guard. */
+internal class PersonalVpnServerGeneration(
+    private val owned: () -> Boolean,
+    private val physical: () -> Boolean,
+) {
+    private val retired = AtomicBoolean(false)
+    private val lost = AtomicBoolean(false)
+
+    val networkLost: Boolean get() = lost.get()
+
+    fun current(): Boolean {
+        if (retired.get() || lost.get() || !owned()) return false
+        if (!physical()) lost.set(true)
+        return !retired.get() && !lost.get() && owned() && !retired.get() && !lost.get()
+    }
+
+    fun retire() {
+        retired.set(true)
     }
 }
