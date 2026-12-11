@@ -14,6 +14,7 @@ import com.dpsmpx.dppass.connection.PersonalVpnRendezvousOwnerLoop
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousOwnerStep
 import com.dpsmpx.dppass.connection.PersonalVpnServerBundle
 import com.dpsmpx.dppass.connection.PersonalVpnServerRelay
+import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.xray.PersonalVpnNative
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
 import kotlinx.coroutines.CoroutineScope
@@ -93,14 +94,16 @@ internal object PersonalVpnProcessHost {
                 while (owned()) {
                     val physical = selectedNetwork
                     val activeRelay = selectedOptions
-                    val attempt = PersonalVpnServerGeneration(::owned, physical::current)
+                    val attempt = generation ?: PersonalVpnServerGeneration(::owned, physical::current)
                     generation = attempt
                     if (!attempt.current()) {
                         failed = !r.cancelled.get()
                         return@launch
                     }
+                    val protector = physical.protector()
+                    val guardedProtector = SocketProtector { fd -> attempt.protect(fd, protector::protect) }
                     attempted = true
-                    if (!PersonalVpnNative.start(artifact, plan, physical.protector()) || !attempt.current()) {
+                    if (!PersonalVpnNative.start(artifact, plan, guardedProtector) || !attempt.current()) {
                         failed = !r.cancelled.get()
                         return@launch
                     }
@@ -236,9 +239,12 @@ internal object PersonalVpnProcessHost {
                         failed = true
                         break
                     }
-                    fun live() = owned() && next.current() &&
+                    val nextGeneration = PersonalVpnServerGeneration(::owned, next::current)
+                    generation = nextGeneration
+
+                    fun live() = nextGeneration.current() &&
                         owner.state.value.phase == PersonalVpnRunOwner.Phase.STARTING &&
-                        graph.personalVpn.inspect().valueOrNull() == roster
+                        graph.personalVpn.inspect().valueOrNull() == roster && nextGeneration.current()
                     delay(PersonalVpnRelay.RENEW_INTERVAL_MS)
                     if (!live()) {
                         failed = true

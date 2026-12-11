@@ -755,4 +755,126 @@ class PersonalVpnRunOwnerTest {
         assertFalse(attempt.current())
         assertFalse(attempt.networkLost)
     }
+
+    @Test
+    fun observedOwnerLossNeverRevivesGeneration() {
+        var owned = true
+        var checks = 0
+        val attempt = PersonalVpnServerGeneration({ owned }, { checks++; true })
+        assertTrue(attempt.current())
+        owned = false
+        assertFalse(attempt.current())
+        owned = true
+        assertFalse(attempt.current())
+        assertFalse(attempt.networkLost)
+        assertEquals(1, checks)
+    }
+
+    @Test
+    fun ownerLossDuringPhysicalCheckRemainsRetired() {
+        var owned = true
+        var checks = 0
+        val attempt = PersonalVpnServerGeneration(
+            { owned },
+            {
+                checks++
+                owned = false
+                true
+            },
+        )
+        assertFalse(attempt.current())
+        owned = true
+        assertFalse(attempt.current())
+        assertEquals(1, checks)
+    }
+
+    @Test
+    fun retiredGenerationNeverBindsNativeSocket() {
+        val attempt = PersonalVpnServerGeneration({ true }, { true })
+        attempt.retire()
+        assertFalse(attempt.protect(1) { error("retired bind") })
+    }
+
+    @Test
+    fun invalidNativeDescriptorNeverSamplesNetworkOrBinds() {
+        val attempt = PersonalVpnServerGeneration({ error("invalid owner check") }, { error("invalid network check") })
+        assertFalse(attempt.protect(-1) { error("invalid bind") })
+    }
+
+    @Test
+    fun admittedNativeProtectionPreservesDescriptorAndBindResult() {
+        val attempt = PersonalVpnServerGeneration({ true }, { true })
+        val descriptors = mutableListOf<Int>()
+        assertTrue(
+            attempt.protect(17) {
+                descriptors.add(it)
+                true
+            },
+        )
+        assertFalse(
+            attempt.protect(18) {
+                descriptors.add(it)
+                false
+            },
+        )
+        assertEquals(listOf(17, 18), descriptors)
+        assertTrue(attempt.current())
+    }
+
+    @Test
+    fun physicalLossDuringNativeBindSuppressesSuccessAndFurtherBinds() {
+        var physical = true
+        val attempt = PersonalVpnServerGeneration({ true }, { physical })
+        assertFalse(
+            attempt.protect(1) {
+                physical = false
+                true
+            },
+        )
+        assertTrue(attempt.networkLost)
+        physical = true
+        assertFalse(attempt.protect(2) { error("stale bind") })
+    }
+
+    @Test
+    fun explicitRetirementDuringNativeBindSuppressesLateSuccess() {
+        val attempt = PersonalVpnServerGeneration({ true }, { true })
+        assertFalse(
+            attempt.protect(1) {
+                attempt.retire()
+                true
+            },
+        )
+        assertFalse(attempt.protect(2) { error("retired bind") })
+        assertFalse(attempt.networkLost)
+    }
+
+    @Test
+    fun ownerLossDuringNativeBindSuppressesLateSuccess() {
+        var owned = true
+        val attempt = PersonalVpnServerGeneration({ owned }, { true })
+        assertFalse(
+            attempt.protect(1) {
+                owned = false
+                true
+            },
+        )
+        owned = true
+        assertFalse(attempt.protect(2) { error("stale owner bind") })
+        assertFalse(attempt.networkLost)
+    }
+
+    @Test
+    fun lostRecoveryGenerationCannotBeReusedForNativeStartup() {
+        var physical = true
+        val recovery = PersonalVpnServerGeneration({ true }, { physical })
+        assertTrue(recovery.current())
+        physical = false
+        assertFalse(recovery.current())
+        physical = true
+        assertFalse(recovery.protect(1) { error("stale recovery bind") })
+        val replacement = PersonalVpnServerGeneration({ true }, { physical })
+        assertTrue(replacement.protect(1) { true })
+        assertFalse(recovery.current())
+    }
 }

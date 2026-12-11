@@ -295,10 +295,24 @@ internal class PersonalVpnServerGeneration(
 
     val networkLost: Boolean get() = lost.get()
 
+    private fun ownerCurrent(): Boolean {
+        if (retired.get() || lost.get()) return false
+        if (!owned()) retired.set(true)
+        return !retired.get() && !lost.get()
+    }
+
     fun current(): Boolean {
-        if (retired.get() || lost.get() || !owned()) return false
+        if (!ownerCurrent()) return false
         if (!physical()) lost.set(true)
-        return !retired.get() && !lost.get() && owned() && !retired.get() && !lost.get()
+        return ownerCurrent()
+    }
+
+    /** Native protection is admitted on the same generation as the pump.
+     * A late successful bind cannot restore a retired generation. */
+    fun protect(fd: Int, bind: (Int) -> Boolean): Boolean {
+        if (fd < 0 || !current()) return false
+        val bound = bind(fd)
+        return current() && bound
     }
 
     fun retire() {
