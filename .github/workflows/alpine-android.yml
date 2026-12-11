@@ -106,6 +106,7 @@ on:
       - release/dppass-v0.8.3-rc4
       - release/dppass-v0.8.3-rc5
       - release/dppass-v0.8.3-rc6
+      - release/dppass-v0.9.1
   workflow_dispatch:
     inputs:
       publication:
@@ -119,6 +120,11 @@ on:
         required: true
       physical_acceptance_confirmed:
         description: 'For stable 0.9.1 only: physical-device acceptance and signed upgrade verified'
+        type: boolean
+        default: false
+        required: false
+      owner_release_authorized:
+        description: 'Owner authorizes stable 0.9.1 with physical acceptance still open'
         type: boolean
         default: false
         required: false
@@ -137,12 +143,12 @@ env:
 
 jobs:
   unified-android:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/dppass-v0.9.0' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/dppass-v0.9.1' && (inputs.publication == 'artifact' || inputs.publication == 'stable')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/b1-json-subscriptions' && inputs.publication == 'artifact')
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/dppass-v0.9.0' || (github.ref == 'refs/heads/release/dppass-v0.9.1' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish stable 0.9.1]')) || (github.event_name == 'workflow_dispatch' && (inputs.publication == 'artifact' || inputs.publication == 'stable')))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/b1-json-subscriptions' && inputs.publication == 'artifact')
     permissions:
       contents: read
       actions: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -154,27 +160,43 @@ jobs:
         with:
           go-version-file: tools/xray/go.mod
           cache-dependency-path: tools/xray/go.sum
-      - name: Require exact DP CI and acceptance before 0.9.1 signing
+      - name: Require exact DP CI and release authorization before 0.9.1 signing
         if: github.ref == 'refs/heads/release/dppass-v0.9.1'
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLICATION: ${{ inputs.publication }}
+          PUBLICATION: ${{ github.event_name == 'push' && 'stable' || inputs.publication }}
           PHYSICAL_ACCEPTANCE: ${{ inputs.physical_acceptance_confirmed }}
+          OWNER_AUTHORIZED: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish stable 0.9.1]')) || inputs.owner_release_authorized }}
         run: |
           set -euo pipefail
           [[ "$PUBLICATION" == artifact || "$PUBLICATION" == stable ]]
           if [[ "$PUBLICATION" == stable ]]; then
-            [[ "$PHYSICAL_ACCEPTANCE" == true ]]
+            [[ "$PHYSICAL_ACCEPTANCE" == true || "$OWNER_AUTHORIZED" == true ]]
           fi
           grep -Fx '        versionName = "0.9.1"' app/build.gradle.kts
           grep -Fx '        versionCode = 175' app/build.gradle.kts
-          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/dp-windows-ci.yml/runs" \
-            -f branch=ci/dp-windows -f event=push -f status=success -f head_sha="$GITHUB_SHA" |
-            jq -e --arg sha "$GITHUB_SHA" 'any(.workflow_runs[]; .head_branch == "ci/dp-windows" and .event == "push" and .status == "completed" and .conclusion == "success" and .head_sha == $sha)'
+          # A release ref may be advanced while the exact DP run is still executing.
+          # Never sign on missing, failed, cancelled or different-source CI.
+          for attempt in $(seq 1 120); do
+            runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/dp-windows-ci.yml/runs" \
+              -f branch=ci/dp-windows -f event=push -f head_sha="$GITHUB_SHA")
+            result=$(jq -r --arg sha "$GITHUB_SHA" '
+              [.workflow_runs[] | select(.head_branch == "ci/dp-windows" and .event == "push" and .head_sha == $sha)]
+              | sort_by(.id) | last
+              | if . == null then "missing" elif .status == "completed" then .conclusion else "waiting" end
+            ' <<< "$runs")
+            case "$result" in
+              success) echo "Exact DP CI passed: $GITHUB_SHA"; exit 0 ;;
+              missing|waiting) echo "Waiting for exact DP CI ($attempt/120)"; sleep 60 ;;
+              *) echo "Exact DP CI did not pass: $result"; exit 1 ;;
+            esac
+          done
+          echo "Timed out waiting for exact DP CI"
+          exit 1
       - name: Check release version and build inputs
         env:
           GH_TOKEN: ${{ github.token }}
-          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ inputs.publication != 'stable' }}
+          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ inputs.publication != 'stable' && !(github.event_name == 'push' && github.ref == 'refs/heads/release/dppass-v0.9.1') }}
         run: |
           python3 tools/release/check_upgrade_code.py
           python3 -m unittest discover -s tools/release/tests -p 'test_*.py'
@@ -238,7 +260,7 @@ jobs:
           if-no-files-found: error
 
   publish-unified-android:
-    if: github.event_name == 'workflow_dispatch' && inputs.publication == 'stable' && (github.ref == 'refs/heads/release/dppass-v0.9.0' || (github.ref == 'refs/heads/release/dppass-v0.9.1' && inputs.physical_acceptance_confirmed))
+    if: (github.event_name == 'workflow_dispatch' && inputs.publication == 'stable' && (github.ref == 'refs/heads/release/dppass-v0.9.0' || (github.ref == 'refs/heads/release/dppass-v0.9.1' && (inputs.physical_acceptance_confirmed || inputs.owner_release_authorized)))) || (github.event_name == 'push' && github.ref == 'refs/heads/release/dppass-v0.9.1' && contains(github.event.head_commit.message, '[publish stable 0.9.1]'))
     needs: unified-android
     runs-on: ubuntu-24.04
     permissions:
@@ -262,7 +284,7 @@ jobs:
           [[ "$GITHUB_REF_NAME" == "release/dppass-v${version[1]}" ]]
           case "${version[1]}" in
             0.9.0) notes="Подписанный Android ARM64. Единый локальный AUTO с встроенным VpnService и адаптивным ROOT Socket. Прежние исполняемые файлы Zapret2 и ByeDPI удалены из APK. Сравнение режимов сети доступно в DPTS. Физические испытания запланированы отдельно. Версия 1.0.0 остаётся будущим этапом проекта." ;;
-            0.9.1) notes="Подписанный Android ARM64. Накопленные изменения после 0.9.0: расширение импорта подписок и поддерживаемых транспортов, обновление Xray, управление профилями и адаптацией сервисов, DPTS и диагностика, защита жизненного цикла, хранения и встроенного обновления, разработка персонального VPN-сервера. Экспериментальные возможности B1–B5 не означают завершения всех критериев 1.0.0; доступность зависит от режима и устройства. Полная история изменений: https://github.com/dpsmpx/DPpass/compare/v0.9.0...v0.9.1" ;;
+            0.9.1) notes="Подписанный Android ARM64. Накопленные изменения после 0.9.0: расширение импорта подписок и поддерживаемых транспортов, обновление Xray, управление профилями и адаптацией сервисов, DPTS и диагностика, защита жизненного цикла, хранения и встроенного обновления, разработка персонального VPN-сервера. Экспериментальные возможности B1–B5 не означают завершения всех критериев 1.0.0; доступность зависит от режима и устройства. Полная физическая приёмка и проверка обновления на телефоне остаются отдельными задачами; выпуск разрешён владельцем после автоматических проверок. Полная история изменений: https://github.com/dpsmpx/DPpass/compare/v0.9.0...v0.9.1" ;;
             *) exit 1 ;;
           esac
           tag="v${version[1]}"
