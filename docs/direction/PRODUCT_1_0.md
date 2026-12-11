@@ -1099,6 +1099,20 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.51: CI 1bb5f52 завершён 10/10 PASS, full-hostcheck PASS.
+PR #207 6c9a680: Desktop PASS, Storage FAIL до компиляции
+(48657328943, четыре отказа resolution Kotlin DSL 6.7.6, cache miss).
+SOCKS4, Go DIRECT/roaming/egress PASS; synthetic acceptance FAIL
+из-за отсутствия JVM evidence. Для Storage добавлен restore из
+доступного JVM cache только при промахе отдельного ключа, а push
+на main и интеграционную ветку при изменении Gradle/политики кеша
+создаёт доступный дочерним PR кеш. Версии, проверки, лимиты retry
+и read-only permissions не менялись. В B5.50 дополнены три теста:
+сохранение pending request при ошибке конфигурации, публичный/LAN
+endpoint с граничными портами, приоритет потери сети; ещё три
+запрещённых адреса в прежнем тесте. Новый CI и физическая приёмка
+остаются открытыми.
+
 B5.50 (D-157/D-184): owner step проверяет допустимость IPv4 endpoint,
 DNS и порта до poll. Изменение реестра (включая revoke/re-approve и
 повторную initialize) меняет process-only token экземпляра management.
