@@ -53,10 +53,13 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
 
     class CleanupAttempt internal constructor(val request: Request)
 
+    class RecoveryAttempt internal constructor(val request: Request)
+
     private val flow = MutableStateFlow(Snapshot(Phase.IDLE))
     val state = flow.asStateFlow()
     private var current: Request? = null
     private var cleanup: CleanupAttempt? = null
+    private var recovery: RecoveryAttempt? = null
     private var pendingObserved = 0L
     private var workerClaimed = false
 
@@ -136,6 +139,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         val r = current ?: return
         if (r.id != id) return
         r.cancelled.set(true)
+        recovery = null
         r.broker = null
         r.relay = null
         if (flow.value.phase == Phase.PENDING) {
@@ -147,7 +151,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     }
 
     @Synchronized fun ready(r: Request): Boolean {
-        if (current !== r || r.cancelled.get() || flow.value.phase != Phase.STARTING) return false
+        if (current !== r || r.cancelled.get() || recovery != null || flow.value.phase != Phase.STARTING) return false
         if (r.relayRequested && r.relay != null) return false
         flow.value = Snapshot(
             Phase.READY, r.id, "${r.listenIpv4 ?: "127.0.0.1"}:${r.port}", brokerStatus = if (r.broker == null) BrokerStatus.DISABLED else BrokerStatus.WAITING,
@@ -156,16 +160,30 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
         return true
     }
 
-    /** Caller has observed network loss and confirmed native stop.
-     * Retain the same process owner, reset worker-local traffic counters.
+    /** Withdraw READY evidence before retiring the old workers.
+     * The same owner and storage lease survive; no new generation is
+     * admitted until the exact recovery token confirms native stop.
      */
-    @Synchronized fun recovering(r: Request, stopped: Boolean): Boolean {
-        if (current !== r || r.cancelled.get() || !stopped ||
+    @Synchronized fun beginRecovery(r: Request): RecoveryAttempt? {
+        if (current !== r || r.cancelled.get() || recovery != null ||
             flow.value.phase != Phase.READY || !r.relayRequested || !r.admitRecovery()
+        ) {
+            return null
+        }
+        return RecoveryAttempt(r).also {
+            recovery = it
+            flow.value = Snapshot(Phase.STARTING, r.id)
+        }
+    }
+
+    @Synchronized fun confirmRecovery(attempt: RecoveryAttempt, stopped: Boolean): Boolean {
+        val r = attempt.request
+        if (recovery !== attempt || current !== r || r.cancelled.get() ||
+            flow.value.phase != Phase.STARTING || !stopped
         ) {
             return false
         }
-        flow.value = Snapshot(Phase.STARTING, r.id)
+        recovery = null
         return true
     }
 
@@ -224,6 +242,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     @Synchronized fun stopping(r: Request) {
         if (current === r && cleanup == null && flow.value.phase in listOf(Phase.STARTING, Phase.READY, Phase.STOPPING)) {
             r.cancelled.set(true)
+            recovery = null
             r.broker = null
             r.relay = null
             flow.value = Snapshot(Phase.STOPPING, r.id)
@@ -243,6 +262,7 @@ internal class PersonalVpnRunOwner(private val now: () -> Long) {
     }
 
     private fun finishCurrent(r: Request, cleaned: Boolean, failed: Boolean) {
+        recovery = null
         r.cancelled.set(true)
         r.broker = null
         r.relay = null

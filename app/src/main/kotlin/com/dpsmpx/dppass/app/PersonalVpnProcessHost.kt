@@ -225,6 +225,11 @@ internal object PersonalVpnProcessHost {
                     }
                     // Never keep a worker using the retired physical generation.
                     attempt.retire()
+                    val recovery = owner.beginRecovery(r)
+                    if (recovery == null) {
+                        failed = !r.cancelled.get()
+                        break
+                    }
                     val workersRetired = retirePersonalVpnWorkers(brokerJob, relayJob) {
                         try {
                             relaySession?.invalidate()
@@ -243,7 +248,7 @@ internal object PersonalVpnProcessHost {
                     persistent = null
                     val stopped = stopNative()
                     if (stopped) attempted = false
-                    if (!owner.recovering(r, stopped)) {
+                    if (!owner.confirmRecovery(recovery, stopped) || !owned()) {
                         failed = !r.cancelled.get()
                         break
                     }
@@ -251,9 +256,14 @@ internal object PersonalVpnProcessHost {
                         { selectNetwork()?.identity },
                         { id -> selectNetwork()?.identity == id }, ::owned,
                     )
+                    if (!owned()) break
+                    if (nextId == null) {
+                        failed = true
+                        break
+                    }
                     val next = selectNetwork()
                     if (!owned()) break
-                    if (nextId == null || next == null || next.identity != nextId) {
+                    if (next == null || next.identity != nextId) {
                         failed = true
                         break
                     }

@@ -66,9 +66,12 @@ class PersonalVpnRunOwnerTest {
         assertTrue(owner.ready(r))
         val traffic = com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic(2, 100, 200)
         assertTrue(owner.traffic(r, listOf(traffic)))
-        assertFalse(owner.recovering(r, stopped = false))
         repeat(3) {
-            assertTrue(owner.recovering(r, stopped = true))
+            val recoveryAttempt = assertNotNull(owner.beginRecovery(r))
+            assertFalse(owner.confirmRecovery(recoveryAttempt, stopped = false))
+            assertFalse(owner.ready(r))
+            assertTrue(owner.confirmRecovery(recoveryAttempt, stopped = true))
+            assertFalse(owner.confirmRecovery(recoveryAttempt, stopped = true))
             assertEquals(r.id, owner.state.value.id)
             assertEquals(PersonalVpnRunOwner.Phase.STARTING, owner.state.value.phase)
             assertEquals(emptyList(), owner.state.value.traffic)
@@ -77,9 +80,9 @@ class PersonalVpnRunOwnerTest {
             assertTrue(owner.ready(r))
             assertTrue(owner.traffic(r, listOf(traffic.copy(uplink = 1, downlink = 1))))
         }
-        assertFalse(owner.recovering(r, stopped = true))
+        assertNull(owner.beginRecovery(r))
         owner.stop(r.id)
-        assertFalse(owner.recovering(r, stopped = true))
+        assertNull(owner.beginRecovery(r))
         assertFalse(owner.ready(r))
         owner.finish(r, cleaned = false, failed = true)
         assertEquals(PersonalVpnRunOwner.Phase.CLEANUP_PENDING, owner.state.value.phase)
@@ -92,12 +95,12 @@ class PersonalVpnRunOwnerTest {
         owner.take(r.id)
         owner.takeRelay(r)
         assertTrue(owner.ready(r))
-        assertFalse(owner.recovering(r, stopped = true))
+        assertNull(owner.beginRecovery(r))
         owner.finish(r, cleaned = true, failed = false)
         val lan = assertNotNull(owner.offer(51820, "1.1.1.1", "192.168.1.12"))
         owner.take(lan.id)
         assertTrue(owner.ready(lan))
-        assertFalse(owner.recovering(lan, stopped = true))
+        assertNull(owner.beginRecovery(lan))
     }
 
     @Test fun dualIngressRequiresExplicitConsentAndExactLan() {
@@ -122,7 +125,8 @@ class PersonalVpnRunOwnerTest {
         assertEquals("192.168.1.12:51820", owner.state.value.listener)
         assertTrue(owner.state.value.dualIngress)
         assertTrue(owner.state.value.relayEnabled)
-        assertTrue(owner.recovering(r, stopped = true))
+        val recoveryAttempt = assertNotNull(owner.beginRecovery(r))
+        assertTrue(owner.confirmRecovery(recoveryAttempt, stopped = true))
         assertTrue(r.dualIngress)
         assertTrue(owner.ready(r))
         assertTrue(owner.state.value.dualIngress)
@@ -934,5 +938,129 @@ class PersonalVpnRunOwnerTest {
         assertEquals(PersonalVpnServerGeneration.Health.UNAVAILABLE, health)
         owned = true
         assertEquals(PersonalVpnServerGeneration.Health.UNAVAILABLE, attempt.health { error("retired") })
+    }
+
+    private fun recoverableRun(owner: PersonalVpnRunOwner): PersonalVpnRunOwner.Request {
+        val relay = PersonalVpnRunOwner.RelayOptions(
+            "https://relay.example.test", Secret("A".repeat(42) + "E"), recovery = Secret("B".repeat(42) + "E"),
+        )
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1", relay = relay))
+        assertEquals(run, owner.take(run.id))
+        assertTrue(owner.claimWorker(run))
+        assertEquals(relay, owner.takeRelay(run))
+        assertTrue(owner.ready(run))
+        return run
+    }
+
+    @Test
+    fun recoveryWithdrawsReadyEvidenceBeforeWorkerRetirement() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = recoverableRun(owner)
+        val peer = PersonalVpnTraffic(2, 1, 2)
+        assertTrue(owner.traffic(run, listOf(peer)))
+        val attempt = assertNotNull(owner.beginRecovery(run))
+        val snapshot = owner.state.value
+        assertEquals(PersonalVpnRunOwner.Phase.STARTING, snapshot.phase)
+        assertEquals(run.id, snapshot.id)
+        assertNull(snapshot.listener)
+        assertTrue(snapshot.traffic.isEmpty())
+        assertTrue(snapshot.activeSlots.isEmpty())
+        assertFalse(snapshot.relayEnabled)
+        assertFalse(owner.traffic(run, listOf(peer)))
+        assertFalse(owner.requestRevocation(run.id, 2))
+        assertFalse(owner.ready(run))
+        assertTrue(owner.confirmRecovery(attempt, stopped = true))
+        assertTrue(owner.ready(run))
+    }
+
+    @Test
+    fun duplicateRecoveryCannotConsumeAdditionalBudget() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = recoverableRun(owner)
+        val attempt = assertNotNull(owner.beginRecovery(run))
+        repeat(5) {
+            assertNull(owner.beginRecovery(run))
+            assertFalse(owner.claimWorker(run))
+            assertNull(owner.offer(51821, "1.1.1.1"))
+        }
+        assertEquals(1, run.recoveries)
+        assertTrue(owner.confirmRecovery(attempt, stopped = true))
+        assertTrue(owner.ready(run))
+    }
+
+    @Test
+    fun staleRecoveryConfirmationCannotAdmitNextGeneration() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = recoverableRun(owner)
+        val first = assertNotNull(owner.beginRecovery(run))
+        assertTrue(owner.confirmRecovery(first, stopped = true))
+        assertTrue(owner.ready(run))
+        val second = assertNotNull(owner.beginRecovery(run))
+        assertFalse(owner.confirmRecovery(first, stopped = true))
+        assertFalse(owner.ready(run))
+        assertTrue(owner.confirmRecovery(second, stopped = true))
+        assertTrue(owner.ready(run))
+    }
+
+    @Test
+    fun foreignRecoveryTokenCannotConfirmNativeStop() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val other = PersonalVpnRunOwner { 0 }
+        val run = recoverableRun(owner)
+        val foreign = recoverableRun(other)
+        val attempt = assertNotNull(owner.beginRecovery(run))
+        val foreignAttempt = assertNotNull(other.beginRecovery(foreign))
+        assertFalse(owner.confirmRecovery(foreignAttempt, stopped = true))
+        assertFalse(other.confirmRecovery(attempt, stopped = true))
+        assertFalse(owner.ready(run))
+        assertTrue(owner.confirmRecovery(attempt, stopped = true))
+    }
+
+    @Test
+    fun stopDuringRecoveryRetirementRejectsLateNativeConfirmation() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = recoverableRun(owner)
+        val attempt = assertNotNull(owner.beginRecovery(run))
+        owner.stop(run.id)
+        assertFalse(owner.confirmRecovery(attempt, stopped = true))
+        assertFalse(owner.ready(run))
+        assertEquals(PersonalVpnRunOwner.Phase.STOPPING, owner.state.value.phase)
+        owner.finish(run, cleaned = true, failed = false)
+        assertEquals(PersonalVpnRunOwner.Phase.IDLE, owner.state.value.phase)
+    }
+
+    @Test
+    fun failedNativeStopKeepsRecoveryClosedUntilCleanup() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val run = recoverableRun(owner)
+        val attempt = assertNotNull(owner.beginRecovery(run))
+        assertFalse(owner.confirmRecovery(attempt, stopped = false))
+        assertFalse(owner.ready(run))
+        owner.stopping(run)
+        owner.finish(run, cleaned = false, failed = true)
+        assertFalse(owner.confirmRecovery(attempt, stopped = true))
+        assertNull(owner.offer(51821, "1.1.1.1"))
+        val retry = assertNotNull(owner.retry(run.id))
+        owner.finishRetry(retry, cleaned = true, failed = false)
+        val next = recoverableRun(owner)
+        assertFalse(owner.confirmRecovery(attempt, stopped = true))
+        assertEquals(next.id, owner.state.value.id)
+    }
+
+    @Test
+    fun recoveryCannotStartBeforeInitialReadyOrAfterStop() {
+        val owner = PersonalVpnRunOwner { 0 }
+        val relay = PersonalVpnRunOwner.RelayOptions(
+            "https://relay.example.test", Secret("A".repeat(42) + "E"), recovery = Secret("B".repeat(42) + "E"),
+        )
+        val run = assertNotNull(owner.offer(51820, "1.1.1.1", relay = relay))
+        assertNull(owner.beginRecovery(run))
+        owner.take(run.id)
+        assertNull(owner.beginRecovery(run))
+        owner.takeRelay(run)
+        assertTrue(owner.ready(run))
+        owner.stop(run.id)
+        assertNull(owner.beginRecovery(run))
+        assertEquals(0, run.recoveries)
     }
 }

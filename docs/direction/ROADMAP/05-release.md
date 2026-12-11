@@ -111,3 +111,15 @@ DP run 48826893139 на 50dee273 полностью PASS. Релиз не поя
 physical_acceptance_confirmed остаётся отдельным фактом. Новые ключи,
 зависимости и облачные проверочные workflow не добавляются. При отказе
 любого gate публикации нет. 1.0.0 и физические критерии остаются открыты.
+
+### Фактический выпуск 0.9.1
+
+11.12.2026 18:22 UTC: опубликован обычный Android ARM64 release
+[v0.9.1](https://github.com/dpsmpx/DPpass/releases/tag/v0.9.1),
+code 175, SHA 08f8891b6d08e6f213e2ddb150038536cda6a87a.
+[DP](https://github.com/dpsmpx/DPpass/actions/runs/48837076760) PASS;
+[signing и publication](https://github.com/dpsmpx/DPpass/actions/runs/48837083735) PASS.
+В журнале публикации isDraft=false, isPrerelease=false, APK 41641615 bytes,
+SHA-256 7cdeb7e8360b06825c9e75b5208c84ed4174021ac1cf0c0115081dd7e986cc2a.
+Физическое обновление не подтверждено. Дальнейшая разработка только на
+ci/dp-windows; тег и ветка выпуска не изменяются.
