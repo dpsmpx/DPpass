@@ -1099,6 +1099,19 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.59: CI B5.58 commit d482184: DP trusted Windows + WSL PASS
+(formatting, portable JVM suite, full Linux/Android hostcheck; report
+artifact 16527844678). Recovery previously invalidated and joined relay
+but left the broker owner loop alive until final process teardown.
+Now a shared non-cancellable worker barrier cancels broker first,
+invalidates relay and closes persistent transport, then cancels and joins
+both workers before native stop or a replacement network generation.
+Final process cleanup uses the same barrier; close failure is reported
+and cannot release the storage lease. Three coroutine regressions cover
+normal retirement, close failure and caller cancellation while workers
+finish. DP-only remains in force; new DP run and physical acceptance
+are pending.
+
 B5.58: CI 71ebe16: 10/10 hosted PASS и DP 48784795494 PASS.
 Native protector теперь использует тот же generation guard, что и
 relay/broker. Проверки fd, владельца и физической сети до/после bind;

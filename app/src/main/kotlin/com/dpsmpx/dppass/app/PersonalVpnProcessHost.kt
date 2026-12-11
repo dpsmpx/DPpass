@@ -217,12 +217,21 @@ internal object PersonalVpnProcessHost {
                     }
                     // Never keep a worker using the retired physical generation.
                     attempt.retire()
-                    relaySession?.invalidate()
-                    persistent?.close()
-                    withContext(NonCancellable) { relayJob?.cancelAndJoin() }
+                    val workersRetired = retirePersonalVpnWorkers(brokerJob, relayJob) {
+                        try {
+                            relaySession?.invalidate()
+                        } finally {
+                            persistent?.close()
+                        }
+                    }
+                    brokerJob = null
                     relaySession = null
                     relayJob = null
                     persistent = null
+                    if (!workersRetired) {
+                        failed = !r.cancelled.get()
+                        break
+                    }
                     val stopped = stopNative()
                     if (stopped) attempted = false
                     if (!owner.recovering(r, stopped)) {
@@ -270,14 +279,16 @@ internal object PersonalVpnProcessHost {
                 generation?.retire()
                 owner.stopping(r)
                 withContext(NonCancellable) {
-                    brokerJob?.cancel()
-                    relaySession?.invalidate()
-                    persistent?.close()
-                    relayJob?.cancel()
-                    // Both workers must be retired before native teardown or lease release.
-                    brokerJob?.join()
-                    relayJob?.join()
-                    val cleaned = !attempted || stopNative()
+                    // Recovery and final teardown share the same worker barrier.
+                    val workersRetired = retirePersonalVpnWorkers(brokerJob, relayJob) {
+                        try {
+                            relaySession?.invalidate()
+                        } finally {
+                            persistent?.close()
+                        }
+                    }
+                    val nativeStopped = !attempted || stopNative()
+                    val cleaned = workersRetired && nativeStopped
                     if (cleaned && lease) {
                         if (!revokeAfterStop(r)) failed = true
                         AppGraph.storageRecovery.releasePersonalVpnServer()
