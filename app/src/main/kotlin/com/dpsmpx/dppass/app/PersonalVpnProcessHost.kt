@@ -14,7 +14,6 @@ import com.dpsmpx.dppass.connection.PersonalVpnRendezvousOwnerLoop
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousOwnerStep
 import com.dpsmpx.dppass.connection.PersonalVpnServerBundle
 import com.dpsmpx.dppass.connection.PersonalVpnServerRelay
-import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.xray.PersonalVpnNative
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
 import kotlinx.coroutines.CoroutineScope
@@ -110,8 +109,7 @@ internal object PersonalVpnProcessHost {
                         failed = !r.cancelled.get()
                         return@launch
                     }
-                    val protector = physical.protector()
-                    val guardedProtector = SocketProtector { fd -> attempt.protect(fd, protector::protect) }
+                    val guardedProtector = physical.protector(attempt)
                     attempted = true
                     if (!PersonalVpnNative.start(artifact, plan, guardedProtector) || !attempt.current()) {
                         failed = !r.cancelled.get()
@@ -129,12 +127,17 @@ internal object PersonalVpnProcessHost {
                         }
                         val attached = if (activeRelay.persistent) {
                             val transport = PersonalVpnRelayPersistent.createBound(
-                                activeRelay.origin, activeRelay.capability, physical::resolveRelay, physical::relaySocket, ::relayCurrent,
+                                activeRelay.origin, activeRelay.capability,
+                                { host -> physical.resolveRelay(host, attempt::current) },
+                                { physical.relaySocket(attempt::current) },
+                                ::relayCurrent,
                             )
                             persistent = transport
                             transport?.let(::attach)
                         } else {
-                            val transport = PersonalVpnRelayHttps.createBound(activeRelay.origin, activeRelay.capability, physical::openHttps)
+                            val transport = PersonalVpnRelayHttps.createBound(activeRelay.origin, activeRelay.capability) { url ->
+                                physical.openHttps(url, attempt::current)
+                            }
                             transport?.let { https ->
                                 attach(object : PersonalVpnRelaySession.Transport {
                                     override val duplex = true
@@ -167,7 +170,8 @@ internal object PersonalVpnProcessHost {
                     val endpoint = r.listenIpv4
                     if (options != null && endpoint != null) {
                         val session = PersonalVpnRendezvousBrokerHttps.createBound(
-                            options.origin, options.capability, physical::openHttps,
+                            options.origin, options.capability,
+                            { url -> physical.openHttps(url, attempt::current) },
                         ).valueOrNull()?.session()
                         if (session == null) {
                             owner.brokerStatus(r, PersonalVpnRunOwner.BrokerStatus.UNAVAILABLE)
@@ -278,7 +282,9 @@ internal object PersonalVpnProcessHost {
                         failed = true
                         break
                     }
-                    val issuer = PersonalVpnRelayRecoveryHttps.createBound(activeRelay.origin, grant, next::openHttps)
+                    val issuer = PersonalVpnRelayRecoveryHttps.createBound(activeRelay.origin, grant) { url ->
+                        next.openHttps(url, nextGeneration::current)
+                    }
                     val fresh = issuer?.renew(::live)
                     if (fresh == null || !live()) {
                         failed = true

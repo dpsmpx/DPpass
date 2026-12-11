@@ -44,43 +44,49 @@ internal class PersonalVpnPhysicalNetwork private constructor(
         false
     }
 
-    /** No default-network fallback or TLS override. */
-    fun openHttps(url: URL): HttpsURLConnection {
-        if (!current() || url.protocol != "https") throw IOException("physical network changed")
-        val connection = network.openConnection(url) as? HttpsURLConnection ?: throw IOException("HTTPS required")
-        if (!current()) {
-            connection.disconnect()
-            throw IOException("physical network changed")
+    /** No default-network fallback or TLS override. Server callbacks use
+     * the generation predicate for every physical observation, including
+     * observations inside socket acquisition and native binding.
+     */
+    fun openHttps(url: URL): HttpsURLConnection = openHttps(url, ::current)
+
+    fun openHttps(url: URL, admitted: () -> Boolean): HttpsURLConnection {
+        if (url.protocol != "https") throw IOException("HTTPS required")
+        return guardedPersonalVpnPhysicalCall(admitted, HttpsURLConnection::disconnect) {
+            network.openConnection(url) as? HttpsURLConnection ?: throw IOException("HTTPS required")
         }
-        return connection
     }
 
-    fun resolveRelay(host: String): InetAddress = resolveRelayOrigin(network, host, ::current)
+    fun resolveRelay(host: String): InetAddress = resolveRelay(host, ::current)
 
-    fun relaySocket(): Socket {
-        if (!current()) throw IOException("physical network changed")
-        val socket = network.socketFactory.createSocket()
-        if (!current()) {
-            socket.close()
-            throw IOException("physical network changed")
+    fun resolveRelay(host: String, admitted: () -> Boolean): InetAddress =
+        resolveRelayOrigin(network, host, admitted)
+
+    fun relaySocket(): Socket = relaySocket(::current)
+
+    fun relaySocket(admitted: () -> Boolean): Socket =
+        guardedPersonalVpnPhysicalCall(admitted, Socket::close) { network.socketFactory.createSocket() }
+
+    private fun bind(fd: Int): Boolean = try {
+        ParcelFileDescriptor.fromFd(fd).use { copy ->
+            network.bindSocket(copy.fileDescriptor)
         }
-        return socket
+        true
+    } catch (_: Exception) {
+        false
     }
 
     fun protector(): SocketProtector = SocketProtector { fd ->
         if (fd < 0 || !current()) {
             false
         } else {
-            try {
-                ParcelFileDescriptor.fromFd(fd).use { copy ->
-                    network.bindSocket(copy.fileDescriptor)
-                    current()
-                }
-            } catch (_: Exception) {
-                false
-            }
+            val bound = bind(fd)
+            current() && bound
         }
     }
+
+    fun protector(generation: PersonalVpnServerGeneration): SocketProtector =
+        SocketProtector { fd -> generation.protect(fd, ::bind) }
 
     /** Separate socket: diagnostic mapping must never be published as a
      * WireGuard endpoint. Numeric observers and explicit platform binding. */
@@ -113,10 +119,8 @@ internal class PersonalVpnPhysicalNetwork private constructor(
         /** D-196: only the configured relay origin, on the pinned physical
          * network. Never use this for application or tunnel DNS. */
         fun resolveRelayOrigin(network: Network, host: String, current: () -> Boolean): InetAddress {
-            if (!current()) throw IOException("physical network changed")
-            val address = network.getAllByName(host).firstOrNull() ?: throw IOException("relay DNS unavailable")
-            if (!current()) throw IOException("physical network changed")
-            return address
+            val addresses = guardedPersonalVpnPhysicalCall(current) { network.getAllByName(host) }
+            return addresses.firstOrNull() ?: throw IOException("relay DNS unavailable")
         }
 
         fun wifiAddress(manager: ConnectivityManager): String? = try {

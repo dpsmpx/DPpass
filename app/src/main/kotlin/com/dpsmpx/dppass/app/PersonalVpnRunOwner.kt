@@ -9,6 +9,7 @@ import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.Target
 import com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.IOException
 import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -350,5 +351,35 @@ internal class PersonalVpnServerGeneration(
 
     fun retire() {
         retired.set(true)
+    }
+}
+
+/** Check the same admission predicate at the actual physical operation
+ * boundary. Never return an acquired resource after a retired generation.
+ * Failed calls also sample the network without replacing their exception.
+ */
+internal fun <T> guardedPersonalVpnPhysicalCall(
+    current: () -> Boolean,
+    discard: (T) -> Unit = {},
+    call: () -> T,
+): T {
+    if (!current()) throw IOException("physical network changed")
+    val result = try {
+        call()
+    } catch (failure: Exception) {
+        try {
+            current()
+        } catch (check: Exception) {
+            if (check !== failure) failure.addSuppressed(check)
+        }
+        throw failure
+    }
+    var admitted = false
+    try {
+        admitted = current()
+        if (!admitted) throw IOException("physical network changed")
+        return result
+    } finally {
+        if (!admitted) discard(result)
     }
 }

@@ -4,6 +4,7 @@ import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.Target
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler.Transport
 import com.dpsmpx.dppass.engine.xray.PersonalVpnTraffic
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -1062,5 +1063,148 @@ class PersonalVpnRunOwnerTest {
         owner.stop(run.id)
         assertNull(owner.beginRecovery(run))
         assertEquals(0, run.recoveries)
+    }
+
+    @Test
+    fun physicalCallRejectsRetiredGenerationBeforeOpeningResource() {
+        val attempt = PersonalVpnServerGeneration({ true }, { true })
+        attempt.retire()
+        assertFailsWith<IOException> {
+            guardedPersonalVpnPhysicalCall<Unit>(attempt::current) { error("retired acquisition") }
+        }
+    }
+
+    @Test
+    fun physicalCallDiscardsResourceWhenNetworkChangesDuringOpen() {
+        var physical = true
+        val attempt = PersonalVpnServerGeneration({ true }, { physical })
+        val discarded = mutableListOf<Int>()
+        assertFailsWith<IOException> {
+            guardedPersonalVpnPhysicalCall(attempt::current, { discarded.add(it) }) {
+                physical = false
+                17
+            }
+        }
+        assertEquals(listOf(17), discarded)
+        assertTrue(attempt.networkLost)
+        physical = true
+        assertFalse(attempt.current())
+    }
+
+    @Test
+    fun physicalCallCannotReturnResourceAfterObservedTransientLoss() {
+        var physical = true
+        val attempt = PersonalVpnServerGeneration({ true }, { physical })
+        var discarded = false
+        assertFailsWith<IOException> {
+            guardedPersonalVpnPhysicalCall(attempt::current, { _: Int -> discarded = true }) {
+                physical = false
+                assertFalse(attempt.current())
+                physical = true
+                1
+            }
+        }
+        assertTrue(discarded)
+        assertEquals(PersonalVpnServerGeneration.Health.NETWORK_LOST, attempt.health { true })
+    }
+
+    @Test
+    fun physicalCallDiscardsResourceAfterOwnerStops() {
+        var owned = true
+        val attempt = PersonalVpnServerGeneration({ owned }, { true })
+        var discarded = false
+        assertFailsWith<IOException> {
+            guardedPersonalVpnPhysicalCall(attempt::current, { _: Int -> discarded = true }) {
+                owned = false
+                1
+            }
+        }
+        assertTrue(discarded)
+        assertFalse(attempt.networkLost)
+        owned = true
+        assertFalse(attempt.current())
+    }
+
+    @Test
+    fun admittedPhysicalCallTransfersResourceWithoutDiscardingIt() {
+        var observations = 0
+        val attempt = PersonalVpnServerGeneration({ true }, { observations++; true })
+        val resource = Any()
+        val actual = guardedPersonalVpnPhysicalCall(attempt::current, { error("unexpected discard") }) { resource }
+        assertTrue(actual === resource)
+        assertEquals(2, observations)
+    }
+
+    @Test
+    fun failedPhysicalCallRecordsNetworkLossAndPreservesFailure() {
+        var physical = true
+        val attempt = PersonalVpnServerGeneration({ true }, { physical })
+        val failure = IOException("DNS failed")
+        val actual = assertFailsWith<IOException> {
+            guardedPersonalVpnPhysicalCall<Unit>(attempt::current) {
+                physical = false
+                throw failure
+            }
+        }
+        assertTrue(actual === failure)
+        assertTrue(attempt.networkLost)
+        physical = true
+        assertFalse(attempt.current())
+    }
+
+    @Test
+    fun independentPhysicalCallFailureDoesNotRetireHealthyNetwork() {
+        val attempt = PersonalVpnServerGeneration({ true }, { true })
+        val failure = IOException("transport failed")
+        val actual = assertFailsWith<IOException> {
+            guardedPersonalVpnPhysicalCall<Unit>(attempt::current) { throw failure }
+        }
+        assertTrue(actual === failure)
+        assertTrue(attempt.current())
+        assertFalse(attempt.networkLost)
+    }
+
+    @Test
+    fun physicalCallDiscardsResourceWhenPostCheckThrows() {
+        var observations = 0
+        var discarded = false
+        val failure = IllegalStateException("check failed")
+        val actual = assertFailsWith<IllegalStateException> {
+            guardedPersonalVpnPhysicalCall(
+                { if (++observations == 1) true else throw failure },
+                { _: Int -> discarded = true },
+            ) { 1 }
+        }
+        assertTrue(actual === failure)
+        assertTrue(discarded)
+    }
+
+    @Test
+    fun failedPhysicalCallPreservesOriginalErrorWhenCheckAlsoThrows() {
+        var observations = 0
+        val failure = IOException("transport failed")
+        val check = IllegalStateException("check failed")
+        val actual = assertFailsWith<IOException> {
+            guardedPersonalVpnPhysicalCall<Unit>({ if (++observations == 1) true else throw check }) {
+                throw failure
+            }
+        }
+        assertTrue(actual === failure)
+        assertEquals(listOf(check), actual.suppressed.toList())
+    }
+
+    @Test
+    fun failedNativeBindStillRecordsObservedNetworkLoss() {
+        var physical = true
+        val attempt = PersonalVpnServerGeneration({ true }, { physical })
+        assertFalse(
+            attempt.protect(17) {
+                physical = false
+                false
+            },
+        )
+        assertTrue(attempt.networkLost)
+        physical = true
+        assertFalse(attempt.current())
     }
 }
