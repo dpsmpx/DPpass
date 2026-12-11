@@ -224,6 +224,43 @@ object TunnelState {
         return true
     }
 
+    /** Exact revision, not value equality: old route evidence must not
+     * become visible after Stop or a replacement connection. */
+    @Synchronized
+    internal fun publishPersonalConnected(expected: StatusSnapshot, next: TunnelStatus.Connected): StatusSnapshot? {
+        if (expected.revision != statusRevision || flow.value !is TunnelStatus.Connecting) return null
+        trafficFlow.value = Traffic.ZERO
+        set(next)
+        return snapshot()
+    }
+
+    @Synchronized
+    internal fun beginPersonalRecovery(expected: StatusSnapshot, next: TunnelStatus.Connecting): StatusSnapshot? {
+        if (expected.revision != statusRevision || flow.value !is TunnelStatus.Connected) return null
+        trafficFlow.value = Traffic.ZERO
+        set(next)
+        return snapshot()
+    }
+
+    @Synchronized
+    internal fun failPersonal(expected: StatusSnapshot, next: TunnelStatus.Failed): Boolean {
+        if (expected.revision != statusRevision ||
+            (flow.value !is TunnelStatus.Connecting && flow.value !is TunnelStatus.Connected)
+        ) {
+            return false
+        }
+        trafficFlow.value = Traffic.ZERO
+        set(next)
+        return true
+    }
+
+    @Synchronized
+    internal fun personalTraffic(expected: StatusSnapshot, next: Traffic): Boolean {
+        if (expected.revision != statusRevision || flow.value !is TunnelStatus.Connected) return false
+        trafficFlow.value = next
+        return true
+    }
+
     @Synchronized
     fun set(next: TunnelStatus) {
         statusRevision++

@@ -1099,6 +1099,20 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.66: DP ace200e (48877140516) formatting, Windows JVM и WSL full
+hostcheck PASS; report artifact 16573895367. CONNECTED, recovery и
+traffic привязаны к exact revision TunnelState; recovery отзывает
+CONNECTED и обнуляет traffic до native stop. Поздний sample и отказ
+не перезаписывают Stop/новый статус. Direct/relay/direct-return
+проверяют RUNNING и допуск перед публикацией. Relay cleanup закрывает
+оба ресурса и join даже при исключении. Personal Stop сначала
+cancel/join worker вне state mutex, затем stop точного engine;
+неподтверждённый stop сохраняет session/TUN для повторного Stop.
+Обычный VPN shutdown не изменён. Десять JVM-тестов state transitions.
+Остаются отдельные задачи: захват engine до health callback и
+process-owned cleanup после принудительного уничтожения сервиса.
+Новый DP CI и физическая приёмка ожидаются.
+
 B5.65: DP 4358631 (48869609835) formatting, Windows JVM и WSL full
 hostcheck PASS; report artifact 16570635389. Клиентский pinned physical
 epoch сохраняет наблюдавшуюся потерю сети при direct, relay, direct-return,
@@ -1108,7 +1122,7 @@ Native protect проверяет сеть даже при отказе bind; HT
 используют тот же guard. Неуспешная публикация direct CONNECTED
 сохраняет engine до подтверждённого stop. Десять JVM-тестов epoch.
 Таймауты и бюджет сохранены, без новых зависимостей. Ненаблюдавшийся
-краткий обрыв и физическая приёмка остаются открыты; новый DP CI ожидается.
+краткий обрыв и физическая приёмка остаются открыты; DP ace200e (48877140516) PASS.
 
 B5.64: DP 5d76d69 (48862125395) formatting, Windows JVM и WSL full
 hostcheck PASS; report artifact 16567850202. Общий HTTPS POST boundary
