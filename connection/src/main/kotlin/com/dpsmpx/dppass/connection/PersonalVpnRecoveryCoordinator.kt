@@ -20,12 +20,16 @@ class PersonalVpnRecoveryCoordinator(
     class NetworkGeneration internal constructor()
     private var network: NetworkGeneration? = null
     private var refreshing: NetworkGeneration? = null
-    private var plan: PersonalVpnRecoveryPlan? = null
-    private var pairGeneration: Any? = null
+    private class ReadyPlan(
+        val plan: PersonalVpnRecoveryPlan,
+        val pairGeneration: Any,
+        val physicalCurrent: () -> Boolean,
+    )
+
+    private var ready: ReadyPlan? = null
 
     @Synchronized fun beginNetwork(): NetworkGeneration {
-        plan = null
-        pairGeneration = null
+        ready = null
         refreshing = null
         return NetworkGeneration().also { network = it }
     }
@@ -33,8 +37,7 @@ class PersonalVpnRecoveryCoordinator(
     @Synchronized fun stop() {
         network = null
         refreshing = null
-        plan = null
-        pairGeneration = null
+        ready = null
     }
 
     @Synchronized private fun current(generation: NetworkGeneration): Boolean = network === generation && refreshing === generation
@@ -44,7 +47,9 @@ class PersonalVpnRecoveryCoordinator(
     }
 
     @Synchronized private fun start(generation: NetworkGeneration): Boolean {
-        if (network !== generation || refreshing != null || plan != null) return false
+        if (network !== generation || refreshing != null) return false
+        // Pair replacement invalidates the plan even without a prior state query.
+        if (synchronized(pairs) { livePlan(generation) } != null) return false
         refreshing = generation
         return true
     }
@@ -79,7 +84,7 @@ class PersonalVpnRecoveryCoordinator(
             cycle.refreshGuarded(
                 session,
                 ::admitted,
-                { snapshot, verified -> commit(generation, snapshot, verified, ::admitted) },
+                { snapshot, verified -> commit(generation, snapshot, verified, ::admitted, physicalCurrent) },
             )
         } finally { finish(generation) }
     }
@@ -88,48 +93,73 @@ class PersonalVpnRecoveryCoordinator(
         generation: NetworkGeneration,
         snapshot: PersonalVpnClientPairStore.Snapshot,
         verified: PersonalVpnRendezvous.VerifiedAssignment,
+        admitted: () -> Boolean,
         physicalCurrent: () -> Boolean,
     ): Outcome<PersonalVpnClientPairStore.Pairing> {
-        if (network !== generation || refreshing !== generation || !physicalCurrent()) return refused()
+        if (network !== generation || refreshing !== generation || !admitted()) return refused()
         // A caller callback can synchronously retire this generation.
         if (network !== generation || refreshing !== generation) return refused()
         val candidate = PersonalVpnRecoveryPlan(snapshot.pair.assignment, clock)
-        if (!candidate.refresh(verified)) return refused()
+        if (!candidate.refresh(verified) || !admitted()) return refused()
+        if (!current(generation)) return refused()
         return synchronized(pairs) {
             when (val saved = pairs.refresh(snapshot, verified)) {
                 is Outcome.Failure -> saved
                 is Outcome.Success -> {
-                    pairGeneration = pairs.generationToken()
-                    plan = candidate
+                    ready = ReadyPlan(candidate, pairs.generationToken(), physicalCurrent)
                     saved
                 }
             }
         }
     }
 
-    @Synchronized fun state(generation: NetworkGeneration): PersonalVpnRecoveryPlan.State? = synchronized(pairs) {
-        livePlan(generation)?.state ?: if (network === generation) PersonalVpnRecoveryPlan.State.WAITING_ASSIGNMENT else null
+    @Synchronized fun state(generation: NetworkGeneration): PersonalVpnRecoveryPlan.State? {
+        val candidate = physicalPlan(generation)
+        return synchronized(pairs) {
+            if (candidate != null && livePlan(generation) === candidate) {
+                candidate.plan.state
+            } else if (network === generation) {
+                PersonalVpnRecoveryPlan.State.WAITING_ASSIGNMENT
+            } else {
+                null
+            }
+        }
     }
 
-    @Synchronized fun next(generation: NetworkGeneration, relayAvailable: Boolean): PersonalVpnRecoveryPlan.Attempt? = synchronized(pairs) {
-        livePlan(generation)?.next(relayAvailable)
+    @Synchronized fun next(generation: NetworkGeneration, relayAvailable: Boolean): PersonalVpnRecoveryPlan.Attempt? {
+        val candidate = physicalPlan(generation) ?: return null
+        return synchronized(pairs) {
+            if (livePlan(generation) === candidate) candidate.plan.next(relayAvailable) else null
+        }
     }
 
     @Synchronized fun complete(
         generation: NetworkGeneration,
         attempt: PersonalVpnRecoveryPlan.Attempt,
         authenticated: Boolean,
-    ): Boolean = synchronized(pairs) {
-        livePlan(generation)?.complete(attempt, authenticated) ?: false
+    ): Boolean {
+        val candidate = physicalPlan(generation) ?: return false
+        return synchronized(pairs) {
+            livePlan(generation) === candidate && candidate.plan.complete(attempt, authenticated)
+        }
     }
 
-    private fun livePlan(generation: NetworkGeneration): PersonalVpnRecoveryPlan? {
-        if (network !== generation) return null
-        if (pairGeneration !== pairs.generationToken()) {
-            plan = null
-            pairGeneration = null
+    /** Retain the platform predicate, not the coroutine-scoped admission
+     * closure. Check outside the pair-store monitor, then revalidate identity
+     * before acting. A callback can synchronously stop or replace the owner. */
+    private fun physicalPlan(generation: NetworkGeneration): ReadyPlan? {
+        val candidate = synchronized(pairs) { livePlan(generation) } ?: return null
+        if (!candidate.physicalCurrent()) {
+            retire(generation)
+            return null
         }
-        return plan
+        return synchronized(pairs) { candidate.takeIf { livePlan(generation) === it } }
+    }
+
+    private fun livePlan(generation: NetworkGeneration): ReadyPlan? {
+        if (network !== generation) return null
+        if (ready?.pairGeneration !== pairs.generationToken()) ready = null
+        return ready
     }
 
     private fun refused() = Outcome.failure(DiagCode.PAIRING_REFUSED, "поколение восстановления не подтверждено")

@@ -188,4 +188,110 @@ class PersonalVpnRecoveryCoordinatorTest {
         )
         assertEquals(next, pairs.load().valueOrNull()?.assignment)
     }
+
+    @Test
+    fun lostPhysicalNetworkAfterCommitCannotIssueDirectAttempt() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        var physical = true
+        assertTrue(recovery.refresh(generation, session(grant)) { physical }.isSuccess)
+        physical = false
+        assertNull(recovery.next(generation, true))
+        physical = true
+        assertNull(recovery.state(generation))
+        assertFalse(recovery.refresh(generation, session(grant)) { error("retired callback") }.isSuccess)
+    }
+
+    @Test
+    fun physicalLossAfterAttemptRejectsLateAuthenticatedCompletion() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        var physical = true
+        assertTrue(recovery.refresh(generation, session(grant)) { physical }.isSuccess)
+        val attempt = assertNotNull(recovery.next(generation, true))
+        physical = false
+        assertFalse(recovery.complete(generation, attempt, true))
+        physical = true
+        assertFalse(recovery.complete(generation, attempt, true))
+        assertNull(recovery.state(generation))
+    }
+
+    @Test
+    fun connectedStateRetiresOnObservedPhysicalLoss() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        var physical = true
+        assertTrue(recovery.refresh(generation, session(grant)) { physical }.isSuccess)
+        assertTrue(recovery.complete(generation, assertNotNull(recovery.next(generation, true)), true))
+        assertEquals(PersonalVpnRecoveryPlan.State.CONNECTED, recovery.state(generation))
+        physical = false
+        assertNull(recovery.state(generation))
+        physical = true
+        assertNull(recovery.state(generation))
+    }
+
+    @Test
+    fun stalePlanCallbackCannotRetireReplacementNetwork() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        var callback: () -> Boolean = { true }
+        assertTrue(recovery.refresh(generation, session(grant)) { callback() }.isSuccess)
+        var replacement: PersonalVpnRecoveryCoordinator.NetworkGeneration? = null
+        callback = {
+            replacement = recovery.beginNetwork()
+            false
+        }
+        assertNull(recovery.next(generation, true))
+        assertEquals(PersonalVpnRecoveryPlan.State.WAITING_ASSIGNMENT, recovery.state(assertNotNull(replacement)))
+    }
+
+    @Test
+    fun pairReplacementInsideReadyCallbackCannotIssueAttempt() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        var callback: () -> Boolean = { true }
+        assertTrue(recovery.refresh(generation, session(grant)) { callback() }.isSuccess)
+        callback = {
+            assertTrue(pairs.forget(client.publicKey, old.serverId).isSuccess)
+            assertTrue(pairs.pair(client, next, next.serverId).isSuccess)
+            true
+        }
+        assertNull(recovery.next(generation, true))
+        assertEquals(PersonalVpnRecoveryPlan.State.WAITING_ASSIGNMENT, recovery.state(generation))
+    }
+
+    @Test
+    fun stalePlanDoesNotBlockRefreshAfterIdenticalRepair() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        var checks = 0
+        assertTrue(recovery.refresh(generation, session(grant)) { checks++; true }.isSuccess)
+        val before = checks
+        assertTrue(pairs.forget(client.publicKey, old.serverId).isSuccess)
+        assertTrue(pairs.pair(client, next, next.serverId).isSuccess)
+        assertTrue(recovery.refresh(generation, session(grant)).isSuccess)
+        assertEquals(before, checks)
+        assertNotNull(recovery.next(generation, true))
+    }
+
+    @Test
+    fun stoppedReadyPlanNeverCallsRetainedPhysicalPredicate() = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        var callback: () -> Boolean = { true }
+        assertTrue(recovery.refresh(generation, session(grant)) { callback() }.isSuccess)
+        val attempt = assertNotNull(recovery.next(generation, true))
+        recovery.stop()
+        callback = { error("retired callback") }
+        assertNull(recovery.state(generation))
+        assertNull(recovery.next(generation, true))
+        assertFalse(recovery.complete(generation, attempt, true))
+    }
 }
