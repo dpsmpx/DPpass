@@ -35,6 +35,8 @@ class PersonalVpnWorkerRetirementTest {
         var invalidated = false
         assertTrue(
             retirePersonalVpnWorkers(broker, relay) {
+                assertFalse(broker.isActive)
+                assertTrue(relay.isActive)
                 invalidated = true
             },
         )
