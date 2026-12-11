@@ -293,13 +293,32 @@ internal class PersonalVpnServerGeneration(
     private val retired = AtomicBoolean(false)
     private val lost = AtomicBoolean(false)
 
+    enum class Health { ACTIVE, NETWORK_LOST, UNAVAILABLE }
+
     val networkLost: Boolean get() = lost.get()
 
-    fun current(): Boolean {
-        if (retired.get() || lost.get() || !owned()) return false
-        if (!physical()) lost.set(true)
-        return !retired.get() && !lost.get() && owned() && !retired.get() && !lost.get()
+    private fun admitted(): Boolean {
+        if (retired.get() || lost.get()) return false
+        if (!owned()) retired.set(true)
+        return !retired.get() && !lost.get()
     }
+
+    fun current(): Boolean {
+        if (!admitted()) return false
+        if (!physical()) lost.set(true)
+        return admitted()
+    }
+
+    /** Recheck the generation after native/relay health sampling. A relay
+     * exiting because it observed network loss is not an independent failure. */
+    fun health(sample: () -> Boolean): Health {
+        if (!current()) return unavailable()
+        val healthy = sample()
+        if (!current()) return unavailable()
+        return if (healthy) Health.ACTIVE else Health.UNAVAILABLE
+    }
+
+    private fun unavailable(): Health = if (networkLost) Health.NETWORK_LOST else Health.UNAVAILABLE
 
     fun retire() {
         retired.set(true)

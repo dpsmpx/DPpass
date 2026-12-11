@@ -1099,6 +1099,17 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.58 (D-164): монитор server generation повторно проверяет
+физическую сеть и ownership после native/relay health sample.
+Завершение relay при наблюдавшейся потере сети не маскирует
+ограниченное восстановление как обычный worker failure; отказ
+worker на действующей сети по-прежнему не вызывает recovery.
+Наблюдавшаяся потеря ownership необратима. Новый guard начинается
+до renewal и сохраняется до native start, без возрождения
+наблюдавшейся потери сети между этими стадиями. Восемь JVM-тестов.
+CI 71ebe165: hosted 10/10 PASS; DP 48784795494 PASS.
+Новый CI и физическая приёмка остаются открытыми.
+
 B5.57: CI 05d721f 10/10 PASS; DP 48778010298 PASS
 (formatting, Windows JVM, WSL full hostcheck). Native server dispatch
 теперь требует одноразового claim точного принятого Request; Stop

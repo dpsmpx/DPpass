@@ -755,4 +755,98 @@ class PersonalVpnRunOwnerTest {
         assertFalse(attempt.current())
         assertFalse(attempt.networkLost)
     }
+
+    @Test
+    fun observedOwnerLossCannotReviveWithSamePhysicalNetwork() {
+        var owned = true
+        var checks = 0
+        val attempt = PersonalVpnServerGeneration({ owned }, { checks++; true })
+        assertTrue(attempt.current())
+        owned = false
+        assertFalse(attempt.current())
+        owned = true
+        assertFalse(attempt.current())
+        assertFalse(attempt.networkLost)
+        assertEquals(1, checks)
+    }
+
+    @Test
+    fun ownerLossDuringPhysicalCheckRetiresGeneration() {
+        var owned = true
+        val attempt = PersonalVpnServerGeneration({ owned }, { owned = false; true })
+        assertFalse(attempt.current())
+        owned = true
+        assertFalse(attempt.current())
+        assertFalse(attempt.networkLost)
+    }
+
+    @Test
+    fun relayExitDuringObservedNetworkLossIsRecoverable() {
+        var physical = true
+        val attempt = PersonalVpnServerGeneration({ true }, { physical })
+        val health = attempt.health {
+            physical = false
+            // A relay worker observes loss and exits before the monitor samples it.
+            assertFalse(attempt.current())
+            physical = true
+            false
+        }
+        assertEquals(PersonalVpnServerGeneration.Health.NETWORK_LOST, health)
+        assertFalse(attempt.current())
+    }
+
+    @Test
+    fun networkLossDuringNativeHealthSampleTakesPrecedence() {
+        var physical = true
+        val attempt = PersonalVpnServerGeneration({ true }, { physical })
+        val health = attempt.health {
+            physical = false
+            false
+        }
+        assertEquals(PersonalVpnServerGeneration.Health.NETWORK_LOST, health)
+    }
+
+    @Test
+    fun workerFailureOnHealthyNetworkIsNotRecoverable() {
+        val attempt = PersonalVpnServerGeneration({ true }, { true })
+        assertEquals(PersonalVpnServerGeneration.Health.ACTIVE, attempt.health { true })
+        assertEquals(PersonalVpnServerGeneration.Health.UNAVAILABLE, attempt.health { false })
+        assertFalse(attempt.networkLost)
+    }
+
+    @Test
+    fun healthSampleRejectsLateSuccessAfterRetirement() {
+        val attempt = PersonalVpnServerGeneration({ true }, { true })
+        val health = attempt.health {
+            attempt.retire()
+            true
+        }
+        assertEquals(PersonalVpnServerGeneration.Health.UNAVAILABLE, health)
+        assertEquals(PersonalVpnServerGeneration.Health.UNAVAILABLE, attempt.health { error("retired") })
+    }
+
+    @Test
+    fun healthSampleCannotReviveAfterOwnerStops() {
+        var owned = true
+        val attempt = PersonalVpnServerGeneration({ owned }, { true })
+        val health = attempt.health {
+            owned = false
+            true
+        }
+        assertEquals(PersonalVpnServerGeneration.Health.UNAVAILABLE, health)
+        owned = true
+        assertEquals(PersonalVpnServerGeneration.Health.UNAVAILABLE, attempt.health { error("retired") })
+    }
+
+    @Test
+    fun renewalAndNativeStartShareRetiredCandidate() {
+        var physical = true
+        val candidate = PersonalVpnServerGeneration({ true }, { physical })
+        assertTrue(candidate.current())
+        physical = false
+        assertFalse(candidate.current())
+        physical = true
+        assertFalse(candidate.current())
+        assertTrue(PersonalVpnServerGeneration({ true }, { physical }).current())
+    }
 }

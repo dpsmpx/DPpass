@@ -90,10 +90,11 @@ internal object PersonalVpnProcessHost {
                 val recoveryWindow = PersonalVpnClientRecoveryWindow()
                 fun owned() = !r.cancelled.get() && owner.state.value.id == r.id &&
                     TunnelState.status.value == TunnelStatus.Idle
+                var selectedGeneration = PersonalVpnServerGeneration(::owned, network::current)
                 while (owned()) {
                     val physical = selectedNetwork
                     val activeRelay = selectedOptions
-                    val attempt = PersonalVpnServerGeneration(::owned, physical::current)
+                    val attempt = selectedGeneration
                     generation = attempt
                     if (!attempt.current()) {
                         failed = !r.cancelled.get()
@@ -183,15 +184,13 @@ internal object PersonalVpnProcessHost {
                     }
                     var lostNetwork = false
                     while (!r.cancelled.get()) {
-                        if (!attempt.current()) {
-                            lostNetwork = attempt.networkLost
-                            failed = !lostNetwork && !r.cancelled.get()
-                            break
+                        val health = attempt.health {
+                            PersonalVpnNative.running() &&
+                                (!relayRequested || (relayJob?.isActive == true && relaySession?.state == PersonalVpnRelaySession.State.ACTIVE))
                         }
-                        if (!PersonalVpnNative.running() || TunnelState.status.value != TunnelStatus.Idle ||
-                            (relayRequested && (relayJob?.isActive != true || relaySession?.state != PersonalVpnRelaySession.State.ACTIVE))
-                        ) {
-                            failed = true
+                        if (health != PersonalVpnServerGeneration.Health.ACTIVE) {
+                            lostNetwork = health == PersonalVpnServerGeneration.Health.NETWORK_LOST
+                            failed = !lostNetwork && !r.cancelled.get()
                             break
                         }
                         val traffic = PersonalVpnNative.snapshot()
@@ -236,9 +235,11 @@ internal object PersonalVpnProcessHost {
                         failed = true
                         break
                     }
-                    fun live() = owned() && next.current() &&
+                    val nextGeneration = PersonalVpnServerGeneration(::owned, next::current)
+                    generation = nextGeneration
+                    fun live() = nextGeneration.current() &&
                         owner.state.value.phase == PersonalVpnRunOwner.Phase.STARTING &&
-                        graph.personalVpn.inspect().valueOrNull() == roster
+                        graph.personalVpn.inspect().valueOrNull() == roster && nextGeneration.current()
                     delay(PersonalVpnRelay.RENEW_INTERVAL_MS)
                     if (!live()) {
                         failed = true
@@ -255,6 +256,7 @@ internal object PersonalVpnProcessHost {
                         assignment = activeRelay.assignment,
                     )
                     selectedNetwork = next
+                    selectedGeneration = nextGeneration
                     // The original artifact, roster, protected egress plan and
                     // exclusive storage lease remain pinned for every generation.
                 }
