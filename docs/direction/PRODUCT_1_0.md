@@ -1099,6 +1099,20 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.55 (D-187): confirmation и pending ticket учитывают последний
+наблюдаемый monotonic timestamp; наблюдаемое истечение срока или откат
+часов необратимо отзывает confirmation, а ticket удаляется даже при
+проверке с неверным ID. Срок 30 s и one-shot consume сохранены.
+RecoveryWindow допускает одного владельца await; конкурентный запрос
+не вызывает callbacks и не расходует бюджет. finally освобождает
+reservation при отмене. Проверка cancellation до/после active callback
+не допускает последующий select/current/poll или выдачу попытки.
+Лимиты 3 попытки, 60 s на ожидание, 2 s стабильности сохранены.
+Восемь JVM-тестов (15 сценариев). CI 15b268c: 10/10 PASS,
+DP 48757960244 PASS (formatting, Windows JVM, WSL full hostcheck).
+Артефакт dp-wsl-hostcheck-report 16512350675. Физическая приёмка
+открыта; новый пакет проверяется тем же workflow на DP и hosted CI.
+
 B5.54: CI 0617a30: 9/10 PASS; Storage/Subscription PASS, Go/Windows/V2Fly
 PASS, full-hostcheck 36/37 (ktlint). Применён точный formatter patch.
 Relay pump передаёт отдельный coroutine guard в attached session:

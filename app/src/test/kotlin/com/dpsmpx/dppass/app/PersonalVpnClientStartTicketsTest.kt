@@ -368,4 +368,75 @@ class PersonalVpnClientStartTicketsTest {
         assertFalse(policy.due(connectedAt))
         assertFalse(policy.take(true, false, true, true))
     }
+
+    @Test
+    fun observedExpiredOrRolledBackConfirmationCannotRevive() {
+        val request = PersonalVpnClientStartTickets.Request(assignment)
+        for (invalidTime in listOf(99L, 199L, 30_100L, Long.MAX_VALUE, Long.MIN_VALUE)) {
+            var time = 200L
+            val confirmation = PersonalVpnClientStartTickets.Confirmation(request, idle, 100)
+            val tickets = PersonalVpnClientStartTickets { time }
+            assertTrue(confirmation.current(idle, time))
+            time = invalidTime
+            assertFalse(confirmation.current(idle, time))
+            time = 201L
+            assertFalse(confirmation.current(idle, time))
+            assertNull(tickets.issue(confirmation, idle))
+        }
+    }
+
+    @Test
+    fun issueCannotRewindAfterConsentObservation() {
+        var time = 2_000L
+        val confirmation = PersonalVpnClientStartTickets.Confirmation(
+            PersonalVpnClientStartTickets.Request(assignment), idle, 100,
+        )
+        val tickets = PersonalVpnClientStartTickets { time }
+        assertTrue(confirmation.current(idle, time))
+        time--
+        assertNull(tickets.issue(confirmation, idle))
+        time += 2
+        assertNull(tickets.issue(confirmation, idle))
+    }
+
+    @Test
+    fun ticketRejectsRollbackWithinOriginalLifetime() {
+        var time = 200L
+        val request = PersonalVpnClientStartTickets.Request(assignment)
+        val tickets = PersonalVpnClientStartTickets { time }
+        val id = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Confirmation(request, idle, 100), idle))
+        time--
+        assertNull(tickets.take(id, idle))
+        time += 2
+        assertNull(tickets.take(id, idle))
+        val fresh = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Confirmation(request, idle, time), idle))
+        assertEquals(request, tickets.take(fresh, idle))
+    }
+
+    @Test
+    fun wrongTicketIdStillRecordsLatestClockObservation() {
+        var time = 200L
+        val tickets = PersonalVpnClientStartTickets { time }
+        val id = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Request(assignment), 100))
+        time += 100
+        assertNull(tickets.take("wrong"))
+        time--
+        assertNull(tickets.take(id))
+        time++
+        assertNull(tickets.take(id))
+    }
+
+    @Test
+    fun pendingTicketNeverExtendsDeadlineThroughRepeatedObservation() {
+        var time = 10L
+        val request = PersonalVpnClientStartTickets.Request(assignment)
+        val tickets = PersonalVpnClientStartTickets { time }
+        val id = assertNotNull(tickets.issue(PersonalVpnClientStartTickets.Confirmation(request, idle, time), idle))
+        time += PersonalVpnClientStartTickets.CONFIRMATION_TTL_MS - 1
+        assertNull(tickets.take("wrong"))
+        time++
+        assertNull(tickets.take(id))
+        time--
+        assertNull(tickets.take(id))
+    }
 }

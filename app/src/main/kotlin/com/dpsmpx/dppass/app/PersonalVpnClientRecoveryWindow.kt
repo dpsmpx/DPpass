@@ -4,6 +4,7 @@ import com.dpsmpx.dppass.core.Clock
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * D-187: caller-scoped recovery admission. Waiting for a usable
@@ -16,8 +17,19 @@ internal class PersonalVpnClientRecoveryWindow(
     private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
     private var attempts = 0
+    private val waiting = AtomicBoolean(false)
 
     suspend fun <T : Any> await(select: () -> T?, current: (T) -> Boolean, active: () -> Boolean): T? {
+        currentCoroutineContext().ensureActive()
+        if (!waiting.compareAndSet(false, true)) return null
+        return try {
+            awaitOwned(select, current, active)
+        } finally {
+            waiting.set(false)
+        }
+    }
+
+    private suspend fun <T : Any> awaitOwned(select: () -> T?, current: (T) -> Boolean, active: () -> Boolean): T? {
         if (attempts >= MAX_REATTACHES) return null
         val context = currentCoroutineContext()
         val started = clock.nowMillis()
@@ -30,16 +42,23 @@ internal class PersonalVpnClientRecoveryWindow(
             previous = now
             return now
         }
+        // active is also an external callback: cancellation inside it must
+        // not admit a subsequent selector or validation.
+        fun admittedTime(): Long? {
+            context.ensureActive()
+            val owned = active()
+            context.ensureActive()
+            if (!owned) return null
+            val now = sampleTime()
+            context.ensureActive()
+            return now
+        }
         repeat(MAX_SAMPLES) {
-            context.ensureActive()
-            if (!active() || sampleTime() == null) return null
+            if (admittedTime() == null) return null
             val offered = select()
-            context.ensureActive()
-            if (!active() || sampleTime() == null) return null
+            if (admittedTime() == null) return null
             val selected = offered?.takeIf(current)
-            context.ensureActive()
-            if (!active()) return null
-            val observed = sampleTime() ?: return null
+            val observed = admittedTime() ?: return null
             if (selected == null || selected != candidate) {
                 candidate = selected
                 since = observed
@@ -47,15 +66,14 @@ internal class PersonalVpnClientRecoveryWindow(
                 // A failed final check breaks continuity even if the same network
                 // appears on the next poll. No attempt is charged in that case.
                 val validated = current(selected)
-                context.ensureActive()
-                if (!active() || sampleTime() == null) return null
-                context.ensureActive()
+                if (admittedTime() == null) return null
                 if (validated) {
                     attempts++
                     return selected
                 }
                 candidate = null
             }
+            context.ensureActive()
             pause(POLL_MS)
         }
         return null

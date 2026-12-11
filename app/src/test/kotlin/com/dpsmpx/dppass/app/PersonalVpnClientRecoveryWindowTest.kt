@@ -3,8 +3,12 @@ package com.dpsmpx.dppass.app
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.ManualClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -157,6 +161,84 @@ class PersonalVpnClientRecoveryWindowTest {
             }
         } finally {
             job.cancel()
+        }
+    }
+
+    @Test
+    fun competingAwaitDoesNotInvokeCallbacksOrConsumeBudget(): Unit = runBlocking {
+        val clock = ManualClock()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val window = PersonalVpnClientRecoveryWindow(clock) {
+            entered.complete(Unit)
+            release.await()
+            clock.advance(it)
+        }
+        val first = async { window.await({ "wifi" }, { true }, { true }) }
+        entered.await()
+        try {
+            assertNull(window.await({ error("competing selector") }, { error("competing validation") }, { error("competing active") }))
+        } finally {
+            release.complete(Unit)
+        }
+        assertEquals("wifi", first.await())
+        repeat(PersonalVpnClientRecoveryWindow.MAX_REATTACHES - 1) {
+            assertEquals("mobile", window.await({ "mobile" }, { true }, { true }))
+        }
+        assertNull(window.await({ error("exhausted") }, { true }, { true }))
+    }
+
+    @Test
+    fun cancelledOwnerReleasesReservationWithoutConsumingAttempt(): Unit = runBlocking {
+        val clock = ManualClock()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val window = PersonalVpnClientRecoveryWindow(clock) {
+            entered.complete(Unit)
+            release.await()
+            clock.advance(it)
+        }
+        val first = launch { window.await({ "wifi" }, { true }, { true }) }
+        entered.await()
+        first.cancelAndJoin()
+        release.complete(Unit)
+        repeat(PersonalVpnClientRecoveryWindow.MAX_REATTACHES) {
+            assertEquals("wifi", window.await({ "wifi" }, { true }, { true }))
+        }
+        assertNull(window.await({ error("exhausted") }, { true }, { true }))
+    }
+
+    @Test
+    fun cancellationInsideActiveCallbackPreventsFurtherWork(): Unit = runBlocking {
+        for (cancelAt in listOf(1, 2, 3, 10)) {
+            val clock = ManualClock()
+            var checks = 0
+            var selections = 0
+            var validations = 0
+            val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
+            val job = Job(currentCoroutineContext()[Job])
+            try {
+                assertFailsWith<CancellationException> {
+                    kotlinx.coroutines.withContext(job) {
+                        window.await(
+                            { selections++; "wifi" },
+                            { validations++; true },
+                            {
+                                if (++checks == cancelAt) job.cancel()
+                                true
+                            },
+                        )
+                    }
+                }
+                assertEquals(cancelAt, checks)
+                assertEquals(listOf(0, 1, 1, 3)[listOf(1, 2, 3, 10).indexOf(cancelAt)], selections)
+                assertEquals(listOf(0, 0, 1, 4)[listOf(1, 2, 3, 10).indexOf(cancelAt)], validations)
+                repeat(PersonalVpnClientRecoveryWindow.MAX_REATTACHES) {
+                    assertEquals("wifi", window.await({ "wifi" }, { true }, { true }))
+                }
+            } finally {
+                job.cancel()
+            }
         }
     }
 }
