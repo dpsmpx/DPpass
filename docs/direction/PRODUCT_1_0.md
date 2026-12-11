@@ -1099,6 +1099,17 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.65: DP 4358631 (48869609835) formatting, Windows JVM и WSL full
+hostcheck PASS; report artifact 16570635389. Клиентский pinned physical
+epoch сохраняет наблюдавшуюся потерю сети при direct, relay, direct-return,
+renew и broker refresh; смена пары отдельно от network loss. Новый
+epoch только после bounded recovery, проверка до/после setUnderlyingNetworks.
+Native protect проверяет сеть даже при отказе bind; HTTPS/DNS/socket
+используют тот же guard. Неуспешная публикация direct CONNECTED
+сохраняет engine до подтверждённого stop. Десять JVM-тестов epoch.
+Таймауты и бюджет сохранены, без новых зависимостей. Ненаблюдавшийся
+краткий обрыв и физическая приёмка остаются открыты; новый DP CI ожидается.
+
 B5.64: DP 5d76d69 (48862125395) formatting, Windows JVM и WSL full
 hostcheck PASS; report artifact 16567850202. Общий HTTPS POST boundary
 принимает generation predicate: проверка до открытия, перед записью,
@@ -1109,7 +1120,7 @@ open, атомарное complete/expire исключает поздний callb
 запроса. Отказ закрывает connection, replay и TLS fallback не добавлены.
 Сохранены старые overloads; десять JVM-регрессий. Системный open/DNS
 может блокироваться до возврата; отмена не отзывает уже отправленный
-POST. Новый DP CI и физическая приёмка ожидаются.
+POST. DP 4358631 (48869609835) PASS; физическая приёмка открыта.
 
 B5.63: DP a79d656 (48854797478) formatting, Windows JVM и WSL full
 hostcheck PASS; report artifact 16563500380. Persistent relay теперь

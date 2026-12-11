@@ -95,6 +95,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.net.Socket
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.HttpsURLConnection
@@ -497,11 +498,12 @@ class DPpassVpnService : VpnService() {
                 NetworkCheck.underlying(this).network == network
         } catch (_: Exception) { false }
 
-        var network = NetworkCheck.underlying(this).network
+        val network = NetworkCheck.underlying(this).network
         if (network == null || !current(network)) {
             refused()
             return
         }
+        var epoch = PersonalVpnClientNetworkEpoch(network, ::active, ::current)
         val initial = runtime.prepare(expected.serverId).valueOrNull()
         if (initial == null || initial.assignment != expected) {
             refused()
@@ -509,7 +511,11 @@ class DPpassVpnService : VpnService() {
         }
         var prepared: PersonalVpnClientRuntime.Prepared = initial
         val handle = withContext(NonCancellable) {
-            val opened = AndroidTunnelProvider(this@DPpassVpnService, network).establish(initial.tunnelSpec).valueOrNull()
+            val opened = if (epoch.current()) {
+                AndroidTunnelProvider(this@DPpassVpnService, network).establish(initial.tunnelSpec).valueOrNull()
+            } else {
+                null
+            }
             if (opened != null) tunnel.replace(opened)
             opened
         }
@@ -519,17 +525,18 @@ class DPpassVpnService : VpnService() {
         }
         val relay = request.relay
         if (relay != null && !relay.directFirst) {
-            connectPersonalRelay(runtime, initial, relay, handle, network, ::current, ::active)
+            connectPersonalRelay(runtime, initial, relay, handle, epoch, ::current, ::active)
             return
         }
         val auto = PersonalVpnAutoRoute(relay)
         val window = PersonalVpnClientRecoveryWindow()
         while (active()) {
             currentCoroutineContext().ensureActive()
-            val physical = network ?: return
+            val attempt = epoch
+            val physical = attempt.network
             val candidate = prepared
             val before = TunnelState.snapshot()
-            if (before.status !is TunnelStatus.Connecting || !current(physical) ||
+            if (before.status !is TunnelStatus.Connecting || !attempt.current() ||
                 candidate.assignment != expected || candidate.tunnelSpec != handle.spec
             ) {
                 lost()
@@ -537,7 +544,9 @@ class DPpassVpnService : VpnService() {
             }
             val bound = object : TunnelHandle by handle {
                 override fun protect(socketFd: Int): Boolean =
-                    current(physical) && handle.protect(socketFd) && RelayNetworks.bind(physical, socketFd) && current(physical)
+                    attempt.protect(socketFd) { fd ->
+                        handle.protect(fd) && RelayNetworks.bind(physical, fd)
+                    }
             }
             // Capture the exact engine tested by the health checker. The
             // orchestrator stops it on probe failure but does not publish
@@ -549,7 +558,7 @@ class DPpassVpnService : VpnService() {
                     probed = owned
                     withContext(Dispatchers.IO) { graph.engine.probeSessionHealth(owned, candidate.dnsPolicy, 8_000) }
                 },
-                { current(physical) },
+                attempt::current,
             ).valueOrNull()
             val connected = when (result) {
                 is ConnectionReport.Connected -> {
@@ -563,7 +572,7 @@ class DPpassVpnService : VpnService() {
                     val fresh = runtime.prepare(expected.serverId).valueOrNull()
                     val fallback = auto.take(
                         exactFailure, stopped,
-                        current(physical) && runtime.pairCurrent(candidate) && TunnelState.snapshot() == before &&
+                        attempt.current() && runtime.pairCurrent(candidate) && TunnelState.snapshot() == before &&
                             session == null && fresh != null && fresh.assignment == expected && fresh.tunnelSpec == handle.spec,
                     )
                     if (tested != null && stopped != EngineState.STOPPED) {
@@ -573,8 +582,8 @@ class DPpassVpnService : VpnService() {
                             state.withLock { if (session == null) session = tested }
                         }
                     }
-                    if (fallback != null && current(physical) && TunnelState.snapshot() == before && session == null) {
-                        connectPersonalRelay(runtime, candidate, fallback, handle, physical, ::current, ::active)
+                    if (fallback != null && attempt.current() && TunnelState.snapshot() == before && session == null) {
+                        connectPersonalRelay(runtime, candidate, fallback, handle, attempt, ::current, ::active)
                         return
                     }
                     personalClientFailure(result.reason)
@@ -589,7 +598,7 @@ class DPpassVpnService : VpnService() {
             val owned = connected.session
             val accepted = withContext(NonCancellable) {
                 state.withLock {
-                    if (!active() || !current(physical)) {
+                    if (!active() || !attempt.current() || session != null) {
                         false
                     } else {
                         session = owned
@@ -606,8 +615,9 @@ class DPpassVpnService : VpnService() {
             if (!accepted) {
                 withContext(NonCancellable) {
                     state.withLock {
-                        if (session === owned) session = null
+                        if (session == null) session = owned
                         owned.stop()
+                        if (session === owned && owned.state() == EngineState.STOPPED) session = null
                     }
                 }
                 if (active()) lost()
@@ -618,7 +628,7 @@ class DPpassVpnService : VpnService() {
             startInForeground(TunnelState.status.value)
             val meter = TrafficMeter(averageMillis = 5_000)
             val pace = NotificationPace()
-            while (active() && session === owned && current(physical) && owned.state() == EngineState.RUNNING) {
+            while (active() && session === owned && attempt.current() && owned.state() == EngineState.RUNNING) {
                 val traffic = meter.sample(owned.stats(), Clock.MONOTONIC.nowMillis())
                 TunnelState.traffic(traffic)
                 if (pace.tick(getSystemService(PowerManager::class.java).isInteractive)) {
@@ -631,7 +641,9 @@ class DPpassVpnService : VpnService() {
             if (oldStatus.status !is TunnelStatus.Connected || session !== owned) return
             // Retry only after explicit network loss and a confirmed old
             // session stop. Worker failure on a live network is terminal.
-            val networkLost = !current(physical)
+            attempt.current()
+            val networkLost = attempt.networkLost
+            attempt.retire()
             val stopped = withContext(NonCancellable) {
                 state.withLock {
                     if (session !== owned) {
@@ -656,13 +668,19 @@ class DPpassVpnService : VpnService() {
             TunnelState.traffic(Traffic.ZERO)
             announce()
             startInForeground(TunnelState.status.value)
-            network = window.await({ NetworkCheck.underlying(this).network }, ::current, ::active)
+            val next = window.await({ NetworkCheck.underlying(this).network }, ::current, ::active)
             if (!active()) return
-            if (network == null || !current(network) || !setUnderlyingNetworks(arrayOf(network))) {
+            if (next == null) {
                 lost()
                 return
             }
-            val physicalNext: Network = network
+            val nextEpoch = PersonalVpnClientNetworkEpoch(next, ::active, ::current)
+            if (!nextEpoch.current() || !setUnderlyingNetworks(arrayOf(next)) || !nextEpoch.current()) {
+                lost()
+                return
+            }
+            epoch = nextEpoch
+            val physicalNext = nextEpoch.network
             val previous = runtime.prepare(expected.serverId).valueOrNull()
             if (previous == null || previous.assignment != expected || previous.tunnelSpec != handle.spec) {
                 refused()
@@ -671,19 +689,16 @@ class DPpassVpnService : VpnService() {
             val broker = request.broker
             if (broker != null) {
                 val beforeRefresh = TunnelState.snapshot()
-                if (beforeRefresh.status !is TunnelStatus.Connecting || !current(physicalNext)) {
+                if (beforeRefresh.status !is TunnelStatus.Connecting || !nextEpoch.current()) {
                     lost()
                     return
                 }
+                fun refreshCurrent() = nextEpoch.current() && TunnelState.snapshot() == beforeRefresh
                 val session = PersonalVpnRendezvousBrokerHttps.createBound(broker.origin, broker.capability) { url ->
-                    if (!current(physicalNext)) throw IOException("physical network changed")
-                    val connection = physicalNext.openConnection(url) as? HttpsURLConnection ?: throw IOException("HTTPS required")
-                    if (!current(physicalNext)) {
-                        connection.disconnect()
-                        throw IOException("physical network changed")
+                    guardedPersonalVpnPhysicalCall(::refreshCurrent, HttpsURLConnection::disconnect) {
+                        physicalNext.openConnection(url) as? HttpsURLConnection ?: throw IOException("HTTPS required")
                     }
-                    connection
-                }.valueOrNull()?.session()
+                }.valueOrNull()?.session(::refreshCurrent)
                 if (session == null) {
                     refused()
                     return
@@ -691,12 +706,12 @@ class DPpassVpnService : VpnService() {
                 val coordinator = PersonalVpnRecoveryCoordinator(graph.personalVpnClient)
                 val generation = coordinator.beginNetwork()
                 val updated = try {
-                    coordinator.refresh(generation, session) { current(physicalNext) && TunnelState.snapshot() == beforeRefresh }
+                    coordinator.refresh(generation, session, ::refreshCurrent)
                 } finally { coordinator.stop() }
                 if (!active()) return
                 val assignment = updated.valueOrNull()?.assignment
                 if (assignment == null || assignment.copy(endpoint = expected.endpoint, port = expected.port) != expected ||
-                    !current(physicalNext) || TunnelState.snapshot() != beforeRefresh
+                    !refreshCurrent()
                 ) {
                     personalClientFailure(Diagnostic.error(DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_client_auto_refresh_failed)))
                     return
@@ -725,7 +740,7 @@ class DPpassVpnService : VpnService() {
         pinned: PersonalVpnClientRuntime.Prepared,
         options: PersonalVpnClientStartTickets.RelayOptions,
         handle: TunnelHandle,
-        physical: Network,
+        initialEpoch: PersonalVpnClientNetworkEpoch<Network>,
         current: (Network) -> Boolean,
         active: () -> Boolean,
     ) {
@@ -736,12 +751,24 @@ class DPpassVpnService : VpnService() {
         )
         val window = PersonalVpnClientRecoveryWindow()
         val returnPolicy = PersonalVpnDirectReturn(options.returnDirect)
-        var network = physical
+        var epoch = initialEpoch
         var selected = options
+        suspend fun recover(): Boolean {
+            epoch.retire()
+            val next = window.await(
+                { NetworkCheck.underlying(this).network },
+                { n -> current(n) && runtime.pairCurrent(pinned) }, active,
+            )
+            if (!active() || next == null || !runtime.pairCurrent(pinned)) return false
+            val replacement = PersonalVpnClientNetworkEpoch(next, active, current)
+            if (!replacement.current() || !setUnderlyingNetworks(arrayOf(next)) || !replacement.current()) return false
+            epoch = replacement
+            return true
+        }
         while (active() && runtime.pairCurrent(pinned)) {
             var exit = connectPersonalRelayAttempt(
-                runtime, pinned.assignment, selected, handle, network,
-                { n -> current(n) && runtime.pairCurrent(pinned) }, active, returnPolicy,
+                runtime, pinned.assignment, selected, handle, epoch,
+                { runtime.pairCurrent(pinned) }, active, returnPolicy,
             )
             if (exit == PersonalRouteExit.TERMINAL || !active()) return
             val grant = options.recovery
@@ -749,38 +776,22 @@ class DPpassVpnService : VpnService() {
                 refused()
                 return
             }
-            if (exit == PersonalRouteExit.NETWORK_LOST) {
-                val next = window.await(
-                    { NetworkCheck.underlying(this).network },
-                    { n -> current(n) && runtime.pairCurrent(pinned) }, active,
-                )
-                if (!active()) return
-                if (next == null || !current(next) || !setUnderlyingNetworks(arrayOf(next))) {
-                    refused()
-                    return
-                }
-                network = next
+            if (exit == PersonalRouteExit.NETWORK_LOST && !recover()) {
+                if (active()) refused()
+                return
             }
             if (returnPolicy.take(
                     exit == PersonalRouteExit.NETWORK_LOST, exit == PersonalRouteExit.RECHECK,
                     session == null,
-                    active() && current(network) && runtime.pairCurrent(pinned) &&
+                    active() && epoch.current() && runtime.pairCurrent(pinned) &&
                         TunnelState.status.value is TunnelStatus.Connecting,
                 )
             ) {
-                exit = connectPersonalDirectReturn(runtime, pinned, handle, network, current, active)
+                exit = connectPersonalDirectReturn(runtime, pinned, handle, epoch, active)
                 if (exit == PersonalRouteExit.TERMINAL || !active()) return
-                if (exit == PersonalRouteExit.NETWORK_LOST) {
-                    val next = window.await(
-                        { NetworkCheck.underlying(this).network },
-                        { n -> current(n) && runtime.pairCurrent(pinned) }, active,
-                    )
-                    if (!active()) return
-                    if (next == null || !current(next) || !setUnderlyingNetworks(arrayOf(next))) {
-                        refused()
-                        return
-                    }
-                    network = next
+                if (exit == PersonalRouteExit.NETWORK_LOST && !recover()) {
+                    if (active()) refused()
+                    return
                 }
             }
             val before = TunnelState.snapshot()
@@ -788,8 +799,9 @@ class DPpassVpnService : VpnService() {
                 refused()
                 return
             }
-            val next = network
-            fun live() = active() && current(next) && runtime.pairCurrent(pinned) &&
+            val renewalEpoch = epoch
+            val next = renewalEpoch.network
+            fun live() = active() && renewalEpoch.current() && runtime.pairCurrent(pinned) &&
                 session == null && TunnelState.snapshot() == before
             delay(PersonalVpnRelay.RENEW_INTERVAL_MS)
             if (!live()) {
@@ -797,13 +809,9 @@ class DPpassVpnService : VpnService() {
                 return
             }
             val issuer = PersonalVpnRelayRecoveryHttps.createBound(options.origin, grant) { url ->
-                if (!live()) throw IOException("physical network changed")
-                val connection = next.openConnection(url) as? HttpsURLConnection ?: throw IOException("HTTPS required")
-                if (!live()) {
-                    connection.disconnect()
-                    throw IOException("physical network changed")
+                guardedPersonalVpnPhysicalCall(::live, HttpsURLConnection::disconnect) {
+                    next.openConnection(url) as? HttpsURLConnection ?: throw IOException("HTTPS required")
                 }
-                connection
             }
             val fresh = withContext(Dispatchers.IO) { issuer?.renew(::live) }
             if (!active()) return
@@ -829,11 +837,11 @@ class DPpassVpnService : VpnService() {
         runtime: PersonalVpnClientRuntime,
         pinned: PersonalVpnClientRuntime.Prepared,
         handle: TunnelHandle,
-        physical: Network,
-        current: (Network) -> Boolean,
+        epoch: PersonalVpnClientNetworkEpoch<Network>,
         active: () -> Boolean,
     ): PersonalRouteExit {
-        fun live() = active() && current(physical) && runtime.pairCurrent(pinned)
+        val physical = epoch.network
+        fun live() = active() && epoch.current() && runtime.pairCurrent(pinned)
         fun refused() = personalClientFailure(
             Diagnostic.error(
                 DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed),
@@ -850,7 +858,9 @@ class DPpassVpnService : VpnService() {
         val graph = AppGraph.graph(this)
         val bound = object : TunnelHandle by handle {
             override fun protect(socketFd: Int): Boolean =
-                live() && handle.protect(socketFd) && RelayNetworks.bind(physical, socketFd) && live()
+                live() && epoch.protect(socketFd) { fd ->
+                    handle.protect(fd) && RelayNetworks.bind(physical, fd)
+                } && live()
         }
         var probed: EngineSession? = null
         val result = runtime.connect(
@@ -924,7 +934,8 @@ class DPpassVpnService : VpnService() {
         if (!active()) return PersonalRouteExit.TERMINAL
         val oldStatus = TunnelState.snapshot()
         if (oldStatus.status !is TunnelStatus.Connected || session !== owned) return PersonalRouteExit.TERMINAL
-        val networkLost = !current(physical)
+        epoch.current()
+        val networkLost = epoch.networkLost
         val stopped = withContext(NonCancellable) {
             state.withLock {
                 if (session !== owned) {
@@ -959,12 +970,13 @@ class DPpassVpnService : VpnService() {
         expected: com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig.Assignment,
         options: PersonalVpnClientStartTickets.RelayOptions,
         handle: TunnelHandle,
-        physical: Network,
-        current: (Network) -> Boolean,
+        epoch: PersonalVpnClientNetworkEpoch<Network>,
+        pairCurrent: () -> Boolean,
         active: () -> Boolean,
         returnPolicy: PersonalVpnDirectReturn,
     ): PersonalRouteExit = coroutineScope {
-        fun live() = current(physical) && active()
+        val physical = epoch.network
+        fun live() = active() && epoch.current() && pairCurrent()
         fun refused() = personalClientFailure(
             Diagnostic.error(
                 DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed),
@@ -972,26 +984,18 @@ class DPpassVpnService : VpnService() {
         )
         val graph = AppGraph.graph(this@DPpassVpnService)
         val https = PersonalVpnRelayHttps.createBound(options.origin, options.capability) { url ->
-            if (!live()) throw IOException("physical network changed")
-            val connection = physical.openConnection(url) as? HttpsURLConnection ?: throw IOException("HTTPS required")
-            if (!live()) {
-                connection.disconnect()
-                throw IOException("physical network changed")
+            guardedPersonalVpnPhysicalCall(::live, HttpsURLConnection::disconnect) {
+                physical.openConnection(url) as? HttpsURLConnection ?: throw IOException("HTTPS required")
             }
-            connection
         }
         val persistent = if (options.persistent) {
             PersonalVpnRelayPersistent.createBound(
                 options.origin, options.capability,
                 { host -> PersonalVpnPhysicalNetwork.resolveRelayOrigin(physical, host, ::live) },
                 {
-                    if (!live()) throw IOException("physical network changed")
-                    val socket = physical.socketFactory.createSocket()
-                    if (!live()) {
-                        socket.close()
-                        throw IOException("physical network changed")
+                    guardedPersonalVpnPhysicalCall(::live, Socket::close) {
+                        physical.socketFactory.createSocket()
                     }
-                    socket
                 }, ::live,
             )
         } else {
@@ -1004,8 +1008,8 @@ class DPpassVpnService : VpnService() {
         }
         val transport = persistent ?: object : PersonalVpnRelaySession.Transport {
             override val duplex = true
-            override fun attach() = https.attach()
-            override fun exchange(kind: PersonalVpnRelayFrames.Kind, payload: ByteArray) = https.exchange(kind, payload)
+            override fun attach() = https.attach(::live)
+            override fun exchange(kind: PersonalVpnRelayFrames.Kind, payload: ByteArray) = https.exchange(kind, payload, ::live)
         }
         var owner: PersonalVpnRelayRuntimeOwner? = null
         var pump: Job? = null
@@ -1037,7 +1041,7 @@ class DPpassVpnService : VpnService() {
                 // The runtime wrapper calls this before the owner admits the
                 // local socket. Do not bind a loopback socket to the modem.
                 override fun protect(socketFd: Int): Boolean =
-                    live() && handle.protect(socketFd) && live()
+                    live() && epoch.protect(socketFd, handle::protect) && live()
             }
             var probed: EngineSession? = null
             val result = runtime.connect(
@@ -1105,8 +1109,9 @@ class DPpassVpnService : VpnService() {
             if (!active()) return@coroutineScope PersonalRouteExit.TERMINAL
             val oldStatus = TunnelState.snapshot()
             if (oldStatus.status !is TunnelStatus.Connected || session !== owned) return@coroutineScope PersonalRouteExit.TERMINAL
-            val networkLost = !current(physical)
-            val timed = !networkLost && relay.isReady() && owned.state() == EngineState.RUNNING && returnPolicy.due(connectedAt)
+            val timed = live() && relay.isReady() && owned.state() == EngineState.RUNNING && returnPolicy.due(connectedAt) && live()
+            epoch.current()
+            val networkLost = epoch.networkLost
             val stopped = withContext(NonCancellable) {
                 state.withLock {
                     if (session !== owned) {
@@ -1123,7 +1128,7 @@ class DPpassVpnService : VpnService() {
                 }
             }
             if (!active()) return@coroutineScope PersonalRouteExit.TERMINAL
-            if ((!networkLost && !timed) || !stopped || options.recovery == null) {
+            if ((!networkLost && !timed) || !stopped || options.recovery == null || !pairCurrent()) {
                 refused()
                 return@coroutineScope PersonalRouteExit.TERMINAL
             }
@@ -1133,7 +1138,7 @@ class DPpassVpnService : VpnService() {
             TunnelState.traffic(Traffic.ZERO)
             announce()
             startInForeground(TunnelState.status.value)
-            if (timed) PersonalRouteExit.RECHECK else PersonalRouteExit.NETWORK_LOST
+            if (networkLost) PersonalRouteExit.NETWORK_LOST else PersonalRouteExit.RECHECK
         } finally {
             owner?.close()
             persistent?.close()

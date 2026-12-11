@@ -6,6 +6,26 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** A pinned physical epoch survives route trials and credential renewal.
+ * Pair ownership is checked separately: pair replacement is not network loss.
+ * Only explicit recovery may construct a new epoch, even for the same network.
+ */
+internal class PersonalVpnClientNetworkEpoch<T : Any>(
+    val network: T,
+    active: () -> Boolean,
+    physical: (T) -> Boolean,
+) {
+    private val guard = PersonalVpnServerGeneration(active) { physical(network) }
+
+    fun current(): Boolean = guard.current()
+
+    val networkLost: Boolean get() = guard.networkLost
+
+    fun protect(fd: Int, bind: (Int) -> Boolean): Boolean = guard.protect(fd, bind)
+
+    fun retire() = guard.retire()
+}
+
 /**
  * D-187: caller-scoped recovery admission. Waiting for a usable
  * physical network never consumes an engine attempt. A stable network

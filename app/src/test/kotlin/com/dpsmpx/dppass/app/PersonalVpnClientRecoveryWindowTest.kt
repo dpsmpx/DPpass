@@ -13,7 +13,9 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PersonalVpnClientRecoveryWindowTest {
     @Test fun unstableNetworkDoesNotConsumeAttemptAndStableOneDoes() = runBlocking {
@@ -240,5 +242,99 @@ class PersonalVpnClientRecoveryWindowTest {
                 job.cancel()
             }
         }
+    }
+
+    @Test
+    fun clientEpochPinsExactNetwork() {
+        val seen = mutableListOf<String>()
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) {
+            seen.add(it)
+            true
+        }
+        assertTrue(epoch.current())
+        assertTrue(epoch.current())
+        assertEquals(listOf("wifi", "wifi"), seen)
+    }
+
+    @Test
+    fun clientEpochCannotReviveAfterObservedLoss() {
+        var online = true
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) { online }
+        online = false
+        assertFalse(epoch.current())
+        online = true
+        assertFalse(epoch.current())
+        assertTrue(epoch.networkLost)
+    }
+
+    @Test
+    fun clientEpochReplacementCanUseSameNetwork() {
+        var online = false
+        val old = PersonalVpnClientNetworkEpoch("wifi", { true }) { online }
+        assertFalse(old.current())
+        online = true
+        val next = PersonalVpnClientNetworkEpoch("wifi", { true }) { online }
+        assertTrue(next.current())
+        assertFalse(old.current())
+    }
+
+    @Test
+    fun clientEpochRetirementDoesNotInventNetworkLoss() {
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) { error("retired") }
+        epoch.retire()
+        assertFalse(epoch.current())
+        assertFalse(epoch.networkLost)
+    }
+
+    @Test
+    fun clientEpochOwnerStopDoesNotInventNetworkLoss() {
+        var active = true
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { active }) { error("stopped") }
+        active = false
+        assertFalse(epoch.current())
+        active = true
+        assertFalse(epoch.current())
+        assertFalse(epoch.networkLost)
+    }
+
+    @Test
+    fun clientEpochRejectsNegativeDescriptor() {
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) { error("invalid fd") }
+        assertFalse(epoch.protect(-1) { error("invalid bind") })
+    }
+
+    @Test
+    fun clientEpochFailedBindStillRecordsNetworkLoss() {
+        var online = true
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) { online }
+        assertFalse(epoch.protect(3) { online = false; false })
+        online = true
+        assertTrue(epoch.networkLost)
+        assertFalse(epoch.current())
+    }
+
+    @Test
+    fun clientEpochRejectsLateSuccessfulBind() {
+        var online = true
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) { online }
+        assertFalse(epoch.protect(3) { online = false; true })
+        assertTrue(epoch.networkLost)
+    }
+
+    @Test
+    fun clientEpochIndependentBindFailureDoesNotRetireNetwork() {
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) { true }
+        assertFalse(epoch.protect(3) { false })
+        assertTrue(epoch.current())
+        assertFalse(epoch.networkLost)
+    }
+
+    @Test
+    fun clientEpochRejectsLateBindAfterStop() {
+        var active = true
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { active }) { true }
+        assertFalse(epoch.protect(3) { active = false; true })
+        assertFalse(epoch.networkLost)
+        assertFalse(epoch.current())
     }
 }
