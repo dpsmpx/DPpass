@@ -286,3 +286,38 @@ func TestBridgeRejectsExecutableConfigBeforeBuild(t *testing.T) {
 		t.Fatal("Xray applied configuration environment")
 	}
 }
+
+func TestUncertainCoreCleanupRemainsOccupied(t *testing.T) {
+	setup(t)
+	// Inject the same sticky failure used by rollback and Stop, without
+	// relying on a particular Xray feature to fail nondeterministically.
+	mu.Lock()
+	first := quarantineCleanup(errors.New("fixture close failure"))
+	second := quarantineCleanup(errors.New("later failure"))
+	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		cleanupUncertain = nil // test isolation only; no production reset
+		mu.Unlock()
+	}()
+	if first != second || kindOf(t, first) != KindCleanup {
+		t.Fatal("original cleanup evidence lost")
+	}
+	if !Occupied() || Running() {
+		t.Fatal("quarantine is occupied, not running")
+	}
+	for i := 0; i < 2; i++ {
+		if Stop() != first {
+			t.Fatal("empty Stop falsely confirmed cleanup")
+		}
+	}
+	if err := Start(cfg(""), NoTun, nil); kindOf(t, err) != KindRunning {
+		t.Fatalf("quarantined start: %v", err)
+	}
+	if full, err := Validate(cfg("")); full || err != nil {
+		t.Fatalf("quarantined validation must not construct another core: %v %v", full, err)
+	}
+	if err := SetAssetDir(t.TempDir()); kindOf(t, err) != KindRunning {
+		t.Fatalf("quarantined asset mutation: %v", err)
+	}
+}

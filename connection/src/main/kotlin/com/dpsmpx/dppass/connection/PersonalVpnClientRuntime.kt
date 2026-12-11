@@ -7,6 +7,7 @@ import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
+import com.dpsmpx.dppass.engine.PersonalVpnOwnedStarter
 import com.dpsmpx.dppass.engine.ProxyEngine
 import com.dpsmpx.dppass.engine.TunInput
 import com.dpsmpx.dppass.engine.xray.PersonalVpnClientConfig
@@ -148,10 +149,16 @@ class PersonalVpnClientRuntime(
                 if (!current(prepared, physicalCurrent)) {
                     return@withContext refused()
                 }
-                val result = core.engine.start(config, tun)
-                if (result is Outcome.Success) {
-                    started = result.value
-                    onStarted(result.value)
+                fun capture(session: EngineSession) {
+                    check(started == null)
+                    started = session
+                    onStarted(session)
+                }
+                val engine = core.engine
+                val result = if (engine is PersonalVpnOwnedStarter && tun != null) {
+                    engine.startPersonal(config, tun, ::capture)
+                } else {
+                    engine.start(config, tun).also { if (it is Outcome.Success) capture(it.value) }
                 }
                 context.ensureActive()
                 result

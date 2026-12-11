@@ -66,6 +66,8 @@ const (
 	KindRunning Kind = 3
 	// KindContract — нарушен договор вызова: fd, MTU, защитник, каталог геоданных.
 	KindContract Kind = 4
+	// KindCleanup — native retirement is unconfirmed (5 is JNI partial).
+	KindCleanup Kind = 6
 )
 
 // Error — отказ моста. Текст ядра может содержать адреса и ключи из
@@ -99,6 +101,7 @@ var (
 	downlink stats.Counter
 	assets   string
 	companion coreCompanion // retained until worker shutdown is confirmed
+	cleanupUncertain error // sticky: a failed core.Close cannot prove retirement
 )
 
 // Счётчики исходящего proxy: TrafficStats DPpass — трафик через сервер (D-25).
@@ -119,7 +122,7 @@ func SetAssetDir(dir string) error {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if current != nil || companion != nil {
+	if current != nil || companion != nil || cleanupUncertain != nil {
 		return fail(KindRunning, "каталог геоданных не меняется у запущенного ядра")
 	}
 	if err := os.Setenv(platform.AssetLocation, dir); err != nil {
@@ -143,7 +146,7 @@ func Validate(config []byte) (full bool, err error) {
 	if assets == "" {
 		return false, fail(KindContract, "каталог геоданных не задан (SetAssetDir)")
 	}
-	if current != nil || companion != nil {
+	if current != nil || companion != nil || cleanupUncertain != nil {
 		return false, nil
 	}
 	inst, err := core.New(cfg)
@@ -151,7 +154,7 @@ func Validate(config []byte) (full bool, err error) {
 		return false, &Error{Kind: KindConfig, Err: err}
 	}
 	if err := inst.Close(); err != nil {
-		return false, &Error{Kind: KindStart, Err: err}
+		return false, quarantineCleanup(err)
 	}
 	return true, nil
 }
@@ -223,7 +226,7 @@ func startCoreWithAdmission(config []byte, tun Tun, p Protector, next coreCompan
 	if assets == "" {
 		return fail(KindContract, "каталог геоданных не задан (SetAssetDir)")
 	}
-	if current != nil || companion != nil {
+	if current != nil || companion != nil || cleanupUncertain != nil {
 		return fail(KindRunning, "ядро уже запущено; сначала Stop")
 	}
 	coreFD, err := attachTun(tun)
@@ -289,13 +292,23 @@ func rollbackCoreStart(inst *core.Instance, coreFD int, tun Tun, cause error) er
 	disarmSockets()
 	detachTun(coreFD, tun)
 	unsetErr := clearTunEnv()
-	if stopErr := stopCompanion(); stopErr != nil {
-		return &Error{Kind: KindStart, Err: errors.Join(cause, closeErr, unsetErr, stopErr)}
-	}
+	stopErr := stopCompanion()
 	if closeErr != nil || unsetErr != nil {
-		return &Error{Kind: KindStart, Err: errors.Join(cause, closeErr, unsetErr)}
+		return quarantineCleanup(errors.Join(cause, closeErr, unsetErr, stopErr))
+	}
+	if stopErr != nil {
+		return &Error{Kind: KindStart, Err: errors.Join(cause, stopErr)}
 	}
 	return cause
+}
+
+// Called under mu. A second Stop on an empty current pointer cannot
+// prove that a previous failing core.Close actually retired all workers.
+func quarantineCleanup(err error) error {
+	if cleanupUncertain == nil {
+		cleanupUncertain = &Error{Kind: KindCleanup, Err: err}
+	}
+	return cleanupUncertain
 }
 
 func stopCompanion() error {
@@ -318,7 +331,7 @@ func Stop() error {
 	mu.Lock()
 	defer mu.Unlock()
 	if current == nil && companion == nil {
-		return nil
+		return cleanupUncertain
 	}
 	if companion != nil {
 		companion.retire()
@@ -332,17 +345,21 @@ func Stop() error {
 	// Deny new sockets before releasing the companion's ownership.
 	disarmSockets()
 	unsetErr := clearTunEnv()
-	if stopErr := stopCompanion(); err != nil || unsetErr != nil || stopErr != nil {
-		return &Error{Kind: KindStart, Err: errors.Join(err, unsetErr, stopErr)}
+	stopErr := stopCompanion()
+	if err != nil || unsetErr != nil {
+		return quarantineCleanup(errors.Join(err, unsetErr, stopErr))
 	}
-	return nil
+	if stopErr != nil {
+		return &Error{Kind: KindStart, Err: stopErr}
+	}
+	return cleanupUncertain
 }
 
 // Occupied includes a retained worker whose exit is not confirmed.
 func Occupied() bool {
 	mu.Lock()
 	defer mu.Unlock()
-	return current != nil || companion != nil
+	return current != nil || companion != nil || cleanupUncertain != nil
 }
 
 // Running — запущено ли ядро.

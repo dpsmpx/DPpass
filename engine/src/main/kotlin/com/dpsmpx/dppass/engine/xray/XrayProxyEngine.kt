@@ -15,6 +15,7 @@ import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.NewFlowFirewallSession
+import com.dpsmpx.dppass.engine.PersonalVpnOwnedStarter
 import com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector
 import com.dpsmpx.dppass.engine.ProxyEngine
 import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
@@ -47,7 +48,7 @@ import kotlinx.coroutines.withContext
  * Вызовы моста блокирующие и короткие (сборка конфигурации, запуск
  * ядра); поток выбирает вызывающий.
  */
-class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, ServiceFirewallStarter {
+class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, ServiceFirewallStarter, PersonalVpnOwnedStarter {
     override val capabilities: EngineCapabilities = XrayBackend.CAPABILITIES
 
     private val lock = Any()
@@ -90,8 +91,18 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         return startOrdinary(config, tun, initial)
     }
 
+    override suspend fun startPersonal(
+        config: CompiledConfig, tun: TunInput, onOwned: (EngineSession) -> Unit,
+    ): Outcome<EngineSession> {
+        if (tun.fd < 0 || tun.mtu !in 576..1500) {
+            return Outcome.failure(DiagCode.BACKEND_START_FAILED, "неверный TUN личного VPN")
+        }
+        return startOrdinary(config, tun, null, onOwned)
+    }
+
     private fun startOrdinary(
         config: CompiledConfig, tun: TunInput?, initial: ServiceFirewallUpdate?,
+        onOwned: ((EngineSession) -> Unit)? = null,
     ): Outcome<EngineSession> {
         foreign<EngineSession>(config)?.let { return it }
         val rt = when (runtime) {
@@ -107,6 +118,13 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
             if (current != null || hotspot != null || candidate != null) {
                 return Outcome.failure(DiagCode.BACKEND_ALREADY_RUNNING, "ядро уже запущено; сначала stop()")
             }
+            fun retainUncertain(canStop: Boolean) {
+                if (onOwned != null) {
+                    val session = Session(config, rt, null, 0, personal = true, canStop = canStop, initialState = EngineState.FAILED)
+                    current = session
+                    onOwned(session)
+                }
+            }
             val r = try {
                 if (relay != null) {
                     rt.startPersonalRelay(payload, tun.fd, tun.mtu, relay)
@@ -115,15 +133,36 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
                 } else {
                     rt.startWithServiceAdmission(payload, tun?.fd ?: NO_TUN, tun?.mtu ?: 0, tun?.protector, initial.bytes())
                 }
+            } catch (failure: Throwable) {
+                // No native ownership acknowledgement: never issue a
+                // potentially foreign Stop. Quarantine until process exit.
+                try {
+                    retainUncertain(false)
+                } catch (ownershipFailure: Throwable) {
+                    if (ownershipFailure !== failure) failure.addSuppressed(ownershipFailure)
+                }
+                throw failure
             } finally {
                 payload.fill(0)
             }
-            if (r is XrayResult.Failed) return failed(r, "ядро Xray не запустилось")
+            if (r is XrayResult.Failed) {
+                if (r.kind == XrayFailureKind.CLEANUP) retainUncertain(true)
+                return failed(r, "ядро Xray не запустилось")
+            }
+            if (onOwned != null && r != XrayResult.Ok) {
+                retainUncertain(false)
+                return Outcome.failure(DiagCode.BACKEND_START_FAILED, "неполный запуск личного VPN")
+            }
             if ((initial != null || relay != null) && r != XrayResult.Ok) {
                 return Outcome.failure(DiagCode.BACKEND_START_FAILED, "запуск с фаерволом не подтверждён")
             }
-            val session = Session(config, rt, initial?.let { ServiceFirewallApplied(it.scope, it.revision, it.ruleCount) }, rt.serviceProbeToken())
+            val session = Session(
+                config, rt, initial?.let { ServiceFirewallApplied(it.scope, it.revision, it.ruleCount) },
+                if (onOwned == null) rt.serviceProbeToken() else 0,
+                personal = onOwned != null,
+            )
             current = session
+            onOwned?.invoke(session)
             return Outcome.Success(session)
         }
     }
@@ -401,6 +440,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
             XrayFailureKind.CONFIG -> DiagCode.BACKEND_REJECTED_CONFIG
             XrayFailureKind.RUNNING -> DiagCode.BACKEND_ALREADY_RUNNING
             XrayFailureKind.START, XrayFailureKind.CONTRACT -> DiagCode.BACKEND_START_FAILED
+            XrayFailureKind.CLEANUP -> DiagCode.BACKEND_NOT_AVAILABLE
         }
         return Outcome.failure(Diagnostic.error(code, message).withCause(r.cause(code)))
     }
@@ -434,9 +474,12 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         private val rt: XrayRuntime,
         private var confirmedFirewall: ServiceFirewallApplied?,
         private val probeToken: Long,
+        private val personal: Boolean = false,
+        private val canStop: Boolean = true,
+        initialState: EngineState = EngineState.RUNNING,
     ) : EngineSession, NewFlowFirewallSession, ServiceProbeEngineSession, ServiceRouteEngineSession {
         @Volatile
-        private var state = EngineState.RUNNING
+        private var state = initialState
 
         @Volatile
         private var last = TrafficStats(0, 0)
@@ -528,6 +571,19 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
 
         override suspend fun stop() {
             synchronized(lock) {
+                if (personal) {
+                    if (current !== this || state == EngineState.STOPPED || !canStop) return
+                    state = EngineState.STOPPING
+                    try {
+                        rt.traffic()?.let { last = it }
+                        state = if (rt.stop() == XrayResult.Ok && rt.traffic() == null) EngineState.STOPPED else EngineState.FAILED
+                    } catch (failure: Throwable) {
+                        state = EngineState.FAILED
+                        throw failure
+                    }
+                    if (state == EngineState.STOPPED) current = null
+                    return
+                }
                 // Остановленная сессия не трогает ядро: оно может быть уже чужим.
                 if (state != EngineState.RUNNING) return
                 state = EngineState.STOPPING

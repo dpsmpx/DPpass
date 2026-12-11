@@ -1099,6 +1099,24 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.68: DP 40b35a9 (48891313492) FAIL: ktlint annotation spacing;
+connection 544 tests, 1 failed, 2 skipped (exception identity after
+coroutine stack recovery). Corrected formatting and check original
+exception in cause chain without removing STOPPED assertion.
+Explicit personal start publishes native ownership on confirmed success
+or cleanup uncertainty; foreign RUNNING never authorizes Stop.
+Unknown native result quarantines without foreign Stop. Personal
+session retains exact owner on failed/partial Stop and requires Ok
+plus absent native traffic. Go bridge records sticky cleanup failure
+(KindCleanup=6) after failed core.Close or environment cleanup, blocks
+new starts/asset mutation and refuses false success on empty Stop.
+JNI checks occupancy before ordinary startup. Personal TUN close
+retains ambiguous descriptor ownership without retrying a possibly
+reused fd. Sticky uncertainty requires process restart; no forced
+release, no change to ordinary Kotlin session lifecycle. Eleven JVM
+regressions plus one Go quarantine regression. DP CI and physical
+acceptance pending.
+
 B5.67: DP 17f3d0b (48884096586) formatting, Windows JVM и WSL full
 hostcheck PASS; report artifact 16575369936. Personal runtime captures
 exact engine immediately on start, before health/current checks and
@@ -1110,7 +1128,7 @@ permit on uncertain stop; explicit Stop retries exact slot, no new
 client or storage reset admitted. Ordinary VPN unchanged. Pending cleanup
 retains old service until confirmed; process death and native start
 failure without returned session remain outside this guarantee.
-Ten JVM regression tests; new DP CI and physical acceptance pending.
+Ten JVM regression tests; DP 40b35a9 failed as recorded in B5.68; physical acceptance pending.
 
 B5.66: DP ace200e (48877140516) formatting, Windows JVM и WSL full
 hostcheck PASS; report artifact 16573895367. CONNECTED, recovery и

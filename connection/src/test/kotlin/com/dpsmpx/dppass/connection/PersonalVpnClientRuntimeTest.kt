@@ -284,7 +284,9 @@ class PersonalVpnClientRuntimeTest {
                     { true },
                 )
             }
-            assertTrue(thrown === failure)
+            // Coroutine stack-trace recovery may wrap the original
+            // exception in an instance of the same type.
+            assertTrue(generateSequence<Throwable>(thrown) { it.cause }.any { it === failure })
             assertEquals(EngineState.STOPPED, assertNotNull(captured).state())
         } finally { tun.close() }
     }

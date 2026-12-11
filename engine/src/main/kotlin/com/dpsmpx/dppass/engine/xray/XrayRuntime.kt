@@ -191,6 +191,9 @@ enum class XrayFailureKind(val code: Int) {
 
     /** Нарушен договор вызова: fd, MTU, защитник, каталог геоданных, код или адрес сопоставления. */
     CONTRACT(4),
+
+    /** Native cleanup was not confirmed; the process must remain quarantined. */
+    CLEANUP(6),
     ;
 
     companion object {

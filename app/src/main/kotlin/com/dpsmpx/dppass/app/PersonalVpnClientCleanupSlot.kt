@@ -15,6 +15,7 @@ internal class PersonalVpnClientCleanupSlot {
     )
 
     private val lock = Mutex()
+
     @Volatile private var owner: Pending? = null
 
     fun pending(): Pending? = owner

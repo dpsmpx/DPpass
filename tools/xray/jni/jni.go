@@ -349,8 +349,8 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartPersonalRelay(
 func startOrdinary(env *C.JNIEnv, config C.jbyteArray, tunFd C.jint, tunMtu C.jint, protector C.jobject, initial []byte, relayPort uint16) C.jbyteArray {
 	jmu.Lock()
 	defer jmu.Unlock()
-	if personalWorker!=nil {
-		return status(env,byte(bridge.KindRunning),"personal VPN occupied")
+	if personalWorker != nil || bridge.Occupied() {
+		return status(env, byte(bridge.KindRunning), "native bridge occupied")
 	}
 	var p bridge.Protector
 	var ref C.jobject

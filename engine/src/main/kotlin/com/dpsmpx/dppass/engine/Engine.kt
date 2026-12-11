@@ -493,6 +493,12 @@ interface EngineSession {
     suspend fun stop()
 }
 
+/** Explicit personal-client start: report exact cleanup ownership even when
+ * native startup is only partially confirmed. Ordinary starts are unchanged. */
+interface PersonalVpnOwnedStarter {
+    suspend fun startPersonal(config: CompiledConfig, tun: TunInput, onOwned: (EngineSession) -> Unit): Outcome<EngineSession>
+}
+
 /**
  * Граница ядра (D-04). Реализации: Xray (`xray.XrayProxyEngine`, D-25) и
  * фиктивная [mock] — второй бэкенд в тестах. Домен не знает, какая из

@@ -41,6 +41,7 @@ import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -53,6 +54,9 @@ private class FakeRuntime : XrayRuntime {
     var validateAnswer: XrayResult = XrayResult.Ok
     var startAnswer: XrayResult = XrayResult.Ok
     var stopAnswer: XrayResult = XrayResult.Ok
+    var startFailure: Exception? = null
+    var stopFailure: Exception? = null
+    var stopLeavesRunning = false
     var traffic = TrafficStats(0, 0)
     val starts = mutableListOf<Triple<Int, Int, SocketProtector?>>()
     var stops = 0
@@ -84,6 +88,7 @@ private class FakeRuntime : XrayRuntime {
     override fun start(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): XrayResult {
         if (running) return XrayResult.Failed(XrayFailureKind.RUNNING, "ядро уже запущено")
         starts += Triple(tunFd, tunMtu, protector)
+        startFailure?.let { throw it }
         if (startAnswer == XrayResult.Ok) running = true
         return startAnswer
     }
@@ -103,7 +108,8 @@ private class FakeRuntime : XrayRuntime {
 
     override fun stop(): XrayResult {
         stops++
-        running = false
+        stopFailure?.let { throw it }
+        if (!stopLeavesRunning) running = false
         return stopAnswer
     }
 
@@ -719,5 +725,128 @@ class PersonalVpnSessionHealthTest {
             assertTrue(engine.probeSessionHealth(next, ir.dns, 8_000).isSuccess)
             assertEquals(3, rt.probes.size)
         } finally { next.stop() }
+    }
+
+    @Test
+    fun personalStartPublishesExactOwner() = runBlocking {
+        val rt = FakeRuntime()
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        var captured: EngineSession? = null
+        val session = checkNotNull(engine.startPersonal(compiled, TunInput(42, 1500) { true }) { captured = it }.valueOrNull())
+        assertSame(session, captured)
+        assertEquals(EngineState.RUNNING, session.state())
+        session.stop()
+        assertEquals(EngineState.STOPPED, session.state())
+    }
+
+    @Test
+    fun personalFailedStopRetainsOwnerUntilConfirmedRetry() = runBlocking {
+        val rt = FakeRuntime()
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        val session = checkNotNull(engine.startPersonal(compiled, TunInput(42, 1500) { true }) {}.valueOrNull())
+        rt.stopAnswer = XrayResult.Failed(XrayFailureKind.CLEANUP, "fixture")
+        session.stop()
+        assertEquals(EngineState.FAILED, session.state())
+        assertNull(engine.reserveHotspot())
+        assertFalse(engine.start(compiled, null).isSuccess)
+        rt.stopAnswer = XrayResult.Ok
+        session.stop()
+        assertEquals(EngineState.STOPPED, session.state())
+        assertEquals(2, rt.stops)
+        assertTrue(engine.start(compiled, null).isSuccess)
+        session.stop()
+        assertEquals(2, rt.stops)
+    }
+
+    @Test
+    fun personalPartialStopIsNotConfirmation() = runBlocking {
+        val rt = FakeRuntime()
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        val session = checkNotNull(engine.startPersonal(compiled, TunInput(42, 1500) { true }) {}.valueOrNull())
+        rt.stopAnswer = XrayResult.Partial
+        session.stop()
+        assertEquals(EngineState.FAILED, session.state())
+        assertFalse(engine.start(compiled, null).isSuccess)
+    }
+
+    @Test
+    fun personalStopWithLiveTrafficIsNotConfirmation() = runBlocking {
+        val rt = FakeRuntime()
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        val session = checkNotNull(engine.startPersonal(compiled, TunInput(42, 1500) { true }) {}.valueOrNull())
+        rt.stopLeavesRunning = true
+        session.stop()
+        assertEquals(EngineState.FAILED, session.state())
+        assertFalse(engine.start(compiled, null).isSuccess)
+        rt.stopLeavesRunning = false
+        session.stop()
+        assertEquals(EngineState.STOPPED, session.state())
+    }
+
+    @Test
+    fun personalStopExceptionRetainsOwner() = runBlocking {
+        val rt = FakeRuntime()
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        val session = checkNotNull(engine.startPersonal(compiled, TunInput(42, 1500) { true }) {}.valueOrNull())
+        rt.stopFailure = IllegalStateException("fixture")
+        assertFailsWith<IllegalStateException> { session.stop() }
+        assertEquals(EngineState.FAILED, session.state())
+        assertNull(engine.reserveHotspot())
+        rt.stopFailure = null
+        session.stop()
+        assertEquals(EngineState.STOPPED, session.state())
+    }
+
+    @Test
+    fun personalNativeCleanupFailurePublishesFailedOwner() = runBlocking {
+        val rt = FakeRuntime().apply { startAnswer = XrayResult.Failed(XrayFailureKind.CLEANUP, "fixture") }
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        var captured: EngineSession? = null
+        val result = engine.startPersonal(compiled, TunInput(42, 1500) { true }) { captured = it }
+        assertEquals(DiagCode.BACKEND_NOT_AVAILABLE, result.errors.single().code)
+        val session = checkNotNull(captured)
+        assertEquals(EngineState.FAILED, session.state())
+        assertFalse(engine.start(compiled, null).isSuccess)
+        rt.stopAnswer = XrayResult.Failed(XrayFailureKind.CLEANUP, "fixture")
+        session.stop()
+        assertEquals(EngineState.FAILED, session.state())
+    }
+
+    @Test
+    fun personalForeignNativeOwnerNeverAuthorizesStop() = runBlocking {
+        val rt = FakeRuntime().apply { running = true }
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        val result = engine.startPersonal(compiled, TunInput(42, 1500) { true }) { error("foreign owner") }
+        assertEquals(DiagCode.BACKEND_ALREADY_RUNNING, result.errors.single().code)
+        assertTrue(rt.running)
+        assertEquals(0, rt.stops)
+    }
+
+    @Test
+    fun personalUnknownStartResultQuarantinesWithoutForeignStop() = runBlocking {
+        val rt = FakeRuntime().apply { startAnswer = XrayResult.Partial }
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        var captured: EngineSession? = null
+        assertFalse(engine.startPersonal(compiled, TunInput(42, 1500) { true }) { captured = it }.isSuccess)
+        val session = checkNotNull(captured)
+        session.stop()
+        assertEquals(EngineState.FAILED, session.state())
+        assertEquals(0, rt.stops)
+        assertFalse(engine.start(compiled, null).isSuccess)
+    }
+
+    @Test
+    fun personalStartExceptionQuarantinesWithoutForeignStop() = runBlocking {
+        val rt = FakeRuntime().apply { startFailure = IllegalStateException("fixture") }
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        var captured: EngineSession? = null
+        assertFailsWith<IllegalStateException> {
+            engine.startPersonal(compiled, TunInput(42, 1500) { true }) { captured = it }
+        }
+        val session = checkNotNull(captured)
+        session.stop()
+        assertEquals(EngineState.FAILED, session.state())
+        assertEquals(0, rt.stops)
+        assertFalse(engine.start(compiled, null).isSuccess)
     }
 }

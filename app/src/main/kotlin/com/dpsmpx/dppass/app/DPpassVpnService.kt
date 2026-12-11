@@ -2964,7 +2964,13 @@ class DPpassVpnService : VpnService() {
         }
         // establish мог завершиться после отмены: fd уже принадлежит владельцу.
         // Явная остановка закрывает его после завершения подключения; restart сохраняет блокировку.
-        if (!keepTunnel) tunnel.close()
+        if (!keepTunnel) {
+            if (PersonalVpnAndroidService.enabled(this)) {
+                if (!tunnel.closeConfirmed()) return false
+            } else {
+                tunnel.close()
+            }
+        }
         // Опыт адаптивной модели — на диск, чтобы пережил остановку (D-44); счёт трафика — тоже (D-92).
         withContext(NonCancellable) {
             val core = AppGraph.graph(this@DPpassVpnService).core
