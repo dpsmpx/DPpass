@@ -25,7 +25,7 @@ class PersonalVpnRelayProbe private constructor(
         val start = Clock.MONOTONIC.nowMillis()
         val reply = rendezvousPost(
             uri.resolve(PersonalVpnRelayApi.PROBE).toURL(), credential, nonce,
-            RESPONSE_BYTES, RESPONSE_BYTES, false, Clock.MONOTONIC, open,
+            RESPONSE_BYTES, RESPONSE_BYTES, false, Clock.MONOTONIC, current, open,
         )
         val elapsed = Clock.MONOTONIC.nowMillis() - start
         if (!current() || elapsed < 0 || reply.status != 200) return null

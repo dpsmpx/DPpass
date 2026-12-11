@@ -1099,6 +1099,18 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.64: DP 5d76d69 (48862125395) formatting, Windows JVM и WSL full
+hostcheck PASS; report artifact 16567850202. Общий HTTPS POST boundary
+принимает generation predicate: проверка до открытия, перед записью,
+после получения stream/status/headers/body; серверные relay и broker,
+renew и probe используют guarded variant. 204 не подтверждает операцию
+после потери сети или deadline. Таймер получает оставшийся бюджет после
+open, атомарное complete/expire исключает поздний callback успешного
+запроса. Отказ закрывает connection, replay и TLS fallback не добавлены.
+Сохранены старые overloads; десять JVM-регрессий. Системный open/DNS
+может блокироваться до возврата; отмена не отзывает уже отправленный
+POST. Новый DP CI и физическая приёмка ожидаются.
+
 B5.63: DP a79d656 (48854797478) formatting, Windows JVM и WSL full
 hostcheck PASS; report artifact 16563500380. Persistent relay теперь
 использует одноразовый атомарный deadline: завершение и expiry имеют
@@ -1110,7 +1122,8 @@ raw/TLS при ошибке, невалидном ответе, detach и иск
 учитывается до handshake, ошибочный тип закрывается. Без replay, новых
 зависимостей и изменений таймаутов. Десять JVM-тестов (deadline race,
 late socket, DNS, connect и cleanup). Таймер не прерывает системный DNS,
-который ещё не вернул сокет; физическая приёмка и новый DP CI открыты.
+который ещё не вернул сокет; DP 5d76d69 (48862125395) PASS;
+физическая приёмка открыта.
 
 B5.62: DP d03cc23 (48847376352) formatting, Windows JVM и WSL full
 hostcheck PASS; report artifact 16559078312. Внутренние физические

@@ -20,7 +20,7 @@ class PersonalVpnRelayRecoveryHttps private constructor(
         val uri = PersonalVpnRendezvousBrokerHttps.originUri(origin) ?: return null
         val response = rendezvousPost(
             uri.resolve(PersonalVpnRelayApi.RENEW).toURL(), recovery,
-            byteArrayOf(1), 43, 43, false, Clock.MONOTONIC, open,
+            byteArrayOf(1), 43, 43, false, Clock.MONOTONIC, current, open,
         )
         if (!current() || response.status != 200) return null
         val bytes = response.body()

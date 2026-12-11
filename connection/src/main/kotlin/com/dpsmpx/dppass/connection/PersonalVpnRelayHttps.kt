@@ -66,10 +66,19 @@ class PersonalVpnRelayHttps internal constructor(
     private val clock: Clock = Clock.MONOTONIC,
     private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpsURLConnection },
 ) {
-    fun attach(): Boolean = post(PersonalVpnRelayApi.ATTACH, byteArrayOf(1))?.kind ==
+    fun attach(): Boolean = attach { true }
+
+    fun attach(current: () -> Boolean): Boolean = post(PersonalVpnRelayApi.ATTACH, byteArrayOf(1), current)?.kind ==
         PersonalVpnRelayFrames.Kind.ACCEPTED
 
-    fun exchange(kind: PersonalVpnRelayFrames.Kind, payload: ByteArray = ByteArray(0)): PersonalVpnRelayFrames.Frame? {
+    fun exchange(kind: PersonalVpnRelayFrames.Kind, payload: ByteArray = ByteArray(0)): PersonalVpnRelayFrames.Frame? =
+        exchange(kind, payload) { true }
+
+    fun exchange(
+        kind: PersonalVpnRelayFrames.Kind,
+        payload: ByteArray,
+        current: () -> Boolean,
+    ): PersonalVpnRelayFrames.Frame? {
         val permitted = when (kind) {
             PersonalVpnRelayFrames.Kind.SEND, PersonalVpnRelayFrames.Kind.SEND_RECEIVE ->
                 payload.size in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES
@@ -77,7 +86,7 @@ class PersonalVpnRelayHttps internal constructor(
             else -> false
         }
         if (!permitted) return null
-        val reply = post(PersonalVpnRelayApi.EXCHANGE, PersonalVpnRelayFrames.encode(kind, payload)) ?: return null
+        val reply = post(PersonalVpnRelayApi.EXCHANGE, PersonalVpnRelayFrames.encode(kind, payload), current) ?: return null
         return reply.takeIf {
             when (kind) {
                 PersonalVpnRelayFrames.Kind.SEND_RECEIVE -> it.kind in setOf(
@@ -94,11 +103,11 @@ class PersonalVpnRelayHttps internal constructor(
         }
     }
 
-    private fun post(path: String, body: ByteArray): PersonalVpnRelayFrames.Frame? {
+    private fun post(path: String, body: ByteArray, current: () -> Boolean): PersonalVpnRelayFrames.Frame? {
         val uri = PersonalVpnRendezvousBrokerHttps.originUri(origin) ?: return null
         val reply = rendezvousPost(
             uri.resolve(path).toURL(), credential, body, PersonalVpnRelayFrames.HEADER_BYTES,
-            PersonalVpnRelayFrames.MAX_FRAME_BYTES, false, clock, open,
+            PersonalVpnRelayFrames.MAX_FRAME_BYTES, false, clock, current, open,
         )
         return if (reply.status == 200) PersonalVpnRelayFrames.decode(reply.body()) else null
     }

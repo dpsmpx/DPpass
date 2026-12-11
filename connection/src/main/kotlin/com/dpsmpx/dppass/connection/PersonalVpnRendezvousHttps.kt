@@ -13,9 +13,9 @@ import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
 
 /**
@@ -190,10 +190,15 @@ class PersonalVpnRendezvousBrokerHttps internal constructor(
     private val clock: Clock = Clock.MONOTONIC,
     private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpsURLConnection },
 ) {
-    fun session(): PersonalVpnRendezvousBrokerSession =
-        PersonalVpnRendezvousBrokerSession(::post)
+    fun session(): PersonalVpnRendezvousBrokerSession = session { true }
 
-    internal fun post(path: String, body: ByteArray): PersonalVpnRendezvousBrokerApi.Reply {
+    fun session(current: () -> Boolean): PersonalVpnRendezvousBrokerSession =
+        PersonalVpnRendezvousBrokerSession { path, body -> post(path, body, current) }
+
+    internal fun post(path: String, body: ByteArray): PersonalVpnRendezvousBrokerApi.Reply =
+        post(path, body) { true }
+
+    private fun post(path: String, body: ByteArray, current: () -> Boolean): PersonalVpnRendezvousBrokerApi.Reply {
         val a = PersonalVpnRendezvousBrokerApi
         val bounds = when (path) {
             a.SUBMIT -> if (body.size == PersonalVpnRendezvous.REQUEST_BYTES) a.HANDLE_BYTES..a.HANDLE_BYTES else null
@@ -211,7 +216,7 @@ class PersonalVpnRendezvousBrokerHttps internal constructor(
         val root = originUri(origin) ?: return PersonalVpnRendezvousBrokerApi.Reply(0)
         return rendezvousPost(
             root.resolve(path).toURL(), credential, body, bounds.first, bounds.last,
-            path != a.SUBMIT, clock, open,
+            path != a.SUBMIT, clock, current, open,
         )
     }
 
@@ -271,24 +276,45 @@ internal fun rendezvousPost(
     allowEmpty: Boolean,
     clock: Clock,
     open: (URL) -> HttpURLConnection,
+): PersonalVpnRendezvousBrokerApi.Reply =
+    rendezvousPost(url, credential, body, minResponse, maxResponse, allowEmpty, clock, { true }, open)
+
+/** Guarded variant for a pinned physical generation. Never retry a POST. */
+internal fun rendezvousPost(
+    url: URL,
+    credential: Secret,
+    body: ByteArray,
+    minResponse: Int,
+    maxResponse: Int,
+    allowEmpty: Boolean,
+    clock: Clock,
+    current: () -> Boolean,
+    open: (URL) -> HttpURLConnection,
 ): PersonalVpnRendezvousBrokerApi.Reply {
     fun refused() = PersonalVpnRendezvousBrokerApi.Reply(0)
-    if (tokenDigest(credential) == null || body.size > PersonalVpnRendezvousBrokerApi.MAX_BODY) return refused()
+    if (tokenDigest(credential) == null || body.size > PersonalVpnRendezvousBrokerApi.MAX_BODY ||
+        minResponse < 0 || maxResponse < minResponse || !current() || Thread.currentThread().isInterrupted
+    ) {
+        return refused()
+    }
     val start = clock.nowMillis()
-    val expired = AtomicBoolean(false)
-    val c = try { open(url) } catch (_: IOException) { return refused() }
-    val timer = rendezvousDeadlines.schedule({
-        expired.set(true)
-        c.disconnect()
-    }, RENDEZVOUS_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+    val deadline = PersonalVpnRelayOperationDeadline()
     fun check() {
-        if (expired.get() || Thread.currentThread().isInterrupted ||
+        if (!deadline.pending || Thread.currentThread().isInterrupted || !current() ||
             clock.nowMillis() - start !in 0L until RENDEZVOUS_TIMEOUT_MS.toLong()
         ) {
-            throw IOException("истёк срок rendezvous")
+            throw IOException("истёк срок rendezvous или изменилась сеть")
         }
     }
+    val c = try { open(url) } catch (_: IOException) { return refused() }
+    var timer: ScheduledFuture<*>? = null
     return try {
+        check()
+        val remaining = RENDEZVOUS_TIMEOUT_MS.toLong() - (clock.nowMillis() - start)
+        if (remaining !in 1L..RENDEZVOUS_TIMEOUT_MS.toLong()) return refused()
+        timer = rendezvousDeadlines.schedule({
+            if (deadline.expire()) c.disconnect()
+        }, remaining, TimeUnit.MILLISECONDS)
         check()
         c.instanceFollowRedirects = false
         c.useCaches = false
@@ -302,7 +328,11 @@ internal fun rendezvousPost(
         c.setRequestProperty("Accept", PersonalVpnRendezvousHttps.MEDIA_TYPE)
         c.setRequestProperty("Accept-Encoding", "identity")
         c.setRequestProperty("Cache-Control", "no-store")
-        c.outputStream.use { it.write(body) }
+        check()
+        c.outputStream.use {
+            check()
+            it.write(body)
+        }
         check()
         val status = c.responseCode
         check()
@@ -314,7 +344,8 @@ internal fun rendezvousPost(
         if (status == 204 && allowEmpty) {
             val length = c.getHeaderField("Content-Length")
             if (length != null && length != "0") return refused()
-            return PersonalVpnRendezvousBrokerApi.Reply(204)
+            check()
+            return if (deadline.complete()) PersonalVpnRendezvousBrokerApi.Reply(204) else refused()
         }
         if (status != 200 || maxResponse == 0 ||
             c.getHeaderField("Content-Type")?.trim()?.lowercase() != PersonalVpnRendezvousHttps.MEDIA_TYPE
@@ -323,13 +354,16 @@ internal fun rendezvousPost(
         }
         val length = c.getHeaderField("Content-Length")
         if (length != null && length.toIntOrNull()?.let { it in minResponse..maxResponse } != true) return refused()
+        check()
         val bytes = c.inputStream.use {
+            check()
             HttpsSubscriptionFetcher.readLimited(it, maxResponse, ::check)
         } ?: return refused()
         check()
         if (bytes.size !in minResponse..maxResponse ||
-            (length != null && length.toIntOrNull() != bytes.size)
+            (length != null && length.toIntOrNull() != bytes.size) || !deadline.complete()
         ) {
+            bytes.fill(0)
             refused()
         } else {
             PersonalVpnRendezvousBrokerApi.Reply(200, bytes)
@@ -337,7 +371,8 @@ internal fun rendezvousPost(
     } catch (_: IOException) {
         refused()
     } finally {
-        timer.cancel(false)
+        deadline.complete()
+        timer?.cancel(false)
         c.disconnect()
     }
 }

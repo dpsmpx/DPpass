@@ -141,9 +141,9 @@ internal object PersonalVpnProcessHost {
                             transport?.let { https ->
                                 attach(object : PersonalVpnRelaySession.Transport {
                                     override val duplex = true
-                                    override fun attach() = https.attach()
+                                    override fun attach() = https.attach(::relayCurrent)
                                     override fun exchange(kind: PersonalVpnRelayFrames.Kind, payload: ByteArray) =
-                                        https.exchange(kind, payload)
+                                        https.exchange(kind, payload, ::relayCurrent)
                                 })
                             }
                         }
@@ -169,16 +169,16 @@ internal object PersonalVpnProcessHost {
                     val options = owner.brokerOptions(r)
                     val endpoint = r.listenIpv4
                     if (options != null && endpoint != null) {
+                        fun current() = attempt.current() && owner.state.value.phase == PersonalVpnRunOwner.Phase.READY &&
+                            PersonalVpnNative.running() && attempt.current()
                         val session = PersonalVpnRendezvousBrokerHttps.createBound(
                             options.origin, options.capability,
                             { url -> physical.openHttps(url, attempt::current) },
-                        ).valueOrNull()?.session()
+                        ).valueOrNull()?.session(::current)
                         if (session == null) {
                             owner.brokerStatus(r, PersonalVpnRunOwner.BrokerStatus.UNAVAILABLE)
                         } else {
                             val step = PersonalVpnRendezvousOwnerStep(graph.personalVpn)
-                            fun current() = attempt.current() && owner.state.value.phase == PersonalVpnRunOwner.Phase.READY &&
-                                PersonalVpnNative.running() && attempt.current()
                             brokerJob = launch {
                                 PersonalVpnRendezvousOwnerLoop().run(
                                     ::current,

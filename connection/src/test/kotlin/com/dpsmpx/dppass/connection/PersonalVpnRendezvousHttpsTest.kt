@@ -119,6 +119,140 @@ class PersonalVpnRendezvousHttpsTest {
         assertTrue(request.complete(assertNotNull(mailbox.receive(ticket))).isSuccess)
     }
 
+    private fun guardedPost(
+        current: () -> Boolean = { true },
+        allowEmpty: Boolean = false,
+        open: () -> HttpURLConnection,
+    ): PersonalVpnRendezvousBrokerApi.Reply =
+        rendezvousPost(URL(endpoint), credential, byteArrayOf(1), 1, 4, allowEmpty, clock, current) { open() }
+
+    @Test
+    fun staleGenerationDoesNotOpenHttpConnection() {
+        assertEquals(0, guardedPost(current = { false }) { error("stale open") }.status)
+    }
+
+    @Test
+    fun networkLossDuringOpenClosesConnectionBeforeWrite() {
+        var current = true
+        val c = Fake(200, byteArrayOf(1))
+        val reply = guardedPost(current = { current }) {
+            current = false
+            c
+        }
+        assertEquals(0, reply.status)
+        assertTrue(c.closed)
+        assertEquals(0, c.written.size())
+    }
+
+    @Test
+    fun openConsumesSameDeadlineAsHttpExchange() {
+        val c = Fake(200, byteArrayOf(1))
+        val reply = guardedPost {
+            clock.advance(15_000)
+            c
+        }
+        assertEquals(0, reply.status)
+        assertTrue(c.closed)
+        assertEquals(0, c.written.size())
+    }
+
+    @Test
+    fun lossDuringRequestSetupPreventsBodyWrite() {
+        var current = true
+        val c = object : Fake(200, byteArrayOf(1)) {
+            override fun setRequestProperty(key: String, value: String) {
+                super.setRequestProperty(key, value)
+                current = false
+            }
+        }
+        assertEquals(0, guardedPost(current = { current }) { c }.status)
+        assertTrue(c.closed)
+        assertEquals(0, c.written.size())
+    }
+
+    @Test
+    fun lossWhileOpeningOutputStreamPreventsBodyWrite() {
+        var current = true
+        val c = object : Fake(200, byteArrayOf(1)) {
+            override fun getOutputStream(): ByteArrayOutputStream {
+                current = false
+                return super.getOutputStream()
+            }
+        }
+        assertEquals(0, guardedPost(current = { current }) { c }.status)
+        assertTrue(c.closed)
+        assertEquals(0, c.written.size())
+    }
+
+    @Test
+    fun lossWhileReadingStatusRejectsReplyWithoutReadingBody() {
+        var current = true
+        val c = object : Fake(200, byteArrayOf(1)) {
+            override fun getResponseCode(): Int {
+                current = false
+                return super.getResponseCode()
+            }
+        }
+        assertEquals(0, guardedPost(current = { current }) { c }.status)
+        assertFalse(c.readBody)
+        assertTrue(c.closed)
+        assertEquals(1, c.written.size())
+    }
+
+    @Test
+    fun lateEmptyResponseCannotConfirmOperation() {
+        val c = object : Fake(204, ByteArray(0)) {
+            override fun getHeaderField(name: String): String? {
+                if (name == "Content-Length") clock.advance(15_000)
+                return super.getHeaderField(name)
+            }
+        }
+        assertEquals(0, guardedPost(allowEmpty = true) { c }.status)
+        assertTrue(c.closed)
+        assertFalse(c.readBody)
+    }
+
+    @Test
+    fun lossDuringEmptyResponseHeadersCannotConfirmOperation() {
+        var current = true
+        val c = object : Fake(204, ByteArray(0)) {
+            override fun getHeaderField(name: String): String? {
+                if (name == "Content-Length") current = false
+                return super.getHeaderField(name)
+            }
+        }
+        assertEquals(0, guardedPost(current = { current }, allowEmpty = true) { c }.status)
+        assertTrue(c.closed)
+    }
+
+    @Test
+    fun lossDuringInputAcquisitionDiscardsResponse() {
+        var current = true
+        val c = object : Fake(200, byteArrayOf(1)) {
+            override fun getInputStream(): InputStream {
+                current = false
+                return super.getInputStream()
+            }
+        }
+        val reply = guardedPost(current = { current }) { c }
+        assertEquals(0, reply.status)
+        assertTrue(reply.body().isEmpty())
+        assertTrue(c.closed)
+    }
+
+    @Test
+    fun guardedValidResponsesRemainSupported() {
+        val body = Fake(200, byteArrayOf(1, 2))
+        val reply = guardedPost { body }
+        assertEquals(200, reply.status)
+        assertContentEquals(byteArrayOf(1, 2), reply.body())
+        assertTrue(body.closed)
+        val empty = Fake(204, ByteArray(0))
+        assertEquals(204, guardedPost(allowEmpty = true) { empty }.status)
+        assertTrue(empty.closed)
+        assertFalse(empty.readBody)
+    }
+
     private open class Fake(
         private val status: Int,
         private val body: ByteArray,
