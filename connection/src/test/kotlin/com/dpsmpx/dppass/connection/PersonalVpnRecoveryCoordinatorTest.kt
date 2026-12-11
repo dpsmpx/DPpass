@@ -12,6 +12,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -266,7 +269,7 @@ class PersonalVpnRecoveryCoordinatorTest {
     }
 
     @Test
-    fun stalePlanDoesNotBlockRefreshAfterIdenticalRepair() = runBlocking {
+    fun stalePlanDoesNotBlockRefreshAfterIdenticalRepair(): Unit = runBlocking {
         pair()
         val recovery = coordinator()
         val generation = recovery.beginNetwork()
@@ -293,5 +296,84 @@ class PersonalVpnRecoveryCoordinatorTest {
         assertNull(recovery.state(generation))
         assertNull(recovery.next(generation, true))
         assertFalse(recovery.complete(generation, attempt, true))
+    }
+
+    @Test
+    fun blockedReadyPredicateDoesNotBlockStopOrNetworkReplacement(): Unit = runBlocking {
+        for (replace in listOf(false, true)) {
+            val recovery = coordinator()
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val executor = Executors.newFixedThreadPool(2)
+            val generation = recovery.beginNetwork()
+            try {
+                if (!replace) pair()
+                var block = false
+                assertTrue(
+                    recovery.refresh(generation, session(grant)) {
+                        if (block) {
+                            entered.countDown()
+                            check(release.await(10, TimeUnit.SECONDS))
+                        }
+                        true
+                    }.isSuccess,
+                )
+                block = true
+                val attempt = executor.submit<PersonalVpnRecoveryPlan.Attempt?> { recovery.next(generation, true) }
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                val replacement = executor.submit<PersonalVpnRecoveryCoordinator.NetworkGeneration?> {
+                    if (replace) recovery.beginNetwork() else {
+                        recovery.stop()
+                        null
+                    }
+                }.get(5, TimeUnit.SECONDS)
+                release.countDown()
+                assertNull(attempt.get(5, TimeUnit.SECONDS))
+                assertNull(recovery.state(generation))
+                if (replace) {
+                    assertEquals(PersonalVpnRecoveryPlan.State.WAITING_ASSIGNMENT, recovery.state(assertNotNull(replacement)))
+                }
+            } finally {
+                release.countDown()
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun staleReadyCallbackCannotRetireNewPlanInSameNetwork(): Unit = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            var block = false
+            assertTrue(
+                recovery.refresh(generation, session(grant)) {
+                    if (block) {
+                        entered.countDown()
+                        check(release.await(10, TimeUnit.SECONDS))
+                        false
+                    } else {
+                        true
+                    }
+                }.isSuccess,
+            )
+            block = true
+            val stale = executor.submit<PersonalVpnRecoveryPlan.Attempt?> { recovery.next(generation, true) }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(pairs.forget(client.publicKey, old.serverId).isSuccess)
+            assertTrue(pairs.pair(client, next, next.serverId).isSuccess)
+            assertTrue(recovery.refresh(generation, session(grant)).isSuccess)
+            release.countDown()
+            assertNull(stale.get(5, TimeUnit.SECONDS))
+            assertEquals(PersonalVpnRecoveryPlan.State.DIRECT, recovery.state(generation))
+            assertNotNull(recovery.next(generation, true))
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
     }
 }

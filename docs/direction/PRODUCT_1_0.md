@@ -1099,6 +1099,20 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.53: CI deab235: 7/11 PASS, три отказа JVM discovery
+(Storage PR/push и Subscription fetch): тест B5.52 возвращал Attempt
+вместо Unit. Исправлен тип теста; точный ktlint patch из full-hostcheck
+применён (пустая строка PersonalVpnManagement). Go/Windows/V2Fly PASS,
+Android Lint 0 errors/0 warnings; полный hostcheck FAIL.
+Gradle resolution на этих прогонах прошёл, межветочный cache miss
+пока сохранялся из-за отсутствия успешного base push.
+Ready-plan physical predicate выполняется вне обоих мониторов:
+Stop и beginNetwork не ждут блокирующий callback. Результат применим
+только к тому же экземпляру плана, включая замену пары и новый refresh
+в рамках того же поколения. Предикат должен поддерживать конкурентные
+чтения. Два JVM-теста (три конкурентных сценария), без изменения
+проверок/зависимостей. Новый CI и физическая приёмка открыты.
+
 B5.52 (D-183): готовый план объединяет generation пары и исходный
 physical predicate (не coroutine-scoped callback). State/next/complete
 проверяют актуальность физической сети и повторно идентичность плана

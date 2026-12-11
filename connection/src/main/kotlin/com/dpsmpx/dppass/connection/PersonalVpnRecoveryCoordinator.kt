@@ -113,47 +113,62 @@ class PersonalVpnRecoveryCoordinator(
         }
     }
 
-    @Synchronized fun state(generation: NetworkGeneration): PersonalVpnRecoveryPlan.State? {
+    fun state(generation: NetworkGeneration): PersonalVpnRecoveryPlan.State? {
         val candidate = physicalPlan(generation)
-        return synchronized(pairs) {
-            if (candidate != null && livePlan(generation) === candidate) {
-                candidate.plan.state
-            } else if (network === generation) {
-                PersonalVpnRecoveryPlan.State.WAITING_ASSIGNMENT
-            } else {
-                null
+        return synchronized(this) {
+            synchronized(pairs) {
+                if (candidate != null && livePlan(generation) === candidate) {
+                    candidate.plan.state
+                } else if (network === generation) {
+                    PersonalVpnRecoveryPlan.State.WAITING_ASSIGNMENT
+                } else {
+                    null
+                }
             }
         }
     }
 
-    @Synchronized fun next(generation: NetworkGeneration, relayAvailable: Boolean): PersonalVpnRecoveryPlan.Attempt? {
+    fun next(generation: NetworkGeneration, relayAvailable: Boolean): PersonalVpnRecoveryPlan.Attempt? {
         val candidate = physicalPlan(generation) ?: return null
-        return synchronized(pairs) {
-            if (livePlan(generation) === candidate) candidate.plan.next(relayAvailable) else null
+        return synchronized(this) {
+            synchronized(pairs) {
+                if (livePlan(generation) === candidate) candidate.plan.next(relayAvailable) else null
+            }
         }
     }
 
-    @Synchronized fun complete(
+    fun complete(
         generation: NetworkGeneration,
         attempt: PersonalVpnRecoveryPlan.Attempt,
         authenticated: Boolean,
     ): Boolean {
         val candidate = physicalPlan(generation) ?: return false
-        return synchronized(pairs) {
-            livePlan(generation) === candidate && candidate.plan.complete(attempt, authenticated)
+        return synchronized(this) {
+            synchronized(pairs) {
+                livePlan(generation) === candidate && candidate.plan.complete(attempt, authenticated)
+            }
         }
     }
 
-    /** Retain the platform predicate, not the coroutine-scoped admission
-     * closure. Check outside the pair-store monitor, then revalidate identity
-     * before acting. A callback can synchronously stop or replace the owner. */
+    /** Neither monitor is held across the platform predicate. Stop and
+     * beginNetwork remain available while a platform callback is blocked.
+     * The platform predicate must support concurrent reads. Revalidate
+     * the exact ready plan before retirement or use. */
     private fun physicalPlan(generation: NetworkGeneration): ReadyPlan? {
-        val candidate = synchronized(pairs) { livePlan(generation) } ?: return null
-        if (!candidate.physicalCurrent()) {
-            retire(generation)
-            return null
+        val candidate = synchronized(this) { synchronized(pairs) { livePlan(generation) } } ?: return null
+        val physical = candidate.physicalCurrent()
+        return synchronized(this) {
+            synchronized(pairs) {
+                when {
+                    livePlan(generation) !== candidate -> null
+                    !physical -> {
+                        retire(generation)
+                        null
+                    }
+                    else -> candidate
+                }
+            }
         }
-        return synchronized(pairs) { candidate.takeIf { livePlan(generation) === it } }
     }
 
     private fun livePlan(generation: NetworkGeneration): ReadyPlan? {

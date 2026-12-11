@@ -12,6 +12,7 @@ import com.dpsmpx.dppass.storage.EncryptingBlobStore
 class PersonalVpnManagement(blobs: EncryptingBlobStore) {
     private val identities = PersonalVpnIdentityStore(blobs)
     private val peers = PersonalVpnPeerStore(blobs)
+
     // Process-only token for one graph-owned management instance. A local
     // mutation invalidates replies prepared from the previous roster.
     private var rendezvousGeneration = Any()
