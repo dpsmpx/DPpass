@@ -20,6 +20,7 @@ class PersonalVpnRelaySession private constructor(
     private val transport: Transport,
     private val current: () -> Boolean,
     private val invalid: AtomicBoolean,
+    private val workerCheck: () -> Unit,
     val localPort: Int,
 ) : AutoCloseable {
     interface Transport {
@@ -68,7 +69,9 @@ class PersonalVpnRelaySession private constructor(
 
     /** One bounded exchange step; no retry on ambiguous failure. */
     fun step(): Step {
+        workerCheck()
         if (!checkCurrent()) return Step(state, null, null)
+        workerCheck()
         if (transport.batching) {
             val result = adapter.batchStep()
             if (accept(result.upload) && result.download != null) accept(result.download)
@@ -101,12 +104,18 @@ class PersonalVpnRelaySession private constructor(
      * Ambiguous failures require operator revoke or pair expiry.
      */
     fun stop(): Cleanup {
+        workerCheck()
         if (!checkCurrent()) return Cleanup.ALREADY_CLOSED
+        workerCheck()
         if (!status.compareAndSet(State.ACTIVE, State.STOPPED)) return Cleanup.ALREADY_CLOSED
         adapter.close()
         if (!live()) return Cleanup.UNCONFIRMED
+        workerCheck()
         val reply = try { transport.exchange(Kind.DETACH, ByteArray(0)) } catch (_: IOException) { null }
-        return if (live() && reply?.kind == Kind.ACCEPTED && reply.payload.isEmpty()) Cleanup.CONFIRMED else Cleanup.UNCONFIRMED
+        workerCheck()
+        val owned = live()
+        workerCheck()
+        return if (owned && reply?.kind == Kind.ACCEPTED && reply.payload.isEmpty()) Cleanup.CONFIRMED else Cleanup.UNCONFIRMED
     }
 
     /** Nonblocking local retirement only; remote cleanup is explicit stop. */
@@ -119,8 +128,10 @@ class PersonalVpnRelaySession private constructor(
         fun start(socket: DatagramSocket, transport: Transport, current: () -> Boolean): PersonalVpnRelaySession? =
             startInternal(socket, transport, current, true)
 
-        internal fun startAttached(socket: DatagramSocket, transport: Transport, current: () -> Boolean): PersonalVpnRelaySession? =
-            startInternal(socket, transport, current, false)
+        internal fun startAttached(
+            socket: DatagramSocket, transport: Transport, current: () -> Boolean,
+            workerCheck: () -> Unit = {},
+        ): PersonalVpnRelaySession? = startInternal(socket, transport, current, false, workerCheck = workerCheck)
 
         internal fun startLocalServer(
             socket: DatagramSocket, address: InetAddress, transport: Transport,
@@ -130,6 +141,7 @@ class PersonalVpnRelaySession private constructor(
         private fun startInternal(
             socket: DatagramSocket, transport: Transport, current: () -> Boolean,
             attach: Boolean, localAddress: InetAddress? = null,
+            workerCheck: () -> Unit = {},
         ): PersonalVpnRelaySession? {
             val invalid = AtomicBoolean(false)
             fun live(): Boolean {
@@ -137,13 +149,24 @@ class PersonalVpnRelaySession private constructor(
                 if (!current()) invalid.set(true)
                 return !invalid.get()
             }
+            workerCheck()
             if (!live()) return null
+            workerCheck()
             val localPort = socket.localPort
+            // Only the pump invokes the coroutine guard. Native liveness
+            // queries continue to use the physical predicate alone.
             val exchange: (Kind, ByteArray) -> PersonalVpnRelayFrames.Frame? = { kind, payload ->
-                if (!live()) {
+                workerCheck()
+                val owned = live()
+                workerCheck()
+                if (!owned) {
                     null
                 } else {
-                    transport.exchange(kind, payload).takeIf { live() }
+                    val reply = transport.exchange(kind, payload)
+                    workerCheck()
+                    val stillOwned = live()
+                    workerCheck()
+                    reply.takeIf { stillOwned }
                 }
             }
             val adapter = (
@@ -156,7 +179,8 @@ class PersonalVpnRelaySession private constructor(
             var retained = false
             try {
                 if (!live() || (attach && !transport.attach()) || !live()) return null
-                val session = PersonalVpnRelaySession(adapter, transport, ::live, invalid, localPort)
+                workerCheck()
+                val session = PersonalVpnRelaySession(adapter, transport, ::live, invalid, workerCheck, localPort)
                 retained = true
                 return session
             } catch (_: IOException) {

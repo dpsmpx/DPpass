@@ -55,6 +55,7 @@ class PersonalVpnRelayRuntimeOwner private constructor(
     }
 
     private suspend fun pumpOwned(): PersonalVpnRelaySession.Cleanup {
+        val context = currentCoroutineContext()
         var local: PersonalVpnRelaySession? = null
         for (sample in 0 until 400) {
             currentCoroutineContext().ensureActive()
@@ -63,7 +64,9 @@ class PersonalVpnRelayRuntimeOwner private constructor(
                 if (socket != null) {
                     // takeSocket transfers ownership; even a throwing callback must not leak it.
                     try {
-                        local = PersonalVpnRelaySession.startAttached(socket, transport, physicalCurrent)
+                        local = PersonalVpnRelaySession.startAttached(socket, transport, physicalCurrent) {
+                            context.ensureActive()
+                        }
                     } finally {
                         if (local == null) socket.close()
                     }
@@ -90,7 +93,9 @@ class PersonalVpnRelayRuntimeOwner private constructor(
                 currentCoroutineContext().ensureActive()
                 val reply = try { transport.exchange(Kind.DETACH, ByteArray(0)) } catch (_: IOException) { null }
                 currentCoroutineContext().ensureActive()
-                return if (physicalCurrent() && reply?.kind == Kind.ACCEPTED && reply.payload.isEmpty()) {
+                val owned = physicalCurrent()
+                context.ensureActive()
+                return if (owned && reply?.kind == Kind.ACCEPTED && reply.payload.isEmpty()) {
                     PersonalVpnRelaySession.Cleanup.CONFIRMED
                 } else {
                     PersonalVpnRelaySession.Cleanup.UNCONFIRMED

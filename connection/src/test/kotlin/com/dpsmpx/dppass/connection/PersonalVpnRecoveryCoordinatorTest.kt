@@ -322,7 +322,9 @@ class PersonalVpnRecoveryCoordinatorTest {
                 val attempt = executor.submit<PersonalVpnRecoveryPlan.Attempt?> { recovery.next(generation, true) }
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
                 val replacement = executor.submit<PersonalVpnRecoveryCoordinator.NetworkGeneration?> {
-                    if (replace) recovery.beginNetwork() else {
+                    if (replace) {
+                        recovery.beginNetwork()
+                    } else {
                         recovery.stop()
                         null
                     }

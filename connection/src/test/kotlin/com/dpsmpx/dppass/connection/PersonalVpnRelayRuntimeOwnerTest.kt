@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.connection
 import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
 import com.dpsmpx.dppass.engine.SocketProtector
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -317,6 +318,89 @@ class PersonalVpnRelayRuntimeOwnerTest {
                 owner.close()
                 first.cancel()
             }
+        }
+    }
+
+    @Test
+    fun cancellationAtExchangeAdmissionOrResponseRetiresPump(): Unit = runBlocking {
+        for (mode in listOf(Kind.SEND, Kind.RECEIVE, Kind.SEND_RECEIVE, Kind.BATCH)) {
+            for (cancelBefore in listOf(true, false)) {
+                val calls = ConcurrentLinkedQueue<Kind>()
+                val armed = AtomicBoolean(false)
+                lateinit var job: Job
+                val transport = object : PersonalVpnRelaySession.Transport {
+                    override val batching: Boolean
+                        get() {
+                            if (cancelBefore) armed.set(true)
+                            return mode == Kind.BATCH
+                        }
+                    override val duplex: Boolean get() = mode == Kind.SEND_RECEIVE
+                    override fun attach() = true
+                    override fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? {
+                        calls.add(kind)
+                        if (!cancelBefore) armed.set(true)
+                        return reply(Kind.UNAVAILABLE)
+                    }
+                }
+                val owner = assertNotNull(
+                    PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }) {
+                        if (armed.compareAndSet(true, false)) job.cancel()
+                        true
+                    },
+                )
+                owner.use {
+                    val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+                    DatagramSocket(InetSocketAddress(loop, 0)).use { peer ->
+                        assertTrue(owner.claimRuntime())
+                        assertTrue(owner.relaySocketBound(peer.localPort))
+                        if (mode != Kind.RECEIVE) {
+                            val bytes = ByteArray(64)
+                            peer.send(DatagramPacket(bytes, bytes.size, loop, owner.relayPort))
+                        }
+                        job = launch(start = CoroutineStart.LAZY) { owner.pump() }
+                        job.start()
+                        try {
+                            withTimeout(3_000) { job.join() }
+                            assertTrue(job.isCancelled)
+                            assertFalse(owner.current())
+                            assertEquals(if (cancelBefore) emptyList() else listOf(mode), calls.toList())
+                            DatagramSocket(InetSocketAddress(loop, owner.relayPort)).use {
+                                assertEquals(owner.relayPort, it.localPort)
+                            }
+                        } finally {
+                            job.cancel()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun cancellationDuringDetachResponseCheckCannotConfirmCleanup(): Unit = runBlocking {
+        val armed = AtomicBoolean(false)
+        lateinit var job: Job
+        val transport = CleanupTransport {
+            armed.set(true)
+            reply(Kind.ACCEPTED)
+        }
+        val owner = assertNotNull(
+            PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }) {
+                if (armed.compareAndSet(true, false)) job.cancel()
+                true
+            },
+        )
+        owner.use {
+            owner.requestStop()
+            job = launch(start = CoroutineStart.LAZY) {
+                owner.pump()
+                error("cancelled cleanup returned normally")
+            }
+            job.start()
+            withTimeout(3_000) { job.join() }
+            assertTrue(job.isCancelled)
+            assertFalse(owner.current())
+            assertEquals(1, transport.detaches.get())
         }
     }
 }

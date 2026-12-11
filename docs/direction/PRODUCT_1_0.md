@@ -1099,6 +1099,17 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.54: CI 0617a30: 9/10 PASS; Storage/Subscription PASS, Go/Windows/V2Fly
+PASS, full-hostcheck 36/37 (ktlint). Применён точный formatter patch.
+Relay pump передаёт отдельный coroutine guard в attached session:
+до/после допуска, запроса и проверки ответа, при graceful DETACH.
+Native readiness не вызывает coroutine guard. Отмена не подтверждает
+поздний ответ, finally освобождает сокет; уже начатый HTTPS обмен
+может завершиться на сервере. Два JVM-теста (9 сценариев).
+Доверенная ветка ci/dp-windows обновляется без force до того же SHA,
+с существующим DP Windows/WSL workflow, без доступа к signing secrets.
+Локальный CI/физическая приёмка пока не подтверждены.
+
 B5.53: CI deab235: 7/11 PASS, три отказа JVM discovery
 (Storage PR/push и Subscription fetch): тест B5.52 возвращал Attempt
 вместо Unit. Исправлен тип теста; точный ktlint patch из full-hostcheck
