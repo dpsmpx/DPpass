@@ -19,6 +19,14 @@ class ModelSnapshotStampTest {
     }
 
     @Test
+    fun learnedSnapshotCannotSilentlyDropContextProvenance() {
+        val learned = initial.copy(contextualProvenance = true)
+        assertTrue(initial.canReplaceWith(learned))
+        assertTrue(learned.canReplaceWith(learned))
+        assertFalse(learned.canReplaceWith(initial))
+    }
+
+    @Test
     fun rejectsReplacementArchitectureAndCounterRegression() {
         for (next in listOf(
             initial.copy(seed = "replacement"),

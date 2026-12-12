@@ -33,6 +33,7 @@ import com.dpsmpx.dppass.app.DptsRunWindow
 import com.dpsmpx.dppass.app.DptsSavedScripts
 import com.dpsmpx.dppass.app.DptsSession
 import com.dpsmpx.dppass.app.DptsWorkspace
+import com.dpsmpx.dppass.app.LocalAutoExecutor
 import com.dpsmpx.dppass.app.NetworkCheck
 import com.dpsmpx.dppass.app.TunnelState
 import com.dpsmpx.dppass.app.TunnelStatus
@@ -283,6 +284,12 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             ),
             Ui.matchWidth(),
         )
+        addView(
+            Ui.button(context, R.string.network_comparison_title, Ui.Style.OUTLINE, R.drawable.ic_speed).apply {
+                setOnClickListener { host.push(NetworkComparisonScreen(host)) }
+            },
+            Ui.matchWidth(),
+        )
         addView(dptsPresetSpinner, Ui.matchWidth())
         addView(
             dptsLoadButton.apply { setOnClickListener { loadSelectedScript() } },
@@ -335,7 +342,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
     private fun renderControls(status: TunnelStatus) {
         val idle = !diagnostic.busy
         if (idle) progress.visibility = View.GONE
-        dptsRunButton.isEnabled = idle && (ready(status) || offlineAvailable(status))
+        dptsRunButton.isEnabled = idle && (ready(status) || offlineAvailable(status) || autoReportAvailable(status))
         dptsLoadButton.isEnabled = idle
         renderDeleteControl()
         dptsSaveButton.isEnabled = idle
@@ -359,7 +366,11 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         }
         renderControls(status)
         if (!diagnostic.busy && !ready(status) && !offlineAvailable(status)) {
-            statusText.text = context.getString(R.string.dpts_connection_or_local)
+            if (autoExecutor(status) == LocalAutoExecutor.ROOT_SOCKET) {
+                if (!archiveReady) statusText.text = context.getString(R.string.dpts_auto_root_ready)
+            } else {
+                statusText.text = context.getString(R.string.dpts_connection_or_local)
+            }
         }
     }
 
@@ -379,7 +390,15 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
 
     private fun ready(status: TunnelStatus): Boolean =
         host.prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE &&
-            status is TunnelStatus.Connected && status.profileId == ServerlessPlan.PROFILE_ID
+            status is TunnelStatus.Connected && status.profileId == ServerlessPlan.PROFILE_ID &&
+            status.localBackend == Zapret2Backend.VPN_SERVICE
+
+    private fun autoExecutor(status: TunnelStatus): LocalAutoExecutor? =
+        LocalAutoExecutor.of((status as? TunnelStatus.Connected)?.localBackend)
+
+    private fun autoReportAvailable(status: TunnelStatus): Boolean =
+        autoExecutor(status) != null &&
+            runCatching { DptsScript.compile(dptsEditor.text.toString()).suite == DptsScript.LOCAL_AUTO_STATUS }.getOrDefault(false)
 
     private fun offlineAvailable(status: TunnelStatus): Boolean =
         status == TunnelStatus.Idle && DptsLocalSuite.fromScript(dptsEditor.text.toString()) != null
@@ -410,6 +429,23 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
     private fun startLocalTLS() = startLocalSuite(DptsLocalSuite.TLS)
 
     private fun startLocalHttpHostCase() = startLocalSuite(DptsLocalSuite.HTTP)
+
+    private fun publishLocalAutoReport(status: TunnelStatus) {
+        val executor = autoExecutor(status)
+        if (executor == null || status !is TunnelStatus.Connected || TunnelState.status.value !== status) {
+            statusText.setText(R.string.dpts_auto_session_required)
+            return
+        }
+        val snapshot = TunnelState.localAutoFor(status)
+        val report = LocalAutoPresentation.report(context, executor, snapshot)
+        matrixCsv = LocalAutoPresentation.csv(executor, snapshot)
+        archiveReady = true
+        resultText.text = report
+        resultText.visibility = View.VISIBLE
+        val copied = copyReport(context.getString(R.string.local_auto_report_title), report)
+        statusText.setText(if (copied) R.string.dpts_copied else R.string.zapret2_autotest_copy_failed)
+        renderControls(status)
+    }
 
     // Both fixed local presets use the same finite execution and report
     // path. No new buttons, user-defined endpoints or training evidence.
@@ -499,12 +535,11 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
     private fun selectedScript(): DptsSavedScripts.ScriptEntry? =
         dptsPresets.getOrNull(dptsPresetSpinner.selectedItemPosition)
 
-    private fun scriptLabel(entry: DptsSavedScripts.ScriptEntry): String =
-        if (entry.id.personal) {
-            context.getString(R.string.dpts_personal_label, entry.id.name)
-        } else {
-            entry.id.name
-        }
+    private fun scriptLabel(entry: DptsSavedScripts.ScriptEntry): String = when {
+        entry.id.personal -> context.getString(R.string.dpts_personal_label, entry.id.name)
+        entry.id.name == DptsPresets.LOCAL_AUTO_STATUS_NAME -> context.getString(R.string.dpts_auto_preset)
+        else -> entry.id.name
+    }
 
     private fun refreshScriptCatalog(chosen: DptsSavedScripts.ScriptId? = selectedScript()?.id) {
         dptsPresets = DptsSavedScripts.catalog(DptsPresets.scripts, personalScripts)
@@ -1177,7 +1212,12 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 .setMessage(error.message.orEmpty()).setPositiveButton(android.R.string.ok, null).show()
             return
         }
-        val summary = DptsWorkspace.preview(plan)
+        val requirements = when {
+            plan.suite == DptsScript.LOCAL_AUTO_STATUS -> R.string.dpts_auto_session_required
+            DptsLocalSuite.fromId(plan.suite) != null -> R.string.dpts_scope_local
+            else -> R.string.dpts_scope_network
+        }
+        val summary = DptsWorkspace.preview(plan) + "\n\n" + context.getString(requirements)
         AlertDialog.Builder(context).setTitle(R.string.dpts_preview_plan)
             .setMessage(summary).setPositiveButton(android.R.string.ok, null).show()
     }
@@ -2177,6 +2217,11 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             return
         }
         val status = TunnelState.status.value
+        if (plan.suite == DptsScript.LOCAL_AUTO_STATUS) {
+            persistEditor()
+            publishLocalAutoReport(status)
+            return
+        }
         if (!ready(status) && !(status == TunnelStatus.Idle && DptsLocalSuite.fromId(plan.suite) != null)) {
             statusText.text = context.getString(R.string.dpts_connection_or_local)
             host.toast(statusText.text)

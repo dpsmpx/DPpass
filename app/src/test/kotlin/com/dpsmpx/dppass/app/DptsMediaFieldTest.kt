@@ -25,22 +25,22 @@ class DptsMediaFieldTest {
         val initial = Draft(
             context = DptsMediaField.Context(Network.MOBILE, PrivateDns.AUTOMATIC, Stability.YES, QuicToTcp.OFF),
         )
-        val first = requireNotNull(initial.record(Mode.BYEDPI, Check.VIDEO_START, Status.PASS))
+        val first = requireNotNull(initial.record(Mode.ROOT_AUTO, Check.VIDEO_START, Status.PASS))
         val second = requireNotNull(first.record(Mode.DIRECT, Check.YOUTUBE_FEED, Status.FAIL))
-        val third = requireNotNull(second.record(Mode.BYEDPI, Check.VIDEO_30S, Status.INCONCLUSIVE))
+        val third = requireNotNull(second.record(Mode.ROOT_AUTO, Check.VIDEO_30S, Status.INCONCLUSIVE))
         val document = DptsMediaField.encode(third)
         assertEquals(third, DptsMediaField.decode(document))
 
         val root = Json.parse(document) as JsonObject
-        assertEquals(JsonString("dppass_media_field_v1"), root["format"])
+        assertEquals(JsonString("dppass_media_field_v2"), root["format"])
         val context = root["context"] as JsonObject
         assertEquals(
-            mapOf("network" to "mobile", "private_dns" to "automatic", "stable" to "yes", "zapret2_quic_to_tcp" to "off")
+            mapOf("network" to "mobile", "private_dns" to "automatic", "stable" to "yes", "vpn_auto_quic_to_tcp" to "off")
                 .mapValues { JsonString(it.value) },
             context.fields,
         )
         val runs = (root["runs"] as JsonArray).items.map { it as JsonObject }
-        assertEquals(listOf("byedpi_vpn", "direct", "zapret2_vpn").map(::JsonString), runs.map { it["mode"] })
+        assertEquals(listOf("root_auto", "direct", "vpn_auto", "subscription").map(::JsonString), runs.map { it["mode"] })
         val observations = runs[0]["observations"] as JsonObject
         assertEquals(
             setOf(
@@ -60,14 +60,14 @@ class DptsMediaFieldTest {
             Check.VIDEO_SEEK to Check.VIDEO_START,
             Check.AUDIO_30S to Check.AUDIO_START,
         )) {
-            assertNull(Draft().record(Mode.ZAPRET2, check, Status.PASS))
-            assertNull(Draft().record(Mode.ZAPRET2, check, Status.FAIL))
-            val began = requireNotNull(Draft().record(Mode.ZAPRET2, start, Status.PASS))
-            val marked = requireNotNull(began.record(Mode.ZAPRET2, check, Status.FAIL))
-            assertNull(marked.record(Mode.ZAPRET2, start, Status.NOT_RUN))
-            assertNull(marked.record(Mode.ZAPRET2, start, Status.FAIL))
-            val cleared = requireNotNull(marked.record(Mode.ZAPRET2, check, Status.INCONCLUSIVE))
-            val corrected = requireNotNull(cleared.record(Mode.ZAPRET2, start, Status.FAIL))
+            assertNull(Draft().record(Mode.VPN_AUTO, check, Status.PASS))
+            assertNull(Draft().record(Mode.VPN_AUTO, check, Status.FAIL))
+            val began = requireNotNull(Draft().record(Mode.VPN_AUTO, start, Status.PASS))
+            val marked = requireNotNull(began.record(Mode.VPN_AUTO, check, Status.FAIL))
+            assertNull(marked.record(Mode.VPN_AUTO, start, Status.NOT_RUN))
+            assertNull(marked.record(Mode.VPN_AUTO, start, Status.FAIL))
+            val cleared = requireNotNull(marked.record(Mode.VPN_AUTO, check, Status.INCONCLUSIVE))
+            val corrected = requireNotNull(cleared.record(Mode.VPN_AUTO, start, Status.FAIL))
             assertEquals(Status.INCONCLUSIVE, corrected.runs.first()[check])
         }
     }
@@ -86,15 +86,33 @@ class DptsMediaFieldTest {
     @Test fun rejectsUnknownAndInconsistentDocuments() {
         val empty = DptsMediaField.encode(Draft())
         val malformed = listOf(
-            empty.replace("dppass_media_field_v1", "dppass_media_field_v2"),
+            empty.replace("dppass_media_field_v2", "dppass_media_field_v3"),
             empty.replaceFirst("\"stable\":", "\"network\":"),
-            empty.replaceFirst("\"zapret2_vpn\"", "\"direct\""),
+            empty.replaceFirst("\"vpn_auto\"", "\"direct\""),
             empty.replaceFirst("\"not_run\"", "false"),
             empty.replaceFirst("\"youtube_video_30s\": \"not_run\"", "\"youtube_video_30s\": \"pass\""),
             empty + "{}",
             " ".repeat(DptsMediaField.MAX_BYTES) + empty,
         )
         for (text in malformed) assertNull(DptsMediaField.decode(text), text.take(250))
+    }
+
+    @Test fun legacyJournalKeepsHistoricalModesAndIsReadOnly() {
+        val legacy = Draft(
+            runs = listOf(
+                DptsMediaField.Run(Mode.DIRECT),
+                DptsMediaField.Run(Mode.ZAPRET2),
+                DptsMediaField.Run(Mode.BYEDPI, mapOf(Check.GOOGLE_PAGE to Status.PASS)),
+            ),
+            format = DptsMediaField.LEGACY_FORMAT,
+        )
+        val encoded = DptsMediaField.encode(legacy)
+        assertEquals(legacy, DptsMediaField.decode(encoded))
+        assertTrue(legacy.legacy)
+        assertNull(legacy.record(Mode.BYEDPI, Check.GOOGLE_PAGE, Status.FAIL))
+        assertEquals(legacy, legacy.changeContext(legacy.context.copy(network = Network.MOBILE)))
+        assertNull(DptsMediaField.decode(encoded.replace("byedpi_vpn", "root_auto")))
+        assertNull(DptsMediaField.decode(encoded.replace("dppass_media_field_v1", "dppass_media_field_v2")))
     }
 
     @Test fun persistsChangesAndRejectsStaleOrDamagedReplacements() {
@@ -105,7 +123,7 @@ class DptsMediaFieldTest {
             val initial = requireNotNull(store.read())
             assertEquals(Draft(), initial)
             val sameFile = DptsMediaFieldStore(file)
-            val updated = requireNotNull(initial.record(Mode.BYEDPI, Check.GOOGLE_PAGE, Status.PASS))
+            val updated = requireNotNull(initial.record(Mode.ROOT_AUTO, Check.GOOGLE_PAGE, Status.PASS))
             assertTrue(store.save(initial, updated))
             assertEquals(updated, sameFile.read())
             assertFalse(sameFile.save(initial, initial))

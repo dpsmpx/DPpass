@@ -74,6 +74,252 @@ class ExecutorModelStorageTest {
         }
     }
 
+    @Test fun portableContextCandidateKeepsExecutorIsolationAndDoesNotInstall() = withDirectory { directory ->
+        for (kind in listOf(Kind.STRATEGY, Kind.ROOT_SOCKET)) {
+            val trained = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString()).apply {
+                put("observations", 4)
+                getJSONArray("context_observations").put(0, 4)
+                put("context_trained_millis", JSONArray("[1000,0,0,0,0,0,0,0,0]"))
+                getJSONArray("context_bias").getJSONArray(0).put(9, 2.0)
+                getJSONArray("context_bias").getJSONArray(0).put(13, 3.0)
+            }.toString().encodeToByteArray()
+            assertTrue(Zapret2NeuralModel.store(directory, kind, trained))
+            val prior = requireNotNull(Zapret2NeuralModel.portableContextPrior(directory, kind, 1000))
+            val candidate = requireNotNull(Zapret2NeuralModel.portableContextCandidate(kind, prior, 1000))
+            assertTrue(Zapret2NeuralModel.verify(candidate, kind))
+            val json = JSONObject(candidate.decodeToString())
+            assertEquals(0, json.getInt("observations"))
+            assertFalse(json.has("context_trained_millis"))
+            assertEquals(0.0, json.getJSONArray("context_bias").getJSONArray(0).getDouble(9))
+            assertEquals(0.5, json.getJSONArray("portable_context_bias").getJSONArray(0).getDouble(9))
+            assertEquals(0.0, json.getJSONArray("portable_context_bias").getJSONArray(0).getDouble(13))
+            assertEquals(1000L, json.getJSONArray("portable_context_trained_millis").getLong(0))
+            val other = if (kind == Kind.STRATEGY) Kind.ROOT_SOCKET else Kind.STRATEGY
+            assertNull(Zapret2NeuralModel.portableContextCandidate(other, prior, 1000))
+            assertNull(Zapret2NeuralModel.portableContextCandidate(Kind.ROOT_PACKET, prior, 1000))
+            assertContentEquals(trained, Zapret2NeuralModel.readVerified(directory, kind))
+        }
+    }
+
+    @Test fun portableContextArchiveInstallsOnlySelectedAbsentExecutor() = withDirectory { directory ->
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val sourceDir = File(directory, "source")
+            val priors = listOf(
+                Kind.STRATEGY to com.dpsmpx.dppass.connection.PortableContextPrior.Executor.VPN,
+                Kind.ROOT_SOCKET to com.dpsmpx.dppass.connection.PortableContextPrior.Executor.ROOT_SOCKET,
+            ).associate { (kind, executor) ->
+                val trained = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString()).apply {
+                    put("observations", 4)
+                    getJSONArray("context_observations").put(0, 4)
+                    put("context_trained_millis", JSONArray("[1000,0,0,0,0,0,0,0,0]"))
+                    getJSONArray("context_bias").getJSONArray(0).put(9, 2.0)
+                }.toString().encodeToByteArray()
+                assertTrue(Zapret2NeuralModel.store(sourceDir, kind, trained))
+                executor to requireNotNull(Zapret2NeuralModel.portableContextPrior(sourceDir, kind, 1000))
+            }
+            val source = com.dpsmpx.dppass.subscriptions.Subscription(
+                com.dpsmpx.dppass.core.SubscriptionId("s-test"), "Test",
+                com.dpsmpx.dppass.subscriptions.SubscriptionSource.Url(com.dpsmpx.dppass.diagnostics.Secret("https://example.test/token")),
+            )
+            val archive = requireNotNull(
+                com.dpsmpx.dppass.connection.PortableSubscriptionArchive.export(
+                    com.dpsmpx.dppass.subscriptions.SubscriptionsState(listOf(source), null),
+                    com.dpsmpx.dppass.connection.ActivationState.EMPTY, null, false, password,
+                    nowMillis = 1000, contextPriors = priors,
+                ).valueOrNull(),
+            )
+            val preview = requireNotNull(com.dpsmpx.dppass.connection.PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
+            assertFalse(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.STRATEGY, preview, 999))
+            assertFalse(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.ROOT_PACKET, preview, 1000))
+            val corrupt = File(directory, Kind.STRATEGY.filename)
+            corrupt.writeBytes(byteArrayOf(1))
+            assertFalse(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.STRATEGY, preview, 1000))
+            assertContentEquals(byteArrayOf(1), corrupt.readBytes())
+            assertTrue(corrupt.delete())
+            assertTrue(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.STRATEGY, preview, 1000))
+            assertNull(Zapret2NeuralModel.readVerified(directory, Kind.ROOT_SOCKET))
+            val installed = requireNotNull(Zapret2NeuralModel.readVerified(directory, Kind.STRATEGY))
+            assertEquals(0, JSONObject(installed.decodeToString()).getInt("observations"))
+            assertNull(Zapret2NeuralModel.portableContextPrior(directory, Kind.STRATEGY, 1000))
+            assertFalse(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.STRATEGY, preview, 1000))
+            assertTrue(Zapret2NeuralModel.installPortableContextPrior(directory, Kind.ROOT_SOCKET, preview, 1000))
+            assertContentEquals(installed, Zapret2NeuralModel.readVerified(directory, Kind.STRATEGY))
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test fun portableResidualCannotBeRewrittenByLearningSnapshot() = withDirectory { directory ->
+        val kind = Kind.STRATEGY
+        val baseline = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString())
+        val weights = JSONArray().apply {
+            repeat(9) { i -> put(JSONArray().apply { repeat(81) { j -> put(if (i == 0 && j == 9) 0.5 else 0.0) } }) }
+        }
+        baseline.put("portable_context_bias", weights)
+        baseline.put("portable_context_trained_millis", JSONArray("[1000,0,0,0,0,0,0,0,0]"))
+        val raw = baseline.toString().encodeToByteArray()
+        assertTrue(Zapret2NeuralModel.store(directory, kind, raw))
+        val learned = JSONObject(raw.decodeToString()).apply {
+            put("observations", 4)
+            getJSONArray("context_observations").put(0, 4)
+        }.toString().encodeToByteArray()
+        assertTrue(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, learned, raw))
+        for (invalid in listOf(
+            JSONObject(learned.decodeToString()).apply { remove("portable_context_bias"); remove("portable_context_trained_millis") },
+            JSONObject(learned.decodeToString()).apply { getJSONArray("portable_context_trained_millis").put(0, 2000) },
+            JSONObject(learned.decodeToString()).apply { getJSONArray("portable_context_bias").getJSONArray(0).put(9, 0.25) },
+        )) {
+            assertFalse(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, invalid.toString().encodeToByteArray(), learned))
+        }
+        for (invalid in listOf(
+            JSONObject(raw.decodeToString()).apply { remove("portable_context_trained_millis") },
+            JSONObject(raw.decodeToString()).apply { getJSONArray("portable_context_bias").getJSONArray(0).put(13, 0.5) },
+            JSONObject(raw.decodeToString()).apply { getJSONArray("portable_context_bias").getJSONArray(0).put(9, 1.5) },
+            JSONObject(raw.decodeToString()).apply { getJSONArray("portable_context_trained_millis").put(0, 0) },
+        )) {
+            assertFalse(Zapret2NeuralModel.verify(invalid.toString().encodeToByteArray(), kind))
+        }
+        assertContentEquals(learned, Zapret2NeuralModel.readVerified(directory, kind))
+    }
+
+    @Test fun strategyContextProvenanceIsOptionalStrictAndExecutorScoped() = withDirectory { directory ->
+        for (kind in listOf(Kind.STRATEGY, Kind.ROOT_SOCKET)) {
+            val initial = Zapret2NeuralModel.build(kind, 32)
+            assertTrue(Zapret2NeuralModel.store(directory, kind, initial))
+            val local = JSONObject(initial.decodeToString()).apply {
+                put("observations", 1)
+                getJSONArray("context_observations").put(0, 1)
+                put("context_trained_millis", JSONArray("[1000,0,0,0,0,0,0,0,0]"))
+            }
+            val raw = local.toString().encodeToByteArray()
+            assertTrue(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, raw, initial))
+            val legacy = JSONObject(raw.decodeToString()).apply { remove("context_trained_millis") }.toString().encodeToByteArray()
+            assertFalse(Zapret2NeuralModel.storeLearnedSnapshot(directory, kind, legacy, raw))
+            for (bad in listOf(
+                "[]", "[1000,1,0,0,0,0,0,0,0]", "[-1,0,0,0,0,0,0,0,0]",
+                "[1.5,0,0,0,0,0,0,0,0]", "[null,0,0,0,0,0,0,0,0]", "[\"1000\",0,0,0,0,0,0,0,0]",
+            )) {
+                val changed = JSONObject(raw.decodeToString()).put("context_trained_millis", JSONArray(bad))
+                assertFalse(Zapret2NeuralModel.verify(changed.toString().encodeToByteArray(), kind))
+            }
+            assertContentEquals(raw, Zapret2NeuralModel.readVerified(directory, kind))
+        }
+        for (kind in listOf(Kind.SERVER, Kind.ROOT_PACKET)) {
+            val raw = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString())
+                .put("context_trained_millis", JSONArray("[0,0,0,0,0,0,0,0,0]")).toString().encodeToByteArray()
+            assertFalse(Zapret2NeuralModel.verify(raw, kind))
+        }
+    }
+
+    @Test fun persistedServerTrainingProvenanceEnablesVerifiedExportOnly() = withDirectory { directory ->
+        val kind = Kind.SERVER
+        val initial = Zapret2NeuralModel.build(kind, 32)
+        assertTrue(Zapret2NeuralModel.store(directory, kind, initial))
+        assertNull(Zapret2NeuralModel.portableServerPrior(directory, 1000))
+        val trained = JSONObject(initial.decodeToString()).apply {
+            put("observations", 4)
+            put("trained_millis", 1000L)
+            getJSONArray("context_observations").put(0, 4)
+        }
+        val raw = trained.toString().encodeToByteArray()
+        assertTrue(Zapret2NeuralModel.store(directory, kind, raw))
+        val prior = requireNotNull(Zapret2NeuralModel.portableServerPrior(directory, 1000))
+        assertFalse("seed" in prior.fields)
+        assertFalse("sparse" in prior.fields)
+        assertNull(Zapret2NeuralModel.portableServerPrior(directory, 999))
+        assertNull(
+            Zapret2NeuralModel.portableServerPrior(
+                directory,
+                1001L + com.dpsmpx.dppass.connection.PortableServerPrior.MAX_AGE_MILLIS,
+            ),
+        )
+        for (invalid in listOf<Any>(0, -1, "1000", 1.5, JSONObject.NULL)) {
+            val bad = JSONObject(raw.decodeToString()).put("trained_millis", invalid).toString().encodeToByteArray()
+            assertFalse(Zapret2NeuralModel.store(directory, kind, bad))
+            assertContentEquals(raw, Zapret2NeuralModel.readVerified(directory, kind))
+        }
+        val noEvidence = JSONObject(raw.decodeToString()).put("observations", 0).toString().encodeToByteArray()
+        assertFalse(Zapret2NeuralModel.store(directory, kind, noEvidence))
+        for (other in Kind.entries.filter { it != kind }) {
+            val foreign = JSONObject(Zapret2NeuralModel.build(other, 32).decodeToString()).apply {
+                put("observations", 4)
+                put("trained_millis", 1000L)
+            }.toString().encodeToByteArray()
+            assertFalse(Zapret2NeuralModel.verify(foreign, other))
+        }
+        assertContentEquals(raw, Zapret2NeuralModel.readVerified(directory, kind))
+    }
+
+    @Test fun portableServerCandidatePassesNativeStorageValidationWithoutLocalEvidence() = withDirectory { directory ->
+        val kind = Kind.SERVER
+        val local = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString()).apply {
+            put("observations", 4)
+            put("trained_millis", 1000)
+            getJSONArray("context_observations").put(0, 4)
+        }.toString().encodeToByteArray()
+        assertTrue(Zapret2NeuralModel.verify(local, kind))
+        val prior = requireNotNull(com.dpsmpx.dppass.connection.PortableServerPrior.project(local, 1000))
+        val cold = requireNotNull(com.dpsmpx.dppass.connection.PortableServerPrior.coldStart(prior, "fedcba9876543210", 1000))
+        assertTrue(Zapret2NeuralModel.verify(cold, kind))
+        val token = requireNotNull(Zapret2NeuralModel.editToken(directory, kind))
+        assertFalse(token.present)
+        assertTrue(Zapret2NeuralModel.replaceForEdit(directory, token, cold))
+        assertFalse(Zapret2NeuralModel.replaceForEdit(directory, token, local))
+        assertContentEquals(cold, Zapret2NeuralModel.readVerified(directory, kind))
+        assertNull(com.dpsmpx.dppass.connection.PortableServerPrior.project(cold, 1000))
+    }
+
+    @Test fun portableServerArchiveInstallsOnlyIntoAbsentModel() = withDirectory { directory ->
+        val kind = Kind.SERVER
+        val password = "synthetic archive password".toCharArray()
+        try {
+            val local = JSONObject(Zapret2NeuralModel.build(kind, 32).decodeToString()).apply {
+                put("observations", 4)
+                put("trained_millis", 1000)
+                getJSONArray("context_observations").put(0, 4)
+            }.toString().encodeToByteArray()
+            // Exercise the same verified file projection used by the UI.
+            val sourceDirectory = File(directory, "source")
+            assertTrue(Zapret2NeuralModel.store(sourceDirectory, kind, local))
+            val prior = requireNotNull(Zapret2NeuralModel.portableServerPrior(sourceDirectory, 1000))
+            val source = com.dpsmpx.dppass.subscriptions.Subscription(
+                com.dpsmpx.dppass.core.SubscriptionId("s-test"), "Test",
+                com.dpsmpx.dppass.subscriptions.SubscriptionSource.Url(com.dpsmpx.dppass.diagnostics.Secret("https://example.test/token")),
+            )
+            val archive = requireNotNull(
+                com.dpsmpx.dppass.connection.PortableSubscriptionArchive.export(
+                    com.dpsmpx.dppass.subscriptions.SubscriptionsState(listOf(source), null),
+                    com.dpsmpx.dppass.connection.ActivationState.EMPTY, null, false, password,
+                    serverPrior = prior, nowMillis = 1000,
+                ).valueOrNull(),
+            )
+            val preview = requireNotNull(com.dpsmpx.dppass.connection.PortableSubscriptionArchive.inspect(archive, password).valueOrNull())
+            assertFalse(Zapret2NeuralModel.installPortableServerPrior(directory, preview, 999))
+            assertFalse(
+                Zapret2NeuralModel.installPortableServerPrior(
+                    directory, preview,
+                    1001 + com.dpsmpx.dppass.connection.PortableServerPrior.MAX_AGE_MILLIS,
+                ),
+            )
+            val path = File(directory, kind.filename)
+            path.writeBytes(byteArrayOf(1))
+            assertFalse(Zapret2NeuralModel.installPortableServerPrior(directory, preview, 1000))
+            assertContentEquals(byteArrayOf(1), path.readBytes())
+            assertTrue(path.delete())
+            assertTrue(Zapret2NeuralModel.installPortableServerPrior(directory, preview, 1000))
+            val installed = requireNotNull(Zapret2NeuralModel.readVerified(directory, kind))
+            val decoded = JSONObject(installed.decodeToString())
+            assertEquals(0, decoded.getInt("observations"))
+            assertFalse(decoded.has("trained_millis"))
+            assertEquals(0, decoded.getJSONObject("sparse").length())
+            assertFalse(Zapret2NeuralModel.installPortableServerPrior(directory, preview, 1000))
+            assertContentEquals(installed, Zapret2NeuralModel.readVerified(directory, kind))
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
     @Test fun staleEditCannotReplaceOrDeleteNewGeneration() = withDirectory { directory ->
         val kind = Kind.ROOT_SOCKET
         val first = Zapret2NeuralModel.build(kind, 32)

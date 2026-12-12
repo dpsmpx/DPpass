@@ -4,7 +4,9 @@ import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.config.TransportClass
 import com.dpsmpx.dppass.config.transportClass
 import com.dpsmpx.dppass.core.ProfileId
+import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
+import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.network.NetworkAssessment
 import com.dpsmpx.dppass.network.NetworkType
 import com.dpsmpx.dppass.network.Reachability
@@ -259,7 +261,9 @@ class TransportAdvisor(weights: DoubleArray? = null) {
  */
 class StabilityModel internal constructor(
     private val records: LinkedHashMap<String, StabilityStats>,
-    private val advisor: TransportAdvisor,
+    private var advisor: TransportAdvisor,
+    // Legacy and imported weights are not evidence of local training.
+    private var lastAdvisorTrainingMillis: Long? = null,
 ) {
     constructor() : this(LinkedHashMap(), TransportAdvisor())
 
@@ -275,7 +279,10 @@ class StabilityModel internal constructor(
         records[key] = (records[key] ?: StabilityStats()).fold(sample)
         // Исход устройства раздачи (D-55) говорит о своей сети, а не о сети оператора:
         // обобщение по классам на нём не учится — ни в его пользу, ни во вред другим.
-        if (profile != null && profile.transportClass != TransportClass.LOCAL_RELAY) advisor.learn(profile, assessment, sample.success)
+        if (profile != null && profile.transportClass != TransportClass.LOCAL_RELAY) {
+            advisor.learn(profile, assessment, sample.success)
+            lastAdvisorTrainingMillis = sample.timestampMillis.takeIf { it >= 0 }
+        }
         trim()
     }
 
@@ -316,6 +323,35 @@ class StabilityModel internal constructor(
 
     @Synchronized
     internal fun snapshot(): Pair<Map<String, StabilityStats>, DoubleArray> = LinkedHashMap(records) to advisor.weights()
+
+    /** Read weights and their training timestamp under one lock. */
+    @Synchronized
+    internal fun persistenceSnapshot(): Triple<Map<String, StabilityStats>, DoubleArray, Long?> =
+        Triple(LinkedHashMap(records), advisor.weights(), lastAdvisorTrainingMillis)
+
+    @Synchronized
+    internal fun portableAdvisor(now: Long): PortableAdvisor? {
+        val trained = lastAdvisorTrainingMillis ?: return null
+        val weights = advisor.weights()
+        if (!PortableAdvisor.fresh(trained, now) || weights.all { it == 0.0 }) return null
+        return PortableAdvisor.create(trained, weights.toList())
+    }
+
+    /** Called under the platform's disconnected-session gate. Persist before publish. */
+    @Synchronized
+    internal fun importPortableAdvisor(
+        portable: PortableAdvisor, now: Long, persist: (StabilityModel) -> Outcome<Unit>,
+    ): Outcome<Unit> {
+        if (!PortableAdvisor.fresh(portable.trainedMillis, now) ||
+            records.isNotEmpty() || advisor.weights().any { it != 0.0 }
+        ) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "модель устарела или локальная модель уже содержит опыт")
+        }
+        val warmed = TransportAdvisor(portable.weights().map { it * PortableAdvisor.WARM_START_FACTOR }.toDoubleArray())
+        val result = persist(StabilityModel(LinkedHashMap(), warmed))
+        if (result is Outcome.Success) advisor = warmed
+        return result
+    }
 
     /**
      * Серверы, которые в контексте [context] чаще отказывали, чем работали

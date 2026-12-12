@@ -3,6 +3,27 @@ on:
   pull_request:
     paths:
       - 'subscriptions/**'
+      - 'storage/**'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/PortableSubscriptionArchive.kt'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/PortableServerPrior.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PortableServerPriorTest.kt'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/PortableContextPrior.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PortableContextPriorTest.kt'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Subscriptions.kt'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/ServiceProfile*.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ServiceProfilesTest.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ServiceProfileEditorTest.kt'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/ServiceFlowSampler.kt'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/ServiceStrategyScore.kt'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/ServiceProbeScheduler.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ServiceProbeSchedulerTest.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ServiceFlowSamplerTest.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PortableSubscriptionArchiveTest.kt'
+      - 'config/**'
+      - 'routing/**'
+      - 'engine/**'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Import.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ImportTest.kt'
       - 'desktop/src/test/kotlin/com/dpsmpx/dppass/desktop/SubscriptionAutoUpdateTest.kt'
       - '.github/workflows/subscription-fetch.yml'
 permissions:
@@ -13,12 +34,39 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - id: fetch-java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # Do not share an immutable, incomplete cache with unrelated JVM jobs.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            **/libs.versions.toml
+            .github/workflows/subscription-fetch.yml
+      - name: Seed empty subscription Gradle cache from available JVM cache
+        if: steps.fetch-java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: setup-java-Linux-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            setup-java-Linux-x64-gradle-
+      - name: Verify IR and Xray compiler
+        run: bash tools/ci/gradle-resolution-retry.sh :routing:test :config:test :engine:test
       - name: Verify subscription fetch and decoding
         run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test
+      - name: Verify encrypted portable subscription archives
+        run: |
+          bash tools/ci/gradle-resolution-retry.sh :storage:test --tests '*PortableArchiveCipherTest'
+          bash tools/ci/gradle-resolution-retry.sh :connection:test --tests '*PortableSubscriptionArchiveTest' --tests '*PortableServerPriorTest' --tests '*PortableContextPriorTest'
+      - name: Verify revisioned service profiles and opt-in learning
+        run: bash tools/ci/gradle-resolution-retry.sh :connection:test --tests '*ServiceProfilesTest' --tests '*ServiceFlowSamplerTest' --tests '*AnalyzerTest' --tests '*ServiceProbeSchedulerTest' --tests '*ServiceProfileEditorTest'
+      - name: Verify manual import classification
+        run: bash tools/ci/gradle-resolution-retry.sh :connection:test --tests com.dpsmpx.dppass.connection.ImportClassifierTest
       - name: Verify desktop retry schedule integration
         run: bash tools/ci/gradle-resolution-retry.sh :desktop:test --tests com.dpsmpx.dppass.desktop.SubscriptionAutoUpdateTest

@@ -34,20 +34,11 @@ class RootDpiPreflightTest {
     }
 
     @Test fun onlyExplicitRootSelectionsResolveToRootExecutors() {
-        assertEquals(RootDpiExecutor.SOCKET, RootDpiExecutor.of(Zapret2Backend.ROOT_SOCKET))
         assertEquals(RootDpiExecutor.SOCKET_AUTO, RootDpiExecutor.of(Zapret2Backend.ROOT_SOCKET_AUTO))
         assertEquals(socket, RootDpiExecutor.SOCKET_AUTO.kind)
         assertFalse(RootDpiPreflight.matchesStartRequest(Zapret2Backend.ROOT_SOCKET_AUTO, "root-socket"))
         assertEquals(RootDpiExecutor.PACKET, RootDpiExecutor.of(Zapret2Backend.ROOT_PACKET))
-        assertEquals(RootDpiExecutor.BYEDPI, RootDpiExecutor.of(Zapret2Backend.BYEDPI_ROOT))
-        assertEquals(RootDpiExecutor.ZAPRET2, RootDpiExecutor.of(Zapret2Backend.ROOT))
-        assertEquals(socket, RootDpiExecutor.SOCKET.kind)
-        assertEquals(socket, RootDpiExecutor.BYEDPI.kind)
-        assertEquals(packet, RootDpiExecutor.ZAPRET2.kind)
         assertEquals(RootDpiPreflight.Kind.NFQUEUE, RootDpiExecutor.PACKET.kind)
-        assertEquals("root-socket", RootDpiExecutor.SOCKET.profileId)
-        assertEquals("zapret2-root", RootDpiExecutor.ZAPRET2.profileId)
-        assertEquals("byedpi-root", RootDpiExecutor.BYEDPI.profileId)
         for (backend in Zapret2Backend.entries.filterNot { it.rooted }) {
             assertNull(RootDpiExecutor.of(backend))
         }

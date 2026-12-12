@@ -40,8 +40,8 @@ int dppass_pidfd_valid_path(const char *path);
 int dppass_pidfd_namespace_status(const char *status, pid_t pid);
 
 // Probe availability with a self pidfd and signal zero, not TERM.
-// EXITED (=0) denotes a successful capability probe here.
-enum dppass_pidfd_result dppass_pidfd_probe(void);
+// EXITED (=0) denotes success. On failure reason receives a static token.
+enum dppass_pidfd_result dppass_pidfd_probe(const char **reason);
 
 // No-signal same-boot absence/death check; caller validates persisted PID,
 // generation and boot. A live task, including a reused PID, is unproven.

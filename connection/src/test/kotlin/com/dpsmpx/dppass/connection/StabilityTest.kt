@@ -15,6 +15,9 @@ import com.dpsmpx.dppass.storage.Quarantine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private val MOBILE_NORMAL = NetworkContext(NetworkType.MOBILE, RestrictionClass.NORMAL)
@@ -138,6 +141,47 @@ class SessionSupervisorTest {
     }
 }
 
+class PortableAdvisorTest {
+    @Test
+    fun onlyFreshTrainingIsExportableAndImportIsAttenuated() {
+        val profile = ir("valid-multi.json").profiles.first { it.transportClass != TransportClass.LOCAL_RELAY }
+        val model = StabilityModel()
+        assertNull(model.portableAdvisor(1_000))
+        model.observe(profile.id, MOBILE_NORMAL, good(100, 1_000), profile)
+        val portable = assertNotNull(model.portableAdvisor(1_000))
+        assertNull(model.portableAdvisor(999))
+        assertNull(model.portableAdvisor(1_001 + PortableAdvisor.MAX_AGE_MILLIS))
+        val destination = StabilityModel()
+        val store = InMemoryBlobStore()
+        val book = StabilityBook(store)
+        assertIs<Outcome.Failure>(destination.importPortableAdvisor(portable, 999, book::savePortableIfAbsent))
+        assertIs<Outcome.Failure>(destination.importPortableAdvisor(portable, 1_001 + PortableAdvisor.MAX_AGE_MILLIS, book::savePortableIfAbsent))
+        assertTrue(destination.importPortableAdvisor(portable, 1_000, book::savePortableIfAbsent).isSuccess)
+        assertEquals(0, destination.size())
+        assertEquals(portable.weights().map { it * PortableAdvisor.WARM_START_FACTOR }, destination.snapshot().second.toList())
+        assertEquals(destination.snapshot().second.toList(), book.load().valueOrNull()!!.snapshot().second.toList())
+        assertNull(destination.portableAdvisor(1_000))
+        assertIs<Outcome.Failure>(destination.importPortableAdvisor(portable, 1_000, book::savePortableIfAbsent))
+        assertIs<Outcome.Failure>(StabilityModel().importPortableAdvisor(portable, 1_000, book::savePortableIfAbsent))
+    }
+
+    @Test
+    fun existingLocalEvidenceAndFailedWritesAreNotReplaced() {
+        val portable = PortableAdvisor.create(1_000, List(TransportAdvisor.FEATURES) { 0.5 })
+        val local = StabilityModel()
+        local.observe(ProfileId("local"), MOBILE_NORMAL, good(100, 1_000))
+        assertIs<Outcome.Failure>(local.importPortableAdvisor(portable, 1_000) { error("must not write") })
+        val empty = StabilityModel()
+        assertIs<Outcome.Failure>(
+            empty.importPortableAdvisor(portable, 1_000) {
+                Outcome.failure(com.dpsmpx.dppass.diagnostics.DiagCode.STORAGE_WRITE_FAILED, "synthetic")
+            },
+        )
+        assertTrue(empty.snapshot().second.all { it == 0.0 })
+        assertEquals(0, empty.size())
+    }
+}
+
 class StabilityBookTest {
     @Test
     fun savesAndRestoresAggregatesWithoutLoss() {
@@ -152,6 +196,73 @@ class StabilityBookTest {
 
         val restored = book.load().valueOrNull()!!
         assertEquals(before, restored.stats(id, MOBILE_NORMAL))
+    }
+
+    @Test
+    fun advisorFreshnessSurvivesRestartWithoutRenewingTimestamp() {
+        val store = InMemoryBlobStore()
+        val book = StabilityBook(store)
+        val profile = ir("valid-multi.json").profiles.first { it.transportClass != TransportClass.LOCAL_RELAY }
+        val model = StabilityModel()
+        model.observe(profile.id, MOBILE_NORMAL, good(100, 1_000), profile)
+        val before = assertNotNull(model.portableAdvisor(1_000))
+        assertTrue(book.save(model).isSuccess)
+        val text = assertNotNull(store.read(StabilityBook.KEY).valueOrNull()).decodeToString()
+        assertTrue(text.startsWith(StabilityBook.HEADER_V2 + "\n"))
+        val restored = assertNotNull(book.load().valueOrNull())
+        val after = assertNotNull(restored.portableAdvisor(2_000))
+        assertEquals(before.trainedMillis, after.trainedMillis)
+        assertEquals(before.weights(), after.weights())
+        assertEquals(model.stats(profile.id, MOBILE_NORMAL), restored.stats(profile.id, MOBILE_NORMAL))
+        assertNull(restored.portableAdvisor(999))
+        assertNull(restored.portableAdvisor(1_001 + PortableAdvisor.MAX_AGE_MILLIS))
+        // Saving later without training cannot refresh age.
+        assertTrue(book.save(restored).isSuccess)
+        assertNull(book.load().valueOrNull()?.portableAdvisor(1_001 + PortableAdvisor.MAX_AGE_MILLIS))
+    }
+
+    @Test
+    fun legacyAndImportedWeightsHaveNoLocalTrainingTimestamp() {
+        val store = InMemoryBlobStore()
+        val book = StabilityBook(store)
+        val weights = List(TransportAdvisor.FEATURES) { 0.5 }
+        assertTrue(
+            store.write(
+                StabilityBook.KEY,
+                (StabilityBook.HEADER + "\n" + weights.joinToString(",") + "\n").encodeToByteArray(),
+            ).isSuccess,
+        )
+        val legacy = assertNotNull(book.load().valueOrNull())
+        assertEquals(weights, legacy.snapshot().second.toList())
+        assertNull(legacy.portableAdvisor(1_000))
+
+        val importedStore = InMemoryBlobStore()
+        val importedBook = StabilityBook(importedStore)
+        val model = StabilityModel()
+        val incoming = PortableAdvisor.create(1_000, weights)
+        assertTrue(model.importPortableAdvisor(incoming, 1_000, importedBook::savePortableIfAbsent).isSuccess)
+        val reopened = assertNotNull(importedBook.load().valueOrNull())
+        assertNull(reopened.portableAdvisor(1_000))
+        assertEquals(weights.map { it * PortableAdvisor.WARM_START_FACTOR }, reopened.snapshot().second.toList())
+    }
+
+    @Test
+    fun malformedWeightsCannotAcquirePortableFreshness() {
+        val store = InMemoryBlobStore()
+        val book = StabilityBook(store)
+        val invalid = listOf(
+            "0.5", List(TransportAdvisor.FEATURES) { "NaN" }.joinToString(","),
+            List(TransportAdvisor.FEATURES) { "9.0" }.joinToString(","),
+        )
+        for (weights in invalid) {
+            assertTrue(
+                store.write(
+                    StabilityBook.KEY,
+                    (StabilityBook.HEADER_V2 + "\n" + weights + "\nadvisor-training:1:1000\n").encodeToByteArray(),
+                ).isSuccess,
+            )
+            assertNull(book.load().valueOrNull()?.portableAdvisor(1_000))
+        }
     }
 
     @Test

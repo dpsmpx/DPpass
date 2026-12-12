@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.connection.AttemptRecord
 import com.dpsmpx.dppass.connection.Exclusion
+import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.engine.LocalProxySpec
@@ -25,7 +26,11 @@ sealed interface TunnelStatus {
     data class Connecting(val profileName: String?) : TunnelStatus
 
     /** [sinceMillis] — время суток подключения (для уведомления); [sinceMonotonic] — для длительности. */
-    data class Connected(val profileId: ProfileId, val profileName: String, val sinceMillis: Long, val sinceMonotonic: Long = 0) : TunnelStatus
+    data class Connected(
+        val profileId: ProfileId, val profileName: String, val sinceMillis: Long, val sinceMonotonic: Long = 0,
+        val localBackend: Zapret2Backend? = null,
+        val rootSocketLifecycle: String? = null,
+    ) : TunnelStatus
 
     data object Stopping : TunnelStatus
 
@@ -36,10 +41,37 @@ sealed interface TunnelStatus {
         val reason: Diagnostic,
         val trafficBlocked: Boolean = false,
         val rootCleanupPending: Boolean = false,
+        val personalCleanup: PersonalCleanup = PersonalCleanup.NONE,
     ) : TunnelStatus
 
     /** Туннель есть или поднимается: кнопка экрана — «Отключить», выбор сервера — переподключение. */
-    val busy: Boolean get() = this is Connecting || this is Connected || (this is Failed && (trafficBlocked || rootCleanupPending))
+    val busy: Boolean get() = when (this) {
+        is Connecting, is Connected -> true
+        is Failed -> trafficBlocked || rootCleanupPending || personalCleanup != PersonalCleanup.NONE
+        else -> false
+    }
+}
+
+/** Distinguish retained ownership from a verified traffic block. */
+enum class PersonalCleanup { NONE, RETRY, RESTART_REQUIRED }
+
+internal fun personalCleanupState(engineRetained: Boolean, restartRequired: Boolean, stopFailed: Boolean): PersonalCleanup = when {
+    restartRequired -> PersonalCleanup.RESTART_REQUIRED
+    engineRetained || stopFailed -> PersonalCleanup.RETRY
+    else -> PersonalCleanup.NONE
+}
+
+/** Personal client UI uses the actual service state, not the draft state.
+ * Failed requires explicit stop even when no TUN block was reported. */
+internal data class PersonalVpnClientControls(val canConnect: Boolean, val canDisconnect: Boolean) {
+    companion object {
+        fun forStatus(status: TunnelStatus) = PersonalVpnClientControls(
+            canConnect = status == TunnelStatus.Idle,
+            canDisconnect = status is TunnelStatus.Connecting ||
+                status is TunnelStatus.Connected ||
+                (status is TunnelStatus.Failed && status.personalCleanup != PersonalCleanup.RESTART_REQUIRED),
+        )
+    }
 }
 
 /** Destruction only publishes a final state after its cleanup result is known. */
@@ -54,6 +86,7 @@ internal fun statusAfterServiceDestruction(
     // A destroyed instance that did not own ROOT cannot clear an inherited
     // pending-cleanup status merely because its own shutdown succeeded.
     if (previous.rootCleanupPending && ownedRoot) return TunnelStatus.Idle
+    if (previous.personalCleanup != PersonalCleanup.NONE) return previous
     return previous.copy(trafficBlocked = false)
 }
 
@@ -166,6 +199,7 @@ object TunnelState {
     private val planFlow = MutableStateFlow<PlanSnapshot?>(null)
     private val ipv6Flow = MutableStateFlow<Ipv6Note?>(null)
     private val localProxyFlow = MutableStateFlow<LocalProxySpec?>(null)
+    private val localAutoFlow = MutableStateFlow<LocalAutoSnapshot?>(null)
 
     val status: StateFlow<TunnelStatus> = flow.asStateFlow()
 
@@ -187,6 +221,18 @@ object TunnelState {
     @Synchronized
     internal fun snapshot(): StatusSnapshot = StatusSnapshot(flow.value, statusRevision)
 
+    internal val localAuto: StateFlow<LocalAutoSnapshot?> = localAutoFlow.asStateFlow()
+
+    @Synchronized
+    internal fun localAutoFor(owner: TunnelStatus.Connected): LocalAutoSnapshot? =
+        localAutoFlow.value.takeIf { flow.value === owner }
+
+    @Synchronized
+    internal fun publishLocalAuto(owner: TunnelStatus.Connected, evidence: LocalAutoSnapshot?) {
+        if (flow.value !== owner || (evidence != null && evidence.executor.backend != owner.localBackend)) return
+        localAutoFlow.value = evidence
+    }
+
     @Synchronized
     internal fun setIfCurrent(snapshot: StatusSnapshot, next: TunnelStatus): Boolean {
         if (snapshot.revision != statusRevision) return false
@@ -194,9 +240,59 @@ object TunnelState {
         return true
     }
 
+    /** Exact revision, not value equality: old route evidence must not
+     * become visible after Stop or a replacement connection. */
+    @Synchronized
+    internal fun publishPersonalConnected(expected: StatusSnapshot, next: TunnelStatus.Connected): StatusSnapshot? {
+        if (expected.revision != statusRevision || flow.value !is TunnelStatus.Connecting) return null
+        trafficFlow.value = Traffic.ZERO
+        set(next)
+        return snapshot()
+    }
+
+    @Synchronized
+    internal fun beginPersonalRecovery(expected: StatusSnapshot, next: TunnelStatus.Connecting): StatusSnapshot? {
+        if (expected.revision != statusRevision || flow.value !is TunnelStatus.Connected) return null
+        trafficFlow.value = Traffic.ZERO
+        set(next)
+        return snapshot()
+    }
+
+    @Synchronized
+    internal fun failPersonal(expected: StatusSnapshot, next: TunnelStatus.Failed): Boolean {
+        if (expected.revision != statusRevision ||
+            (flow.value !is TunnelStatus.Connecting && flow.value !is TunnelStatus.Connected)
+        ) {
+            return false
+        }
+        trafficFlow.value = Traffic.ZERO
+        set(next)
+        return true
+    }
+
+    @Synchronized
+    internal fun beginPersonalFailure(expected: StatusSnapshot, next: TunnelStatus.Failed): StatusSnapshot? =
+        if (failPersonal(expected, next)) snapshot() else null
+
+    @Synchronized
+    internal fun finishPersonalFailure(expected: StatusSnapshot, next: TunnelStatus.Failed): Boolean {
+        if (expected.revision != statusRevision || flow.value !is TunnelStatus.Failed) return false
+        trafficFlow.value = Traffic.ZERO
+        set(next)
+        return true
+    }
+
+    @Synchronized
+    internal fun personalTraffic(expected: StatusSnapshot, next: Traffic): Boolean {
+        if (expected.revision != statusRevision || flow.value !is TunnelStatus.Connected) return false
+        trafficFlow.value = next
+        return true
+    }
+
     @Synchronized
     fun set(next: TunnelStatus) {
         statusRevision++
+        if (flow.value !== next) localAutoFlow.value = null
         flow.value = next
         if (!next.busy) {
             trafficFlow.value = Traffic.ZERO

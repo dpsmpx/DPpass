@@ -3,12 +3,32 @@ on:
   push:
     branches:
       - fix/blob-storage-fail-closed
+      # Seed the base-ref cache when dependencies or the cache policy change.
+      # PR merge-ref caches cannot be shared with a different pull request.
+      - integration/dppass-debt-release-20261208
+      - main
     paths:
       - 'storage/**'
+      - '**/*.gradle*'
+      - '**/gradle-wrapper.properties'
+      - '**/libs.versions.toml'
+      - 'gradle/verification-metadata.xml'
       - '.github/workflows/storage-regression.yml'
   pull_request:
     paths:
       - 'storage/**'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/PersonalVpn*.kt'
+      - 'engine/src/main/kotlin/com/dpsmpx/dppass/engine/xray/PersonalVpn*.kt'
+      - 'engine/src/test/kotlin/com/dpsmpx/dppass/engine/xray/PersonalVpn*Test.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PersonalVpn*Test.kt'
+      - 'tools/xray/bridge/personal_vpn_relay_fixture_test.go'
+      - 'tools/xray/bridge/socks4_*.go'
+      - 'tools/xray/bridge/bridge.go'
+      - 'tools/xray/jni/jni.go'
+      - 'cli/**'
+      - 'tools/device/*summarize_personal_vpn.py'
+      - 'tools/xray/cmd/dppass-personal-vpn/**'
+      - 'tests/integration/src/xrayJni/**'
       - '.github/workflows/storage-regression.yml'
 permissions:
   contents: read
@@ -18,9 +38,73 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - id: storage-java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # A shared immutable key can retain a partial cache from a JVM-only job.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            **/libs.versions.toml
+            gradle/verification-metadata.xml
+            .github/workflows/storage-regression.yml
+      # Restore only if the workflow-specific cache is absent. Gradle still
+      # resolves pinned versions and verifies downloaded dependencies.
+      - name: Seed empty Storage Gradle cache from available JVM cache
+        if: steps.storage-java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: setup-java-Linux-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            setup-java-Linux-x64-gradle-
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/xray/go.mod
+          cache-dependency-path: tools/xray/go.sum
+      - name: Verify SOCKS4 and SOCKS4a wire client
+        working-directory: tools/xray
+        run: go test -count=1 -timeout=120s -run '^TestSocks4' ./bridge
+      - name: Build native WireGuard relay test fixture
+        working-directory: tools/xray
+        run: go test -c -o "$RUNNER_TEMP/dppass-relay-fixture" ./bridge
       - run: bash tools/ci/gradle-resolution-retry.sh :storage:test :connection:test
+        env:
+          DPPASS_RELAY_FIXTURE_BINARY: ${{ runner.temp }}/dppass-relay-fixture
+      - run: bash tools/ci/gradle-resolution-retry.sh :engine:test --tests '*PersonalVpn*Test'
+      - name: Verify acceptance report parser
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s tools/device -p 'test_summarize_personal_vpn.py'
+      - name: Collect native DIRECT and handoff evidence
+        if: ${{ !cancelled() }}
+        working-directory: tools/xray
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -json -count=1 -timeout=90s -run '^(TestDualIngressRoaming|TestDualIngressContract|TestEgressPolicy)$' ./cmd/dppass-personal-vpn | tee "$RUNNER_TEMP/personal-vpn-go.jsonl"
+      - name: Verify actual CLI relay and measure local baseline
+        run: bash tools/ci/gradle-resolution-retry.sh :cli:test
+        env:
+          DPPASS_RELAY_FIXTURE_BINARY: ${{ runner.temp }}/dppass-relay-fixture
+      - name: Verify synthetic personal VPN acceptance evidence
+        if: always()
+        run: python3 tools/device/summarize_personal_vpn.py --go-json "$RUNNER_TEMP/personal-vpn-go.jsonl" --out "$RUNNER_TEMP/personal-vpn-acceptance.json"
+      - name: Upload privacy-safe personal VPN acceptance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: personal-vpn-host-acceptance
+          path: ${{ runner.temp }}/personal-vpn-acceptance.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build host JNI relay test library
+        working-directory: tools/xray
+        run: |
+          CGO_ENABLED=1 CGO_CFLAGS="-I$JAVA_HOME/include -I$JAVA_HOME/include/linux" go build -buildmode=c-shared -trimpath -tags dppass_testinbound -o "$RUNNER_TEMP/libdppass-relay-jni.so" ./jni
+      - name: Verify native relay callback through JVM
+        run: bash tools/ci/gradle-resolution-retry.sh :tests:integration:xrayJniTest --tests '*personalRelayPublishesActualPortAndRejectsThrowingCallback' -Pdppass.xray.lib="$RUNNER_TEMP/libdppass-relay-jni.so"

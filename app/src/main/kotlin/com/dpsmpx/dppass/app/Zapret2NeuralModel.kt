@@ -190,6 +190,13 @@ object Zapret2NeuralModel {
             if (obj.has("observations") && !ModelNumericFields.observation(obj.get("observations"))) {
                 return@runCatching false
             }
+            if (obj.has("trained_millis")) {
+                if (kind != Kind.SERVER || (ModelNumericFields.integer(obj.get("trained_millis")) ?: 0L) <= 0L ||
+                    (ModelNumericFields.integer(obj.opt("observations")) ?: 0L) <= 0L
+                ) {
+                    return@runCatching false
+                }
+            }
             val budget = ModelNumericFields.integer(obj.get("parameters")) ?: return@runCatching false
             val used = denseCount(kind, h.length(), deep.length())
             if (budget !in used..MAX_PARAMETERS ||
@@ -205,6 +212,40 @@ object Zapret2NeuralModel {
                 !(0 until kind.contexts).all { i -> ModelNumericFields.observation(counts.get(i)) }
             ) {
                 return@runCatching false
+            }
+            if (obj.has("context_trained_millis")) {
+                if (kind != Kind.STRATEGY && kind != Kind.ROOT_SOCKET) return@runCatching false
+                val timestamps = obj.getJSONArray("context_trained_millis")
+                if (timestamps.length() != kind.contexts) return@runCatching false
+                for (i in 0 until kind.contexts) {
+                    val trained = ModelNumericFields.integer(timestamps.get(i)) ?: return@runCatching false
+                    if (trained < 0 || (trained > 0 && counts.getLong(i) == 0L)) return@runCatching false
+                }
+            }
+            if (obj.has("portable_context_bias") || obj.has("portable_context_trained_millis")) {
+                val executor = portableContextExecutor(kind) ?: return@runCatching false
+                val imported = obj.getJSONArray("portable_context_bias")
+                val timestamps = obj.getJSONArray("portable_context_trained_millis")
+                if (imported.length() != kind.contexts || timestamps.length() != kind.contexts) return@runCatching false
+                var any = false
+                for (i in 0 until kind.contexts) {
+                    val trained = ModelNumericFields.integer(timestamps.get(i)) ?: return@runCatching false
+                    val row = imported.getJSONArray(i)
+                    if (trained < 0 || !valid(row, kind.contextHeadWidth)) return@runCatching false
+                    var nonzero = false
+                    for (j in 0 until row.length()) {
+                        val value = row.getDouble(j)
+                        if (kotlin.math.abs(value) > 1.0 ||
+                            (value != 0.0 && !com.dpsmpx.dppass.connection.PortableContextPrior.allowedCoefficient(executor, i, j))
+                        ) {
+                            return@runCatching false
+                        }
+                        nonzero = nonzero || value != 0.0
+                    }
+                    if (nonzero != (trained > 0)) return@runCatching false
+                    any = any || nonzero
+                }
+                if (!any) return@runCatching false
             }
             // The optional, fixed 3×6 HTML calibration is separate from the
             // MLP parameter budget.
@@ -261,6 +302,106 @@ object Zapret2NeuralModel {
         synchronized(storageGuard) {
             ModelSnapshotFile.readBounded(file(directory, kind), MAX_BYTES)?.takeIf { verify(it, kind) }
         }
+
+    /** Projection only: no export, file write, install or network activity. */
+    internal fun portableServerPrior(context: Context, nowMillis: Long): com.dpsmpx.dppass.core.JsonObject? =
+        portableServerPrior(directory(context), nowMillis)
+
+    internal fun portableServerPrior(directory: File, nowMillis: Long): com.dpsmpx.dppass.core.JsonObject? =
+        readVerified(directory, Kind.SERVER)?.let { raw ->
+            try {
+                com.dpsmpx.dppass.connection.PortableServerPrior.project(raw, nowMillis)
+            } finally {
+                raw.fill(0)
+            }
+        }
+
+    private fun portableContextExecutor(kind: Kind): com.dpsmpx.dppass.connection.PortableContextPrior.Executor? =
+        when (kind) {
+            Kind.STRATEGY -> com.dpsmpx.dppass.connection.PortableContextPrior.Executor.VPN
+            Kind.ROOT_SOCKET -> com.dpsmpx.dppass.connection.PortableContextPrior.Executor.ROOT_SOCKET
+            else -> null
+        }
+
+    internal fun portableContextPrior(context: Context, kind: Kind, nowMillis: Long): com.dpsmpx.dppass.core.JsonObject? =
+        portableContextPrior(directory(context), kind, nowMillis)
+
+    internal fun portableContextPrior(directory: File, kind: Kind, nowMillis: Long): com.dpsmpx.dppass.core.JsonObject? {
+        val executor = portableContextExecutor(kind) ?: return null
+        val raw = readVerified(directory, kind) ?: return null
+        return try {
+            com.dpsmpx.dppass.connection.PortableContextPrior.project(raw, executor, nowMillis)
+        } finally {
+            raw.fill(0)
+        }
+    }
+
+    /** Generate a new candidate only; never publish it to the runtime or disk. */
+    internal fun portableContextCandidate(kind: Kind, prior: com.dpsmpx.dppass.core.JsonObject, nowMillis: Long): ByteArray? {
+        val executor = portableContextExecutor(kind) ?: return null
+        val baseline = build(kind, DEFAULT_HIDDEN)
+        return try {
+            if (!verify(baseline, kind)) return null
+            val candidate = com.dpsmpx.dppass.connection.PortableContextPrior.candidate(prior, executor, baseline, nowMillis)
+                ?: return null
+            if (verify(candidate, kind)) {
+                candidate
+            } else {
+                candidate.fill(0)
+                null
+            }
+        } finally {
+            baseline.fill(0)
+        }
+    }
+
+    /** Caller holds the disconnected-session/storage recovery gate. */
+    internal fun installPortableContextPrior(
+        context: Context, kind: Kind,
+        preview: com.dpsmpx.dppass.connection.PortableSubscriptionPreview, nowMillis: Long,
+    ): Boolean =
+        installPortableContextPrior(directory(context), kind, preview, nowMillis)
+
+    internal fun installPortableContextPrior(
+        directory: File, kind: Kind,
+        preview: com.dpsmpx.dppass.connection.PortableSubscriptionPreview, nowMillis: Long,
+    ): Boolean = synchronized(storageGuard) {
+        val executor = portableContextExecutor(kind) ?: return@synchronized false
+        val token = editToken(directory, kind) ?: return@synchronized false
+        if (token.present) return@synchronized false
+        val baseline = build(kind, DEFAULT_HIDDEN)
+        try {
+            if (!verify(baseline, kind)) return@synchronized false
+            val candidate = preview.contextPriorCandidate(executor, baseline, nowMillis) ?: return@synchronized false
+            try {
+                replaceForEdit(directory, token, candidate)
+            } finally {
+                candidate.fill(0)
+            }
+        } finally {
+            baseline.fill(0)
+        }
+    }
+
+    /** Requires a caller-held disconnected-session/storage recovery gate.
+     * Never overwrite even a corrupt file or a different model generation. */
+    internal fun installPortableServerPrior(
+        context: Context, preview: com.dpsmpx.dppass.connection.PortableSubscriptionPreview, nowMillis: Long,
+    ): Boolean = installPortableServerPrior(directory(context), preview, nowMillis)
+
+    internal fun installPortableServerPrior(
+        directory: File, preview: com.dpsmpx.dppass.connection.PortableSubscriptionPreview, nowMillis: Long,
+    ): Boolean = synchronized(storageGuard) {
+        val token = editToken(directory, Kind.SERVER) ?: return@synchronized false
+        if (token.present) return@synchronized false
+        val seed = java.lang.Long.toHexString(random.nextLong()).padStart(16, '0')
+        val candidate = preview.serverPriorCandidate(seed, nowMillis) ?: return@synchronized false
+        try {
+            replaceForEdit(directory, token, candidate)
+        } finally {
+            candidate.fill(0)
+        }
+    }
 
     internal data class StrategyStatus(
         val parameters: Long, val dense: Long, val bytes: Int, val observations: Long,
@@ -333,7 +474,24 @@ object Zapret2NeuralModel {
             observations = model.optLong("observations", 0),
             contextCounts = counts("context_observations"),
             calibrationCounts = counts("verified_html_observations"),
+            contextualProvenance = model.has("context_trained_millis"),
         )
+    }
+
+    /** Compare immutable imported residuals numerically (Go may reformat JSON). */
+    private fun samePortableContext(before: JSONObject, after: JSONObject): Boolean {
+        val key = "portable_context_bias"
+        if (before.has(key) != after.has(key)) return false
+        if (!before.has(key)) return true
+        val a = before.getJSONArray(key)
+        val b = after.getJSONArray(key)
+        val ta = before.getJSONArray("portable_context_trained_millis")
+        val tb = after.getJSONArray("portable_context_trained_millis")
+        return (0 until a.length()).all { i ->
+            val x = a.getJSONArray(i)
+            val y = b.getJSONArray(i)
+            ta.getLong(i) == tb.getLong(i) && (0 until x.length()).all { j -> x.getDouble(j) == y.getDouble(j) }
+        }
     }
 
     /**
@@ -354,7 +512,7 @@ object Zapret2NeuralModel {
         val snapshot = JSONObject(raw.decodeToString())
         if (latest.optString("format") != kind.format ||
             snapshot.optString("format") != kind.format ||
-            !stamp(latest).canReplaceWith(stamp(snapshot))
+            !stamp(latest).canReplaceWith(stamp(snapshot)) || !samePortableContext(latest, snapshot)
         ) {
             return@synchronized false
         }

@@ -18,7 +18,7 @@ internal class RootHotspotServiceOwner {
     enum class State { IDLE, STARTING, READY, STOPPING, CLEANUP_PENDING }
     enum class Result { READY, REFUSED, BUSY, STALE, CANCEL_REQUESTED, STOPPED, CLEANUP_PENDING }
     data class Snapshot(val state: State, val request: RootHotspotLifecycle.Request?)
-    private class Owner(val request: RootHotspotLifecycle.Request) {
+    private class Owner(val request: RootHotspotLifecycle.Request, val permit: AutoCloseable) {
         var runtime: Runtime? = null
         var cancel = false
         var checking = false
@@ -30,16 +30,38 @@ internal class RootHotspotServiceOwner {
 
     fun snapshot(): Snapshot = synchronized(monitor) { Snapshot(state, owner?.request) }
 
+    /** Idle generation changes even if a complete operation occurs between UI observations. */
+    fun idleEpoch(): Long? = synchronized(monitor) { generation.takeIf { state == State.IDLE } }
+
     /** Factory must not acquire resources. The runtime start owns all side
      * effects and must publish cleanup pending if rollback is uncertain. */
     fun start(
         mode: RootHotspotAdmission.Mode,
         factory: (RootHotspotLifecycle.Request) -> Runtime,
+    ): Result = startAtEpoch(mode, null, factory)
+
+    /** Atomically reject stale queued commands, even after an intervening
+     * session returned to IDLE. No factory is constructed on refusal. */
+    fun startAtEpoch(
+        mode: RootHotspotAdmission.Mode,
+        expectedIdleEpoch: Long?,
+        factory: (RootHotspotLifecycle.Request) -> Runtime,
+    ): Result = startAtEpoch(mode, expectedIdleEpoch, { AutoCloseable {} }, factory)
+
+    /** Admission is a nonblocking process permit, not platform proof.
+     * It must never call back into the owner. Its exact close is nonthrowing. */
+    fun startAtEpoch(
+        mode: RootHotspotAdmission.Mode,
+        expectedIdleEpoch: Long?,
+        admission: () -> AutoCloseable?,
+        factory: (RootHotspotLifecycle.Request) -> Runtime,
     ): Result {
         val operation = synchronized(monitor) {
             if (owner != null) return Result.BUSY
+            if (expectedIdleEpoch != null && expectedIdleEpoch != generation) return Result.STALE
             check(generation < Long.MAX_VALUE)
-            Owner(RootHotspotLifecycle.Request(++generation, mode)).also {
+            val permit = admission() ?: return Result.REFUSED
+            Owner(RootHotspotLifecycle.Request(++generation, mode), permit).also {
                 owner = it
                 state = State.STARTING
             }
@@ -171,7 +193,9 @@ internal class RootHotspotServiceOwner {
     /** Stop is exact-generation. An event from an old AP cannot stop a new
      * session. During startup it records cancellation; the startup worker
      * performs rollback before the service publishes READY. */
-    fun stop(request: RootHotspotLifecycle.Request): Result {
+    fun stop(request: RootHotspotLifecycle.Request): Result = stop(request) {}
+
+    fun stop(request: RootHotspotLifecycle.Request, onStopping: () -> Unit): Result {
         val operation = synchronized(monitor) {
             val current = owner ?: return Result.STALE
             if (current.request != request) return Result.STALE
@@ -189,6 +213,8 @@ internal class RootHotspotServiceOwner {
             }
             current
         }
+        // Reporting is outside the owner lock and must not prevent cleanup.
+        try { onStopping() } catch (_: Exception) { }
         return completeStop(operation)
     }
 
@@ -207,7 +233,12 @@ internal class RootHotspotServiceOwner {
 
     private fun finish(operation: Owner, next: State) = synchronized(monitor) {
         check(owner === operation)
-        if (next == State.IDLE) owner = null
+        if (next == State.IDLE) {
+            // Only confirmed retirement or a side-effect-free refusal may
+            // release admission. CLEANUP_PENDING retains the exact permit.
+            operation.permit.close()
+            owner = null
+        }
         state = next
     }
 }

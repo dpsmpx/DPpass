@@ -5,7 +5,11 @@ import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.connection.ConnectionReport
 import com.dpsmpx.dppass.connection.Degradation
 import com.dpsmpx.dppass.connection.HealthChecker
+import com.dpsmpx.dppass.connection.NetworkContext
 import com.dpsmpx.dppass.connection.ServerlessSettings
+import com.dpsmpx.dppass.connection.ServiceExecutor
+import com.dpsmpx.dppass.connection.ServiceFlowSampler
+import com.dpsmpx.dppass.connection.ServiceProbeScope
 import com.dpsmpx.dppass.connection.SubscriptionRun
 import com.dpsmpx.dppass.connection.UsageAlert
 import com.dpsmpx.dppass.connection.UsageMeter
@@ -24,6 +28,7 @@ import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.network.NetworkAssessment
 import com.dpsmpx.dppass.network.NetworkChangeChecks
 import com.dpsmpx.dppass.network.NetworkType
+import com.dpsmpx.dppass.network.RestrictionClass
 import com.dpsmpx.dppass.routing.SplitSites
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -195,6 +200,7 @@ class DesktopSession(
     private val recovery = RecoveryJobSlot()
 
     private val lock = Mutex()
+    private val archiveImport = AtomicBoolean(false)
 
     // Окно зовёт с потока EDT, автообновление (D-77) — из фона.
     @Volatile
@@ -227,12 +233,39 @@ class DesktopSession(
     @Volatile
     private var usageMeter: UsageMeter? = null
 
+    @Synchronized
     fun connect(preferred: ProfileId?) {
-        if (disconnectRequested.get() || job?.isActive == true) return
+        if (archiveImport.get() || disconnectRequested.get() || job?.isActive == true) return
         job = scope.launch {
             lock.withLock {
-                if (!disconnectRequested.get()) connectNow(preferred)
+                if (!archiveImport.get() && !disconnectRequested.get()) connectNow(preferred)
             }
+        }
+    }
+
+    /** Hold the same session lock as connect/reconnect until offline restore finishes. */
+    @Synchronized
+    private fun beginArchiveImport(): Boolean {
+        if (archiveImport.get() || disconnectRequested.get() || job?.isActive == true || !lock.tryLock()) return false
+        if (on || session != null || tunnel != null ||
+            (state.value != SessionStatus.Disconnected && state.value !is SessionStatus.Failed)
+        ) {
+            lock.unlock()
+            return false
+        }
+        archiveImport.set(true)
+        return true
+    }
+
+    internal suspend fun <T> withArchiveImport(block: suspend () -> Outcome<T>): Outcome<T> {
+        if (!beginArchiveImport()) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "остановите подключение перед импортом архива")
+        }
+        return try {
+            block()
+        } finally {
+            lock.unlock()
+            archiveImport.set(false)
         }
     }
 
@@ -273,7 +306,7 @@ class DesktopSession(
     fun reconnect(preferred: ProfileId?) = reconnectGuarded(preferred) { true }
 
     private fun reconnectGuarded(preferred: ProfileId?, stillCurrent: () -> Boolean) {
-        fun allowed() = !disconnectRequested.get() && stillCurrent()
+        fun allowed() = !archiveImport.get() && !disconnectRequested.get() && stillCurrent()
         if (!allowed()) return
         val running = job
         job = scope.launch {
@@ -325,7 +358,7 @@ class DesktopSession(
     }
 
     private fun restart() {
-        if (disconnectRequested.get()) return
+        if (archiveImport.get() || disconnectRequested.get()) return
         if (!canRestartInPlace()) {
             if (on) reconnect(prefs.selectedServer) else connect(prefs.selectedServer)
             return
@@ -401,7 +434,10 @@ class DesktopSession(
         watch?.cancel()
         networkWatch?.cancel()
         shareWatch?.cancel()
-        if (session != null) graph.runtime?.stop()
+        session?.let {
+            graph.core.serviceProbeController.unbind(it)
+            graph.runtime?.stop()
+        }
         tunnel?.close()
         session = null
         tunnel = null
@@ -565,6 +601,13 @@ class DesktopSession(
                             report.profileId, name, BlockReason.RECONNECTING,
                             (state.value as? SessionStatus.Blocked)?.attempts ?: 0,
                         )
+                    }
+                    if (relay == null && local != null) {
+                        core.serviceProbeController.bind(report.session, report.configurationRevision) {
+                            val net = graph.networkCheck.observeNetwork()
+                            if (net.key == null || state.value !is SessionStatus.Connected) return@bind null
+                            ServiceProbeScope(NetworkContext(net.type, RestrictionClass.UNKNOWN), net.generation, ServiceExecutor.XRAY)
+                        }
                     }
                     startUsage(report.session)
                     if (!recovering) startWatch(ctx)
@@ -908,13 +951,38 @@ class DesktopSession(
         usageTick?.cancel()
         val meter = UsageMeter().also { usageMeter = it }
         usageTick = scope.launch(Dispatchers.IO) {
+            val serviceSampler = ServiceFlowSampler(graph.core.serviceProfiles)
             var ticks = 0L
+            var automaticProbe: Job? = null
             while (true) {
                 delay(USAGE_TICK_MILLIS)
+                graph.core.serviceProbeController.reconcileRoutes()
+                if (automaticProbe?.isActive != true && graph.core.serviceProbeController.automaticDue(s)) {
+                    automaticProbe = launch { graph.core.serviceProbeController.automaticStep(s) }
+                }
                 recordUsage(s, meter)
                 // Журнал уникальных соединений (D-106) — и с закрытой вкладкой: раз в 10 с, пока он включён.
-                if (++ticks % ANALYZER_EVERY_TICKS == 0L && graph.core.analyzer.settings().let { it.enabled && it.keepUnique }) {
-                    graph.core.analyzer.poll(graph.owners)
+                if (++ticks % ANALYZER_EVERY_TICKS == 0L) {
+                    val core = graph.core
+                    val settings = core.analyzer.settings()
+                    val learning = settings.enabled && current?.viaRelay == false && core.serviceProfiles.learningRevision() != null
+                    if (learning) {
+                        val net = graph.networkCheck.observeNetwork()
+                        if (net.key != null) {
+                            // A restriction assessment may belong to a prior network.
+                            // Use the actual observed generation and unknown restriction.
+                            val context = NetworkContext(net.type, RestrictionClass.UNKNOWN)
+                            core.analyzer.poll(graph.owners) { snapshot ->
+                                serviceSampler.sample(snapshot, graph.owners, context, net.generation, ServiceExecutor.XRAY, Clock.MONOTONIC.nowMillis())
+                            }
+                        } else {
+                            serviceSampler.reset()
+                            if (settings.keepUnique) core.analyzer.poll(graph.owners)
+                        }
+                    } else {
+                        serviceSampler.reset()
+                        if (settings.enabled && settings.keepUnique) core.analyzer.poll(graph.owners)
+                    }
                 }
             }
         }
@@ -957,6 +1025,7 @@ class DesktopSession(
             }
         }
         val s = session ?: return@withContext
+        graph.core.serviceProbeController.unbind(s)
         s.stop()
         session = null
         withContext(Dispatchers.IO) {

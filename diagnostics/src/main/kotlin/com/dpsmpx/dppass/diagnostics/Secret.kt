@@ -1,5 +1,7 @@
 package com.dpsmpx.dppass.diagnostics
 
+import java.security.MessageDigest
+
 /**
  * Секретное значение: UUID, пароль, закрытый ключ, адрес подписки.
  *
@@ -11,6 +13,18 @@ package com.dpsmpx.dppass.diagnostics
  */
 class Secret(private val value: String) {
     fun reveal(): String = value
+
+    /** Compare UTF-8 credentials without exposing their bytes to the caller. */
+    fun matchesCredential(other: Secret): Boolean {
+        val first = value.encodeToByteArray()
+        val second = other.value.encodeToByteArray()
+        return try {
+            MessageDigest.isEqual(first, second)
+        } finally {
+            first.fill(0)
+            second.fill(0)
+        }
+    }
 
     val isEmpty: Boolean get() = value.isEmpty()
 

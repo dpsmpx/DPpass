@@ -3,11 +3,30 @@ on:
   pull_request:
     paths:
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/Dpts*.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/RootHotspotDiagnosticSlot.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/RootHotspot*Service*.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/RootHotspotService*Test.kt'
+      - 'app/src/main/AndroidManifest.xml'
+      - 'app/build.gradle.kts'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/RootHotspotDiagnosticsScreen.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/ShareScreen.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/PersonalVpn*.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PersonalVpn*.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/PersonalVpn*Test.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/ui/PersonalVpn*Test.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/AppGraph.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/RootHotspotDiagnosticSlotTest.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/BoundedDocumentRead.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ModelSnapshotFile.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PendingDocumentExport.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/MainActivity.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/Zapret2AutoTestScreen.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/DptsMediaFieldScreen.kt'
+      - 'app/src/robolectric/kotlin/com/dpsmpx/dppass/app/paths/DptsMediaFieldPathTest.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/ProtocolSupportScreen.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/AboutScreen.kt'
+      - 'engine/src/main/kotlin/com/dpsmpx/dppass/engine/ProtocolSupportCatalog.kt'
+      - 'engine/src/test/kotlin/com/dpsmpx/dppass/engine/ProtocolSupportCatalogTest.kt'
       - 'app/src/main/res/values*/strings.xml'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/Dpts*Test.kt'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/BoundedDocumentReadTest.kt'
@@ -31,16 +50,39 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - id: android-java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # Include this workflow to keep the Android cache distinct from
+          # JVM-only jobs; their smaller cache must not win the same key.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            gradle/libs.versions.toml
+            gradle/verification-metadata.xml
+            .github/workflows/dpts-workspace.yml
+      # A successful JVM job has the wrapper and most build-logic artifacts.
+      # Seed only an empty Android cache; setup-java saves its expanded
+      # cache on success using the separate Android key.
+      - name: Seed empty Android Gradle cache from JVM cache
+        if: steps.android-java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: setup-java-Linux-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            setup-java-Linux-x64-gradle-
       - name: Test DPTS compiler, evidence and public target validation
         run: >-
           bash tools/ci/gradle-resolution-retry.sh :engine:test
           --tests 'com.dpsmpx.dppass.engine.xray.Dpts*Test'
           --tests 'com.dpsmpx.dppass.engine.xray.Zapret2*Test'
+          --tests com.dpsmpx.dppass.engine.ProtocolSupportCatalogTest
       - name: Test bounded Android document reads and DPTS workspace
         run: >-
           bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest
@@ -48,3 +90,14 @@ jobs:
           --tests com.dpsmpx.dppass.app.BoundedDocumentReadTest
           --tests com.dpsmpx.dppass.app.ModelSnapshotFileTest
           --tests com.dpsmpx.dppass.app.PendingDocumentExportTest
+          --tests com.dpsmpx.dppass.app.RootHotspotDiagnosticSlotTest
+          --tests com.dpsmpx.dppass.app.RootHotspotServiceOwnerTest
+          --tests com.dpsmpx.dppass.app.RootHotspotServiceLaunchTest
+          --tests com.dpsmpx.dppass.app.RootHotspotServiceCoordinatorTest
+          --tests com.dpsmpx.dppass.app.RootHotspotServiceHealthTest
+          --tests com.dpsmpx.dppass.app.RootHotspotReadinessTest
+          --tests com.dpsmpx.dppass.app.RootHotspotWifiReadinessTest
+          --tests com.dpsmpx.dppass.app.StorageRecoveryGateTest
+          --tests com.dpsmpx.dppass.app.PersonalVpnRunOwnerTest
+          --tests com.dpsmpx.dppass.app.ui.PersonalVpnQrTest
+          --tests com.dpsmpx.dppass.app.ui.ScreenNamesTest

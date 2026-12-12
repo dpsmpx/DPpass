@@ -51,14 +51,31 @@ internal class RootSocketLifecycle(
 
     fun stop(): String = lifecycle.stop(cleanup())
 
+    fun startSupervised(
+        owner: RootOwnerIdentity, ipv6: Boolean, socket: RootHelperDeployment.Staged, epoch: RootSocketEpochSource?,
+    ): String {
+        require(socket.helper == RootPackagedHelper.SOCKET && port == 40530 && tcpPlanning == (epoch != null))
+        val args = listOf(
+            if (ipv6) "dual" else "ipv4", if (tcpPlanning) "auto" else "plain",
+            redirect.install(ipv6), redirect.remove(), lifecycle.finishSupervised(removeReceipts()),
+        ) + if (epoch != null) listOf(epoch.file.absolutePath, epoch.session, evidence4, evidence6) else emptyList()
+        val launch = socket.install(directory) + "\nexec " + quote(executable) + " supervise " + args.joinToString(" ", transform = ::quote)
+        return lifecycle.start(cleanup(), launch, owner, preservePreviousOwner = true)
+    }
+
+    fun supervisedHealthy(ipv6: Boolean): String = redirect.healthy(ipv6)
+
     fun alive(ipv6: Boolean): String = lifecycle.alive(lifecycle.watchdogHealthy(watchdog) + " && " + healthy(ipv6))
 
-    fun readEvidence(ipv6: Boolean): String = lifecycle.alive(
-        buildString {
+    fun readEvidence(ipv6: Boolean, supervised: Boolean = false): String {
+        val read = buildString {
             appendLine(readSnapshot(evidence4, 4))
             if (ipv6) appendLine(readSnapshot(evidence6, 6))
-        },
-    )
+        }
+        // The supervisor holds the lifecycle lock. The evidence parser still
+        // verifies the private session token and current network generation.
+        return if (supervised) read else lifecycle.alive(read)
+    }
 
     private fun readSnapshot(snapshot: String, family: Int): String {
         val path = quote(snapshot)
@@ -110,9 +127,11 @@ internal class RootSocketLifecycle(
         if (stopWatch) appendLine(RootPidfdCleanup.stopWatchdog(directory, watchdog, shell, requirePidfd = true))
         appendLine(RootPidfdCleanup.stopExecutable(directory, "pid", executable, requirePidfd = true))
         appendLine(RootPidfdCleanup.stopExecutable(directory, "pid6", executable, requirePidfd = true))
-        appendLine("rm -f ${quote(ready4)} ${quote(ready6)}")
-        appendLine("rm -f ${quote(evidence4)} ${quote(evidence6)} ${quote(directory)}/.root-socket-evidence-*")
+        appendLine(removeReceipts())
     }
+
+    private fun removeReceipts() = "rm -f ${quote(ready4)} ${quote(ready6)}\n" +
+        "rm -f ${quote(evidence4)} ${quote(evidence6)} ${quote(directory)}/.root-socket-evidence-*"
 
     companion object {
         /** Exact, bounded receipt. PID and generation are checked separately. */

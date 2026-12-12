@@ -16,8 +16,8 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Logger
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.engine.BackendBinding
 import com.dpsmpx.dppass.engine.BackendCompiler
-import com.dpsmpx.dppass.engine.CapabilityChecker
 import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.ProxyEngine
@@ -97,6 +97,7 @@ class ActivationService(
     performanceLog: Logger? = null,
     monotonic: Clock = Clock.MONOTONIC,
 ) {
+    private val backend = BackendBinding(compiler, engine)
     private val timing = ActivationTiming(performanceLog, monotonic)
     private val mutations = Mutex()
 
@@ -190,6 +191,40 @@ class ActivationService(
         return result
     }
 
+    /**
+     * Archive activation is intentionally more restrictive than normal
+     * activation: only an empty persisted state, no rejection history,
+     * no health/network check, no partial-success compensation.
+     * Caller holds the subscription mutations lock.
+     */
+    internal suspend fun restorePortable(
+        ir: ConfigIr,
+        source: String,
+        profileId: ProfileId?,
+        bookBytes: ByteArray,
+        relatedCommit: () -> Outcome<Unit>,
+    ): Outcome<ActivationRecord> = mutations.withLock {
+        val existing = store.loadForPortable()
+        if (existing is Outcome.Failure) return@withLock existing
+        if (existing.diagnostics.isNotEmpty() || existing.valueOrNull() != ActivationState.EMPTY ||
+            state != ActivationState.EMPTY
+        ) {
+            return@withLock Outcome.failure(DiagCode.ACTIVATION_REJECTED, "восстановление профилей требует пустой истории активации")
+        }
+        restored = true
+        unreadable = null
+        when (
+            val result = activateLocked(
+                ir, source, ActivationStore.checksumOf(ir), profileId,
+                relatedCommit = relatedCommit, relatedBookBytes = bookBytes,
+                portableRestore = true,
+            )
+        ) {
+            is ActivationResult.Activated -> Outcome.Success(result.record, result.diagnostics)
+            is ActivationResult.Rejected -> Outcome.Failure(result.diagnostics)
+        }
+    }
+
     private suspend fun activateLocked(
         ir: ConfigIr,
         source: String,
@@ -199,6 +234,7 @@ class ActivationService(
         preCheck: PreActivationCheck? = null,
         relatedCommit: (() -> Outcome<Unit>)? = null,
         relatedBookBytes: ByteArray? = null,
+        portableRestore: Boolean = false,
     ): ActivationResult {
         val pid = profileId ?: ir.profiles.firstOrNull()?.id
         val readable = timing.measure(ActivationTiming.Phase.READ_STATE) { ensureReadable() }
@@ -219,8 +255,10 @@ class ActivationService(
             )
             val top = Diagnostic.error(DiagCode.ACTIVATION_REJECTED, "конфигурация не активирована на шаге $step; действующая сохранена")
                 .copy(causes = diags.filter { it.isError })
-            timing.measure(ActivationTiming.Phase.REJECTION_HISTORY) {
-                commit(state.copy(history = trim(state.history + record), nextRevision = revision + 1))
+            if (!portableRestore) {
+                timing.measure(ActivationTiming.Phase.REJECTION_HISTORY) {
+                    commit(state.copy(history = trim(state.history + record), nextRevision = revision + 1))
+                }
             }
             return ActivationResult.Rejected(record, listOf(top) + restoreNotes + diags.filter { !it.isError })
         }
@@ -234,13 +272,13 @@ class ActivationService(
         }
         if (loadable is Outcome.Failure) return reject(ActivationStep.VALIDATION, loadable.diagnostics)
         val plan = CompilePlan(pid, withTun)
-        val caps = timing.measure(ActivationTiming.Phase.CAPABILITY) { CapabilityChecker.check(ir, compiler.capabilities, plan) }
+        val caps = timing.measure(ActivationTiming.Phase.CAPABILITY) { backend.check(ir, plan) }
         if (caps.any { it.isError }) return reject(ActivationStep.CAPABILITY, caps)
-        val compiled = when (val c = timing.measure(ActivationTiming.Phase.COMPILE) { compiler.compile(ir, plan) }) {
+        val compiled = when (val c = timing.measure(ActivationTiming.Phase.COMPILE) { backend.compile(ir, plan) }) {
             is Outcome.Failure -> return reject(ActivationStep.COMPILE, c.diagnostics)
             is Outcome.Success -> c
         }
-        val v = timing.measure(ActivationTiming.Phase.BACKEND_VALIDATION) { engine.validate(compiled.value) }
+        val v = timing.measure(ActivationTiming.Phase.BACKEND_VALIDATION) { backend.validate(compiled.value) }
         if (v is Outcome.Failure) return reject(ActivationStep.BACKEND_VALIDATION, v.diagnostics, compiled.value.checksum)
         // Находки проверки ядром (например, неполная проверка при работающем ядре, D-25) — не теряются.
         val notes = caps + compiled.diagnostics + v.diagnostics
@@ -261,7 +299,7 @@ class ActivationService(
             history = trim(state.history + listOfNotNull(superseded) + record),
             nextRevision = revision + 1,
         )
-        val saved = timing.measure(ActivationTiming.Phase.COMMIT) { commitWithRelated(next, relatedCommit, relatedBookBytes) }
+        val saved = timing.measure(ActivationTiming.Phase.COMMIT) { commitWithRelated(next, relatedCommit, relatedBookBytes, portableRestore) }
         if (saved is Outcome.Failure) {
             // Не удалось сохранить — значит, не активировано: состояние в памяти не меняется.
             return ActivationResult.Rejected(record.copy(status = ActivationStatus.REJECTED, failedStep = ActivationStep.COMMIT), saved.diagnostics)
@@ -311,14 +349,24 @@ class ActivationService(
      * prior persisted state (including an empty state and rollback target).
      * This is compensation, not a crash-atomic multi-key transaction.
      */
-    private fun commitWithRelated(next: ActivationState, related: (() -> Outcome<Unit>)?, bookBytes: ByteArray?): Outcome<Unit> {
+    private fun commitWithRelated(
+        next: ActivationState,
+        related: (() -> Outcome<Unit>)?,
+        bookBytes: ByteArray?,
+        strict: Boolean = false,
+    ): Outcome<Unit> {
         if (related == null) return commit(next)
         if (bookBytes == null) return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "нет снимка связанной записи")
         val prepared = store.prepareRelated(next, bookBytes)
         if (prepared is Outcome.Failure) return prepared
         val written = store.saveRelated(next)
         if (written is Outcome.Failure) {
-            store.recoverRelated()
+            val recovery = store.recoverRelated()
+            if (strict && recovery is Outcome.Failure) {
+                unreadable = recovery.diagnostics
+                restored = false
+                return Outcome.Failure(written.diagnostics + recovery.diagnostics)
+            }
             return written
         }
         val saved = try {
@@ -342,6 +390,13 @@ class ActivationService(
         }
         val restored = store.recoverRelated()
         if (restored is Outcome.Success) return saved
+        if (strict) {
+            // Neither side may be represented as successfully imported.
+            // Keep the journal; a subsequent restore must reconcile it.
+            unreadable = restored.diagnostics
+            this.restored = false
+            return Outcome.Failure(saved.diagnostics + restored.diagnostics)
+        }
         // Both writes failed: the first activation is still on disk.
         // Report the actual active configuration, never pretend it was restored.
         state = next
@@ -399,6 +454,20 @@ class ActivationStore(private val blobs: BlobStore, private val quarantine: Quar
             "history" to Json.arr(s.history.map(::record)),
         )
         return Json.write(doc, pretty = false).toByteArray(Charsets.UTF_8)
+    }
+
+    /** Read-only import admission: no quarantine, no implicit journal recovery. */
+    internal fun loadForPortable(): Outcome<ActivationState> {
+        val clear = journal.requireClear()
+        if (clear is Outcome.Failure) return clear
+        val bytes = blobs.read(KEY)
+        if (bytes is Outcome.Failure) return bytes
+        val raw = bytes.valueOrNull() ?: return Outcome.Success(ActivationState.EMPTY)
+        return try {
+            parse(raw.decodeToString(throwOnInvalidSequence = true))
+        } catch (_: Exception) {
+            Outcome.failure(DiagCode.STORAGE_CORRUPTED, "состояние активации не прошло проверку импорта")
+        }
     }
 
     fun load(): Outcome<ActivationState> {

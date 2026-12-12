@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import com.dpsmpx.dppass.connection.DPpassCore
+import com.dpsmpx.dppass.connection.PersonalVpnClientPairStore
+import com.dpsmpx.dppass.connection.PersonalVpnManagement
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe
@@ -48,6 +50,8 @@ object AppGraph {
         /** Приложение у соединения для анализатора (D-106). */
         val owners: AppOwners,
         internal val storageReset: StorageReset,
+        val personalVpn: PersonalVpnManagement,
+        val personalVpnClient: PersonalVpnClientPairStore,
     )
 
     @Volatile
@@ -100,10 +104,11 @@ object AppGraph {
         StartupPerformance.record(StartupPerformance.Phase.ENGINE_LOAD, engineStarted)
         val engine = XrayProxyEngine(runtime)
         val recovery = StorageReset(data, keys, Clock.SYSTEM, retireProvider = true)
+        val encrypted = EncryptingBlobStore(data, keys)
         val core = DPpassCore(
             compiler = XrayCompiler(geodata = geoCodes),
             engine = engine,
-            store = EncryptingBlobStore(data, keys),
+            store = encrypted,
             clock = Clock.SYSTEM,
             selfPackage = context.packageName,
             platform = PlatformTraits(supportsExcludeRoute = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU),
@@ -122,6 +127,8 @@ object AppGraph {
             geodataSummary,
             AppOwners(context.applicationContext),
             recovery,
+            PersonalVpnManagement(encrypted),
+            PersonalVpnClientPairStore(encrypted),
         ).also {
             StartupPerformance.record(StartupPerformance.Phase.GRAPH_BUILD, buildStarted)
         }

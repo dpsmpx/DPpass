@@ -11,10 +11,13 @@ import com.dpsmpx.dppass.engine.DesyncCounters
 import com.dpsmpx.dppass.engine.EngineConnection
 import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.InboundKind
+import com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector
 import com.dpsmpx.dppass.engine.RouteKind
+import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.engine.Zapret2Stages
+import com.dpsmpx.dppass.engine.v2fly.V2FlyCandidateConfig
 
 /**
  * Нативная граница ядра Xray (D-25): то, что умеет мост `libdppassxray`
@@ -37,8 +40,26 @@ interface XrayRuntime {
      */
     fun start(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): XrayResult
 
+    /** Personal direct start uses strict acknowledgement decoding on JNI. */
+    fun startPersonal(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector): XrayResult =
+        start(config, tunFd, tunMtu, protector)
+
+    /** Separate opt-in native entry. A legacy library must not use ordinary Start. */
+    fun startPersonalRelay(
+        config: ByteArray, tunFd: Int, tunMtu: Int, protector: PersonalVpnRelaySocketProtector,
+    ): XrayResult = XrayResult.Failed(XrayFailureKind.CONTRACT, "personal relay unavailable")
+
+    /** Explicit initial policy; legacy runtimes must refuse, never fall back to start(). */
+    fun startWithServiceAdmission(
+        config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?, policy: ByteArray,
+    ): XrayResult = XrayResult.Failed(XrayFailureKind.CONTRACT, "initial service firewall unavailable")
+
     /** Остановка; без запущенного ядра — [XrayResult.Ok]. */
     fun stop(): XrayResult
+
+    /** Native lifecycle evidence, not proof of remote payload delivery.
+     * Legacy/test runtimes may use their existing traffic-presence contract. */
+    fun personalRunning(): Boolean = traffic() != null
 
     /** Трафик исходящего `proxy` с запуска; `null` — ядро не запущено. */
     fun traffic(): TrafficStats?
@@ -49,6 +70,13 @@ interface XrayRuntime {
      * [timeoutMillis].
      */
     fun probeDns(target: String, timeoutMillis: Int): DnsProbeResult
+
+    /** Optional real service measurement; legacy backends return unavailable. */
+    fun serviceProbeToken(): Long = 0
+    fun setServiceRoute(token: Long, host: String, slot: Int, ttlMillis: Int): Boolean = false
+    fun clearServiceRoutes(token: Long): Boolean = false
+    fun measureServiceEndpoint(token: Long, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? = null
+    fun measureServiceCandidate(token: Long, slot: Int, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? = null
 
     /**
      * Замер через туннель (D-61): [pings] малых запросов к [target]
@@ -72,6 +100,9 @@ interface XrayRuntime {
 
     /** Снимок учёта соединений моста (D-106): работает и без запущенного ядра. */
     fun connections(): EngineConnections
+
+    /** Optional narrow new-flow policy, unavailable on legacy runtimes. */
+    fun setServiceAdmission(policy: ByteArray): XrayResult = XrayResult.Failed(XrayFailureKind.CONTRACT, "service firewall unavailable")
 
     /** Счётчики эксперимента с началом соединения (D-116): с запуска процесса. */
     fun desyncStats(): DesyncCounters = DesyncCounters(0, 0)
@@ -168,6 +199,9 @@ enum class XrayFailureKind(val code: Int) {
 
     /** Нарушен договор вызова: fd, MTU, защитник, каталог геоданных, код или адрес сопоставления. */
     CONTRACT(4),
+
+    /** Native cleanup was not confirmed; the process must remain quarantined. */
+    CLEANUP(6),
     ;
 
     companion object {
@@ -194,6 +228,31 @@ internal object XrayJni {
 
     @JvmStatic external fun nativeStart(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): ByteArray
 
+    @JvmStatic external fun nativeStartPersonalRelay(
+        config: ByteArray, tunFd: Int, tunMtu: Int, protector: PersonalVpnRelaySocketProtector, relayPort: Int,
+    ): ByteArray
+
+    @JvmStatic external fun nativeStartWithServiceAdmission(
+        config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?, policy: ByteArray,
+    ): ByteArray
+
+    @JvmStatic external fun nativeStartVerifiedWorker(
+        config: ByteArray, payload: ByteArray, executable: ByteArray, digest: ByteArray,
+        tunFd: Int, tunMtu: Int, protector: SocketProtector,
+    ): ByteArray
+
+    @JvmStatic external fun nativePersonalVpnStart(
+        payload: ByteArray, executable: ByteArray, digest: ByteArray, protector: SocketProtector,
+    ): ByteArray
+
+    @JvmStatic external fun nativePersonalVpnSnapshot(): ByteArray?
+
+    @JvmStatic external fun nativePersonalVpnRunning(): Boolean
+
+    @JvmStatic external fun nativePersonalVpnStop(): ByteArray
+
+    @JvmStatic external fun nativeRunning(): Boolean
+
     @JvmStatic external fun nativeStop(): ByteArray
 
     @JvmStatic external fun nativeTraffic(): LongArray?
@@ -204,6 +263,16 @@ internal object XrayJni {
 
     @JvmStatic external fun nativeProbeDns(target: ByteArray, timeoutMillis: Int): ByteArray
 
+    @JvmStatic external fun nativeServiceProbeToken(): Long
+
+    @JvmStatic external fun nativeServiceProbe(token: Long, host: ByteArray, maxBytes: Int, timeoutMillis: Int): ByteArray
+
+    @JvmStatic external fun nativeSetServiceRoute(token: Long, host: ByteArray, slot: Int, ttlMillis: Int): ByteArray
+
+    @JvmStatic external fun nativeClearServiceRoutes(token: Long): ByteArray
+
+    @JvmStatic external fun nativeServiceCandidateProbe(token: Long, slot: Int, host: ByteArray, maxBytes: Int, timeoutMillis: Int): ByteArray
+
     @JvmStatic external fun nativeSpeedTest(target: ByteArray, pings: Int, maxBytes: Long, maxTimeMillis: Int, timeoutMillis: Int): ByteArray
 
     @JvmStatic external fun nativeGeoMatch(kind: Int, code: ByteArray, value: ByteArray): ByteArray
@@ -212,10 +281,14 @@ internal object XrayJni {
 
     @JvmStatic external fun nativeConnections(): ByteArray
 
+    @JvmStatic external fun nativeSetServiceAdmission(policy: ByteArray): ByteArray
+
     @JvmStatic external fun nativeDesyncStats(): LongArray?
 
     /** Versioned aggregate socket-phase counters, no destinations. */
     @JvmStatic external fun nativeZapret2Stages(): ByteArray
+
+    @JvmStatic external fun nativeLocalAutoStatus(): ByteArray
 
     /** One user-triggered Google HTTPS GET through the requested test outbound. */
     @JvmStatic external fun nativeProbeZapret2Google(strategy: ByteArray, targetID: ByteArray, timeoutMillis: Int): ByteArray
@@ -296,7 +369,7 @@ internal object XrayJni {
     /** Смысл тега исходящего — по тегам компилятора ([XrayBackend]). */
     fun routeKind(tag: String): RouteKind = when (tag) {
         "" -> RouteKind.NONE
-        XrayBackend.TAG_PROXY -> RouteKind.PROXY
+        XrayBackend.TAG_PROXY, "dppass:service-probe:0", "dppass:service-probe:1", "dppass:service-probe:2", "dppass:service-probe:3" -> RouteKind.PROXY
         XrayBackend.TAG_DIRECT, XrayBackend.TAG_DIRECT_SHARE, XrayBackend.TAG_DIRECT_SPLIT -> RouteKind.DIRECT
         XrayBackend.TAG_BLOCK -> RouteKind.BLOCK
         XrayBackend.TAG_DNS_OUT -> RouteKind.DNS
@@ -319,6 +392,17 @@ internal object XrayJni {
             else -> XrayResult.Failed(XrayFailureKind.CONTRACT, "ответ сопоставления не по договору: ${answer.size} байт")
         }
         XrayResult.Partial -> XrayResult.Failed(XrayFailureKind.CONTRACT, "ответ сопоставления со статусом неполной проверки")
+    }
+
+    /** Strict fixed-width success only. No raw target or error text. */
+    fun decodeServiceProbe(answer: ByteArray, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? {
+        if (answer.size != 9 || answer[0] != 0.toByte()) return null
+        val buf = java.nio.ByteBuffer.wrap(answer)
+        buf.get()
+        val elapsed = buf.getInt()
+        val bytes = buf.getInt()
+        if (elapsed !in 1..timeoutMillis || bytes !in 1..maxBytes) return null
+        return ServiceEndpointMeasurement(elapsed.toLong(), bytes)
     }
 
     /** Ответ пробы: исход, по 4 байта (старшим вперёд) время в мс и пришедшие байты, текст. */
@@ -360,6 +444,17 @@ internal object XrayJni {
         }
     }
 
+    /** Unknown or truncated acknowledgement cannot prove absence of ownership. */
+    fun decodePersonalStart(answer: ByteArray): XrayResult {
+        val status = answer.firstOrNull()?.toInt()
+        if (status == null || (status != STATUS_OK && status != STATUS_PARTIAL && XrayFailureKind.of(status) == null) ||
+            (status == STATUS_OK && answer.size != 1)
+        ) {
+            return XrayResult.Failed(XrayFailureKind.CLEANUP, "неизвестное подтверждение запуска личного VPN")
+        }
+        return decode(answer)
+    }
+
     private const val STATUS_OK = 0
     private const val STATUS_PARTIAL = 5
     private const val PROBE_HEADER = 9
@@ -383,12 +478,92 @@ class JniXrayRuntime private constructor() : XrayRuntime {
     override fun start(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): XrayResult =
         XrayJni.decode(XrayJni.nativeStart(config, tunFd, tunMtu, protector))
 
+    override fun startPersonal(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector): XrayResult =
+        XrayJni.decodePersonalStart(XrayJni.nativeStart(config, tunFd, tunMtu, protector))
+
+    override fun startPersonalRelay(
+        config: ByteArray, tunFd: Int, tunMtu: Int, protector: PersonalVpnRelaySocketProtector,
+    ): XrayResult = try {
+        XrayJni.decodePersonalStart(XrayJni.nativeStartPersonalRelay(config, tunFd, tunMtu, protector, protector.relayPort))
+    } catch (_: UnsatisfiedLinkError) {
+        XrayResult.Failed(XrayFailureKind.CONTRACT, "personal relay unavailable")
+    }
+
+    override fun startWithServiceAdmission(
+        config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?, policy: ByteArray,
+    ): XrayResult = try {
+        XrayJni.decode(XrayJni.nativeStartWithServiceAdmission(config, tunFd, tunMtu, protector, policy))
+    } catch (_: UnsatisfiedLinkError) {
+        XrayResult.Failed(XrayFailureKind.CONTRACT, "initial service firewall unavailable")
+    }
+
+    /**
+     * Internal experimental entry point. The platform supplies an absolute
+     * path and SHA-256 from the trusted artifact manifest, not from IR.
+     * The native bridge independently verifies the file before exec.
+     */
+    internal fun startV2FlyCandidate(
+        config: V2FlyCandidateConfig,
+        executable: String,
+        digest: ByteArray,
+        tunFd: Int,
+        tunMtu: Int,
+        protector: SocketProtector,
+    ): XrayResult {
+        val bridge = config.bridgePayloadForEngine().encodeToByteArray()
+        val worker = config.workerPayloadForEngine().encodeToByteArray()
+        return try {
+            XrayJni.decode(
+                XrayJni.nativeStartVerifiedWorker(
+                    bridge, worker, executable.encodeToByteArray(), digest, tunFd, tunMtu, protector,
+                ),
+            )
+        } finally {
+            bridge.fill(0)
+            worker.fill(0)
+        }
+    }
+
+    internal fun candidateRunning(): Boolean = XrayJni.nativeRunning()
+
+    override fun personalRunning(): Boolean = XrayJni.nativeRunning()
+
     override fun stop(): XrayResult = XrayJni.decode(XrayJni.nativeStop())
 
     override fun traffic(): TrafficStats? = XrayJni.nativeTraffic()?.let { TrafficStats(uplinkBytes = it[0], downlinkBytes = it[1]) }
 
     override fun probeDns(target: String, timeoutMillis: Int): DnsProbeResult =
         XrayJni.decodeProbe(XrayJni.nativeProbeDns(target.encodeToByteArray(), timeoutMillis))
+
+    override fun serviceProbeToken(): Long = try {
+        XrayJni.nativeServiceProbeToken().coerceAtLeast(0)
+    } catch (_: UnsatisfiedLinkError) {
+        0
+    }
+
+    override fun measureServiceEndpoint(token: Long, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? = try {
+        XrayJni.decodeServiceProbe(XrayJni.nativeServiceProbe(token, host.encodeToByteArray(), maxBytes, timeoutMillis), maxBytes, timeoutMillis)
+    } catch (_: UnsatisfiedLinkError) {
+        null
+    }
+
+    override fun setServiceRoute(token: Long, host: String, slot: Int, ttlMillis: Int): Boolean = try {
+        XrayJni.decode(XrayJni.nativeSetServiceRoute(token, host.encodeToByteArray(), slot, ttlMillis)) == XrayResult.Ok
+    } catch (_: UnsatisfiedLinkError) {
+        false
+    }
+
+    override fun clearServiceRoutes(token: Long): Boolean = try {
+        XrayJni.decode(XrayJni.nativeClearServiceRoutes(token)) == XrayResult.Ok
+    } catch (_: UnsatisfiedLinkError) {
+        false
+    }
+
+    override fun measureServiceCandidate(token: Long, slot: Int, host: String, maxBytes: Int, timeoutMillis: Int): ServiceEndpointMeasurement? = try {
+        XrayJni.decodeServiceProbe(XrayJni.nativeServiceCandidateProbe(token, slot, host.encodeToByteArray(), maxBytes, timeoutMillis), maxBytes, timeoutMillis)
+    } catch (_: UnsatisfiedLinkError) {
+        null
+    }
 
     override fun speedTest(target: String, pings: Int, maxBytes: Long, maxTimeMillis: Int, timeoutMillis: Int): SpeedProbeResult =
         XrayJni.decodeSpeed(XrayJni.nativeSpeedTest(target.encodeToByteArray(), pings, maxBytes, maxTimeMillis, timeoutMillis))
@@ -399,6 +574,12 @@ class JniXrayRuntime private constructor() : XrayRuntime {
     override fun setConnectionTracking(on: Boolean): Unit = XrayJni.nativeConnTracking(on)
 
     override fun connections(): EngineConnections = XrayJni.decodeConnections(XrayJni.nativeConnections())
+
+    override fun setServiceAdmission(policy: ByteArray): XrayResult = try {
+        XrayJni.decode(XrayJni.nativeSetServiceAdmission(policy))
+    } catch (_: UnsatisfiedLinkError) {
+        XrayResult.Failed(XrayFailureKind.CONTRACT, "service firewall unavailable")
+    }
 
     override fun desyncStats(): DesyncCounters = XrayJni.nativeDesyncStats()?.let { DesyncCounters(it[0], it[1]) } ?: DesyncCounters(0, 0)
 
@@ -434,6 +615,9 @@ class JniXrayRuntime private constructor() : XrayRuntime {
         /** Snapshot for an optional one-button report; no destination metadata. */
         fun snapshotZapret2Stages(): Zapret2Stages? =
             Zapret2Stages.fromWire(XrayJni.nativeZapret2Stages())
+
+        /** Read-only synthetic IDs and transport observation counts. */
+        fun snapshotLocalAuto(): ByteArray = XrayJni.nativeLocalAutoStatus()
 
         /** Update selected domain overrides without reconnecting active TCP sessions. */
         fun configureZapret2AdaptiveHosts(hostsText: String): XrayResult =

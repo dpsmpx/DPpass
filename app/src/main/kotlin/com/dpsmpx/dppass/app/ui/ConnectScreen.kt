@@ -6,7 +6,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.DPpassVpnService
+import com.dpsmpx.dppass.app.LocalAutoExecutor
 import com.dpsmpx.dppass.app.MainActivity
+import com.dpsmpx.dppass.app.PersonalCleanup
 import com.dpsmpx.dppass.app.ServerOffer
 import com.dpsmpx.dppass.app.Traffic
 import com.dpsmpx.dppass.app.TunnelState
@@ -308,7 +310,7 @@ class ConnectScreen(host: Host) : Screen(host) {
             Ui.text(
                 context, R.style.Text_DPpass_Caption,
                 if (localMode) {
-                    context.getString(LocalBackendChoice.label(context, host.prefs.zapret2Backend))
+                    context.getString(LocalBackendChoice.label(host.prefs.zapret2Backend))
                 } else {
                     context.getString(R.string.path_provider_explained)
                 },
@@ -323,6 +325,34 @@ class ConnectScreen(host: Host) : Screen(host) {
             },
             Ui.matchWidth(),
         )
+        val activeConnection = status as? TunnelStatus.Connected
+        val running = activeConnection?.localBackend
+        if (localMode || running != null) {
+            if (activeConnection != null && running != null) {
+                pathPicker.addView(
+                    Ui.text(
+                        context, R.style.Text_DPpass_Caption,
+                        context.getString(R.string.local_auto_active_executor, context.getString(LocalBackendChoice.label(running))),
+                    ),
+                    Ui.matchWidth(),
+                )
+                if (LocalAutoExecutor.of(running) != null) {
+                    pathPicker.addView(
+                        Ui.text(
+                            context, R.style.Text_DPpass_Caption,
+                            LocalAutoPresentation.observations(context, TunnelState.localAutoFor(activeConnection)),
+                        ),
+                        Ui.matchWidth(),
+                    )
+                }
+            }
+            pathPicker.addView(
+                Ui.button(context, R.string.zapret2_autotest_title, Ui.Style.TEXT, R.drawable.ic_speed).apply {
+                    setOnClickListener { host.push(Zapret2AutoTestScreen(host)) }
+                },
+                Ui.matchWidth(),
+            )
+        }
         val canConnect = localMode || hasServers || serverlessReady
 
         source.text = if (localMode) {
@@ -350,8 +380,22 @@ class ConnectScreen(host: Host) : Screen(host) {
                 else -> PowerButton.Mode.OFF
             },
         )
-        power.contentDescription = context.getString(if (status.busy) R.string.action_disconnect else R.string.action_connect)
-        power.setOnClickListener { if (TunnelState.status.value.busy) host.disconnect() else host.connect() }
+        val cleanup = (status as? TunnelStatus.Failed)?.personalCleanup ?: PersonalCleanup.NONE
+        power.isEnabled = cleanup != PersonalCleanup.RESTART_REQUIRED
+        power.contentDescription = context.getString(
+            when {
+                cleanup == PersonalCleanup.RESTART_REQUIRED -> R.string.personal_vpn_client_cleanup_pending
+                cleanup == PersonalCleanup.RETRY -> R.string.personal_vpn_client_retry_stop
+                status.busy -> R.string.action_disconnect
+                else -> R.string.action_connect
+            },
+        )
+        power.setOnClickListener {
+            val current = TunnelState.status.value
+            if ((current as? TunnelStatus.Failed)?.personalCleanup != PersonalCleanup.RESTART_REQUIRED) {
+                if (current.busy) host.disconnect() else host.connect()
+            }
+        }
 
         title.setText(
             when (status) {
@@ -359,7 +403,11 @@ class ConnectScreen(host: Host) : Screen(host) {
                 is TunnelStatus.Connecting -> R.string.status_connecting
                 is TunnelStatus.Connected -> R.string.status_connected
                 TunnelStatus.Stopping -> R.string.status_stopping
-                is TunnelStatus.Failed -> if (status.trafficBlocked) R.string.status_blocked else R.string.status_failed
+                is TunnelStatus.Failed -> when {
+                    status.personalCleanup != PersonalCleanup.NONE -> R.string.personal_vpn_client_cleanup_pending
+                    status.trafficBlocked -> R.string.status_blocked
+                    else -> R.string.status_failed
+                }
             },
         )
         title.setTextColor(context.getColor(if (status is TunnelStatus.Connected) R.color.primary else R.color.text))
@@ -397,7 +445,13 @@ class ConnectScreen(host: Host) : Screen(host) {
         if (status is TunnelStatus.Failed) {
             failureTitle.setText(Ui.kind(status.reason.kind))
             failureText.text = if (status.trafficBlocked) context.getString(R.string.vpn_failed_blocked, status.reason.message) else status.reason.message
-            failureOffer.visibility = if (LocalProxyOffer.applies(status.reason, withoutVpn != null)) View.VISIBLE else View.GONE
+            failureOffer.visibility = if (status.personalCleanup == PersonalCleanup.NONE &&
+                LocalProxyOffer.applies(status.reason, withoutVpn != null)
+            ) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
             failureCard.visibility = View.VISIBLE
         } else {
             failureCard.visibility = View.GONE

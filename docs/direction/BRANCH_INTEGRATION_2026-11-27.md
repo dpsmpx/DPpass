@@ -29,3 +29,43 @@ The four recovered research files are historical source records, not assertions 
 ## Release gates
 
 The new hotspot branch had no GitHub Actions run at the inspected head. Run existing PR and Android checks on the combined development branch. Keep D-120 disabled by default and retain ordinary D-51 sharing. Do not claim guest VPN, full upstream DPI integration, cross-device ROOT compatibility, or general leak prevention solely from host tests. Physical validation of guest routing, offload, DNS, IPv6, service loss, normal phone traffic, subscription and signed upgrade remains outstanding.
+
+## Follow-up integration — 2026-12-08 (PR #201)
+
+Source: feat/b3-initial-service-admission at c5788bddd6382e22b4d4b7dc5727d52340f11cde.
+Integration baseline: fa51cebdc8218d33b904bfa2ba02e035a7d0cbac. All 20 changed paths were reviewed:
+18 implementation/test/resource paths and two design documents.
+The original ShareScreen changes are retained in RootHotspotDiagnosticsScreen;
+the current ShareScreen is not overwritten. All added implementation lines
+are present after whitespace normalization except two deliberate reconciliations:
+the automatic route requires all ten verified attempts in the current cycle;
+automatic_adaptation is encoded only for local v4, not the portable v3
+projection. The original source documents are reconciled into the current
+roadmap and service adaptation specification. The source branch is retained.
+A two-parent integration commit records ancestry, with the current
+implementation tree preserved except these documentation updates.
+This does not merge or publish main. Full hostcheck and physical gates remain.
+
+## Follow-up integration — 2026-12-10 (PR #200)
+
+Baseline: 24b1d83685f9f8ad82fde0e3cbc449a4d3d122a7. Source: ci/dp-windows at 00331497981034fec9b291e9f8a059e61c341722,
+34 source-only commits, 73 changed paths. All nine other open PR heads
+(#191–199) are ancestors of the baseline. Inventory: 225 branches, 205 unique
+HEADs; 177 branch refs verified in first 1500 ancestry commits, remaining refs
+compared individually. Six independent artifact-only branches retain their
+original histories. Earlier diverged experimental/release refs remain subject
+to the dispositions above; no blind merge or version rollback.
+
+Windows parallel line: 66 non-overlapping paths incorporated by exact blob,
+two already identical, four overlapping paths reconciled using exact diff
+hunks (Desktop profiles dialog, field acceptance, roadmap and routing test).
+PersonalVpnStun retains the current API-26-compatible Buffer.position path
+rather than restoring an alternate skip implementation. Roadmap retains both
+B5 tracks and prior B5.42–44 changes. New DP workflow remains read-only and
+push-only on ci/dp-windows; no personal runner activation via PR. Maintenance
+ktlint branch is not merged: its temporary workflow is not part of the
+approved build, and current formatter evidence remains the gate.
+
+Current CI baseline: 9/10 PASS; full-hostcheck pending at inspection.
+Combined source awaits full CI; no main merge, release publication or
+physical acceptance is claimed. Preserve branches and open PRs until verified.

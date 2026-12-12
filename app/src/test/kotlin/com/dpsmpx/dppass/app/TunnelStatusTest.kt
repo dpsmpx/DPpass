@@ -6,6 +6,8 @@ import com.dpsmpx.dppass.diagnostics.Diagnostic
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Состояние туннеля для интерфейса (D-34). */
@@ -17,6 +19,23 @@ class TunnelStatusTest {
         assertFalse(TunnelStatus.Idle.busy)
         assertFalse(TunnelStatus.Stopping.busy)
         assertFalse(TunnelStatus.Failed(Diagnostic.error(DiagCode.ATTEMPTS_EXHAUSTED, "нет")).busy)
+    }
+
+    @Test
+    fun personalClientControlsRequireIdleAndAllowExplicitStopAfterFailure() {
+        val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test")
+        val expected = listOf(
+            TunnelStatus.Idle to PersonalVpnClientControls(true, false),
+            TunnelStatus.Connecting(null) to PersonalVpnClientControls(false, true),
+            TunnelStatus.Connected(ProfileId("a"), "DIRECT", 0) to PersonalVpnClientControls(false, true),
+            TunnelStatus.Connected(ProfileId("a"), "RELAY", 0) to PersonalVpnClientControls(false, true),
+            TunnelStatus.Stopping to PersonalVpnClientControls(false, false),
+            TunnelStatus.Failed(reason) to PersonalVpnClientControls(false, true),
+            TunnelStatus.Failed(reason, trafficBlocked = true) to PersonalVpnClientControls(false, true),
+        )
+        expected.forEach { (status, controls) ->
+            assertEquals(controls, PersonalVpnClientControls.forStatus(status))
+        }
     }
 
     @Test
@@ -68,6 +87,224 @@ class TunnelStatusTest {
         TunnelState.set(TunnelStatus.Idle)
         assertEquals(TunnelStatus.Idle, TunnelState.status.value)
     }
+
+    @Test
+    fun personalConnectedRequiresConnecting() {
+        try {
+            TunnelState.set(TunnelStatus.Idle)
+            assertNull(TunnelState.publishPersonalConnected(TunnelState.snapshot(), connected()))
+            TunnelState.set(TunnelStatus.Connecting(null))
+            assertNotNull(TunnelState.publishPersonalConnected(TunnelState.snapshot(), connected()))
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun personalConnectedRejectsEqualReplacement() {
+        try {
+            TunnelState.set(TunnelStatus.Connecting(null))
+            val old = TunnelState.snapshot()
+            TunnelState.set(TunnelStatus.Connecting(null))
+            assertNull(TunnelState.publishPersonalConnected(old, connected()))
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun personalConnectedCannotOverwriteStop() {
+        try {
+            TunnelState.set(TunnelStatus.Connecting(null))
+            val old = TunnelState.snapshot()
+            TunnelState.set(TunnelStatus.Stopping)
+            assertNull(TunnelState.publishPersonalConnected(old, connected()))
+            assertEquals(TunnelStatus.Stopping, TunnelState.status.value)
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun personalRecoveryWithdrawsTrafficBeforeStop() {
+        try {
+            val old = personalConnected()
+            assertTrue(TunnelState.personalTraffic(old, sample))
+            val next = assertNotNull(TunnelState.beginPersonalRecovery(old, TunnelStatus.Connecting("recovery")))
+            assertEquals(TunnelStatus.Connecting("recovery"), next.status)
+            assertEquals(Traffic.ZERO, TunnelState.traffic.value)
+            assertFalse(TunnelState.personalTraffic(old, sample))
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun personalRecoveryIsSingleUse() {
+        try {
+            val old = personalConnected()
+            assertNotNull(TunnelState.beginPersonalRecovery(old, TunnelStatus.Connecting(null)))
+            assertNull(TunnelState.beginPersonalRecovery(old, TunnelStatus.Connecting(null)))
+            assertNull(TunnelState.beginPersonalRecovery(TunnelState.snapshot(), TunnelStatus.Connecting(null)))
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun personalRecoveryCannotOverwriteStop() {
+        try {
+            val old = personalConnected()
+            TunnelState.set(TunnelStatus.Stopping)
+            assertNull(TunnelState.beginPersonalRecovery(old, TunnelStatus.Connecting(null)))
+            assertEquals(TunnelStatus.Stopping, TunnelState.status.value)
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun personalTrafficRejectsOldEqualConnectedStatus() {
+        try {
+            val old = personalConnected()
+            val next = personalConnected()
+            assertEquals(old.status, next.status)
+            assertTrue(TunnelState.personalTraffic(next, sample))
+            assertFalse(TunnelState.personalTraffic(old, Traffic.ZERO))
+            assertEquals(sample, TunnelState.traffic.value)
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun personalTrafficCannotReviveAfterStop() {
+        try {
+            val old = personalConnected()
+            TunnelState.set(TunnelStatus.Stopping)
+            assertFalse(TunnelState.personalTraffic(old, sample))
+            assertEquals(Traffic.ZERO, TunnelState.traffic.value)
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun personalFailureClearsTrafficEvenWhenTunRemains() {
+        try {
+            val old = personalConnected()
+            assertTrue(TunnelState.personalTraffic(old, sample))
+            val failed = TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test"), trafficBlocked = true)
+            assertTrue(TunnelState.failPersonal(old, failed))
+            assertEquals(failed, TunnelState.status.value)
+            assertEquals(Traffic.ZERO, TunnelState.traffic.value)
+            assertFalse(TunnelState.personalTraffic(old, sample))
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun personalFailureCannotOverwriteStopOrIdle() {
+        try {
+            val old = personalConnected()
+            val failed = TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test"))
+            TunnelState.set(TunnelStatus.Stopping)
+            assertFalse(TunnelState.failPersonal(old, failed))
+            assertFalse(TunnelState.failPersonal(TunnelState.snapshot(), failed))
+            TunnelState.set(TunnelStatus.Idle)
+            assertFalse(TunnelState.failPersonal(TunnelState.snapshot(), failed))
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun personalCleanupEvidenceDistinguishesRetryFromPermanentFailure() {
+        assertEquals(PersonalCleanup.NONE, personalCleanupState(false, false, false))
+        assertEquals(PersonalCleanup.RETRY, personalCleanupState(true, false, false))
+        assertEquals(PersonalCleanup.RETRY, personalCleanupState(false, false, true))
+        assertEquals(PersonalCleanup.RESTART_REQUIRED, personalCleanupState(false, true, false))
+        assertEquals(PersonalCleanup.RESTART_REQUIRED, personalCleanupState(true, true, true))
+    }
+
+    @Test
+    fun personalRetryIsBusyWithoutClaimingTrafficBlocked() {
+        val status = TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test"), personalCleanup = PersonalCleanup.RETRY)
+        assertTrue(status.busy)
+        assertFalse(status.trafficBlocked)
+        assertEquals(PersonalVpnClientControls(false, true), PersonalVpnClientControls.forStatus(status))
+    }
+
+    @Test
+    fun permanentPersonalCleanupDisablesBothConnectAndDisconnect() {
+        val status = TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test"), personalCleanup = PersonalCleanup.RESTART_REQUIRED)
+        assertTrue(status.busy)
+        assertEquals(PersonalVpnClientControls(false, false), PersonalVpnClientControls.forStatus(status))
+    }
+
+    @Test
+    fun unrelatedDestructionCannotClearPersonalCleanup() {
+        val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test")
+        val status = TunnelStatus.Failed(reason, personalCleanup = PersonalCleanup.RETRY)
+        assertEquals(status, statusAfterServiceDestruction(status, true, false, reason))
+    }
+
+    @Test
+    fun terminalFailureWithdrawsTrafficBeforeNativeStop() {
+        try {
+            val connected = personalConnected()
+            assertTrue(TunnelState.personalTraffic(connected, sample))
+            val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test")
+            val pending = TunnelStatus.Failed(reason, trafficBlocked = true, personalCleanup = PersonalCleanup.RETRY)
+            val token = assertNotNull(TunnelState.beginPersonalFailure(connected, pending))
+            assertEquals(Traffic.ZERO, TunnelState.traffic.value)
+            assertFalse(TunnelState.personalTraffic(connected, sample))
+            val finished = pending.copy(personalCleanup = PersonalCleanup.NONE)
+            assertTrue(TunnelState.finishPersonalFailure(token, finished))
+            assertEquals(finished, TunnelState.status.value)
+            assertFalse(TunnelState.finishPersonalFailure(token, pending))
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun terminalFailureCompletionCannotOverwriteExplicitStop() {
+        try {
+            val connected = personalConnected()
+            val failed = TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test"), personalCleanup = PersonalCleanup.RETRY)
+            val token = assertNotNull(TunnelState.beginPersonalFailure(connected, failed))
+            TunnelState.set(TunnelStatus.Stopping)
+            assertFalse(TunnelState.finishPersonalFailure(token, failed))
+            assertEquals(TunnelStatus.Stopping, TunnelState.status.value)
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun terminalFailureCannotOverwriteEqualReplacement() {
+        try {
+            val connected = personalConnected()
+            val failed = TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test"), personalCleanup = PersonalCleanup.RETRY)
+            val token = assertNotNull(TunnelState.beginPersonalFailure(connected, failed))
+            TunnelState.set(failed.copy())
+            assertFalse(TunnelState.finishPersonalFailure(token, failed.copy(personalCleanup = PersonalCleanup.NONE)))
+            assertEquals(failed, TunnelState.status.value)
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    private fun connected() = TunnelStatus.Connected(ProfileId("personal"), "DIRECT", 0)
+
+    private fun personalConnected(): TunnelState.StatusSnapshot {
+        TunnelState.set(TunnelStatus.Connecting(null))
+        return assertNotNull(TunnelState.publishPersonalConnected(TunnelState.snapshot(), connected()))
+    }
+
+    private val sample = Traffic(1, 2, 3, 4)
 }
 
 /** Скорость по счётчикам ядра (D-40). */

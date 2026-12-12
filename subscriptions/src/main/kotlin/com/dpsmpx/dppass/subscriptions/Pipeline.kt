@@ -1,11 +1,17 @@
 package com.dpsmpx.dppass.subscriptions
 
+import com.dpsmpx.dppass.config.ConfigFormat
 import com.dpsmpx.dppass.config.ConfigLimits
 import com.dpsmpx.dppass.config.ConfigLoader
 import com.dpsmpx.dppass.config.ConfigValidator
 import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.core.Checksums
 import com.dpsmpx.dppass.core.Clock
+import com.dpsmpx.dppass.core.Json
+import com.dpsmpx.dppass.core.JsonArray
+import com.dpsmpx.dppass.core.JsonObject
+import com.dpsmpx.dppass.core.JsonParseException
+import com.dpsmpx.dppass.core.JsonString
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
@@ -50,28 +56,95 @@ data class DecodedPayload(
  */
 object PayloadDecoder {
     fun decode(bytes: ByteArray, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
-        val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF").trim()
+        val raw = strictUtf8(bytes) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "некорректный UTF-8 подписки")
+        val text = raw.removePrefix("\uFEFF").trim()
         if (text.isEmpty()) return Outcome.failure(DiagCode.SUBSCRIPTION_EMPTY, "подписка пуста")
-        if (text.startsWith("{")) return native(text)
-        if (looksLikeLinkList(text)) return links(text, idPrefix, maxEntries)
+        recognized(text, idPrefix, maxEntries)?.let { return it }
         val decoded = base64(text) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "формат подписки не распознан")
-        if (looksLikeLinkList(decoded)) return links(decoded, idPrefix, maxEntries)
-        return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "после base64 — не список ссылок")
+        val unwrapped = decoded.removePrefix("\uFEFF").trim()
+        return recognized(unwrapped, idPrefix, maxEntries)
+            ?: Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "после base64 — неизвестный формат")
     }
 
-    private fun native(text: String): Outcome<DecodedPayload> = when (val r = ConfigLoader().load(text)) {
+    /** Same recognition order for plain and once-decoded input; no format fallback after a recognized failure. */
+    private fun recognized(text: String, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload>? = when {
+        WireGuardImport.looksLike(text) -> WireGuardImport.conf(text, idPrefix, maxEntries)
+        OpenVpnRecognition.looksLike(text) ->
+            Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "OpenVPN OVPN распознан, но сетевой бэкенд пока не реализован")
+        ClashYaml.looksLikeFlow(text) -> ClashYaml.decode(text, idPrefix, maxEntries)
+        ClashYaml.hasUnmarkedCollectionRoot(text) -> document(text, idPrefix, maxEntries)
+        looksLikeLinkList(text) -> links(text, idPrefix, maxEntries)
+        ClashYaml.looksLike(text) -> ClashYaml.decode(text, idPrefix, maxEntries)
+        else -> null
+    }
+
+    private fun document(text: String, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
+        if (text.toByteArray(Charsets.UTF_8).size > ConfigLimits().maxBytes) {
+            return Outcome.failure(DiagCode.SUBSCRIPTION_TOO_LARGE, "документ подписки превышает предел размера")
+        }
+        val root = try {
+            Json.parse(text, ConfigLimits().maxDepth)
+        } catch (_: JsonParseException) {
+            null
+        } ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "некорректный JSON подписки")
+        if (root is JsonArray) return ExternalOutbounds.decodeArray(root, idPrefix, maxEntries)
+        if (root !is JsonObject) return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "ожидался JSON-объект или массив")
+        if (root["format"] == JsonString(ConfigFormat.MARKER)) return native(text, maxEntries)
+        if (ExternalOutbounds.hasMixedDocumentKinds(root)) {
+            return Outcome.failure(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "смешаны несовместимые форматы внешнего документа")
+        }
+        if (Sip008Import.isDocument(root)) {
+            return Sip008Import.decode(root, idPrefix, maxEntries)
+        }
+        if (root["format"] == null && root["proxies"] == null && (root["outbounds"] != null || root["endpoints"] != null)) {
+            return ExternalOutbounds.decode(root, idPrefix, maxEntries)
+        }
+        if (root["format"] == null && root["proxies"] != null && root["outbounds"] == null && root["endpoints"] == null) {
+            return ExternalOutbounds.decodeClash(root, idPrefix, maxEntries)
+        }
+        if (root["format"] == null && root["proxies"] == null && root["outbounds"] == null && root["endpoints"] == null) {
+            if (ExternalOutbounds.isStandaloneClash(root)) {
+                return ExternalOutbounds.decodeClash(Json.obj("proxies" to Json.arr(listOf(root))), idPrefix, maxEntries)
+            }
+            if (root["protocol"] != null || root["type"] != null) {
+                return ExternalOutbounds.decodeArray(Json.arr(listOf(root)), idPrefix, maxEntries)
+            }
+        }
+        return native(text, maxEntries)
+    }
+
+    private fun native(text: String, maxEntries: Int): Outcome<DecodedPayload> = when (val r = ConfigLoader().load(text)) {
         is Outcome.Failure -> Outcome.Failure(
             listOf(Diagnostic.error(DiagCode.SUBSCRIPTION_FORMAT_UNKNOWN, "документ DPpass в подписке не прошёл проверку").copy(causes = r.diagnostics)),
         )
-        is Outcome.Success -> Outcome.Success(
-            DecodedPayload(r.value.ir.profiles, emptyMap(), r.value.ir.routing, r.value.ir.dns),
-            r.diagnostics,
-        )
+        is Outcome.Success -> if (r.value.ir.profiles.size > maxEntries) {
+            // A native document is one validated configuration with its own policy.
+            // Never silently truncate it and then offer the original routing/DNS.
+            Outcome.failure(DiagCode.LIMIT_EXCEEDED, "профилей документа DPpass больше $maxEntries")
+        } else {
+            Outcome.Success(
+                DecodedPayload(r.value.ir.profiles, emptyMap(), r.value.ir.routing, r.value.ir.dns),
+                r.diagnostics,
+            )
+        }
     }
 
     private fun looksLikeLinkList(text: String): Boolean {
-        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.take(50).toList()
-        return lines.isNotEmpty() && lines.all { ShareLinkParser.isLink(it) }
+        val lines = text.lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .iterator()
+        if (!lines.hasNext()) return false
+        val first = lines.next()
+        // A recognized profile scheme at the beginning is explicit format
+        // evidence: later malformed records can be skipped independently.
+        // Otherwise retain strict URI-only recognition, including unsupported
+        // schemes, without treating arbitrary prose or HTTPS URLs as a list.
+        if (ShareLinkParser.hasSupportedScheme(first)) return true
+        if (!ShareLinkParser.isLink(first)) return false
+        while (lines.hasNext()) {
+            if (!ShareLinkParser.isLink(lines.next())) return false
+        }
+        return true
     }
 
     private fun links(text: String, idPrefix: String, maxEntries: Int): Outcome<DecodedPayload> {
@@ -101,6 +174,10 @@ object PayloadDecoder {
             }
             val path = "entry[$entry]"
             entry++
+            if (!ShareLinkParser.isLink(line)) {
+                notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "запись пропущена: ожидалась URI-ссылка", path)
+                continue
+            }
             when (val r = ShareLinkParser.parse(line, idPrefix)) {
                 is Outcome.Success -> {
                     profiles += r.value
@@ -125,7 +202,7 @@ object PayloadDecoder {
         for (d in decoders) {
             val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
             val bytes = runCatching { d.decode(padded) }.getOrNull() ?: continue
-            return String(bytes, Charsets.UTF_8)
+            return strictUtf8(bytes)
         }
         return null
     }

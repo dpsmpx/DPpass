@@ -18,10 +18,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ndk", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--abi", action="append", choices=TARGETS)
     args = parser.parse_args()
     # Same Linux NDK host toolchain as the existing Alpine/ByeDPI build.
     llvm = args.ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin"
-    for abi, target in TARGETS.items():
+    for abi in dict.fromkeys(args.abi or TARGETS):
+        target = TARGETS[abi]
         out = args.out / abi
         out.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=out) as tmp:

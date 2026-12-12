@@ -197,6 +197,9 @@ type desyncDialer struct {
 }
 
 func (d *desyncDialer) Dial(ctx context.Context, src xnet.Address, dest xnet.Destination, sockopt *internet.SocketConfig) (net.Conn, error) {
+    if handled, conn, err := dialPersonalRelay(ctx, d.base, dest, sockopt); handled {
+        return conn, err
+    }
 	generation := passiveQualityGeneration()
     diagnostic := isDiagnosticOutbound(ctx)
     request := diagnosticRequestFromContext(ctx)

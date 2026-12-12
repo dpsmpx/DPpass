@@ -312,46 +312,37 @@ class SettingsScreen(host: Host) : Screen(host) {
             Ui.matchWidth(),
         )
 
+        body.addView(
+            Ui.listCard(context).apply {
+                addView(
+                    Ui.ListRow(context, R.drawable.ic_route, context.getString(R.string.service_title))
+                        .subtitle(context.getString(R.string.service_warning))
+                        .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
+                        .onClick { ServiceProfilesDialog(host).show() },
+                    Ui.matchWidth(),
+                )
+            },
+            Ui.matchWidth(),
+        )
+
         // ---- локальный Zapret2: opt-in ----
         body.addView(Ui.section(context, context.getString(R.string.zapret2_mode_title)))
         body.addView(
             Ui.listCard(context).apply {
                 addView(
                     Ui.ListRow(context, R.drawable.ic_shield, context.getString(R.string.local_backend_choose))
-                        .subtitle(context.getString(LocalBackendChoice.label(context, host.prefs.zapret2Backend)))
+                        .subtitle(context.getString(LocalBackendChoice.label(host.prefs.zapret2Backend)))
                         .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
                         .onClick { LocalBackendChoice.show(host, includeProvider = true) },
                     Ui.matchWidth(),
                 )
-                if (host.prefs.zapret2Backend !in setOf(
-                        Zapret2Backend.OFF,
-                        Zapret2Backend.ROOT_SOCKET,
-                        Zapret2Backend.ROOT_SOCKET_AUTO,
-                        Zapret2Backend.ROOT_PACKET,
-                    )
-                ) {
+                if (host.prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE) {
                     addView(Ui.divider(context))
                     addView(
                         Ui.ListRow(context, R.drawable.ic_route, context.getString(R.string.zapret2_hostlist_title))
                             .subtitle(zapret2HostlistSummary())
                             .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
                             .onClick { editZapret2Hostlist() },
-                        Ui.matchWidth(),
-                    )
-                }
-                if (host.prefs.zapret2Backend == Zapret2Backend.ROOT) {
-                    addView(Ui.divider(context))
-                    addView(
-                        Ui.switchRow(
-                            context, R.drawable.ic_shield,
-                            context.getString(R.string.zapret2_root_quic_title),
-                            context.getString(R.string.zapret2_root_quic_note),
-                            host.prefs.zapret2RootQuic,
-                        ) { enabled ->
-                            host.prefs.zapret2RootQuic = enabled
-                            host.reconnectIfBusy(rootBackend = Zapret2Backend.ROOT)
-                            host.changed()
-                        },
                         Ui.matchWidth(),
                     )
                 }
@@ -727,8 +718,7 @@ class SettingsScreen(host: Host) : Screen(host) {
         val core = host.graph?.core
         core?.log?.info("serverless_set", "rest" to Safe(next.rest.wire), "dns" to Safe(next.dns.wire), "apps" to Safe(next.apps.wire))
         if (core?.activation?.state?.activeConfig == null ||
-            host.prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE ||
-            host.prefs.zapret2Backend == Zapret2Backend.BYEDPI_VPN
+            host.prefs.zapret2Backend == Zapret2Backend.VPN_SERVICE
         ) {
             host.reconnectIfBusy()
         }
@@ -855,11 +845,7 @@ class SettingsScreen(host: Host) : Screen(host) {
             host.prefs.zapret2HostlistText = hosts.format()
             host.graph?.core?.log?.info("zapret2_hostlist_set", "n" to hosts.domains.size)
             dialog.dismiss()
-            host.reconnectIfBusy(
-                rootBackend = host.prefs.zapret2Backend.takeIf {
-                    it == Zapret2Backend.ROOT || it == Zapret2Backend.BYEDPI_ROOT
-                },
-            )
+            host.reconnectIfBusy()
             host.changed()
         }
     }

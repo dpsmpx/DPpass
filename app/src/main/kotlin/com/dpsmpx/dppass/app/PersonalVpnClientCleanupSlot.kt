@@ -1,0 +1,72 @@
+package com.dpsmpx.dppass.app
+
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** Process-owned cleanup of an abandoned personal client. Exact ticket
+ * and serialization prevent a delayed Stop from releasing a newer owner. */
+internal class PersonalVpnClientCleanupSlot {
+    class Pending internal constructor(
+        internal val cleanup: suspend () -> Boolean,
+        internal val finished: (Boolean) -> Unit,
+        internal val release: () -> Unit,
+    ) {
+        // Only accessed under the retry mutex. A failed observer must not
+        // repeat a native cleanup that was already confirmed.
+        internal var cleaned = false
+
+        // A confirmed success publication and permit release are separate
+        // stages. Retry only the stage that has not returned successfully.
+        internal var published = false
+    }
+
+    private val lock = Mutex()
+
+    @Volatile private var owner: Pending? = null
+
+    fun pending(): Pending? = owner
+
+    @Synchronized
+    fun install(cleanup: suspend () -> Boolean, release: () -> Unit = {}, finished: (Boolean) -> Unit): Pending {
+        check(owner == null)
+        return Pending(cleanup, finished, release).also { owner = it }
+    }
+
+    suspend fun retry(expected: Pending): Boolean = withContext(NonCancellable) {
+        lock.withLock {
+            if (owner !== expected) return@withLock false
+            if (!expected.cleaned) {
+                expected.cleaned = try {
+                    expected.cleanup()
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            try {
+                if (!expected.published) {
+                    expected.finished(expected.cleaned)
+                    // Failure is observational only; a later native retry
+                    // must still publish its own outcome.
+                    expected.published = expected.cleaned
+                }
+                if (expected.cleaned) {
+                    expected.release()
+                    clear(expected)
+                }
+            } catch (_: Exception) {
+                // Keep the exact ticket for a retry of publication/release.
+                // The release callback must fail before mutating its permit.
+                return@withLock false
+            }
+            expected.cleaned
+        }
+    }
+
+    @Synchronized
+    private fun clear(expected: Pending) {
+        check(owner === expected)
+        owner = null
+    }
+}

@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.desktop
 
+import com.dpsmpx.dppass.connection.PortablePreferences
 import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.desktop.ui.ThemeChoice
@@ -87,6 +88,33 @@ class DesktopPrefs(private val file: File) {
     var theme: ThemeChoice
         get() = props.getProperty(THEME)?.let { v -> ThemeChoice.entries.firstOrNull { it.name == v } } ?: ThemeChoice.AUTO
         set(value) = put(THEME, value.name)
+
+    @Synchronized
+    fun portablePreferences(): PortablePreferences =
+        PortablePreferences(checkOnNetworkChange, splitClientHello, desyncExperiment)
+
+    /** Unlike ordinary UI writes, import does not publish an unpersisted snapshot. */
+    @Synchronized
+    fun applyPortablePreferences(expected: PortablePreferences, next: PortablePreferences): Boolean {
+        if (portablePreferences() != expected) return false
+        if (next == expected) return true
+        val updated = Properties().apply {
+            putAll(props)
+            setProperty(CHECK_ON_CHANGE, next.checkOnNetworkChange.toString())
+            setProperty(SPLIT_CLIENT_HELLO, next.splitClientHello.toString())
+            setProperty(DESYNC_EXPERIMENT, next.desyncExperiment.toString())
+        }
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        return try {
+            tmp.outputStream().use { updated.store(it, null) }
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            props.putAll(updated)
+            true
+        } catch (_: IOException) {
+            tmp.delete()
+            false
+        }
+    }
 
     @Synchronized
     private fun put(key: String, value: String?) {

@@ -6,6 +6,7 @@ import com.dpsmpx.dppass.desktop.DesktopGraph
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.subscriptions.Subscription
 import com.dpsmpx.dppass.subscriptions.SubscriptionSource
+import com.dpsmpx.dppass.subscriptions.TrafficSummary
 import com.dpsmpx.dppass.subscriptions.UpdatePolicy
 import com.dpsmpx.dppass.subscriptions.UpdateSchedule
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +47,7 @@ class SubscriptionsPanel(
      */
     private val applied: (SubscriptionRun) -> Unit = {},
     /** Смена маршрутизации без новых серверов (списки поставщика, D-94): переподключить, если туннель поднят. */
+    private val portableBackup: () -> Unit = {},
     private val reconnect: () -> Unit = {},
 ) : JPanel(BorderLayout()) {
     private val model = DefaultListModel<Subscription>()
@@ -90,6 +92,7 @@ class SubscriptionsPanel(
                             }
                         },
                     )
+                    add(Widgets.button("Резервная копия…") { portableBackup() })
                     add(Widgets.button("Удалить…") { remove() })
                 },
                 BorderLayout.CENTER,
@@ -164,6 +167,10 @@ class SubscriptionsPanel(
             problem("Автообновление", "«${s.name}» — свои серверы: загружать их неоткуда, автообновление им не нужно.")
             return
         }
+        if (graph.core.subscriptions.requiresManualRefreshBeforeAutoUpdate(s.id)) {
+            problem("Автообновление", "Сначала успешно обновите и примените подписку вручную. Затем явно выберите интервал автообновления.")
+            return
+        }
         val choices = UpdatePolicy.CHOICES_MINUTES
         val labels = choices.map(::interval).toTypedArray()
         val current = labels[choices.indexOf(s.updatePolicy.intervalMinutes).coerceAtLeast(0)]
@@ -213,10 +220,15 @@ class SubscriptionsPanel(
                 (s.lastCheckedMillis ?: s.lastSuccessful?.fetchedAtMillis)?.let { add("проверена ${Format.date(it)}") }
                 s.lastFailed?.let { add("ошибка: ${it.reason.message}") }
                 if (s.source is SubscriptionSource.Url) add(autoUpdate(s))
+                addAll(subscriptionMetadataParts(s, graph.core.clock.nowMillis()))
                 if (s.providerProfile != null) add(if (s.useProviderLists) "списки поставщика включены" else "списки поставщика получены")
             }
-            val active = if (s.id == activeId) " — применена" else ""
-            text = "<html><b>${esc(s.name)}</b>${esc(active)}<br><span>${esc(parts.joinToString(" · "))}</span></html>"
+            val active = when {
+                graph.core.subscriptions.isRestoredSnapshot(s.id) -> " — офлайн-снимок"
+                s.id == activeId -> " — применена"
+                else -> ""
+            }
+            text = "<html><b>${esc(s.displayName)}</b>${esc(active)}<br><span>${esc(parts.joinToString(" · "))}</span></html>"
             border = Widgets.pad(2)
             return c
         }
@@ -224,6 +236,7 @@ class SubscriptionsPanel(
 
     /** Автообновление подписки: выключено, когда следующее у применённой — или что оно только у применённой (D-77). */
     private fun autoUpdate(s: Subscription): String {
+        if (graph.core.subscriptions.requiresManualRefreshBeforeAutoUpdate(s.id)) return "автообновление выключено до ручного обновления"
         val every = s.updatePolicy.intervalMinutes ?: return "автообновление выключено"
         val now = graph.core.clock.nowMillis()
         val next = if (s.id == activeId) UpdateSchedule.waitMillis(s, now) else null
@@ -237,5 +250,25 @@ class SubscriptionsPanel(
         fun interval(minutes: Long?): String = if (minutes == null) "выключено" else "каждые ${minutes / 60} ч"
 
         fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    }
+}
+
+/** Only provider-reported metadata; unknown and unlimited are distinct. No network or storage access. */
+internal fun subscriptionMetadataParts(subscription: Subscription, nowMillis: Long): List<String> {
+    val traffic = TrafficSummary.of(subscription, nowMillis)
+    return buildList {
+        val used = traffic.usedBytes
+        val total = traffic.totalBytes
+        val percent = traffic.usedPercent
+        when {
+            used != null && total != null -> add("трафик: ${Format.bytes(used)} / ${Format.bytes(total)} ($percent%)")
+            used != null && traffic.unlimited -> add("трафик: ${Format.bytes(used)}, без лимита")
+            used != null -> add("трафик: ${Format.bytes(used)}, лимит неизвестен")
+            total != null -> add("лимит: ${Format.bytes(total)}, расход неизвестен")
+            traffic.unlimited -> add("без лимита трафика")
+        }
+        traffic.expireMillis?.let {
+            add(if (traffic.expired) "срок истёк: ${Format.date(it)}" else "действует до ${Format.date(it)}")
+        }
     }
 }

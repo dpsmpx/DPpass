@@ -39,6 +39,9 @@ func attachTun(Tun) (int, error) { return -1, nil }
 
 func detachTun(int, Tun) {}
 
+// Personal relay socket ownership exists only on Linux/Android.
+func retirePersonalRelay() {}
+
 // hooks — длина internet.Controllers до запуска: её возвращает disarmSockets.
 // Под mu моста: Start и Stop идут под ней.
 var hooks = -1
@@ -80,10 +83,23 @@ func checkTunFields(tag string, tc *tun.Config) error {
 		return fmt.Errorf("мост: вход TUN %q без адресов, DNS или маршрутов — трафик шёл бы мимо TUN (D-97)", tag)
 	case tc.AutoOutboundsInterface == "" || tc.AutoOutboundsInterface == tunName:
 		return fmt.Errorf("мост: вход TUN %q без привязки сокетов ядра к физическому интерфейсу (autoOutboundsInterface %q) — петля через свой TUN (D-97, D-102)", tag, tc.AutoOutboundsInterface)
-	case !slices.Contains(tc.AutoSystemWfpBlockLeak, "dns") || !slices.Contains(tc.AutoSystemWfpBlockLeak, "misconfigtun"):
-		return fmt.Errorf("мост: вход TUN %q без фильтров WFP dns и misconfigtun — утечка DNS и IPv6 мимо TUN (D-97)", tag)
+	case !hasRequiredWfpFilters(tc.AutoSystemWfpBlockLeak):
+		return fmt.Errorf("мост: вход TUN %q без полного набора фильтров WFP dns и misconfigtun — утечка DNS и IPv6 мимо TUN (D-97)", tag)
 	case tc.AutoSystemDnsToGateway:
 		return fmt.Errorf("мост: вход TUN %q с autoSystemDnsToGateway — это настройка Linux (D-97)", tag)
 	}
 	return nil
+}
+
+func hasRequiredWfpFilters(filters []string) bool {
+	required, err := tun.ExpandWfpBlockLeak([]string{"dns", "misconfigtun"})
+	if err != nil {
+		return false
+	}
+	for _, filter := range required {
+		if !slices.Contains(filters, filter) {
+			return false
+		}
+	}
+	return true
 }

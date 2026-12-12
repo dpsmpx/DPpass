@@ -1,23 +1,42 @@
 package com.dpsmpx.dppass.engine.xray
 
+import com.dpsmpx.dppass.config.ConfigIr
+import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.CompiledConfig
+import com.dpsmpx.dppass.engine.CompiledServiceCandidate
 import com.dpsmpx.dppass.engine.DesyncCounters
 import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.EngineConnections
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
+import com.dpsmpx.dppass.engine.NewFlowFirewallSession
+import com.dpsmpx.dppass.engine.PersonalVpnCleanupEvidence
+import com.dpsmpx.dppass.engine.PersonalVpnOwnedStarter
+import com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector
 import com.dpsmpx.dppass.engine.ProxyEngine
+import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
+import com.dpsmpx.dppass.engine.ServiceFirewallApplied
+import com.dpsmpx.dppass.engine.ServiceFirewallStarter
+import com.dpsmpx.dppass.engine.ServiceFirewallUpdate
+import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
+import com.dpsmpx.dppass.engine.ServiceRouteEngineSession
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.engine.TunInput
 import com.dpsmpx.dppass.engine.Zapret2Stages
+import com.dpsmpx.dppass.engine.v2fly.V2FlyArtifact
+import com.dpsmpx.dppass.engine.v2fly.V2FlyCandidateCompiler
 import com.dpsmpx.dppass.routing.DnsPolicy
 import com.dpsmpx.dppass.routing.RouteDecision
 import com.dpsmpx.dppass.routing.RouteEvaluator
 import com.dpsmpx.dppass.routing.RouteQuery
 import com.dpsmpx.dppass.routing.RoutingPolicy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * [ProxyEngine] поверх моста Xray (D-25). Как и мост, держит одну сессию:
@@ -30,12 +49,13 @@ import com.dpsmpx.dppass.routing.RoutingPolicy
  * Вызовы моста блокирующие и короткие (сборка конфигурации, запуск
  * ядра); поток выбирает вызывающий.
  */
-class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
+class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, ServiceFirewallStarter, PersonalVpnOwnedStarter {
     override val capabilities: EngineCapabilities = XrayBackend.CAPABILITIES
 
     private val lock = Any()
     private var current: Session? = null
     private var hotspot: HotspotLease? = null
+    private var candidate: V2FlyLease? = null
 
     override suspend fun validate(config: CompiledConfig): Outcome<Unit> {
         foreign<Unit>(config)?.let { return it }
@@ -58,21 +78,94 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
         }
     }
 
-    override suspend fun start(config: CompiledConfig, tun: TunInput?): Outcome<EngineSession> {
+    override suspend fun start(config: CompiledConfig, tun: TunInput?): Outcome<EngineSession> =
+        startOrdinary(config, tun, null)
+
+    /** Explicit ordinary Xray start with admission installed before core.Start.
+     * Unsupported legacy libraries refuse; no unprotected retry. */
+    override suspend fun startWithServiceFirewall(
+        config: CompiledConfig, tun: TunInput?, initial: ServiceFirewallUpdate,
+    ): Outcome<EngineSession> {
+        if (initial.expectedRevision != 0L) {
+            return Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "начальная ревизия фаервола должна начинаться с нуля")
+        }
+        return startOrdinary(config, tun, initial)
+    }
+
+    override suspend fun startPersonal(
+        config: CompiledConfig, tun: TunInput, onOwned: (EngineSession) -> Unit,
+    ): Outcome<EngineSession> {
+        if (tun.fd < 0 || tun.mtu !in 576..1500) {
+            return Outcome.failure(DiagCode.BACKEND_START_FAILED, "неверный TUN личного VPN")
+        }
+        return startOrdinary(config, tun, null, onOwned)
+    }
+
+    private fun startOrdinary(
+        config: CompiledConfig, tun: TunInput?, initial: ServiceFirewallUpdate?,
+        onOwned: ((EngineSession) -> Unit)? = null,
+    ): Outcome<EngineSession> {
         foreign<EngineSession>(config)?.let { return it }
         val rt = when (runtime) {
             is Outcome.Failure -> return unavailable()
             is Outcome.Success -> runtime.value
         }
-        val payload = config.payloadForEngine().encodeToByteArray()
+        val relay = tun?.protector as? PersonalVpnRelaySocketProtector
+        if (relay != null && (initial != null || relay.relayPort !in 1024..65535)) {
+            return Outcome.failure(DiagCode.BACKEND_START_FAILED, "неверный владелец личного relay")
+        }
         synchronized(lock) {
-            if (current != null || hotspot != null) {
+            if (current != null || hotspot != null || candidate != null) {
                 return Outcome.failure(DiagCode.BACKEND_ALREADY_RUNNING, "ядро уже запущено; сначала stop()")
             }
-            val r = rt.start(payload, tun?.fd ?: NO_TUN, tun?.mtu ?: 0, tun?.protector)
-            if (r is XrayResult.Failed) return failed(r, "ядро Xray не запустилось")
-            val session = Session(config, rt)
+            val payload = config.payloadForEngine().encodeToByteArray()
+            fun retainUncertain(canStop: Boolean) {
+                if (onOwned != null) {
+                    val session = Session(config, rt, null, 0, personal = true, canStop = canStop, initialState = EngineState.FAILED)
+                    current = session
+                    onOwned(session)
+                }
+            }
+            val r = try {
+                if (relay != null) {
+                    rt.startPersonalRelay(payload, tun.fd, tun.mtu, relay)
+                } else if (onOwned != null && tun != null) {
+                    rt.startPersonal(payload, tun.fd, tun.mtu, tun.protector)
+                } else if (initial == null) {
+                    rt.start(payload, tun?.fd ?: NO_TUN, tun?.mtu ?: 0, tun?.protector)
+                } else {
+                    rt.startWithServiceAdmission(payload, tun?.fd ?: NO_TUN, tun?.mtu ?: 0, tun?.protector, initial.bytes())
+                }
+            } catch (failure: Throwable) {
+                // No native ownership acknowledgement: never issue a
+                // potentially foreign Stop. Quarantine until process exit.
+                try {
+                    retainUncertain(false)
+                } catch (ownershipFailure: Throwable) {
+                    if (ownershipFailure !== failure) failure.addSuppressed(ownershipFailure)
+                }
+                throw failure
+            } finally {
+                payload.fill(0)
+            }
+            if (r is XrayResult.Failed) {
+                if (r.kind == XrayFailureKind.CLEANUP) retainUncertain(false)
+                return failed(r, "ядро Xray не запустилось")
+            }
+            if (onOwned != null && r != XrayResult.Ok) {
+                retainUncertain(false)
+                return Outcome.failure(DiagCode.BACKEND_START_FAILED, "неполный запуск личного VPN")
+            }
+            if ((initial != null || relay != null) && r != XrayResult.Ok) {
+                return Outcome.failure(DiagCode.BACKEND_START_FAILED, "запуск с фаерволом не подтверждён")
+            }
+            val session = Session(
+                config, rt, initial?.let { ServiceFirewallApplied(it.scope, it.revision, it.ruleCount) },
+                if (onOwned == null) rt.serviceProbeToken() else 0,
+                personal = onOwned != null,
+            )
             current = session
+            onOwned?.invoke(session)
             return Outcome.Success(session)
         }
     }
@@ -81,10 +174,93 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
      * The same AppGraph engine instance must be used by both callers.
      * No JNI calls, config changes, or automatic takeover here. */
     fun reserveHotspot(): HotspotLease? = synchronized(lock) {
-        if (current != null || hotspot != null || runtime !is Outcome.Success) {
+        if (current != null || hotspot != null || candidate != null || runtime !is Outcome.Success) {
             null
         } else {
             HotspotLease(runtime.value).also { hotspot = it }
+        }
+    }
+
+    /** Explicit experimental reservation, exclusive with ordinary VPN and ROOT. */
+    fun reserveV2FlyCandidate(): V2FlyLease? = synchronized(lock) {
+        val rt = (runtime as? Outcome.Success)?.value as? JniXrayRuntime
+        if (current != null || hotspot != null || candidate != null || rt == null) {
+            null
+        } else {
+            V2FlyLease(rt).also { candidate = it }
+        }
+    }
+
+    inner class V2FlyLease internal constructor(private val rt: JniXrayRuntime) {
+        private var phase = HotspotState.RESERVED
+        private var canStop = false
+
+        fun state(): HotspotState = synchronized(lock) { phase }
+
+        fun start(ir: ConfigIr, plan: CompilePlan, artifact: V2FlyArtifact, tun: TunInput): Outcome<Unit> = synchronized(lock) {
+            if (candidate !== this || phase != HotspotState.RESERVED || !plan.withTun || tun.fd < 0 || tun.mtu !in 576..1500) {
+                return@synchronized Outcome.failure(DiagCode.BACKEND_START_FAILED, "V2Fly: неверный владелец или TUN")
+            }
+            val compiled = V2FlyCandidateCompiler().compile(ir, plan)
+            if (compiled is Outcome.Failure) return@synchronized compiled
+            val config = checkNotNull(compiled.valueOrNull())
+            phase = HotspotState.QUARANTINED
+            val result = rt.startV2FlyCandidate(config, artifact.executable, artifact.digestForEngine(), tun.fd, tun.mtu, tun.protector)
+            if (result is XrayResult.Failed && result.kind == XrayFailureKind.RUNNING) {
+                phase = HotspotState.STOPPED
+                return@synchronized failed(result, "V2Fly: ядро занято")
+            }
+            // Native entry point checks ownership before any input validation.
+            // A returned non-RUNNING result is ours; exceptions retain quarantine.
+            canStop = true
+            when (result) {
+                XrayResult.Ok -> {
+                    phase = HotspotState.RUNNING
+                    Outcome.Success(Unit, compiled.diagnostics)
+                }
+                is XrayResult.Failed -> failed(result, "V2Fly: запуск не подтверждён")
+                XrayResult.Partial -> Outcome.failure(DiagCode.BACKEND_START_FAILED, "V2Fly: неполный запуск")
+            }
+        }
+
+        fun healthy(): Boolean = synchronized(lock) {
+            candidate === this && phase == HotspotState.RUNNING && rt.candidateRunning()
+        }
+
+        fun stats(): TrafficStats? = synchronized(lock) {
+            if (candidate === this && phase == HotspotState.RUNNING && rt.candidateRunning()) rt.traffic() else null
+        }
+
+        /** Require an actual successful numeric DNS probe, not a skipped health check. */
+        fun probe(dns: DnsPolicy, timeoutMillis: Int): Outcome<Unit> = synchronized(lock) {
+            if (candidate !== this || phase != HotspotState.RUNNING || !rt.candidateRunning()) {
+                return@synchronized Outcome.failure(DiagCode.BACKEND_START_FAILED, "V2Fly: worker не работает")
+            }
+            val (server, target) = XrayHealth.target(dns)
+                ?: return@synchronized Outcome.failure(DiagCode.BACKEND_START_FAILED, "V2Fly: нет DNS для проверки туннеля")
+            XrayHealth.outcome(server, rt.probeDns(target, timeoutMillis))
+        }
+
+        /** Retain the exact reservation and TUN after an uncertain stop. */
+        fun stop(): Boolean = synchronized(lock) {
+            if (candidate !== this) return@synchronized false
+            if (phase == HotspotState.RESERVED || phase == HotspotState.STOPPED) {
+                phase = HotspotState.STOPPED
+                return@synchronized true
+            }
+            if (!canStop) return@synchronized false
+            phase = HotspotState.QUARANTINED
+            if (rt.stop() != XrayResult.Ok || rt.candidateRunning() || rt.traffic() != null) return@synchronized false
+            phase = HotspotState.STOPPED
+            canStop = false
+            true
+        }
+
+        fun releaseAfterTunClosed(verifiedClosed: Boolean): Boolean = synchronized(lock) {
+            if (candidate !== this || phase != HotspotState.STOPPED || !verifiedClosed) return@synchronized false
+            phase = HotspotState.RELEASED
+            candidate = null
+            true
         }
     }
 
@@ -172,6 +348,29 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
     }
 
     /**
+     * D-189: mandatory payload evidence for the exact caller-owned session.
+     * Hold the engine ownership lock through the bounded native DNS probe:
+     * neither stop nor a replacement start can redirect it to another
+     * session. This is not a raw WireGuard handshake timestamp.
+     */
+    fun probeSessionHealth(session: EngineSession, dns: DnsPolicy, timeoutMillis: Int): Outcome<Unit> = synchronized(lock) {
+        if (current !== session || session.state() != EngineState.RUNNING || timeoutMillis !in 1..8_000) {
+            return@synchronized Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "сессия проверки не подтверждена")
+        }
+        val rt = (runtime as? Outcome.Success)?.value
+            ?: return@synchronized unavailable<Unit>()
+        val (server, target) = XrayHealth.target(dns)
+            ?: return@synchronized Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "нет DNS через туннель для обязательной пробы")
+        val evidence = rt.probeDns(target, timeoutMillis)
+        if (current !== session || session.state() != EngineState.RUNNING ||
+            (evidence.outcome == DnsProbeOutcome.OK && evidence.receivedBytes <= 0)
+        ) {
+            return@synchronized Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "ответ активной сессии не подтверждён")
+        }
+        XrayHealth.outcome(server, evidence)
+    }
+
+    /**
      * Проверка здоровья запущенной сессии (D-15, D-32): запрос DNS через
      * сервер профиля к DNS-серверу [dns], идущему через туннель
      * ([XrayHealth]). Блокирует поток не дольше [timeoutMillis].
@@ -244,6 +443,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
             XrayFailureKind.CONFIG -> DiagCode.BACKEND_REJECTED_CONFIG
             XrayFailureKind.RUNNING -> DiagCode.BACKEND_ALREADY_RUNNING
             XrayFailureKind.START, XrayFailureKind.CONTRACT -> DiagCode.BACKEND_START_FAILED
+            XrayFailureKind.CLEANUP -> DiagCode.BACKEND_NOT_AVAILABLE
         }
         return Outcome.failure(Diagnostic.error(code, message).withCause(r.cause(code)))
     }
@@ -272,22 +472,168 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine {
 
     override fun zapret2Stages(): Zapret2Stages? = (runtime as? Outcome.Success)?.value?.zapret2Stages()
 
-    private inner class Session(override val compiled: CompiledConfig, private val rt: XrayRuntime) : EngineSession {
+    private inner class Session(
+        override val compiled: CompiledConfig,
+        private val rt: XrayRuntime,
+        private var confirmedFirewall: ServiceFirewallApplied?,
+        private val probeToken: Long,
+        private val personal: Boolean = false,
+        private val canStop: Boolean = true,
+        initialState: EngineState = EngineState.RUNNING,
+    ) : EngineSession, NewFlowFirewallSession, ServiceProbeEngineSession, ServiceRouteEngineSession, PersonalVpnCleanupEvidence {
         @Volatile
-        private var state = EngineState.RUNNING
+        override var requiresProcessRestart = personal && !canStop
+            private set
+
+        @Volatile
+        private var state = initialState
 
         @Volatile
         private var last = TrafficStats(0, 0)
 
-        override fun state(): EngineState = state
+        // A missing native core is terminal for this exact personal owner.
+        // Never revive it merely because a later observation reports running.
+        override fun state(): EngineState {
+            if (!personal) return state
+            return synchronized(lock) {
+                if (state == EngineState.RUNNING && (current !== this || !nativeRunning())) state = EngineState.FAILED
+                state
+            }
+        }
+
+        private fun nativeRunning(): Boolean = try {
+            rt.personalRunning()
+        } catch (_: Exception) {
+            false
+        } catch (_: LinkageError) {
+            false
+        }
 
         override fun stats(): TrafficStats {
-            if (state == EngineState.RUNNING) rt.traffic()?.let { last = it }
-            return last
+            if (!personal) {
+                if (state == EngineState.RUNNING) rt.traffic()?.let { last = it }
+                return last
+            }
+            return synchronized(lock) {
+                if (state() != EngineState.RUNNING) return@synchronized last
+                val sample = try {
+                    rt.traffic()
+                } catch (_: Exception) {
+                    null
+                } catch (_: LinkageError) {
+                    null
+                }
+                if (sample == null || !nativeRunning()) {
+                    state = EngineState.FAILED
+                } else {
+                    last = sample
+                }
+                last
+            }
+        }
+
+        override fun serviceProbeAvailable(): Boolean = synchronized(lock) {
+            probeToken > 0 && current === this && state == EngineState.RUNNING
+        }
+
+        override fun setServiceRoute(host: String, candidate: ProfileId, ttlMillis: Long): Boolean = synchronized(lock) {
+            if (!serviceProbeAvailable() || !validRouteHost(host) ||
+                ttlMillis !in 1..ServiceRouteEngineSession.MAX_LEASE_MILLIS
+            ) {
+                return@synchronized false
+            }
+            val slot = compiled.serviceProbeCandidates.indexOfFirst { it.profileId == candidate }
+            if (slot !in 0..3 || compiled.serviceProbeCandidates[slot].tag != "dppass:service-probe:$slot") return@synchronized false
+            rt.setServiceRoute(probeToken, host, slot, ttlMillis.toInt())
+        }
+
+        override fun removeServiceRoute(host: String): Boolean = synchronized(lock) {
+            serviceProbeAvailable() && validRouteHost(host) && rt.setServiceRoute(probeToken, host, -1, 0)
+        }
+
+        override fun clearServiceRoutes(): Boolean = synchronized(lock) {
+            serviceProbeAvailable() && rt.clearServiceRoutes(probeToken)
+        }
+
+        private fun validRouteHost(host: String) = host.length in 1..253 && '.' in host && Host.normalizeDomain(host) == host
+
+        override fun serviceCandidates(): List<CompiledServiceCandidate> =
+            if (serviceProbeAvailable()) compiled.serviceProbeCandidates.toList() else emptyList()
+
+        override suspend fun measureServiceEndpoint(host: String, maxBytes: Int, timeoutMillis: Long): ServiceEndpointMeasurement? =
+            measureService(host, maxBytes, timeoutMillis, null)
+
+        override suspend fun measureServiceCandidate(candidate: ProfileId, host: String, maxBytes: Int, timeoutMillis: Long): ServiceEndpointMeasurement? {
+            val slot = compiled.serviceProbeCandidates.indexOfFirst { it.profileId == candidate }
+            if (slot !in 0..3 || compiled.serviceProbeCandidates[slot].tag != "dppass:service-probe:$slot") return null
+            return measureService(host, maxBytes, timeoutMillis, slot)
+        }
+
+        private suspend fun measureService(host: String, maxBytes: Int, timeoutMillis: Long, slot: Int?): ServiceEndpointMeasurement? {
+            if (host.length !in 1..253 || '.' !in host || Host.normalizeDomain(host) != host ||
+                maxBytes !in 1..ServiceProbeEngineSession.MAX_BYTES || timeoutMillis !in 1..ServiceProbeEngineSession.MAX_TIME_MILLIS
+            ) {
+                return null
+            }
+            return withContext(Dispatchers.IO) {
+                if (!serviceProbeAvailable()) return@withContext null
+                val result = if (slot == null) {
+                    rt.measureServiceEndpoint(probeToken, host, maxBytes, timeoutMillis.toInt())
+                } else {
+                    rt.measureServiceCandidate(probeToken, slot, host, maxBytes, timeoutMillis.toInt())
+                }
+                result?.takeIf {
+                    serviceProbeAvailable() && it.elapsedMillis in 1..timeoutMillis && it.streamBytes in 1..maxBytes
+                }
+            }
+        }
+
+        override fun lastConfirmedServiceFirewall(): ServiceFirewallApplied? = synchronized(lock) {
+            confirmedFirewall.takeIf { current === this && state == EngineState.RUNNING }
+        }
+
+        override fun applyNewFlowFirewall(update: ServiceFirewallUpdate): Outcome<Unit> = synchronized(lock) {
+            if (current !== this || state != EngineState.RUNNING) {
+                return@synchronized Outcome.failure(DiagCode.BACKEND_NOT_AVAILABLE, "сессия фаервола не активна")
+            }
+            val confirmed = confirmedFirewall
+            if (update.expectedRevision != (confirmed?.revision ?: 0L) || (confirmed != null && update.scope != confirmed.scope)) {
+                return@synchronized Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "устаревшая или несовместимая ревизия фаервола")
+            }
+            when (val r = rt.setServiceAdmission(update.bytes())) {
+                XrayResult.Ok -> {
+                    confirmedFirewall = ServiceFirewallApplied(update.scope, update.revision, update.ruleCount)
+                    Outcome.Success(Unit)
+                }
+                XrayResult.Partial -> Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "фаервол не применён полностью")
+                is XrayResult.Failed -> failed(r, "правила фаервола не применены")
+            }
         }
 
         override suspend fun stop() {
             synchronized(lock) {
+                if (personal) {
+                    if (current !== this || state == EngineState.STOPPED || requiresProcessRestart) return
+                    state = EngineState.STOPPING
+                    try {
+                        // A broken statistics read must not prevent Stop.
+                        val result = rt.stop()
+                        if (result is XrayResult.Failed && result.kind == XrayFailureKind.CLEANUP) requiresProcessRestart = true
+                        state = if (result == XrayResult.Ok && !rt.personalRunning() && rt.traffic() == null) {
+                            EngineState.STOPPED
+                        } else {
+                            EngineState.FAILED
+                        }
+                    } catch (_: LinkageError) {
+                        requiresProcessRestart = true
+                        state = EngineState.FAILED
+                    } catch (failure: Throwable) {
+                        state = EngineState.FAILED
+                        throw failure
+                    }
+                    if (state == EngineState.STOPPED) current = null
+                    return
+                }
                 // Остановленная сессия не трогает ядро: оно может быть уже чужим.
                 if (state != EngineState.RUNNING) return
                 state = EngineState.STOPPING

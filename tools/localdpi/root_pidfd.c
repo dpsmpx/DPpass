@@ -254,17 +254,30 @@ enum dppass_pidfd_result dppass_pidfd_stop_script(
     return inspect_child(pid, start_ticks, boot_id, interpreter, script, timeout_ms, true);
 }
 
-enum dppass_pidfd_result dppass_pidfd_probe(void) {
+enum dppass_pidfd_result dppass_pidfd_probe(const char **reason) {
+    *reason = "unsupported";
 #if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
-    if (!proc_namespace_matches()) return DPPASS_PIDFD_UNPROVEN;
+    if (!proc_namespace_matches()) {
+        *reason = "namespace_unverified";
+        return DPPASS_PIDFD_UNPROVEN;
+    }
     int fd = (int)syscall(SYS_pidfd_open, getpid(), 0);
-    if (fd < 0) return errno == ENOSYS ? DPPASS_PIDFD_UNSUPPORTED : DPPASS_PIDFD_UNPROVEN;
+    if (fd < 0) {
+        if (errno == ENOSYS) return DPPASS_PIDFD_UNSUPPORTED;
+        *reason = errno == EPERM || errno == EACCES ? "open_denied" : "open_failed";
+        return DPPASS_PIDFD_UNPROVEN;
+    }
     // Signal zero checks availability/permission without delivering a signal.
     int status = (int)syscall(SYS_pidfd_send_signal, fd, 0, NULL, 0);
     int error = errno;
     close(fd);
-    if (status == 0) return DPPASS_PIDFD_EXITED;
-    return error == ENOSYS ? DPPASS_PIDFD_UNSUPPORTED : DPPASS_PIDFD_UNPROVEN;
+    if (status == 0) {
+        *reason = NULL;
+        return DPPASS_PIDFD_EXITED;
+    }
+    if (error == ENOSYS) return DPPASS_PIDFD_UNSUPPORTED;
+    *reason = error == EPERM || error == EACCES ? "signal_denied" : "signal_failed";
+    return DPPASS_PIDFD_UNPROVEN;
 #else
     return DPPASS_PIDFD_UNSUPPORTED;
 #endif

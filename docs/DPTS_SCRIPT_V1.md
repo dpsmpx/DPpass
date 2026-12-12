@@ -370,6 +370,24 @@ python3 tools/device/summarize_media_field.py report media-field.json \
 The report keeps the operator observations and archived transport results in
 separate sections. Paired counts use only decisive results in a confirmed
 context. A pair involving Zapret2 also requires a known QUIC to TCP setting.
+
+### Compare Android network modes
+
+Open **Compare network modes** from the DPTS screen while DPpass is
+disconnected. The run temporarily starts VpnService AUTO, optionally ROOT
+Socket AUTO, and a configured subscription VPN. It starts with the direct
+route and keeps the selected connection method. Tests require the same
+physical network and the expected Android route for the app UID. Each
+mode must stop cleanly before the next one starts.
+
+The report identifies DNS, TCP, TLS, HTTP and content outcomes for fixed
+Google Search and YouTube requests. A response without recognizable search
+results, feed entries or comment evidence remains inconclusive. A separate
+test of the embedded YouTube player records startup, 30 seconds of playback
+and seeking. The player runs muted on fixed public content. Results apply to
+the Android app route and this web player. They do not assess signed-in
+content, the native YouTube app or QUIC. The completed report is copied to
+the clipboard and remains visible on screen.
 The transport section reports the planned denominator even for an interrupted
 matrix. The tool uses local files. A valid partial report exits with status 0;
 invalid input exits with status 2. Verify the installed candidate separately

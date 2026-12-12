@@ -73,6 +73,7 @@ enum class DptsInterruption(val wire: String) {
 
 object DptsScript {
     const val HEADER = "dpts 1"
+    const val LOCAL_AUTO_STATUS = "local_auto_status"
     const val MAX_SOURCE_LENGTH = 12_000
     const val MAX_PROBES = 64
     const val MAX_BUDGET_MS = 240_000L
@@ -97,6 +98,7 @@ object DptsScript {
         "local_tls" to "example.com",
         "local_tls_chain" to "example.com",
         "local_acceptance" to "example.com",
+        LOCAL_AUTO_STATUS to "example.com",
     )
     val suites: Set<String> = suiteHosts.keys
     private val optionPattern = Regex("[a-z_]+=[a-zA-Z0-9,._-]+")
@@ -206,7 +208,7 @@ object DptsScript {
                     if (fixedHost != null && currentHost != fixedHost) {
                         throw DptsCompileException(lineNo, "this suite requires $fixedHost")
                     }
-                    if (id in setOf("local_http_hostcase", "local_http_combined", "local_tls", "local_tls_chain", "local_acceptance") && observe) {
+                    if (observe && id.startsWith("local_")) {
                         throw DptsCompileException(lineNo, "local self-test cannot provide learning evidence")
                     }
                     suite = id
@@ -616,7 +618,16 @@ object DptsScript {
 
 /** Immutable editable text presets. No downloaded/executable code is loaded. */
 object DptsPresets {
+    const val LOCAL_AUTO_STATUS_NAME = "Локальный AUTO · наблюдения"
+
     val scripts: Map<String, String> = linkedMapOf(
+        LOCAL_AUTO_STATUS_NAME to """
+            dpts 1
+            name Local AUTO observations
+            host example.com
+            learn off
+            suite ${DptsScript.LOCAL_AUTO_STATUS}
+        """.trimIndent(),
         "Полный тест Google/YouTube (старый)" to """
             dpts 1
             name Google YouTube all fixed controls
