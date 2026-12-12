@@ -72,7 +72,14 @@ class PersonalVpnRecoveryCoordinator(
         fun admitted(): Boolean {
             context.ensureActive()
             if (!current(generation)) return false
-            val physical = physicalCurrent()
+            val physical = try {
+                physicalCurrent()
+            } catch (failure: RuntimeException) {
+                // A failed platform predicate is not proof of ownership.
+                // Retire only this refresh, preserving a replacement network.
+                retire(generation)
+                throw failure
+            }
             context.ensureActive()
             if (!physical) {
                 retire(generation)
@@ -156,7 +163,18 @@ class PersonalVpnRecoveryCoordinator(
      * the exact ready plan before retirement or use. */
     private fun physicalPlan(generation: NetworkGeneration): ReadyPlan? {
         val candidate = synchronized(this) { synchronized(pairs) { livePlan(generation) } } ?: return null
-        val physical = candidate.physicalCurrent()
+        val physical = try {
+            candidate.physicalCurrent()
+        } catch (failure: RuntimeException) {
+            synchronized(this) {
+                synchronized(pairs) {
+                    // A late exception from a replaced pair/plan must not
+                    // retire the new plan, even in the same network epoch.
+                    if (livePlan(generation) === candidate) retire(generation)
+                }
+            }
+            throw failure
+        }
         return synchronized(this) {
             synchronized(pairs) {
                 when {

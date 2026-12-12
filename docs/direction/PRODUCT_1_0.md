@@ -1099,6 +1099,20 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.74: hosted b977587 PASS 10/10 workflows, including
+full hostcheck, Go, portable Windows and Android candidates
+(48932038198), subscription fetch (48932038097).
+Recovery coordinator retires the exact generation when a
+platform predicate throws, rejects late authenticated completion,
+preserves replacement network and replacement plan in the same
+epoch; original exception remains visible. Persistent HTTPS relay
+retires the physical socket on a throwing currentness callback
+even before the operation cleanup guard, and rechecks ownership
+before returning a successful ATTACH/exchange. No replay, fallback,
+budget increase or change to protocol, trust or publication gates.
+Seven new JVM regressions. Hosted CI pending; physical Android
+and CGNAT remain open.
+
 B5.73: hosted ebfb446 (PR #200): 9/11 workflows PASS.
 Go regression, Android candidates and portable Windows PASS.
 Full hostcheck 36/37: project.android-screens blocked after four

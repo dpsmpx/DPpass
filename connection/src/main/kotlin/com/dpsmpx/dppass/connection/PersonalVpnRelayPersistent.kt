@@ -42,11 +42,19 @@ class PersonalVpnRelayPersistent private constructor(
     private var openedAt = 0L
     private fun live(): Boolean {
         if (retired.get()) return false
-        if (!current()) {
+        return try {
+            if (!current()) {
+                close()
+                false
+            } else {
+                !retired.get()
+            }
+        } catch (failure: RuntimeException) {
+            // The predicate may fail before post() has installed its
+            // cleanup guard. Never leave a reusable transport in that case.
             close()
-            return false
+            throw failure
         }
-        return !retired.get()
     }
     private var attached = false
 
@@ -56,7 +64,7 @@ class PersonalVpnRelayPersistent private constructor(
             return false
         }
         if (attached) return false
-        val accepted = post(PersonalVpnRelayApi.ATTACH, byteArrayOf(1))?.kind == Kind.ACCEPTED
+        val accepted = post(PersonalVpnRelayApi.ATTACH, byteArrayOf(1))?.kind == Kind.ACCEPTED && live()
         if (!accepted) retireWorker() else attached = true
         return accepted
     }
@@ -87,8 +95,9 @@ class PersonalVpnRelayPersistent private constructor(
             Kind.SEND, Kind.DETACH -> reply?.kind in setOf(Kind.ACCEPTED, Kind.UNAVAILABLE)
             else -> false
         }
-        if (!valid || kind == Kind.DETACH) retireWorker()
-        return reply.takeIf { valid }
+        val owned = valid && live()
+        if (!owned || kind == Kind.DETACH) retireWorker()
+        return reply.takeIf { owned }
     }
 
     private fun connect(): SSLSocket {

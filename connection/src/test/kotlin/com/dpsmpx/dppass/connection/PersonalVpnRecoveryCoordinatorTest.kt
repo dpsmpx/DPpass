@@ -17,6 +17,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -371,6 +372,102 @@ class PersonalVpnRecoveryCoordinatorTest {
             assertTrue(recovery.refresh(generation, session(grant)).isSuccess)
             release.countDown()
             assertNull(stale.get(5, TimeUnit.SECONDS))
+            assertEquals(PersonalVpnRecoveryPlan.State.DIRECT, recovery.state(generation))
+            assertNotNull(recovery.next(generation, true))
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun throwingRefreshPredicateRetiresOnlyItsGeneration(): Unit = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        val counting = PersonalVpnRendezvousBrokerSession { _, _ -> error("stale I/O") }
+        assertFailsWith<IllegalStateException> {
+            recovery.refresh(generation, counting) { error("network check failed") }
+        }
+        assertNull(recovery.state(generation))
+        assertFalse(recovery.refresh(generation, counting) { error("retired callback") }.isSuccess)
+        assertEquals(old, pairs.load().valueOrNull()?.assignment)
+        assertTrue(recovery.refresh(recovery.beginNetwork(), session(grant)).isSuccess)
+    }
+
+    @Test
+    fun throwingRefreshPredicateCannotRetireReplacement(): Unit = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        lateinit var replacement: PersonalVpnRecoveryCoordinator.NetworkGeneration
+        val counting = PersonalVpnRendezvousBrokerSession { _, _ -> error("stale I/O") }
+        assertFailsWith<IllegalStateException> {
+            recovery.refresh(generation, counting) {
+                replacement = recovery.beginNetwork()
+                error("old network check failed")
+            }
+        }
+        assertNull(recovery.state(generation))
+        assertTrue(recovery.refresh(replacement, session(grant)).isSuccess)
+    }
+
+    @Test
+    fun throwingReadyPredicateRejectsLateAuthenticatedCompletion(): Unit = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        var fail = false
+        assertTrue(
+            recovery.refresh(generation, session(grant)) {
+                if (fail) error("network check failed")
+                true
+            }.isSuccess,
+        )
+        val attempt = assertNotNull(recovery.next(generation, true))
+        fail = true
+        assertFailsWith<IllegalStateException> { recovery.complete(generation, attempt, true) }
+        fail = false
+        assertNull(recovery.state(generation))
+        assertNull(recovery.next(generation, true))
+        assertFalse(recovery.complete(generation, attempt, true))
+    }
+
+    @Test
+    fun throwingStaleReadyPredicatePreservesReplacementPlanInSameEpoch(): Unit = runBlocking {
+        pair()
+        val recovery = coordinator()
+        val generation = recovery.beginNetwork()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            var block = false
+            assertTrue(
+                recovery.refresh(generation, session(grant)) {
+                    if (block) {
+                        entered.countDown()
+                        check(release.await(10, TimeUnit.SECONDS))
+                        error("old plan check failed")
+                    }
+                    true
+                }.isSuccess,
+            )
+            block = true
+            val stale = executor.submit<Boolean> {
+                try {
+                    recovery.next(generation, true)
+                    false
+                } catch (_: IllegalStateException) {
+                    true
+                }
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(pairs.forget(client.publicKey, old.serverId).isSuccess)
+            assertTrue(pairs.pair(client, next, next.serverId).isSuccess)
+            assertTrue(recovery.refresh(generation, session(grant)).isSuccess)
+            release.countDown()
+            assertTrue(stale.get(5, TimeUnit.SECONDS))
             assertEquals(PersonalVpnRecoveryPlan.State.DIRECT, recovery.state(generation))
             assertNotNull(recovery.next(generation, true))
         } finally {

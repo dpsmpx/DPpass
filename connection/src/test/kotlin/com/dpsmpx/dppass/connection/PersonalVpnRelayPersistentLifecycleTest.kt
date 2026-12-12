@@ -175,4 +175,72 @@ class PersonalVpnRelayPersistentLifecycleTest {
             assertFalse(relay.attach())
         }
     }
+
+    @Test
+    fun throwingPhysicalPredicateBeforeAttachPermanentlyRetiresTransport() {
+        var fail = false
+        var checks = 0
+        val relay = transport(
+            current = {
+                checks++
+                if (fail) error("network check failed")
+                true
+            },
+            resolve = { error("unexpected DNS") },
+        ) { error("unexpected socket") }
+        relay.use {
+            fail = true
+            assertFailsWith<IllegalStateException> { relay.attach() }
+            val before = checks
+            fail = false
+            assertFalse(relay.attach())
+            assertNull(relay.exchange(Kind.RECEIVE, ByteArray(0)))
+            assertEquals(before, checks)
+        }
+    }
+
+    @Test
+    fun throwingPhysicalPredicateBeforeExchangeCannotReviveTransport() {
+        var fail = false
+        var resolutions = 0
+        val relay = transport(
+            current = {
+                if (fail) error("network check failed")
+                true
+            },
+            resolve = { resolutions++; address },
+        ) { error("unexpected socket") }
+        relay.use {
+            fail = true
+            assertFailsWith<IllegalStateException> { relay.exchange(Kind.RECEIVE, ByteArray(0)) }
+            fail = false
+            assertFalse(relay.attach())
+            assertEquals(0, resolutions)
+        }
+    }
+
+    @Test
+    fun throwingPhysicalPredicateAfterSocketAcquisitionClosesExactSocket() {
+        var fail = false
+        var attempts = 0
+        val socket = Socket()
+        val relay = transport(
+            current = {
+                if (fail) error("network check failed")
+                true
+            },
+        ) {
+            attempts++
+            fail = true
+            socket
+        }
+        relay.use {
+            assertFailsWith<IllegalStateException> { relay.attach() }
+            assertTrue(socket.isClosed)
+            fail = false
+            assertFalse(relay.attach())
+            assertNull(relay.exchange(Kind.RECEIVE, ByteArray(0)))
+            assertEquals(1, attempts)
+        }
+    }
 }
