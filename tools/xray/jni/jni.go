@@ -175,27 +175,37 @@ const (
 // Ссылки JNI (jobject и производные) cgo представляет числом (uintptr),
 // поэтому «нет ссылки» — 0, а не nil.
 
-// jvmProtector — защитник сеанса: глобальная ссылка на объект Java.
-// Ссылку освобождает Stop (или неудачный Start) — после того как мост
-// снял защитника (bridge.setGuard ждёт вызовы, которые уже идут).
-type jvmProtector struct{ ref C.jobject }
+// Each Java reference has its own irreversible callback gate. A stale
+// native owner cannot enter JNI after retirement, even if Close failed.
+type jvmProtector struct {
+	ref C.jobject
+	gate bridge.CallbackGate
+}
 
-func (p jvmProtector) Protect(fd int) bool { return C.dppass_protect(p.ref, C.int(fd)) != 0 }
+func (p *jvmProtector) Protect(fd int) bool {
+	return p.gate.Invoke(func() bool { return C.dppass_protect(p.ref, C.int(fd)) != 0 })
+}
+
+// Called only by the lifecycle owner under jmu, exactly once per ref.
+func (p *jvmProtector) release(env *C.JNIEnv) {
+	p.gate.Retire()
+	C.dppass_release(env, p.ref)
+}
 
 type jvmRelayProtector struct {
-    jvmProtector
+    *jvmProtector
     port uint16
     bound C.jmethodID
 }
 
 func (p jvmRelayProtector) RelayPort() uint16 { return p.port }
 func (p jvmRelayProtector) RelaySocketBound(port uint16) bool {
-    return C.dppass_relay_bound(p.ref, p.bound, C.int(port)) != 0
+    return p.gate.Invoke(func() bool { return C.dppass_relay_bound(p.ref, p.bound, C.int(port)) != 0 })
 }
 
 var (
 	jmu     sync.Mutex
-	session C.jobject
+	session *jvmProtector
 )
 
 func main() {}
@@ -353,20 +363,21 @@ func startOrdinary(env *C.JNIEnv, config C.jbyteArray, tunFd C.jint, tunMtu C.ji
 		return status(env, byte(bridge.KindRunning), "native bridge occupied")
 	}
 	var p bridge.Protector
-	var ref C.jobject
+	var owner *jvmProtector
 	if protector != 0 {
-		ref = C.dppass_hold_protector(env, protector)
+		ref := C.dppass_hold_protector(env, protector)
 		if ref == 0 {
 			return status(env, byte(bridge.KindContract), "защитник сокетов не принят JNI (нет SocketProtector.protect)")
 		}
-		p = jvmProtector{ref: ref}
+		owner = &jvmProtector{ref: ref}
+		p = owner
         if relayPort != 0 {
             bound := C.dppass_relay_bound_method(env, ref)
             if bound == nil {
-                C.dppass_release(env, ref)
+                owner.release(env)
                 return status(env, byte(bridge.KindContract), "personal relay callback unavailable")
             }
-            p = jvmRelayProtector{jvmProtector: jvmProtector{ref:ref}, port:relayPort, bound:bound}
+            p = jvmRelayProtector{jvmProtector: owner, port:relayPort, bound:bound}
         }
 	}
 	tun := bridge.Tun{FD: int(tunFd), MTU: int(tunMtu)}
@@ -379,12 +390,12 @@ func startOrdinary(env *C.JNIEnv, config C.jbyteArray, tunFd C.jint, tunMtu C.ji
 		err = bridge.StartWithServiceAdmission(cfg, tun, p, initial)
 	}
 	if err != nil {
-		if ref != 0 {
-			C.dppass_release(env, ref)
+		if owner != nil {
+			owner.release(env)
 		}
 		return statusOf(env, err)
 	}
-	session = ref
+	session = owner
 	return status(env, statusOK, "")
 }
 
@@ -407,21 +418,22 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartVerifiedWorker(
 	if ref == 0 {
 		return status(env, byte(bridge.KindContract), "worker: protector not accepted")
 	}
+	owner := &jvmProtector{ref: ref}
 	cfg, worker := bytesOf(env, config), bytesOf(env, payload)
 	defer clear(cfg)
 	defer clear(worker)
 	err := bridge.StartVerifiedWorker(cfg, worker, string(bytesOf(env, executable)), bytesOf(env, digest),
-		bridge.Tun{FD:int(tunFd), MTU:int(tunMtu)}, jvmProtector{ref:ref})
+		bridge.Tun{FD:int(tunFd), MTU:int(tunMtu)}, owner)
 	if err != nil {
-		// The bridge retires its protection gate before returning failure.
-		C.dppass_release(env, ref)
+		// Deny even a retained worker callback before deleting the ref.
+		owner.release(env)
 		var be *bridge.Error
 		if errors.As(err, &be) {
 			return status(env, byte(be.Kind), "worker: start rejected")
 		}
 		return status(env, byte(bridge.KindStart), "worker: start rejected")
 	}
-	session = ref
+	session = owner
 	return status(env, statusOK, "")
 }
 
@@ -433,7 +445,7 @@ type personalVpnSupervisor interface {
 	Stop(context.Context) error
 }
 var personalWorker personalVpnSupervisor
-var personalRef C.jobject
+var personalOwner *jvmProtector
 
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnStart
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnStart(env *C.JNIEnv,_ C.jclass,payload C.jbyteArray,path C.jbyteArray,digest C.jbyteArray,protector C.jobject) C.jbyteArray {
@@ -447,10 +459,12 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnStart(env *C.JN
 	if err!=nil {return status(env,byte(bridge.KindStart),"personal VPN unavailable")}
 	ref:=C.dppass_hold_protector(env,protector)
 	if ref==0{return status(env,byte(bridge.KindContract),"personal VPN protector unavailable")}
-	personalWorker,personalRef=worker,ref
+	owner := &jvmProtector{ref: ref}
+	personalWorker,personalOwner=worker,owner
 	cfg:=bytesOf(env,payload)
 	defer clear(cfg)
-	if err:=worker.StartProtected(context.Background(),cfg,jvmProtector{ref:ref}.Protect);err!=nil{
+	if err:=worker.StartProtected(context.Background(),cfg,owner.Protect);err!=nil{
+		owner.gate.Retire()
 		// Retain the JNI ref and owner until explicit Stop proves Wait,
 		// including the failure path.
 		return status(env,byte(bridge.KindStart),"personal VPN start refused")
@@ -481,9 +495,10 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativePersonalVpnStop(env *C.JNI
 	jmu.Lock()
 	defer jmu.Unlock()
 	if personalWorker==nil{return status(env,statusOK,"")}
+	personalOwner.gate.Retire()
 	if err:=personalWorker.Stop(context.Background());err!=nil{return status(env,byte(bridge.KindStart),"personal VPN retirement pending")}
-	C.dppass_release(env,personalRef)
-	personalRef=0
+	personalOwner.release(env)
+	personalOwner=nil
 	personalWorker=nil
 	return status(env,statusOK,"")
 }
@@ -499,9 +514,9 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStop(env *C.JNIEnv, _ C.jc
 	jmu.Lock()
 	defer jmu.Unlock()
 	err := bridge.Stop()
-	if session != 0 {
-		C.dppass_release(env, session)
-		session = 0
+	if session != nil {
+		session.release(env)
+		session = nil
 	}
 	return statusOf(env, err)
 }

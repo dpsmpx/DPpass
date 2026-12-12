@@ -1099,6 +1099,18 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.71: DP a43156b (48910091633) PASS on runner DP:
+Kotlin formatting, portable JVM and WSL full hostcheck.
+JNI protection and relay-bound callbacks share an exact per-owner,
+irreversible retirement gate. All admitted calls drain before global
+reference deletion, including rejected native starts and uncertain
+core cleanup. Verified worker uses the same gate; personal server
+revokes callbacks on failed start and before explicit Stop, retaining
+its reference and worker until confirmed Stop. No change to native
+ownership quarantine, protocol, recovery budget or release gates.
+Ten Go regression scenarios for admission, retirement and concurrency.
+New DP CI pending; physical Android and CGNAT acceptance remain open.
+
 B5.70: DP 295bf27 (48904463619) formatting PASS; Windows JVM and
 WSL full FAIL (engine 255/256 passed, bridgeAnswerDecoding expected
 old Kind list without CLEANUP=6). Verified Go/JNI wire contract,
