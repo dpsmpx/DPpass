@@ -50,6 +50,7 @@ class WireGuardImportTest {
             assertTrue(result.diagnostics.none { key in it.message })
         }
     }
+
     @Test
     fun commentedInterfaceHeaderUsesSameRecognitionAsParser() {
         val original = assertNotNull(PayloadDecoder.decode(conf.toByteArray(), "s", 10).valueOrNull())
@@ -73,6 +74,7 @@ class WireGuardImportTest {
             "example.com:65536", "example.com: 51820", "example.com:",
             "example.com:51820/path", "example.com:51820?query", "example.com",
             "192.0.2.1:999999999999999999",
+            "[2001:db8:192.0.2.1::1]:51820", "[2001:db8::\u0661]:51820",
         )) {
             val text = conf.replace("example.com:51820", endpoint)
             for (bytes in listOf(text.toByteArray(), Base64.getEncoder().encode(text.toByteArray()))) {
