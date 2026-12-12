@@ -53,6 +53,7 @@ on:
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PortableArchive*.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/PersonalVpn*.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PersonalVpn*.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/DPpassVpnService.kt'
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/PersonalVpn*Test.kt'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/PersonalVpn*.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PersonalVpn*Test.kt'

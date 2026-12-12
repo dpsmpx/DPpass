@@ -108,3 +108,36 @@ internal class PersonalVpnClientRecoveryWindow(
         private const val MAX_SAMPLES = 60
     }
 }
+
+/** Admission only, before a credential issuance has been attempted.
+ * Cooldown is repeated on a replacement physical epoch; the caller owns
+ * the shared reattach budget. Never retry after a RENEW response or failure.
+ */
+internal suspend fun awaitPersonalVpnRenewalAdmission(
+    owned: () -> Boolean,
+    current: () -> Boolean,
+    networkLost: () -> Boolean,
+    recover: suspend () -> Boolean,
+    pause: suspend () -> Unit,
+): Boolean {
+    val context = currentCoroutineContext()
+    fun admitted(): Boolean {
+        context.ensureActive()
+        val live = owned()
+        context.ensureActive()
+        return live
+    }
+    for (attempt in 0..PersonalVpnClientRecoveryWindow.MAX_REATTACHES) {
+        if (!admitted()) return false
+        pause()
+        if (!admitted()) return false
+        val live = current()
+        if (!admitted()) return false
+        if (live) return true
+        val lost = networkLost()
+        if (!admitted() || !lost || attempt == PersonalVpnClientRecoveryWindow.MAX_REATTACHES) return false
+        val replaced = recover()
+        if (!admitted() || !replaced) return false
+    }
+    return false
+}

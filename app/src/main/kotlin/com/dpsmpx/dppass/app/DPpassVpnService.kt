@@ -861,13 +861,24 @@ class DPpassVpnService : VpnService() {
                 refused()
                 return
             }
+            fun renewalOwned() = active() && runtime.pairCurrent(pinned) &&
+                session == null && TunnelState.snapshot() == before
+            // No issuance has occurred yet. A network change during the
+            // cooldown may consume the existing bounded reattach budget,
+            // but never repeat an already issued RENEW request.
+            if (!awaitPersonalVpnRenewalAdmission(
+                    ::renewalOwned, { epoch.current() }, { epoch.networkLost },
+                    ::recover, { delay(PersonalVpnRelay.RENEW_INTERVAL_MS) },
+                )
+            ) {
+                if (active()) refused()
+                return
+            }
             val renewalEpoch = epoch
             val next = renewalEpoch.network
-            fun live() = active() && renewalEpoch.current() && runtime.pairCurrent(pinned) &&
-                session == null && TunnelState.snapshot() == before
-            delay(PersonalVpnRelay.RENEW_INTERVAL_MS)
+            fun live() = renewalOwned() && renewalEpoch.current() && renewalOwned()
             if (!live()) {
-                refused()
+                if (active()) refused()
                 return
             }
             val issuer = PersonalVpnRelayRecoveryHttps.createBound(options.origin, grant) { url ->
@@ -1188,7 +1199,14 @@ class DPpassVpnService : VpnService() {
                 return@coroutineScope PersonalRouteExit.TERMINAL
             }
             if (TunnelState.snapshot() != recovering) return@coroutineScope PersonalRouteExit.TERMINAL
-            if (networkLost) PersonalRouteExit.NETWORK_LOST else PersonalRouteExit.RECHECK
+            // Network may have changed while native stop was in flight.
+            // Reclassify before a timed DIRECT trial can consume its grant.
+            epoch.current()
+            when {
+                !active() || !pairCurrent() || TunnelState.snapshot() != recovering -> PersonalRouteExit.TERMINAL
+                networkLost || epoch.networkLost -> PersonalRouteExit.NETWORK_LOST
+                else -> PersonalRouteExit.RECHECK
+            }
         } finally {
             val retired = retirePersonalVpnWorkers(null, pump) {
                 try {

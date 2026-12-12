@@ -383,4 +383,136 @@ class PersonalVpnClientRecoveryWindowTest {
         assertFalse(epoch.current())
         assertFalse(epoch.networkLost)
     }
+
+    @Test
+    fun renewalAdmissionUsesReplacementNetworkBeforeIssuance() = runBlocking {
+        var physical = true
+        var epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) { physical }
+        val checked = mutableListOf<String>()
+        var pauses = 0
+        var recoveries = 0
+        assertTrue(
+            awaitPersonalVpnRenewalAdmission(
+                { true }, { checked.add(epoch.network); epoch.current() }, { epoch.networkLost },
+                {
+                    recoveries++
+                    epoch.retire()
+                    physical = true
+                    epoch = PersonalVpnClientNetworkEpoch("mobile", { true }) { physical }
+                    true
+                },
+                { if (++pauses == 1) physical = false },
+            ),
+        )
+        assertEquals(listOf("wifi", "mobile"), checked)
+        assertEquals(2, pauses)
+        assertEquals(1, recoveries)
+    }
+
+    @Test
+    fun renewalAdmissionNeverRecoversAnIndependentOwnerFailure() = runBlocking {
+        assertFalse(
+            awaitPersonalVpnRenewalAdmission(
+                { true }, { false }, { false }, { error("not network loss") }, {},
+            ),
+        )
+    }
+
+    @Test
+    fun renewalAdmissionStopDuringCooldownPreventsNetworkCheck() = runBlocking {
+        var owned = true
+        assertFalse(
+            awaitPersonalVpnRenewalAdmission(
+                { owned }, { error("stale network check") }, { error("stale loss check") },
+                { error("stale recovery") }, { owned = false },
+            ),
+        )
+    }
+
+    @Test
+    fun renewalAdmissionStopDuringNetworkCheckPreventsRecovery() = runBlocking {
+        var owned = true
+        assertFalse(
+            awaitPersonalVpnRenewalAdmission(
+                { owned }, { owned = false; false }, { error("stale loss check") },
+                { error("stale recovery") }, {},
+            ),
+        )
+    }
+
+    @Test
+    fun renewalAdmissionRefusesLateSuccessAfterPairReplacement() = runBlocking {
+        var owned = true
+        assertFalse(
+            awaitPersonalVpnRenewalAdmission(
+                { owned }, { owned = false; true }, { error("stale loss check") },
+                { error("stale recovery") }, {},
+            ),
+        )
+    }
+
+    @Test
+    fun renewalAdmissionFailedRecoveryDoesNotRepeat() = runBlocking {
+        var recoveries = 0
+        var pauses = 0
+        assertFalse(
+            awaitPersonalVpnRenewalAdmission(
+                { true }, { false }, { true },
+                { recoveries++; false }, { pauses++ },
+            ),
+        )
+        assertEquals(1, recoveries)
+        assertEquals(1, pauses)
+    }
+
+    @Test
+    fun renewalAdmissionRepeatedNetworkLossIsBounded() = runBlocking {
+        var recoveries = 0
+        var pauses = 0
+        assertFalse(
+            awaitPersonalVpnRenewalAdmission(
+                { true }, { false }, { true },
+                { recoveries++; true }, { pauses++ },
+            ),
+        )
+        assertEquals(PersonalVpnClientRecoveryWindow.MAX_REATTACHES, recoveries)
+        assertEquals(PersonalVpnClientRecoveryWindow.MAX_REATTACHES + 1, pauses)
+    }
+
+    @Test
+    fun renewalAdmissionCancellationDuringCooldownOrRecoveryCannotProceed(): Unit = runBlocking {
+        for (cancelDuringRecovery in listOf(false, true)) {
+            val job = Job(currentCoroutineContext()[Job])
+            var checks = 0
+            var recoveries = 0
+            try {
+                assertFailsWith<CancellationException> {
+                    kotlinx.coroutines.withContext(job) {
+                        awaitPersonalVpnRenewalAdmission(
+                            { true }, { checks++; false }, { true },
+                            { recoveries++; job.cancel(); true },
+                            { if (!cancelDuringRecovery) job.cancel() },
+                        )
+                    }
+                }
+                assertEquals(if (cancelDuringRecovery) 1 else 0, checks)
+                assertEquals(if (cancelDuringRecovery) 1 else 0, recoveries)
+            } finally {
+                job.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun renewalAdmissionStopDuringRecoveryRejectsReplacement() = runBlocking {
+        var owned = true
+        var pauses = 0
+        assertFalse(
+            awaitPersonalVpnRenewalAdmission(
+                { owned }, { false }, { true },
+                { owned = false; true }, { pauses++ },
+            ),
+        )
+        assertEquals(1, pauses)
+    }
 }

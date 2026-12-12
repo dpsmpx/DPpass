@@ -1099,6 +1099,22 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.78: hosted 344445d nine of ten workflows PASS at initial
+inspection, Go/Windows/Android candidates PASS; full hostcheck
+still running (48957646136). A timed RELAY -> DIRECT transition
+resamples the exact physical epoch after native stop, so observed
+network loss takes the bounded recovery path rather than consuming
+the timed trial on a stale network. Before RENEW issuance only,
+network loss during cooldown can use the existing shared reattach
+budget; cooldown restarts on a replacement network and exact
+pair, Connecting snapshot, owner, cancellation and engine absence
+are rechecked. No recovery on an independent owner failure,
+no retry of an issued/ambiguous RENEW, no extra budget.
+Nine new JVM tests cover ten admission scenarios. Explicit
+hosted regression path now includes DPpassVpnService.kt.
+Physical Android and CGNAT remain open; no new dependencies
+or publication.
+
 B5.77: hosted b57285b PASS 10/10 workflows, including full
 hostcheck (48945451529). Integrate staged B5.76 b2ef148
 and B5.77 together in PR #200 via a single fast-forward.
