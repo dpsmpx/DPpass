@@ -1099,6 +1099,24 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.79: hosted 344445d 9/10 workflows PASS; full hostcheck
+36/37, only project.build failed at ktlintCheck (report
+16611815812, PersonalVpnClientCleanupSlot.kt:19:9,
+spacing-between-declarations-with-comments). Android build,
+screens on API 26/29/36, APK gates, Go and Windows PASS.
+Fix the exact formatting rule without relaxing checks.
+Integrate staged B5.78 1ebafcd and B5.79 as one CI batch.
+After confirmed native stop, exact ownership plus physical
+epoch classify RECHECK vs NETWORK_LOST vs TERMINAL; independent
+retirement never grants a DIRECT trial. Recovery holds the
+exact Connecting revision, pair and absent engine through
+selection and Android network binding; rejected replacement
+epochs retire. Seven new JVM regressions (16 total with B5.78),
+including shared already-consumed recovery budget and
+cancellation inside loss callback. Add service path to workflow
+verifier. No new dependencies, protocol or release changes.
+Combined CI and physical Android/CGNAT acceptance pending.
+
 B5.78: hosted 344445d nine of ten workflows PASS at initial
 inspection, Go/Windows/Android candidates PASS; full hostcheck
 still running (48957646136). A timed RELAY -> DIRECT transition

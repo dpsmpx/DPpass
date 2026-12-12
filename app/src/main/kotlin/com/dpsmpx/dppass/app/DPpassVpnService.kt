@@ -816,16 +816,31 @@ class DPpassVpnService : VpnService() {
         var epoch = initialEpoch
         var selected = options
         suspend fun recover(): Boolean {
+            val before = TunnelState.snapshot()
+            if (before.status !is TunnelStatus.Connecting) return false
+            fun owned() = active() && runtime.pairCurrent(pinned) &&
+                session == null && TunnelState.snapshot() == before
+            if (!owned()) return false
             epoch.retire()
             val next = window.await(
                 { NetworkCheck.underlying(this).network },
-                { n -> current(n) && runtime.pairCurrent(pinned) }, active,
+                { n -> current(n) && owned() }, ::owned,
             )
-            if (!active() || next == null || !runtime.pairCurrent(pinned)) return false
+            if (next == null || !owned()) return false
             val replacement = PersonalVpnClientNetworkEpoch(next, active, current)
-            if (!replacement.current() || !setUnderlyingNetworks(arrayOf(next)) || !replacement.current()) return false
-            epoch = replacement
-            return true
+            var retained = false
+            try {
+                if (!replacement.current() || !owned() ||
+                    !setUnderlyingNetworks(arrayOf(next)) || !replacement.current() || !owned()
+                ) {
+                    return false
+                }
+                epoch = replacement
+                retained = true
+                return true
+            } finally {
+                if (!retained) replacement.retire()
+            }
         }
         while (active() && runtime.pairCurrent(pinned)) {
             var exit = connectPersonalRelayAttempt(
@@ -1201,11 +1216,12 @@ class DPpassVpnService : VpnService() {
             if (TunnelState.snapshot() != recovering) return@coroutineScope PersonalRouteExit.TERMINAL
             // Network may have changed while native stop was in flight.
             // Reclassify before a timed DIRECT trial can consume its grant.
-            epoch.current()
-            when {
-                !active() || !pairCurrent() || TunnelState.snapshot() != recovering -> PersonalRouteExit.TERMINAL
-                networkLost || epoch.networkLost -> PersonalRouteExit.NETWORK_LOST
-                else -> PersonalRouteExit.RECHECK
+            when (personalVpnPostStopRoute(epoch) {
+                active() && pairCurrent() && session == null && TunnelState.snapshot() == recovering
+            }) {
+                PersonalVpnPostStopRoute.TERMINAL -> PersonalRouteExit.TERMINAL
+                PersonalVpnPostStopRoute.NETWORK_LOST -> PersonalRouteExit.NETWORK_LOST
+                PersonalVpnPostStopRoute.RECHECK -> PersonalRouteExit.RECHECK
             }
         } finally {
             val retired = retirePersonalVpnWorkers(null, pump) {

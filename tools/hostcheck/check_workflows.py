@@ -36,7 +36,7 @@ READ_ONLY = {
         "unittest discover -s tools/hostcheck", "tools/ci/test-gradle-resolution-retry.sh",
         "actions/cache/restore@v4", "actions/cache/save@v4",
         "steps.full-check.outcome == 'failure'", "tools/hostcheck/run.sh --full",
-        "app/PersonalVpn*.kt", "app/PersonalVpn*Test.kt",
+        "app/PersonalVpn*.kt", "app/PersonalVpn*Test.kt", "app/DPpassVpnService.kt",
         "connection/PersonalVpn*.kt", "connection/PersonalVpn*Test.kt",
     ),
 }

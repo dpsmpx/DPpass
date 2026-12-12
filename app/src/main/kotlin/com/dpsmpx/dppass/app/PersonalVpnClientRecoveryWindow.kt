@@ -141,3 +141,22 @@ internal suspend fun awaitPersonalVpnRenewalAdmission(
     }
     return false
 }
+
+internal enum class PersonalVpnPostStopRoute { TERMINAL, NETWORK_LOST, RECHECK }
+
+/** Called only after confirmed native stop. Independent retirement is not
+ * evidence of physical network loss or permission for a timed DIRECT trial.
+ */
+internal fun <T : Any> personalVpnPostStopRoute(
+    epoch: PersonalVpnClientNetworkEpoch<T>,
+    owned: () -> Boolean,
+): PersonalVpnPostStopRoute {
+    if (!owned()) return PersonalVpnPostStopRoute.TERMINAL
+    val current = epoch.current()
+    if (!owned()) return PersonalVpnPostStopRoute.TERMINAL
+    return when {
+        epoch.networkLost -> PersonalVpnPostStopRoute.NETWORK_LOST
+        current -> PersonalVpnPostStopRoute.RECHECK
+        else -> PersonalVpnPostStopRoute.TERMINAL
+    }
+}

@@ -16,6 +16,7 @@ internal class PersonalVpnClientCleanupSlot {
         // Only accessed under the retry mutex. A failed observer must not
         // repeat a native cleanup that was already confirmed.
         internal var cleaned = false
+
         // A confirmed success publication and permit release are separate
         // stages. Retry only the stage that has not returned successfully.
         internal var published = false

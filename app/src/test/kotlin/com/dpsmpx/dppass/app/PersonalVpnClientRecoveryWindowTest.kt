@@ -515,4 +515,88 @@ class PersonalVpnClientRecoveryWindowTest {
         )
         assertEquals(1, pauses)
     }
+
+    @Test
+    fun postStopRouteUsesCurrentNetworkForTimedRecheck() {
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) { true }
+        assertEquals(PersonalVpnPostStopRoute.RECHECK, personalVpnPostStopRoute(epoch) { true })
+    }
+
+    @Test
+    fun postStopRouteDetectsLossDuringNativeStop() {
+        var online = true
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) { online }
+        assertTrue(epoch.current())
+        online = false
+        assertEquals(PersonalVpnPostStopRoute.NETWORK_LOST, personalVpnPostStopRoute(epoch) { true })
+        online = true
+        assertEquals(PersonalVpnPostStopRoute.NETWORK_LOST, personalVpnPostStopRoute(epoch) { true })
+    }
+
+    @Test
+    fun postStopRouteCannotRecheckIndependentlyRetiredEpoch() {
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) { error("retired") }
+        epoch.retire()
+        assertEquals(PersonalVpnPostStopRoute.TERMINAL, personalVpnPostStopRoute(epoch) { true })
+    }
+
+    @Test
+    fun postStopRouteDoesNotSampleNetworkAfterOwnershipLoss() {
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) { error("stale network check") }
+        assertEquals(PersonalVpnPostStopRoute.TERMINAL, personalVpnPostStopRoute(epoch) { false })
+    }
+
+    @Test
+    fun postStopRouteRejectsOwnershipChangeDuringPhysicalSample() {
+        for (physical in listOf(false, true)) {
+            var owned = true
+            val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) {
+                owned = false
+                physical
+            }
+            assertEquals(PersonalVpnPostStopRoute.TERMINAL, personalVpnPostStopRoute(epoch) { owned })
+        }
+    }
+
+    @Test
+    fun renewalAdmissionSharesPreviouslyConsumedRecoveryBudget() = runBlocking {
+        val clock = ManualClock()
+        val window = PersonalVpnClientRecoveryWindow(clock) { clock.advance(it) }
+        repeat(PersonalVpnClientRecoveryWindow.MAX_REATTACHES - 1) {
+            assertEquals("wifi", window.await({ "wifi" }, { true }, { true }))
+        }
+        var recoveries = 0
+        var admitted = 0
+        assertFalse(
+            awaitPersonalVpnRenewalAdmission(
+                { true }, { false }, { true },
+                {
+                    recoveries++
+                    val replacement = window.await({ "mobile" }, { true }, { true })
+                    if (replacement != null) admitted++
+                    replacement != null
+                },
+                {},
+            ),
+        )
+        assertEquals(2, recoveries)
+        assertEquals(1, admitted)
+        assertNull(window.await({ error("exhausted") }, { true }, { true }))
+    }
+
+    @Test
+    fun renewalAdmissionCancellationInsideLossCheckPreventsRecovery(): Unit = runBlocking {
+        val job = Job(currentCoroutineContext()[Job])
+        try {
+            assertFailsWith<CancellationException> {
+                kotlinx.coroutines.withContext(job) {
+                    awaitPersonalVpnRenewalAdmission(
+                        { true }, { false }, { job.cancel(); true }, { error("cancelled recovery") }, {},
+                    )
+                }
+            }
+        } finally {
+            job.cancel()
+        }
+    }
 }
