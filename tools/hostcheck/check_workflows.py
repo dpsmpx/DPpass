@@ -36,6 +36,8 @@ READ_ONLY = {
         "unittest discover -s tools/hostcheck", "tools/ci/test-gradle-resolution-retry.sh",
         "actions/cache/restore@v4", "actions/cache/save@v4",
         "steps.full-check.outcome == 'failure'", "tools/hostcheck/run.sh --full",
+        "app/PersonalVpn*.kt", "app/PersonalVpn*Test.kt",
+        "connection/PersonalVpn*.kt", "connection/PersonalVpn*Test.kt",
     ),
 }
 SIGNING_INPUTS = ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")

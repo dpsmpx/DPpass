@@ -1099,6 +1099,21 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.77: hosted b57285b PASS 10/10 workflows, including full
+hostcheck (48945451529). Integrate staged B5.76 b2ef148
+and B5.77 together in PR #200 via a single fast-forward.
+Process-owned client cleanup tracks successful native stop,
+success publication and permit release separately. A failed
+release retries only release, not native stop or successful
+publication; failed cleanup observations never suppress a
+subsequent success. Exact ticket and storage exclusion retained.
+Five cleanup and three client epoch tests, together with eight
+B5.76 tests (16 new JVM tests total). Full hosted PR regression
+paths explicitly cover personal VPN app/connection code and
+tests, guarded by workflow verifier; no extra workflow added.
+New combined CI and physical Android/CGNAT acceptance pending.
+No protocol or dependency change; no release.
+
 B5.76: hosted b57285b: nine of ten workflows PASS at initial
 inspection, Go/Windows/Android candidates PASS; full hostcheck
 still running (48945451529). Shared Android server/client

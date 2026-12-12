@@ -16,6 +16,9 @@ internal class PersonalVpnClientCleanupSlot {
         // Only accessed under the retry mutex. A failed observer must not
         // repeat a native cleanup that was already confirmed.
         internal var cleaned = false
+        // A confirmed success publication and permit release are separate
+        // stages. Retry only the stage that has not returned successfully.
+        internal var published = false
     }
 
     private val lock = Mutex()
@@ -41,7 +44,12 @@ internal class PersonalVpnClientCleanupSlot {
                 }
             }
             try {
-                expected.finished(expected.cleaned)
+                if (!expected.published) {
+                    expected.finished(expected.cleaned)
+                    // Failure is observational only; a later native retry
+                    // must still publish its own outcome.
+                    expected.published = expected.cleaned
+                }
                 if (expected.cleaned) {
                     expected.release()
                     clear(expected)

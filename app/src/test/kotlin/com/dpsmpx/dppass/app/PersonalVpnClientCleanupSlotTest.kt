@@ -1,7 +1,10 @@
 package com.dpsmpx.dppass.app
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -145,5 +148,123 @@ class PersonalVpnClientCleanupSlotTest {
         assertTrue(slot.retry(ticket))
         assertEquals(2, attempts)
         assertNull(slot.pending())
+    }
+
+    @Test
+    fun successfulPublicationIsNotRepeatedWhenPermitReleaseFails() = runBlocking {
+        val slot = PersonalVpnClientCleanupSlot()
+        val gate = StorageRecoveryGate()
+        assertTrue(gate.acquirePersonalVpnClient())
+        var cleanups = 0
+        var releases = 0
+        val publications = mutableListOf<Boolean>()
+        val ticket = slot.install(
+            { cleanups++; true },
+            release = {
+                if (++releases < 3) error("before permit release")
+                gate.releasePersonalVpnClient()
+            },
+        ) { publications.add(it) }
+        repeat(2) {
+            assertFalse(slot.retry(ticket))
+            assertSame(ticket, slot.pending())
+            assertFalse(gate.acquirePersonalVpnClient())
+            assertFalse(gate.acquireTunnel())
+        }
+        assertTrue(slot.retry(ticket))
+        assertEquals(1, cleanups)
+        assertEquals(listOf(true), publications)
+        assertEquals(3, releases)
+        assertNull(slot.pending())
+        assertTrue(gate.acquirePersonalVpnClient())
+        gate.releasePersonalVpnClient()
+    }
+
+    @Test
+    fun failedCleanupPublicationsDoNotSuppressEventualSuccess() = runBlocking {
+        val slot = PersonalVpnClientCleanupSlot()
+        val publications = mutableListOf<Boolean>()
+        var attempts = 0
+        var releases = 0
+        val ticket = slot.install(
+            { ++attempts == 3 },
+            release = { releases++ },
+        ) { publications.add(it) }
+        repeat(2) { assertFalse(slot.retry(ticket)) }
+        assertTrue(slot.retry(ticket))
+        assertEquals(listOf(false, false, true), publications)
+        assertEquals(3, attempts)
+        assertEquals(1, releases)
+        assertNull(slot.pending())
+    }
+
+    @Test
+    fun failedSuccessPublicationAndReleaseRetryOnlyUnfinishedStages() = runBlocking {
+        val slot = PersonalVpnClientCleanupSlot()
+        var cleanups = 0
+        var publications = 0
+        var releases = 0
+        val ticket = slot.install(
+            { cleanups++; true },
+            release = { if (++releases == 1) error("release failed") },
+        ) {
+            assertTrue(it)
+            if (++publications == 1) error("publication failed")
+        }
+        assertFalse(slot.retry(ticket))
+        assertEquals(0, releases)
+        assertFalse(slot.retry(ticket))
+        assertSame(ticket, slot.pending())
+        assertTrue(slot.retry(ticket))
+        assertEquals(1, cleanups)
+        assertEquals(2, publications)
+        assertEquals(2, releases)
+        assertNull(slot.pending())
+    }
+
+    @Test
+    fun concurrentRetryAfterReleaseFailureDoesNotRepublishOrTouchReplacement() = runBlocking {
+        val slot = PersonalVpnClientCleanupSlot()
+        var cleanups = 0
+        var publications = 0
+        var releases = 0
+        val ticket = slot.install(
+            { cleanups++; true },
+            release = { if (++releases == 1) error("release failed") },
+        ) { publications++ }
+        assertFalse(slot.retry(ticket))
+        val first = async { slot.retry(ticket) }
+        val second = async { slot.retry(ticket) }
+        assertTrue(first.await() xor second.await())
+        assertEquals(1, cleanups)
+        assertEquals(1, publications)
+        assertEquals(2, releases)
+        val next = slot.install({ error("replacement cleanup") }) {}
+        assertFalse(slot.retry(ticket))
+        assertSame(next, slot.pending())
+    }
+
+    @Test
+    fun cancellingCallerCannotAbandonProcessOwnedCleanup() = runBlocking {
+        val slot = PersonalVpnClientCleanupSlot()
+        val entered = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
+        var releases = 0
+        val ticket = slot.install(
+            {
+                entered.complete(Unit)
+                proceed.await()
+                true
+            },
+            release = { releases++ },
+        ) {}
+        val worker = launch(start = CoroutineStart.UNDISPATCHED) { slot.retry(ticket) }
+        entered.await()
+        worker.cancel()
+        proceed.complete(Unit)
+        worker.cancelAndJoin()
+        assertEquals(1, releases)
+        assertNull(slot.pending())
+        assertFalse(slot.retry(ticket))
     }
 }

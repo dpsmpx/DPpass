@@ -337,4 +337,50 @@ class PersonalVpnClientRecoveryWindowTest {
         assertFalse(epoch.networkLost)
         assertFalse(epoch.current())
     }
+
+    @Test
+    fun clientEpochThrowingNetworkCheckCannotReviveOrBind() {
+        var fail = true
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) {
+            if (fail) error("network check failed")
+            true
+        }
+        assertFailsWith<IllegalStateException> { epoch.current() }
+        fail = false
+        assertFalse(epoch.current())
+        assertFalse(epoch.networkLost)
+        assertFalse(epoch.protect(3) { error("retired bind") })
+        assertTrue(PersonalVpnClientNetworkEpoch("wifi", { true }) { true }.current())
+    }
+
+    @Test
+    fun clientEpochThrowingBindRetainsObservedNetworkLoss() {
+        var online = true
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", { true }) { online }
+        val failure = IllegalStateException("bind failed")
+        val actual = assertFailsWith<IllegalStateException> {
+            epoch.protect(3) {
+                online = false
+                throw failure
+            }
+        }
+        assertTrue(actual === failure)
+        online = true
+        assertTrue(epoch.networkLost)
+        assertFalse(epoch.current())
+        assertFalse(epoch.protect(4) { error("stale bind") })
+    }
+
+    @Test
+    fun clientEpochThrowingOwnerCheckCannotSamplePhysicalNetwork() {
+        var fail = true
+        val epoch = PersonalVpnClientNetworkEpoch("wifi", {
+            if (fail) error("owner check failed")
+            true
+        }) { error("unowned physical network") }
+        assertFailsWith<IllegalStateException> { epoch.current() }
+        fail = false
+        assertFalse(epoch.current())
+        assertFalse(epoch.networkLost)
+    }
 }
