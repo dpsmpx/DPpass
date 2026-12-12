@@ -1,6 +1,7 @@
 import copy
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -8,8 +9,8 @@ import unittest
 from pathlib import Path
 
 from summarize_personal_vpn_field import (
-    ARTIFACT_KEYS, CASES, RECOVERY, artifact_digest, check_artifacts,
-    load, prepared_template, summarize, summarize_matrix, template,
+    ARTIFACT_KEYS, CASES, RECOVERY, STATUSES, artifact_digest, check_artifacts,
+    distinct_journal_paths, load, prepared_template, summarize, summarize_matrix, template,
 )
 
 
@@ -253,6 +254,113 @@ class PersonalVpnFieldTest(unittest.TestCase):
                 path.write_bytes(invalid)
                 with self.assertRaises(ValueError):
                     load(path)
+
+    def test_matrix_case_coverage_includes_every_named_case(self):
+        actual = {key: self.value[key] for key in ARTIFACT_KEYS}
+        result = summarize_matrix([self.value], actual)
+        coverage = result["case_coverage"]
+        self.assertEqual(set(CASES), set(coverage))
+        for context, cases in CASES.items():
+            self.assertEqual(set(cases), set(coverage[context]))
+            for counts in coverage[context].values():
+                self.assertEqual({"pass": 0, "fail": 0, "not_tested": 1}, counts)
+
+    def test_matrix_case_coverage_preserves_conflicting_observations(self):
+        a, b, c = (copy.deepcopy(self.value) for _ in range(3))
+        a["observations"]["cgnat_relay"]["tcp"] = "pass"
+        b["observations"]["cgnat_relay"]["tcp"] = "fail"
+        actual = {key: a[key] for key in ARTIFACT_KEYS}
+        report = summarize_matrix([a, b, c], actual)
+        self.assertEqual({"pass": 1, "fail": 1, "not_tested": 1},
+                         report["case_coverage"]["cgnat_relay"]["tcp"])
+        self.assertEqual("FAIL", report["result"])
+        self.assertFalse(report["release_ready"])
+
+    def test_matrix_coverage_does_not_promote_complementary_journals(self):
+        a, b = copy.deepcopy(self.value), copy.deepcopy(self.value)
+        for index, context in enumerate(CASES):
+            for case in CASES[context]:
+                value = a if index % 2 == 0 else b
+                value["observations"][context][case] = "pass"
+        for value in (a, b):
+            for case in RECOVERY:
+                if value["observations"]["roaming"][case] == "pass":
+                    value["recovery_ms"][case] = 100
+            if value["observations"]["lifecycle"]["soak"] == "pass":
+                value["soak_minutes"] = 60
+        actual = {key: a[key] for key in ARTIFACT_KEYS}
+        report = summarize_matrix([a, b], actual)
+        for cases in report["case_coverage"].values():
+            for counts in cases.values():
+                self.assertEqual({"pass": 1, "fail": 0, "not_tested": 1}, counts)
+        self.assertEqual("INCOMPLETE", report["result"])
+        self.assertFalse(report["independent_devices_verified"])
+        self.assertFalse(report["release_ready"])
+
+    def test_matrix_coverage_counts_sum_to_number_of_journals(self):
+        actual = {key: self.value[key] for key in ARTIFACT_KEYS}
+        report = summarize_matrix([self.value] * 16, actual)
+        for cases in report["case_coverage"].values():
+            for counts in cases.values():
+                self.assertEqual(set(STATUSES), set(counts))
+                self.assertEqual(16, sum(counts.values()))
+
+    def test_distinct_paths_reject_same_file_and_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            a, b = root / "a.json", root / "b.json"
+            a.write_text(json.dumps(self.value), encoding="utf-8")
+            b.write_text(json.dumps(self.value), encoding="utf-8")
+            distinct_journal_paths([a, b])
+            for paths in ([a, a], [a, root], [], [a] * 17):
+                with self.assertRaises(ValueError):
+                    distinct_journal_paths(paths)
+
+    def test_distinct_paths_reject_hardlink_alias(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            a, alias = root / "a.json", root / "alias.json"
+            a.write_text(json.dumps(self.value), encoding="utf-8")
+            try:
+                os.link(a, alias)
+            except (OSError, NotImplementedError):
+                self.skipTest("hardlinks unavailable")
+            with self.assertRaises(ValueError):
+                distinct_journal_paths([a, alias])
+
+    def test_distinct_paths_reject_symlink_alias(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            a, alias = root / "a.json", root / "alias.json"
+            a.write_text(json.dumps(self.value), encoding="utf-8")
+            try:
+                alias.symlink_to(a)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks unavailable")
+            with self.assertRaises(ValueError):
+                distinct_journal_paths([a, alias])
+
+    def test_matrix_cli_rejects_duplicate_inode_without_report(self):
+        script = Path(__file__).with_name("summarize_personal_vpn_field.py")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paths = [root / name for name in ("client.apk", "server.apk", "relay.zip")]
+            for index, path in enumerate(paths):
+                path.write_bytes(bytes([index + 1]))
+            a, alias = root / "a.json", root / "alias.json"
+            a.write_text(json.dumps(prepared_template(paths, 35, 31)), encoding="utf-8")
+            try:
+                os.link(a, alias)
+            except (OSError, NotImplementedError):
+                self.skipTest("hardlinks unavailable")
+            result = subprocess.run(
+                [sys.executable, str(script), "--matrix", str(a), str(alias),
+                 "--artifacts", *map(str, paths)],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(2, result.returncode)
+            self.assertEqual("", result.stdout)
+            self.assertNotIn(temp, result.stderr)
 
 
 if __name__ == "__main__":

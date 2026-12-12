@@ -1216,9 +1216,11 @@ class DPpassVpnService : VpnService() {
             if (TunnelState.snapshot() != recovering) return@coroutineScope PersonalRouteExit.TERMINAL
             // Network may have changed while native stop was in flight.
             // Reclassify before a timed DIRECT trial can consume its grant.
-            when (personalVpnPostStopRoute(epoch) {
-                active() && pairCurrent() && session == null && TunnelState.snapshot() == recovering
-            }) {
+            when (
+                personalVpnPostStopRoute(epoch) {
+                    active() && pairCurrent() && session == null && TunnelState.snapshot() == recovering
+                }
+            ) {
                 PersonalVpnPostStopRoute.TERMINAL -> PersonalRouteExit.TERMINAL
                 PersonalVpnPostStopRoute.NETWORK_LOST -> PersonalRouteExit.NETWORK_LOST
                 PersonalVpnPostStopRoute.RECHECK -> PersonalRouteExit.RECHECK

@@ -1099,6 +1099,21 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.80: hosted e55ec04 9/10 workflows PASS. Full hostcheck
+project.build failed only on two ktlint wrapping errors in
+DPpassVpnService.kt:1219/1221 (artifact 16617733125 exact patch,
+report 16617941923). Previous cleanup formatting fixed;
+Android build, screens API 26/29/36, APK gates, native Go
+and Windows PASS. Apply exact generated formatting patch.
+Review B5 exit criteria: host/candidate evidence cannot prove
+physical Android, CGNAT, public WAN or long soak. Offline field
+matrix now reports per-case pass/fail/not_tested counts without
+combining partial journals or changing release readiness, rejects
+same-file aliases including hardlinks, and preserves distinct
+missing measurements. Eight new Python regressions; existing
+device-resources CI covers the tool. No new dependency, release
+or production deployment. Combined hosted CI pending.
+
 B5.79: hosted 344445d 9/10 workflows PASS; full hostcheck
 36/37, only project.build failed at ktlintCheck (report
 16611815812, PersonalVpnClientCleanupSlot.kt:19:9,

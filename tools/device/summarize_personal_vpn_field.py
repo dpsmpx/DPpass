@@ -5,6 +5,7 @@
 import argparse
 import json
 import re
+import stat
 from pathlib import Path
 
 from device_artifact_digest import artifact_digest, read_bounded_file
@@ -163,6 +164,39 @@ def measurement_summary(samples):
     }
 
 
+def case_coverage(values):
+    """Count reports per case, not combined acceptance or independent devices."""
+    return {
+        context: {
+            case: {
+                status: sum(value["observations"][context][case] == status
+                            for value in values)
+                for status in STATUSES
+            }
+            for case in cases
+        }
+        for context, cases in CASES.items()
+    }
+
+
+def distinct_journal_paths(paths):
+    """Reject repeated paths and aliases of the same regular file."""
+    if not 1 <= len(paths) <= MAX_JOURNALS:
+        raise ValueError("invalid number of journals")
+    resolved = set()
+    identities = set()
+    for path in paths:
+        canonical = path.resolve(strict=True)
+        info = canonical.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("journal must be a regular file")
+        identity = (info.st_dev, info.st_ino)
+        if canonical in resolved or identity in identities:
+            raise ValueError("duplicate journal file")
+        resolved.add(canonical)
+        identities.add(identity)
+
+
 def summarize_matrix(values, actual):
     """Report each journal independently; never merge partial observations."""
     if not 1 <= len(values) <= MAX_JOURNALS:
@@ -183,6 +217,7 @@ def summarize_matrix(values, actual):
         "artifacts": dict(actual),
         "independent_devices_verified": False,
         "journals": reports,
+        "case_coverage": case_coverage(values),
         "measurements": {
             "recovery_ms": {
                 case: measurement_summary([value["recovery_ms"][case] for value in values
@@ -226,8 +261,7 @@ def main():
         parser.error("--matrix requires all three artifacts and at most 16 journals")
     try:
         if args.matrix:
-            if len({path.resolve() for path in args.matrix}) != len(args.matrix):
-                raise ValueError("duplicate journal path")
+            distinct_journal_paths(args.matrix)
             actual = artifact_digests(args.artifacts)
             report = summarize_matrix([load(path) for path in args.matrix], actual)
         else:
