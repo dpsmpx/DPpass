@@ -19,6 +19,7 @@ import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.InboundKind
 import com.dpsmpx.dppass.engine.NewFlowFirewallSession
+import com.dpsmpx.dppass.engine.PersonalVpnCleanupEvidence
 import com.dpsmpx.dppass.engine.RouteKind
 import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
 import com.dpsmpx.dppass.engine.ServiceFirewallApplied
@@ -697,6 +698,16 @@ class XrayProxyEngineTest {
 
 /** D-189: strict session-bound evidence, exercised by the existing PersonalVpn CI filter. */
 class PersonalVpnSessionHealthTest {
+    private val compiled: CompiledConfig by lazy {
+        val client = PersonalVpnIdentity.generate().valueOrNull()!!
+        val server = PersonalVpnIdentity.generate().valueOrNull()!!
+        val assignment = PersonalVpnClientConfig.Assignment(
+            server.publicKey, client.publicKey, 2, "192.168.1.12", 51820, "1.1.1.1",
+        )
+        val ir = PersonalVpnClientConfig.runtimeConfig(client, assignment, assignment.serverId).valueOrNull()!!
+        XrayCompiler().compile(ir, CompilePlan(ir.profiles.single().id, true)).valueOrNull()!!
+    }
+
     @Test fun exactSessionRequiresRealPayloadAndRetiredSessionCannotProbeReplacement() = runBlocking {
         val client = PersonalVpnIdentity.generate().valueOrNull()!!
         val server = PersonalVpnIdentity.generate().valueOrNull()!!
@@ -744,9 +755,10 @@ class PersonalVpnSessionHealthTest {
         val rt = FakeRuntime()
         val engine = XrayProxyEngine(Outcome.Success(rt))
         val session = checkNotNull(engine.startPersonal(compiled, TunInput(42, 1500) { true }) {}.valueOrNull())
-        rt.stopAnswer = XrayResult.Failed(XrayFailureKind.CLEANUP, "fixture")
+        rt.stopAnswer = XrayResult.Failed(XrayFailureKind.START, "fixture")
         session.stop()
         assertEquals(EngineState.FAILED, session.state())
+        assertFalse(assertIs<PersonalVpnCleanupEvidence>(session).requiresProcessRestart)
         assertNull(engine.reserveHotspot())
         assertFalse(engine.start(compiled, null).isSuccess)
         rt.stopAnswer = XrayResult.Ok
@@ -807,9 +819,25 @@ class PersonalVpnSessionHealthTest {
         val session = checkNotNull(captured)
         assertEquals(EngineState.FAILED, session.state())
         assertFalse(engine.start(compiled, null).isSuccess)
-        rt.stopAnswer = XrayResult.Failed(XrayFailureKind.CLEANUP, "fixture")
+        assertTrue(assertIs<PersonalVpnCleanupEvidence>(session).requiresProcessRestart)
         session.stop()
         assertEquals(EngineState.FAILED, session.state())
+        assertEquals(0, rt.stops)
+    }
+
+    @Test
+    fun personalStickyStopFailureCannotBeRetried() = runBlocking {
+        val rt = FakeRuntime()
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        val session = checkNotNull(engine.startPersonal(compiled, TunInput(42, 1500) { true }) {}.valueOrNull())
+        rt.stopAnswer = XrayResult.Failed(XrayFailureKind.CLEANUP, "fixture")
+        session.stop()
+        assertTrue(assertIs<PersonalVpnCleanupEvidence>(session).requiresProcessRestart)
+        rt.stopAnswer = XrayResult.Ok
+        session.stop()
+        assertEquals(EngineState.FAILED, session.state())
+        assertEquals(1, rt.stops)
+        assertFalse(engine.start(compiled, null).isSuccess)
     }
 
     @Test

@@ -12,7 +12,11 @@ internal class PersonalVpnClientCleanupSlot {
         internal val cleanup: suspend () -> Boolean,
         internal val finished: (Boolean) -> Unit,
         internal val release: () -> Unit,
-    )
+    ) {
+        // Only accessed under the retry mutex. A failed observer must not
+        // repeat a native cleanup that was already confirmed.
+        internal var cleaned = false
+    }
 
     private val lock = Mutex()
 
@@ -29,17 +33,25 @@ internal class PersonalVpnClientCleanupSlot {
     suspend fun retry(expected: Pending): Boolean = withContext(NonCancellable) {
         lock.withLock {
             if (owner !== expected) return@withLock false
-            val cleaned = try {
-                expected.cleanup()
+            if (!expected.cleaned) {
+                expected.cleaned = try {
+                    expected.cleanup()
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            try {
+                expected.finished(expected.cleaned)
+                if (expected.cleaned) {
+                    expected.release()
+                    clear(expected)
+                }
             } catch (_: Exception) {
-                false
+                // Keep the exact ticket for a retry of publication/release.
+                // The release callback must fail before mutating its permit.
+                return@withLock false
             }
-            expected.finished(cleaned)
-            if (cleaned) {
-                clear(expected)
-                expected.release()
-            }
-            cleaned
+            expected.cleaned
         }
     }
 

@@ -1099,6 +1099,25 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.69: DP 42b7f8c (48898083529) formatting PASS, Windows JVM and
+WSL full FAIL; nine new engine tests were placed in PersonalVpnSessionHealthTest
+without its own compiled fixture. Added a real personal-pair compiled
+fixture; no assertions removed. WSL report artifact 16584328836.
+Distinguish retryable cleanup from sticky native/TUN uncertainty:
+exact Xray session exposes restart evidence, KindCleanup/unknown start
+never repeats native Stop, ambiguous descriptor close is not evidence
+of traffic blocking, revoke clears that claim. Pending cleanup remains
+busy even without a TUN; no connect, storage reset or local-proxy offer.
+RU/EN client screen, home, tile and foreground notification show cleanup
+and retry/restart instructions; no automatic process kill. Force stop
+may restore unprotected traffic, explicitly warned. Destruction withdraws
+active status before cleanup; explicit Stop retries abandoned ticket
+directly in process scope. Cleanup publication/release exceptions retain
+ticket without repeating already confirmed native stop. Release callback
+must fail before mutation. New regression coverage for sticky stop,
+status/admission, callback failures and TUN evidence. No new dependencies.
+DP CI and physical acceptance pending.
+
 B5.68: DP 40b35a9 (48891313492) FAIL: ktlint annotation spacing;
 connection 544 tests, 1 failed, 2 skipped (exception identity after
 coroutine stack recovery). Corrected formatting and check original
@@ -1114,8 +1133,8 @@ JNI checks occupancy before ordinary startup. Personal TUN close
 retains ambiguous descriptor ownership without retrying a possibly
 reused fd. Sticky uncertainty requires process restart; no forced
 release, no change to ordinary Kotlin session lifecycle. Eleven JVM
-regressions plus one Go quarantine regression. DP CI and physical
-acceptance pending.
+regressions plus one Go quarantine regression. DP 42b7f8c failed as recorded
+in B5.69; physical acceptance pending.
 
 B5.67: DP 17f3d0b (48884096586) formatting, Windows JVM и WSL full
 hostcheck PASS; report artifact 16575369936. Personal runtime captures

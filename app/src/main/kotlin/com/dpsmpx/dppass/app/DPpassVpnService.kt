@@ -57,6 +57,7 @@ import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.DesyncTrick
 import com.dpsmpx.dppass.engine.EngineSession
 import com.dpsmpx.dppass.engine.EngineState
+import com.dpsmpx.dppass.engine.PersonalVpnCleanupEvidence
 import com.dpsmpx.dppass.engine.ServerlessPlan
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.SocketProtector
@@ -167,6 +168,8 @@ class DPpassVpnService : VpnService() {
     // Only the isolated developer package uses this owner. An abandoned
     // owner stays in the process slot for an explicit Stop retry.
     @Volatile private var personalStopping = false
+
+    @Volatile private var personalRevoked = false
     private var candidateOwner: V2FlyTunOwner? = null
     private var connecting: Job? = null
 
@@ -419,13 +422,14 @@ class DPpassVpnService : VpnService() {
     private fun personalClientCommand(intent: Intent?, fresh: Boolean, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                if (personalStopping && TunnelState.status.value == TunnelStatus.Stopping) return START_NOT_STICKY
                 personalStopping = true
                 personalClientTickets.clear()
                 TunnelState.set(TunnelStatus.Stopping)
                 announce()
                 scope.launch {
                     lifecycle.withLock {
-                        if (shutdown()) {
+                        if (shutdownPersonalConfirmed()) {
                             TunnelState.set(TunnelStatus.Idle)
                             announce()
                             stopSelf()
@@ -443,6 +447,7 @@ class DPpassVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
                 personalStopping = false
+                personalRevoked = false
                 if (!startInForeground(TunnelStatus.Connecting(null))) return START_NOT_STICKY
                 if (!TunnelState.setIfCurrent(before, TunnelStatus.Connecting(null))) {
                     if (!TunnelState.status.value.busy && TunnelState.status.value != TunnelStatus.Stopping && !tunnel.present) stopSelf(startId)
@@ -476,11 +481,11 @@ class DPpassVpnService : VpnService() {
     private fun personalClientFailure(reason: Diagnostic) {
         val before = TunnelState.snapshot()
         if (personalStopping || before.status == TunnelStatus.Stopping) return
-        val blocked = tunnel.present
-        if (!TunnelState.failPersonal(before, TunnelStatus.Failed(reason, trafficBlocked = blocked))) return
+        val failed = personalFailureStatus(reason)
+        if (!TunnelState.failPersonal(before, failed)) return
         AppGraph.core(this).log.diagnostic(reason)
         announce()
-        if (blocked) startInForeground(TunnelState.status.value) else stopSelf()
+        if (failed.busy) startInForeground(failed) else stopSelf()
     }
 
     private fun beginPersonalRecovery(expected: TunnelState.StatusSnapshot): TunnelState.StatusSnapshot? {
@@ -2849,13 +2854,41 @@ class DPpassVpnService : VpnService() {
         TunnelState.share(emptyList())
     }
 
+    private fun personalFailureStatus(reason: Diagnostic, stopFailed: Boolean = false): TunnelStatus.Failed {
+        val owned = session
+        val cleanup = personalCleanupState(
+            engineRetained = owned != null && owned.state() != EngineState.STOPPED,
+            restartRequired = tunnel.closeUncertain || (owned as? PersonalVpnCleanupEvidence)?.requiresProcessRestart == true,
+            stopFailed = stopFailed,
+        )
+        val detail = when (cleanup) {
+            PersonalCleanup.NONE -> reason
+            PersonalCleanup.RETRY -> Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, getString(R.string.personal_vpn_client_cleanup_failed))
+            PersonalCleanup.RESTART_REQUIRED -> Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, getString(R.string.personal_vpn_client_restart_required))
+        }
+        return TunnelStatus.Failed(
+            detail,
+            trafficBlocked = tunnel.present && !tunnel.closeUncertain && !personalRevoked,
+            personalCleanup = cleanup,
+        )
+    }
+
+    private suspend fun shutdownPersonalConfirmed(): Boolean = try {
+        shutdown()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        DeviceLog.log.warning("personal_vpn_cleanup_exception", "reason" to Safe(e.javaClass.simpleName))
+        false
+    }
+
     private fun reportPersonalCleanupFailure() {
         val before = TunnelState.snapshot()
         if (before.status != TunnelStatus.Stopping) return
         val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, getString(R.string.personal_vpn_client_cleanup_failed))
-        val failed = TunnelStatus.Failed(reason, trafficBlocked = tunnel.present)
+        val failed = personalFailureStatus(reason, stopFailed = true)
         if (!TunnelState.setIfCurrent(before, failed)) return
-        AppGraph.core(this).log.diagnostic(reason)
+        AppGraph.core(this).log.diagnostic(failed.reason)
         announce()
         startInForeground(failed)
     }
@@ -2983,6 +3016,7 @@ class DPpassVpnService : VpnService() {
 
     override fun onRevoke() {
         if (PersonalVpnAndroidService.enabled(this)) {
+            personalRevoked = true
             personalStopping = true
             personalClientTickets.clear()
             TunnelState.set(TunnelStatus.Stopping)
@@ -3007,12 +3041,14 @@ class DPpassVpnService : VpnService() {
         DeviceLog.log.info("service_revoked")
         scope.launch {
             lifecycle.withLock {
-                if (shutdown()) {
+                val personal = PersonalVpnAndroidService.enabled(this@DPpassVpnService)
+                val cleaned = if (personal) shutdownPersonalConfirmed() else shutdown()
+                if (cleaned) {
                     TunnelState.set(TunnelStatus.Idle)
                     announce()
                     stopSelf()
                 } else {
-                    if (PersonalVpnAndroidService.enabled(this@DPpassVpnService)) {
+                    if (personal) {
                         reportPersonalCleanupFailure()
                     } else {
                         reportRootCleanupFailure()
@@ -3059,7 +3095,12 @@ class DPpassVpnService : VpnService() {
         if (PersonalVpnAndroidService.enabled(this)) {
             // Keep the old service's exact cleanup and exclusive storage
             // permit until confirmed. A new service can only retry Stop.
-            var cleanupStatus = TunnelState.snapshot()
+            val previous = TunnelState.snapshot()
+            var cleanupStatus = previous
+            if (previous.status.busy && TunnelState.setIfCurrent(previous, TunnelStatus.Stopping)) {
+                cleanupStatus = TunnelState.snapshot()
+                announce()
+            }
             var cleanupFailed = false
             val pending = personalCleanup.install(
                 cleanup = { lifecycle.withLock { shutdown(retryAbandonedRoot = false) } },
@@ -3067,9 +3108,13 @@ class DPpassVpnService : VpnService() {
                 finished = { cleaned ->
                     val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, getString(R.string.personal_vpn_client_cleanup_failed))
                     val next = if (cleaned) {
-                        if (cleanupFailed) TunnelStatus.Idle else statusAfterServiceDestruction(cleanupStatus.status, true, false, reason)
+                        if (cleanupFailed || (previous.status as? TunnelStatus.Failed)?.personalCleanup?.let { it != PersonalCleanup.NONE } == true) {
+                            TunnelStatus.Idle
+                        } else {
+                            statusAfterServiceDestruction(previous.status, true, false, reason)
+                        }
                     } else {
-                        TunnelStatus.Failed(reason, trafficBlocked = tunnel.present)
+                        personalFailureStatus(reason, stopFailed = true)
                     }
                     if (TunnelState.setIfCurrent(cleanupStatus, next)) {
                         cleanupStatus = TunnelState.snapshot()
@@ -3145,7 +3190,9 @@ class DPpassVpnService : VpnService() {
         } catch (e: IllegalStateException) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
                 DeviceLog.log.diagnostic(Diagnostic.fromThrowable(DiagCode.TUN_ESTABLISH_FAILED, "система не разрешила сервису туннеля работать из фона", e))
-                TunnelState.set(TunnelStatus.Failed(Diagnostic.error(DiagCode.TUN_ESTABLISH_FAILED, "система не разрешила запуск туннеля из фона")))
+                if (!PersonalVpnAndroidService.enabled(this) || !TunnelState.status.value.busy) {
+                    TunnelState.set(TunnelStatus.Failed(Diagnostic.error(DiagCode.TUN_ESTABLISH_FAILED, "система не разрешила запуск туннеля из фона")))
+                }
                 stopSelf()
                 return false
             }
@@ -3170,7 +3217,12 @@ class DPpassVpnService : VpnService() {
             } else {
                 getString(R.string.notification_connected, status.profileName)
             }
-            is TunnelStatus.Failed -> getString(if (status.trafficBlocked) R.string.vpn_blocked_note else R.string.status_failed)
+            is TunnelStatus.Failed -> when (status.personalCleanup) {
+                PersonalCleanup.RETRY -> getString(R.string.personal_vpn_client_cleanup_failed)
+                PersonalCleanup.RESTART_REQUIRED -> getString(R.string.personal_vpn_client_restart_required)
+                PersonalCleanup.NONE -> getString(if (status.trafficBlocked) R.string.vpn_blocked_note else R.string.status_failed)
+            }
+            TunnelStatus.Stopping -> getString(R.string.status_stopping)
             is TunnelStatus.Connecting -> status.profileName?.let { getString(R.string.notification_checking, it) }
                 ?: getString(R.string.notification_connecting)
             else -> getString(R.string.notification_connecting)
@@ -3195,7 +3247,10 @@ class DPpassVpnService : VpnService() {
                 getString(
                     when {
                         status is TunnelStatus.Connected -> R.string.notification_public_connected
+                        status is TunnelStatus.Failed && status.personalCleanup != PersonalCleanup.NONE -> R.string.personal_vpn_client_cleanup_pending
                         status is TunnelStatus.Failed && status.trafficBlocked -> R.string.status_blocked
+                        status is TunnelStatus.Failed -> R.string.status_failed
+                        status == TunnelStatus.Stopping -> R.string.status_stopping
                         else -> R.string.notification_connecting
                     },
                 ),
@@ -3207,12 +3262,19 @@ class DPpassVpnService : VpnService() {
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_tunnel)
             .setContentIntent(open)
-            .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_power), getString(R.string.action_disconnect), stop).build())
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(public)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
+        if (status !is TunnelStatus.Failed || status.personalCleanup != PersonalCleanup.RESTART_REQUIRED) {
+            val label = if (status is TunnelStatus.Failed && status.personalCleanup == PersonalCleanup.RETRY) {
+                R.string.personal_vpn_client_retry_stop
+            } else {
+                R.string.action_disconnect
+            }
+            b.addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_power), getString(label), stop).build())
+        }
         // Без VPN (D-95): куда направить приложения — адрес и порт, без логина и пароля.
         TunnelState.localProxy.value?.takeIf { status is TunnelStatus.Connected }?.let { b.setSubText(getString(R.string.local_proxy_connected, it.port)) }
         if (status is TunnelStatus.Connected) {
@@ -3297,6 +3359,13 @@ class DPpassVpnService : VpnService() {
         }
 
         fun stop(context: Context) {
+            if (PersonalVpnAndroidService.enabled(context)) {
+                val pending = personalCleanup.pending()
+                if (pending != null) {
+                    AppGraph.scope.launch { personalCleanup.retry(pending) }
+                    return
+                }
+            }
             context.startService(Intent(context, DPpassVpnService::class.java).setAction(ACTION_STOP))
         }
 

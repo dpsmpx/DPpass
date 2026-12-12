@@ -219,6 +219,37 @@ class TunnelStatusTest {
         }
     }
 
+    @Test
+    fun personalCleanupEvidenceDistinguishesRetryFromPermanentFailure() {
+        assertEquals(PersonalCleanup.NONE, personalCleanupState(false, false, false))
+        assertEquals(PersonalCleanup.RETRY, personalCleanupState(true, false, false))
+        assertEquals(PersonalCleanup.RETRY, personalCleanupState(false, false, true))
+        assertEquals(PersonalCleanup.RESTART_REQUIRED, personalCleanupState(false, true, false))
+        assertEquals(PersonalCleanup.RESTART_REQUIRED, personalCleanupState(true, true, true))
+    }
+
+    @Test
+    fun personalRetryIsBusyWithoutClaimingTrafficBlocked() {
+        val status = TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test"), personalCleanup = PersonalCleanup.RETRY)
+        assertTrue(status.busy)
+        assertFalse(status.trafficBlocked)
+        assertEquals(PersonalVpnClientControls(false, true), PersonalVpnClientControls.forStatus(status))
+    }
+
+    @Test
+    fun permanentPersonalCleanupDisablesBothConnectAndDisconnect() {
+        val status = TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test"), personalCleanup = PersonalCleanup.RESTART_REQUIRED)
+        assertTrue(status.busy)
+        assertEquals(PersonalVpnClientControls(false, false), PersonalVpnClientControls.forStatus(status))
+    }
+
+    @Test
+    fun unrelatedDestructionCannotClearPersonalCleanup() {
+        val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test")
+        val status = TunnelStatus.Failed(reason, personalCleanup = PersonalCleanup.RETRY)
+        assertEquals(status, statusAfterServiceDestruction(status, true, false, reason))
+    }
+
     private fun connected() = TunnelStatus.Connected(ProfileId("personal"), "DIRECT", 0)
 
     private fun personalConnected(): TunnelState.StatusSnapshot {

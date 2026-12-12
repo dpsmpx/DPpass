@@ -41,10 +41,24 @@ sealed interface TunnelStatus {
         val reason: Diagnostic,
         val trafficBlocked: Boolean = false,
         val rootCleanupPending: Boolean = false,
+        val personalCleanup: PersonalCleanup = PersonalCleanup.NONE,
     ) : TunnelStatus
 
     /** Туннель есть или поднимается: кнопка экрана — «Отключить», выбор сервера — переподключение. */
-    val busy: Boolean get() = this is Connecting || this is Connected || (this is Failed && (trafficBlocked || rootCleanupPending))
+    val busy: Boolean get() = when (this) {
+        is Connecting, is Connected -> true
+        is Failed -> trafficBlocked || rootCleanupPending || personalCleanup != PersonalCleanup.NONE
+        else -> false
+    }
+}
+
+/** Distinguish retained ownership from a verified traffic block. */
+enum class PersonalCleanup { NONE, RETRY, RESTART_REQUIRED }
+
+internal fun personalCleanupState(engineRetained: Boolean, restartRequired: Boolean, stopFailed: Boolean): PersonalCleanup = when {
+    restartRequired -> PersonalCleanup.RESTART_REQUIRED
+    engineRetained || stopFailed -> PersonalCleanup.RETRY
+    else -> PersonalCleanup.NONE
 }
 
 /** Personal client UI uses the actual service state, not the draft state.
@@ -54,7 +68,8 @@ internal data class PersonalVpnClientControls(val canConnect: Boolean, val canDi
         fun forStatus(status: TunnelStatus) = PersonalVpnClientControls(
             canConnect = status == TunnelStatus.Idle,
             canDisconnect = status is TunnelStatus.Connecting ||
-                status is TunnelStatus.Connected || status is TunnelStatus.Failed,
+                status is TunnelStatus.Connected ||
+                (status is TunnelStatus.Failed && status.personalCleanup != PersonalCleanup.RESTART_REQUIRED),
         )
     }
 }
@@ -71,6 +86,7 @@ internal fun statusAfterServiceDestruction(
     // A destroyed instance that did not own ROOT cannot clear an inherited
     // pending-cleanup status merely because its own shutdown succeeded.
     if (previous.rootCleanupPending && ownedRoot) return TunnelStatus.Idle
+    if (previous.personalCleanup != PersonalCleanup.NONE) return previous
     return previous.copy(trafficBlocked = false)
 }
 

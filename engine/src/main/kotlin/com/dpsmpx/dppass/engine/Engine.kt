@@ -499,6 +499,11 @@ interface PersonalVpnOwnedStarter {
     suspend fun startPersonal(config: CompiledConfig, tun: TunInput, onOwned: (EngineSession) -> Unit): Outcome<EngineSession>
 }
 
+/** Evidence from the exact personal session, not a generic start error. */
+interface PersonalVpnCleanupEvidence {
+    val requiresProcessRestart: Boolean
+}
+
 /**
  * Граница ядра (D-04). Реализации: Xray (`xray.XrayProxyEngine`, D-25) и
  * фиктивная [mock] — второй бэкенд в тестах. Домен не знает, какая из

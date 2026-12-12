@@ -5,9 +5,11 @@ class TunnelOwner {
     @Volatile
     private var handle: TunnelHandle? = null
 
+    @Volatile
     private var uncertainClose = false
 
     val present: Boolean get() = handle != null
+    val closeUncertain: Boolean get() = uncertainClose
 
     @Synchronized
     fun replace(next: TunnelHandle?) {

@@ -156,6 +156,8 @@ class StorageRecoveryGateTest {
         assertFalse(gate.begin(TunnelStatus.Connecting(null)))
         assertFalse(gate.begin(TunnelStatus.Failed(diagnostic, rootCleanupPending = true)))
         assertFalse(gate.begin(TunnelStatus.Failed(diagnostic, trafficBlocked = true)))
+        assertFalse(gate.begin(TunnelStatus.Failed(diagnostic, personalCleanup = PersonalCleanup.RETRY)))
+        assertFalse(gate.begin(TunnelStatus.Failed(diagnostic, personalCleanup = PersonalCleanup.RESTART_REQUIRED)))
         assertTrue(gate.begin(TunnelStatus.Failed(diagnostic)))
         val failure = Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "test")
         gate.complete(failure)

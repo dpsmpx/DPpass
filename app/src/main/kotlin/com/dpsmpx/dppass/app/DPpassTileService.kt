@@ -59,7 +59,11 @@ class DPpassTileService : TileService() {
                     is TunnelStatus.Connected -> R.string.status_connected
                     is TunnelStatus.Connecting -> R.string.status_connecting
                     TunnelStatus.Stopping -> R.string.status_stopping
-                    is TunnelStatus.Failed -> if (status.trafficBlocked) R.string.status_blocked else R.string.status_failed
+                    is TunnelStatus.Failed -> when {
+                        status.personalCleanup != PersonalCleanup.NONE -> R.string.personal_vpn_client_cleanup_pending
+                        status.trafficBlocked -> R.string.status_blocked
+                        else -> R.string.status_failed
+                    }
                     TunnelStatus.Idle -> R.string.status_off
                 },
             )
@@ -74,6 +78,14 @@ class DPpassTileService : TileService() {
             return
         }
         val status = TunnelState.status.value
+        if (PersonalVpnAndroidService.enabled(this)) {
+            if (PersonalVpnClientControls.forStatus(status).canDisconnect) {
+                DPpassVpnService.stop(this)
+            } else if (status != TunnelStatus.Stopping) {
+                openApp()
+            }
+            return
+        }
         if (status.busy) {
             DPpassVpnService.stop(this)
             return

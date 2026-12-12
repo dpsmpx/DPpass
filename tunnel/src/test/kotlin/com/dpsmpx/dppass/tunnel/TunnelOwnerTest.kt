@@ -53,6 +53,7 @@ class TunnelOwnerTest {
         })
         assertTrue(owner.closeConfirmed())
         assertTrue(owner.closeConfirmed())
+        assertFalse(owner.closeUncertain)
         assertFalse(owner.present)
         assertEquals(1, closes)
     }
@@ -75,6 +76,7 @@ class TunnelOwnerTest {
         owner.replace(handle)
         assertFalse(owner.closeConfirmed())
         assertFalse(owner.closeConfirmed())
+        assertTrue(owner.closeUncertain)
         assertTrue(owner.present)
         assertFailsWith<IllegalStateException> { owner.replace(null) }
         assertEquals(1, closes)

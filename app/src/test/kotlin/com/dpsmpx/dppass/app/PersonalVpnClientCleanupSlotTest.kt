@@ -85,4 +85,65 @@ class PersonalVpnClientCleanupSlotTest {
         assertEquals(1, releases)
         assertNull(slot.pending())
     }
+
+    @Test
+    fun publicationFailureDoesNotRepeatConfirmedNativeCleanup() = runBlocking {
+        val slot = PersonalVpnClientCleanupSlot()
+        var attempts = 0
+        var publications = 0
+        var releases = 0
+        val ticket = slot.install(
+            {
+                attempts++
+                true
+            },
+            release = { releases++ },
+        ) {
+            publications++
+            if (publications == 1) error("fixture")
+        }
+        assertFalse(slot.retry(ticket))
+        assertSame(ticket, slot.pending())
+        assertEquals(0, releases)
+        assertTrue(slot.retry(ticket))
+        assertEquals(1, attempts)
+        assertEquals(2, publications)
+        assertEquals(1, releases)
+        assertNull(slot.pending())
+    }
+
+    @Test
+    fun releaseFailureRetainsTicketWithoutRepeatingCleanup() = runBlocking {
+        val slot = PersonalVpnClientCleanupSlot()
+        var attempts = 0
+        var releases = 0
+        val ticket = slot.install(
+            {
+                attempts++
+                true
+            },
+            release = {
+                releases++
+                if (releases == 1) error("fixture before release")
+            },
+        ) {}
+        assertFalse(slot.retry(ticket))
+        assertSame(ticket, slot.pending())
+        assertTrue(slot.retry(ticket))
+        assertEquals(1, attempts)
+        assertEquals(2, releases)
+        assertNull(slot.pending())
+    }
+
+    @Test
+    fun failedPublicationOfFailedCleanupStillAllowsRealRetry() = runBlocking {
+        val slot = PersonalVpnClientCleanupSlot()
+        var attempts = 0
+        val ticket = slot.install({ ++attempts == 2 }) { if (!it) error("fixture") }
+        assertFalse(slot.retry(ticket))
+        assertSame(ticket, slot.pending())
+        assertTrue(slot.retry(ticket))
+        assertEquals(2, attempts)
+        assertNull(slot.pending())
+    }
 }

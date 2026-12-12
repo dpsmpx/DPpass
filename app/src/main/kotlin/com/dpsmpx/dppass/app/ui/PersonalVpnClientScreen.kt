@@ -8,6 +8,7 @@ import android.view.View
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.AppGraph
 import com.dpsmpx.dppass.app.MainActivity
+import com.dpsmpx.dppass.app.PersonalCleanup
 import com.dpsmpx.dppass.app.PersonalVpnAndroidService
 import com.dpsmpx.dppass.app.PersonalVpnClientControls
 import com.dpsmpx.dppass.app.PersonalVpnClientStartTickets
@@ -33,7 +34,7 @@ import kotlinx.coroutines.withContext
 internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null) : SubScreen(host, R.string.personal_vpn_client_title) {
     private val panel = Ui.column(context, 12)
     private var statusLabel: android.widget.TextView? = null
-    private var disconnectButton: View? = null
+    private var disconnectButton: android.widget.TextView? = null
     private val idleControls = mutableListOf<View>()
     private var identity: PersonalVpnIdentity? = null
     private var pendingBundle = initialBundle
@@ -91,9 +92,23 @@ internal class PersonalVpnClientScreen(host: Host, initialBundle: String? = null
             is TunnelStatus.Connecting -> status.profileName ?: context.getString(R.string.status_connecting)
             is TunnelStatus.Connected -> status.profileName + "\n" + context.getString(R.string.status_connected)
             TunnelStatus.Stopping -> context.getString(R.string.status_stopping)
-            is TunnelStatus.Failed -> context.getString(R.string.status_failed) +
-                if (status.trafficBlocked) "\n" + context.getString(R.string.status_blocked) else ""
+            is TunnelStatus.Failed -> buildString {
+                append(context.getString(R.string.status_failed))
+                when (status.personalCleanup) {
+                    PersonalCleanup.NONE -> Unit
+                    PersonalCleanup.RETRY -> append("\n").append(context.getString(R.string.personal_vpn_client_cleanup_failed))
+                    PersonalCleanup.RESTART_REQUIRED -> append("\n").append(context.getString(R.string.personal_vpn_client_restart_required))
+                }
+                if (status.trafficBlocked) append("\n").append(context.getString(R.string.status_blocked))
+            }
         }
+        disconnectButton?.setText(
+            if (status is TunnelStatus.Failed && status.personalCleanup == PersonalCleanup.RETRY) {
+                R.string.personal_vpn_client_retry_stop
+            } else {
+                R.string.action_disconnect
+            },
+        )
         disconnectButton?.isEnabled = controls.canDisconnect
         idleControls.forEach { it.isEnabled = controls.canConnect && !generating }
     }

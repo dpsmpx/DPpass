@@ -1520,7 +1520,10 @@
     <string name="personal_vpn_client_start_failed">Не удалось запустить клиент персонального VPN или сохранённая пара изменилась</string>
     <string name="personal_vpn_client_network_lost">Сеть или движок персонального VPN изменились; остановите туннель перед повтором</string>
     <string name="personal_vpn_client_recovering">Восстановление персонального VPN</string>
-    <string name="personal_vpn_client_cleanup_failed">Остановка движка персонального VPN не подтверждена; повторите остановку</string>
+    <string name="personal_vpn_client_cleanup_failed">Очистка ресурсов персонального VPN не подтверждена; повторите отключение</string>
+    <string name="personal_vpn_client_cleanup_pending">Очистка не подтверждена</string>
+    <string name="personal_vpn_client_retry_stop">Повторить отключение</string>
+    <string name="personal_vpn_client_restart_required">Очистку ресурсов персонального VPN невозможно подтвердить в этом процессе. Закройте приложения, которым нужна защита VPN, принудительно остановите DPpass в настройках Android и откройте снова. Трафик может пойти вне VPN.</string>
     <string name="personal_vpn_client_auto_refresh_note">Необязательно: укажите доверенный HTTPS-брокер и полномочие клиента для обновления адреса при смене сети. Оставьте оба поля пустыми для подключения к сохранённому адресу. При отказе настроенного брокера трафик останется заблокирован. Полномочие хранится только в памяти на время запуска.</string>
     <string name="personal_vpn_client_auto_refresh_failed">Не удалось подтвердить новый адрес персонального VPN; трафик остаётся заблокирован</string>
     <string name="personal_vpn_relay_connect">Подключить через relay (эксперимент)</string>
