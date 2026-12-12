@@ -5,6 +5,7 @@ package bridge
 import (
     "context"
     "net"
+    "errors"
     "sync/atomic"
     "testing"
     "time"
@@ -81,4 +82,113 @@ func TestPersonalRelaySocketProtectionRefusalDoesNotPublishPort(t *testing.T) {
     if err != nil { t.Fatal(err) }
     handled,c,err := dialPersonalRelay(context.Background(),&internet.DefaultSystemDialer{},dest,nil)
     if !handled || c != nil || err == nil || p.source.Load() != 0 { t.Fatal("refused socket was published") }
+}
+
+func TestPersonalRelayRetiresExactSocket(t *testing.T) {
+    if err := installHook(); err != nil { t.Fatal(err) }
+    target, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127,0,0,1)})
+    if err != nil { t.Fatal(err) }
+    defer target.Close()
+    dest, err := xnet.ParseDestination("udp:" + target.LocalAddr().String())
+    if err != nil { t.Fatal(err) }
+    defer setGuard(denyAll{})
+    for _, action := range []string{"explicit retirement", "guard replacement"} {
+        t.Run(action, func(t *testing.T) {
+            p := &relayFixtureProtector{port:uint16(dest.Port),allow:true}
+            setGuard(p)
+            base := &internet.DefaultSystemDialer{}
+            ctx := context.Background()
+            handled,c,err := dialPersonalRelay(ctx,base,dest,nil)
+            if !handled || c == nil || err != nil { t.Fatal("initial dial",err) }
+            defer c.Close()
+            raw := c.(*xnet.PacketConnWrapper).PacketConn.(*personalRelayPacketConn).PacketConn
+            started, done := make(chan struct{}), make(chan error,1)
+            go func() {
+                close(started)
+                _,_,err := raw.ReadFrom(make([]byte,32))
+                done <- err
+            }()
+            <-started
+            next := &relayFixtureProtector{port:uint16(dest.Port),allow:true}
+            if action == "explicit retirement" {
+                retirePersonalRelay()
+            } else {
+                setGuard(next)
+            }
+            select {
+            case err := <-done:
+                if !errors.Is(err,net.ErrClosed) { t.Fatal("read not closed",err) }
+            case <-time.After(2*time.Second):
+                t.Fatal("retirement left reader blocked")
+            }
+            if _,err := c.Write([]byte{1}); !errors.Is(err,net.ErrClosed) {
+                t.Fatal("old owner wrote after retirement",err)
+            }
+            if action == "explicit retirement" { setGuard(next) }
+            handled,replacement,err := dialPersonalRelay(ctx,base,dest,nil)
+            if !handled || replacement == nil || err != nil { t.Fatal("replacement dial",err) }
+            defer replacement.Close()
+            _ = c.Close()
+            if _,err := replacement.Write([]byte{2}); err != nil { t.Fatal("stale close harmed replacement",err) }
+            if err := replacement.Close(); err != nil { t.Fatal(err) }
+            handled,extra,err := dialPersonalRelay(ctx,base,dest,nil)
+            if !handled || extra != nil || err == nil { t.Fatal("same generation admitted a second socket") }
+            retirePersonalRelay()
+            retirePersonalRelay()
+        })
+    }
+}
+
+type cancellingRelayProtector struct {
+    relayFixtureProtector
+    cancel context.CancelFunc
+}
+
+func (p *cancellingRelayProtector) RelaySocketBound(port uint16) bool {
+    p.cancel()
+    return p.relayFixtureProtector.RelaySocketBound(port)
+}
+
+func TestPersonalRelayCancelsBeforePublication(t *testing.T) {
+    if err := installHook(); err != nil { t.Fatal(err) }
+    target, err := net.ListenUDP("udp4", &net.UDPAddr{IP:net.IPv4(127,0,0,1)})
+    if err != nil { t.Fatal(err) }
+    defer target.Close()
+    dest, err := xnet.ParseDestination("udp:" + target.LocalAddr().String())
+    if err != nil { t.Fatal(err) }
+    ctx,cancel := context.WithCancel(context.Background())
+    defer cancel()
+    owner := &cancellingRelayProtector{relayFixtureProtector:relayFixtureProtector{port:uint16(dest.Port),allow:true},cancel:cancel}
+    setGuard(owner)
+    defer setGuard(denyAll{})
+    handled,c,err := dialPersonalRelay(ctx,&internet.DefaultSystemDialer{},dest,nil)
+    if !handled || c != nil || err == nil || owner.source.Load() == 0 { t.Fatal("cancelled callback published socket") }
+    guardMu.RLock()
+    registered := relaySocket != nil
+    guardMu.RUnlock()
+    if registered { t.Fatal("cancelled socket retained") }
+}
+
+func TestPersonalRelayLateDialAfterReplacement(t *testing.T) {
+    if err := installHook(); err != nil { t.Fatal(err) }
+    target,err := net.ListenUDP("udp4",&net.UDPAddr{IP:net.IPv4(127,0,0,1)})
+    if err != nil { t.Fatal(err) }
+    defer target.Close()
+    dest,err := xnet.ParseDestination("udp:" + target.LocalAddr().String())
+    if err != nil { t.Fatal(err) }
+    owner := &relayFixtureProtector{port:uint16(dest.Port),allow:true}
+    next := &relayFixtureProtector{port:uint16(dest.Port),allow:true}
+    setGuard(owner)
+    defer setGuard(denyAll{})
+    var late net.Conn
+    dialer := generationTestDialer{dial:func()(net.Conn,error) {
+        c,err := (&internet.DefaultSystemDialer{}).Dial(context.Background(),xnet.IPAddress(net.IPv4(127,0,0,1)),dest,nil)
+        late = c
+        setGuard(next)
+        return c,err
+    }}
+    handled,c,err := dialPersonalRelay(context.Background(),dialer,dest,nil)
+    if !handled || c != nil || err == nil || late == nil { t.Fatal("late dial not rejected",err) }
+    if owner.source.Load() != 0 || next.source.Load() != 0 { t.Fatal("late dial published source") }
+    if _,err := late.Write([]byte{1}); !errors.Is(err,net.ErrClosed) { t.Fatal("late socket not closed",err) }
 }

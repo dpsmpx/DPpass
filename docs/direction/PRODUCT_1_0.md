@@ -1099,6 +1099,22 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.72: DP 2b988eb (48915006551) PASS. По указанию автора дальнейший
+CI переносится на GitHub-hosted runners: рабочая ветка
+integration/dppass-debt-release-20261208 (PR #200) получает
+все 18 проверенных коммитов DP и этот пакет fast-forward.
+Существующие hosted PR gates, full hostcheck и debug candidates
+сохраняются; ci/dp-windows не обновляется. Правила подписания
+и выпуска пока не изменены. Персональный relay регистрирует
+единственный UDP-сокет под mutex поколения и закрывает его
+до core.Close при Stop/rollback, в том числе при смене guard.
+Поздний dial и отмена во время callback не публикуют сокет;
+отзыв не подтверждает поздний Write как успех. Закрытие старого
+сокета не затрагивает новое поколение; обычный VPN и Windows
+без изменений. Новые Go-сценарии: explicit retire, replacement,
+blocked read, stale close, duplicate admission, cancellation,
+late dial. Новый hosted CI и физическая приёмка ожидаются.
+
 B5.71: DP a43156b (48910091633) PASS on runner DP:
 Kotlin formatting, portable JVM and WSL full hostcheck.
 JNI protection and relay-bound callbacks share an exact per-owner,

@@ -24,6 +24,10 @@ type PersonalRelayProtector interface {
 
 var errPersonalRelaySocket = errors.New("personal VPN relay socket refused")
 
+// At most one admitted UDP socket per guard generation. Access only
+// under guardMu; the raw UDPConn has no callback into the guard.
+var relaySocket *net.UDPConn
+
 func relayGuardSnapshot() (PersonalRelayProtector, uint64) {
     guardMu.RLock()
     defer guardMu.RUnlock()
@@ -51,9 +55,15 @@ func dialPersonalRelay(ctx context.Context, base internet.SystemDialer, dest xne
         dest.Address.String() != loop.String() || uint16(dest.Port) != port || opt != nil {
         return true, nil, errPersonalRelaySocket
     }
+    if ctx.Err() != nil || !relayEpochCurrent(epoch) {
+        return true, nil, errPersonalRelaySocket
+    }
     c, err := base.Dial(ctx, xnet.IPAddress(net.IPv4(127, 0, 0, 1)), dest, nil)
     if err != nil {
         return true, nil, err
+    }
+    if c == nil {
+        return true, nil, errPersonalRelaySocket
     }
     retained := false
     defer func() { if !retained { _ = c.Close() } }()
@@ -74,16 +84,20 @@ func dialPersonalRelay(ctx context.Context, base internet.SystemDialer, dest xne
     if !sameRelayPeer(wrapper.Dest, remote) {
         return true, nil, errPersonalRelaySocket
     }
-    guardMu.RLock()
-    accepted := guardEpoch == epoch && ctx.Err() == nil && owner.RelaySocketBound(uint16(local.Port))
-    guardMu.RUnlock()
+    guardMu.Lock()
+    accepted := guardEpoch == epoch && relaySocket == nil && ctx.Err() == nil &&
+        owner.RelaySocketBound(uint16(local.Port)) && ctx.Err() == nil
+    if accepted {
+        // Register under the same lock as retirement. No replacement
+        // socket is admitted, even if the original was closed early.
+        relaySocket = udp
+        wrapper.PacketConn = &personalRelayPacketConn{PacketConn: udp, peer: remote, epoch: epoch}
+        retained = true
+    }
+    guardMu.Unlock()
     if !accepted {
         return true, nil, errPersonalRelaySocket
     }
-    // Keep Xray's exact wrapper type. Only replace its PacketConn with
-    // a fixed-peer filter; WG endpoint roaming cannot open another route.
-    wrapper.PacketConn = &personalRelayPacketConn{PacketConn: udp, peer: remote, epoch: epoch}
-    retained = true
     return true, wrapper, nil
 }
 
@@ -106,7 +120,13 @@ func (c *personalRelayPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) 
     if !relayEpochCurrent(c.epoch) || !sameRelayPeer(addr, c.peer) {
         return 0, net.ErrClosed
     }
-    return c.PacketConn.WriteTo(p, net.UDPAddrFromAddrPort(c.peer))
+    n, err := c.PacketConn.WriteTo(p, net.UDPAddrFromAddrPort(c.peer))
+    if err == nil && !relayEpochCurrent(c.epoch) {
+        // An already-issued datagram cannot be recalled. Do not report
+        // success to a retired owner or retry on a replacement socket.
+        return n, net.ErrClosed
+    }
+    return n, err
 }
 
 func (c *personalRelayPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {

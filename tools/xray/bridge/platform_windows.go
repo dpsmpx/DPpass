@@ -39,6 +39,9 @@ func attachTun(Tun) (int, error) { return -1, nil }
 
 func detachTun(int, Tun) {}
 
+// Personal relay socket ownership exists only on Linux/Android.
+func retirePersonalRelay() {}
+
 // hooks — длина internet.Controllers до запуска: её возвращает disarmSockets.
 // Под mu моста: Start и Stop идут под ней.
 var hooks = -1

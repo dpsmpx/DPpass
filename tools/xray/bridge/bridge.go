@@ -285,6 +285,7 @@ func rollbackCoreStart(inst *core.Instance, coreFD int, tun Tun, cause error) er
 	if companion != nil {
 		companion.retire()
 	}
+	retirePersonalRelay()
 	var closeErr error
 	if inst != nil {
 		closeErr = inst.Close()
@@ -336,6 +337,7 @@ func Stop() error {
 	if companion != nil {
 		companion.retire()
 	}
+	retirePersonalRelay()
 	var err error
 	if current != nil {
 		if serviceProbeCancel != nil { serviceProbeCancel() }
