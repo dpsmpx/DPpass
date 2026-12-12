@@ -22,7 +22,10 @@ READ_ONLY = {
         ":app:testDebugUnitTest", "PendingDocumentExportTest",
     ),
     "expiry-reminders.yml": ("Expiry*Test", "SubscriptionJobOwnershipTest"),
-    "subscription-fetch.yml": (":subscriptions:test", "SubscriptionAutoUpdateTest"),
+    "subscription-fetch.yml": (
+        ":subscriptions:test", "SubscriptionAutoUpdateTest",
+        "actions/cache/restore@v4", "steps.fetch-java.outputs.cache-hit",
+    ),
     "byedpi-quality.yml": ("tools/byedpi/build_android.py", "--quality-smoke"),
     "desktop-subscription.yml": (":desktop:test",),
     "device-resources.yml": ("unittest discover -s tools/device", "test_summarize_"),
@@ -31,6 +34,8 @@ READ_ONLY = {
     "zapret2-auto-regression.yml": (
         "tools/device/test_verify_installed_candidate.py", "go test",
         "unittest discover -s tools/hostcheck", "tools/ci/test-gradle-resolution-retry.sh",
+        "actions/cache/restore@v4", "actions/cache/save@v4",
+        "steps.full-check.outcome == 'failure'", "tools/hostcheck/run.sh --full",
     ),
 }
 SIGNING_INPUTS = ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")

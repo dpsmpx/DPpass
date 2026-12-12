@@ -24,14 +24,36 @@ class PersonalVpnRelayPortHandoff private constructor(
     private var taken = false
     private var closed = false
 
-    @Synchronized override fun protect(socketFd: Int): Boolean =
-        !closed && current() && !closed && protection.protect(socketFd) && current() && !closed
+    // Observation of lost ownership is irreversible for this reservation.
+    // The caller must create a new handoff for a new network generation.
+    private fun admitted(): Boolean {
+        if (closed) return false
+        return try {
+            if (!current()) close()
+            !closed
+        } catch (failure: RuntimeException) {
+            close()
+            throw failure
+        }
+    }
+
+    @Synchronized override fun protect(socketFd: Int): Boolean {
+        if (!admitted()) return false
+        return try {
+            val protected = protection.protect(socketFd)
+            admitted() && protected
+        } catch (failure: RuntimeException) {
+            close()
+            throw failure
+        }
+    }
 
     @Synchronized override fun relaySocketBound(sourcePort: Int): Boolean {
-        if (closed || bound || sourcePort !in 1024..65535 || sourcePort == relayPort || !current() || closed || bound) return false
+        if (closed || bound || sourcePort !in 1024..65535 || sourcePort == relayPort) return false
+        if (!admitted() || bound) return false
         return try {
             socket.connect(InetSocketAddress(LOOP, sourcePort))
-            if (!socket.isConnected || !current() || closed || socket.isClosed) {
+            if (!socket.isConnected || !admitted() || socket.isClosed) {
                 close()
                 false
             } else {
@@ -41,12 +63,15 @@ class PersonalVpnRelayPortHandoff private constructor(
         } catch (_: SocketException) {
             close()
             false
+        } catch (failure: RuntimeException) {
+            close()
+            throw failure
         }
     }
 
     /** Ownership transfers exactly once. Caller owns close thereafter. */
     @Synchronized fun takeSocket(): DatagramSocket? {
-        if (closed || taken || !bound || !current() || closed || taken || socket.isClosed) return null
+        if (closed || taken || !bound || !admitted() || taken || socket.isClosed) return null
         taken = true
         return socket
     }

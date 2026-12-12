@@ -1099,6 +1099,24 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.73: hosted ebfb446 (PR #200): 9/11 workflows PASS.
+Go regression, Android candidates and portable Windows PASS.
+Full hostcheck 36/37: project.android-screens blocked after four
+attempts by Maven Central HTTP 429 for Robolectric native runtime
+1.0.19 (report 16594560219). Subscription fetch: unresolved
+Kotlin DSL plugin marker 6.7.6, four attempts, cold cache.
+Both jobs now seed empty Gradle caches using the existing Storage
+fallback; full hostcheck retains a separate partial seed on failure.
+Pinned versions, verification metadata, full checks and publication
+rules unchanged. This mitigates repeat downloads, not a guarantee
+against upstream throttling. Local relay handoff now permanently
+retires its reservation on observed generation loss, including
+a rejected protection callback; throwing protection/generation
+callbacks close untransferred sockets before propagating failure.
+Transferred socket remains caller-owned, runtime retirement still
+closes it. Six new JVM regression tests (seven scenarios).
+New hosted CI and physical acceptance pending; DP not used.
+
 B5.72: DP 2b988eb (48915006551) PASS. По указанию автора дальнейший
 CI переносится на GitHub-hosted runners: рабочая ветка
 integration/dppass-debt-release-20261208 (PR #200) получает

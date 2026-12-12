@@ -34,7 +34,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - id: fetch-java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
@@ -45,6 +46,16 @@ jobs:
             **/gradle-wrapper.properties
             **/libs.versions.toml
             .github/workflows/subscription-fetch.yml
+      - name: Seed empty subscription Gradle cache from available JVM cache
+        if: steps.fetch-java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: setup-java-Linux-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            setup-java-Linux-x64-gradle-
       - name: Verify IR and Xray compiler
         run: bash tools/ci/gradle-resolution-retry.sh :routing:test :config:test :engine:test
       - name: Verify subscription fetch and decoding

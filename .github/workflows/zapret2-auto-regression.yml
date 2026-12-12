@@ -400,7 +400,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-java@v4
+      - id: full-java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
@@ -413,6 +414,21 @@ jobs:
             .github/workflows/zapret2-auto-regression.yml
             tools/dpverify.toml
             tools/hostcheck/steps.sh
+            gradle/verification-metadata.xml
+      # Preserve downloads from an interrupted full run without replacing
+      # the normal successful workflow-specific cache or relaxing verification.
+      - name: Seed empty full Gradle cache
+        id: full-seed
+        if: steps.full-java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: dppass-gradle-full-seed-v1-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', 'gradle/verification-metadata.xml') }}
+          restore-keys: |
+            dppass-gradle-full-seed-v1-
+            setup-java-Linux-x64-gradle-
       - uses: actions/setup-go@v5
         with:
           go-version-file: tools/xray/go.mod
@@ -428,7 +444,16 @@ jobs:
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           "$sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;30.0.16248370"
       - name: Run full hostcheck in a clean checkout
+        id: full-check
         run: xvfb-run --auto-servernum tools/hostcheck/run.sh --full
+      - name: Preserve partial dependency cache after failed full hostcheck
+        if: ${{ failure() && !cancelled() && steps.full-check.outcome == 'failure' && steps.full-java.outputs.cache-hit != 'true' && steps.full-seed.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: dppass-gradle-full-seed-v1-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', 'gradle/verification-metadata.xml') }}
       - name: Record full hostcheck result
         if: always()
         run: |
