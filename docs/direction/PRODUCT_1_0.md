@@ -1099,6 +1099,21 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.76: hosted b57285b: nine of ten workflows PASS at initial
+inspection, Go/Windows/Android candidates PASS; full hostcheck
+still running (48945451529). Shared Android server/client
+physical generation now permanently retires on throwing owner
+or physical predicates without inventing NETWORK_LOST evidence.
+Throwing health samples withdraw admission; actual observed loss
+remains sticky. Failed socket bind samples the same generation,
+preserving the original error and suppressing secondary check
+errors; independent bind failure does not retire a healthy network.
+Failed post-acquisition admission discards the resource exactly
+once and preserves the original error if discard also fails.
+Eight JVM regression tests, nine scenarios. No new dependency,
+protocol change, recovery budget increase or release. Physical
+Android and CGNAT remain open.
+
 B5.75: hosted 47428d8 PASS 10/10 workflows (48939597618:
 full hostcheck, Go, portable Windows and Android candidates).
 Relay session step now retires on unexpected runtime exceptions

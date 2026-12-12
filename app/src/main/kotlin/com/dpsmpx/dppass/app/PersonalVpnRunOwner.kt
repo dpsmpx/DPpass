@@ -320,13 +320,25 @@ internal class PersonalVpnServerGeneration(
 
     private fun ownerCurrent(): Boolean {
         if (retired.get() || lost.get()) return false
-        if (!owned()) retired.set(true)
+        try {
+            if (!owned()) retired.set(true)
+        } catch (failure: RuntimeException) {
+            retire()
+            throw failure
+        }
         return !retired.get() && !lost.get()
     }
 
     fun current(): Boolean {
         if (!ownerCurrent()) return false
-        if (!physical()) lost.set(true)
+        try {
+            if (!physical()) lost.set(true)
+        } catch (failure: RuntimeException) {
+            // An unavailable predicate is not evidence of physical loss.
+            // Retire this generation without granting network recovery.
+            retire()
+            throw failure
+        }
         return ownerCurrent()
     }
 
@@ -334,7 +346,13 @@ internal class PersonalVpnServerGeneration(
      * physical loss must not mask bounded recovery as independent failure. */
     fun health(sample: () -> Boolean): Health {
         if (!current()) return unavailable()
-        val healthy = sample()
+        val healthy = try {
+            sample()
+        } catch (failure: RuntimeException) {
+            observeAfterFailure(failure)
+            retire()
+            throw failure
+        }
         if (!current()) return unavailable()
         return if (healthy) Health.ACTIVE else Health.UNAVAILABLE
     }
@@ -345,8 +363,23 @@ internal class PersonalVpnServerGeneration(
      * A late successful bind cannot restore a retired generation. */
     fun protect(fd: Int, bind: (Int) -> Boolean): Boolean {
         if (fd < 0 || !current()) return false
-        val bound = bind(fd)
+        val bound = try {
+            bind(fd)
+        } catch (failure: RuntimeException) {
+            // A socket-specific error need not retire a healthy network,
+            // but must not hide a change observed during the failed bind.
+            observeAfterFailure(failure)
+            throw failure
+        }
         return current() && bound
+    }
+
+    private fun observeAfterFailure(failure: RuntimeException) {
+        try {
+            current()
+        } catch (check: RuntimeException) {
+            if (check !== failure) failure.addSuppressed(check)
+        }
     }
 
     fun retire() {
@@ -374,12 +407,16 @@ internal fun <T> guardedPersonalVpnPhysicalCall(
         }
         throw failure
     }
-    var admitted = false
     try {
-        admitted = current()
-        if (!admitted) throw IOException("physical network changed")
+        if (!current()) throw IOException("physical network changed")
         return result
-    } finally {
-        if (!admitted) discard(result)
+    } catch (failure: Exception) {
+        // Discard exactly once without masking the original admission error.
+        try {
+            discard(result)
+        } catch (cleanup: Exception) {
+            if (cleanup !== failure) failure.addSuppressed(cleanup)
+        }
+        throw failure
     }
 }

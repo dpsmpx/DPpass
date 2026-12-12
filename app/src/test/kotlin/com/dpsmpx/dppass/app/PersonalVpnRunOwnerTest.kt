@@ -1207,4 +1207,128 @@ class PersonalVpnRunOwnerTest {
         physical = true
         assertFalse(attempt.current())
     }
+
+    @Test
+    fun throwingOwnerCheckRetiresWithoutReportingNetworkLoss() {
+        var fail = true
+        var physicalChecks = 0
+        val attempt = PersonalVpnServerGeneration(
+            { if (fail) error("owner check failed") else true },
+            { physicalChecks++; true },
+        )
+        assertFailsWith<IllegalStateException> { attempt.current() }
+        fail = false
+        assertFalse(attempt.current())
+        assertFalse(attempt.networkLost)
+        assertFalse(attempt.protect(1) { error("retired bind") })
+        assertEquals(0, physicalChecks)
+    }
+
+    @Test
+    fun throwingPhysicalCheckRetiresWithoutInventingNetworkLoss() {
+        var fail = true
+        val attempt = PersonalVpnServerGeneration({ true }, { if (fail) error("network check failed") else true })
+        assertFailsWith<IllegalStateException> { attempt.current() }
+        fail = false
+        assertFalse(attempt.current())
+        assertFalse(attempt.networkLost)
+        assertEquals(PersonalVpnServerGeneration.Health.UNAVAILABLE, attempt.health { error("retired sample") })
+    }
+
+    @Test
+    fun throwingHealthSampleRetiresAndPreservesObservedLoss() {
+        for (loseNetwork in listOf(false, true)) {
+            var physical = true
+            val attempt = PersonalVpnServerGeneration({ true }, { physical })
+            val failure = IllegalStateException("health sample failed")
+            val actual = assertFailsWith<IllegalStateException> {
+                attempt.health {
+                    physical = !loseNetwork
+                    throw failure
+                }
+            }
+            assertTrue(actual === failure)
+            physical = true
+            assertFalse(attempt.current())
+            assertEquals(loseNetwork, attempt.networkLost)
+            assertEquals(
+                if (loseNetwork) PersonalVpnServerGeneration.Health.NETWORK_LOST else PersonalVpnServerGeneration.Health.UNAVAILABLE,
+                attempt.health { error("retired sample") },
+            )
+        }
+    }
+
+    @Test
+    fun throwingBindRecordsNetworkLossWithoutRetrying() {
+        var physical = true
+        val attempt = PersonalVpnServerGeneration({ true }, { physical })
+        val failure = IllegalStateException("bind failed")
+        val actual = assertFailsWith<IllegalStateException> {
+            attempt.protect(17) {
+                physical = false
+                throw failure
+            }
+        }
+        assertTrue(actual === failure)
+        assertTrue(attempt.networkLost)
+        physical = true
+        assertFalse(attempt.protect(18) { error("stale bind") })
+    }
+
+    @Test
+    fun independentBindExceptionPreservesHealthyGeneration() {
+        val attempt = PersonalVpnServerGeneration({ true }, { true })
+        val failure = IllegalStateException("bind failed")
+        val actual = assertFailsWith<IllegalStateException> { attempt.protect(17) { throw failure } }
+        assertTrue(actual === failure)
+        assertFalse(attempt.networkLost)
+        assertTrue(attempt.protect(18) { true })
+    }
+
+    @Test
+    fun failedBindPreservesOriginalErrorWhenPostCheckThrows() {
+        var failCheck = false
+        val check = IllegalStateException("network check failed")
+        val failure = IllegalArgumentException("bind failed")
+        val attempt = PersonalVpnServerGeneration({ true }, { if (failCheck) throw check else true })
+        val actual = assertFailsWith<IllegalArgumentException> {
+            attempt.protect(17) {
+                failCheck = true
+                throw failure
+            }
+        }
+        assertTrue(actual === failure)
+        assertEquals(listOf(check), actual.suppressed.toList())
+        failCheck = false
+        assertFalse(attempt.current())
+        assertFalse(attempt.networkLost)
+    }
+
+    @Test
+    fun discardFailureDoesNotMaskAdmissionFailure() {
+        val failure = IllegalStateException("post check failed")
+        val cleanup = IOException("discard failed")
+        var checks = 0
+        var discards = 0
+        val actual = assertFailsWith<IllegalStateException> {
+            guardedPersonalVpnPhysicalCall(
+                { if (++checks == 1) true else throw failure },
+                { _: Int -> discards++; throw cleanup },
+            ) { 1 }
+        }
+        assertTrue(actual === failure)
+        assertEquals(listOf(cleanup), actual.suppressed.toList())
+        assertEquals(1, discards)
+    }
+
+    @Test
+    fun rejectedResourceWithThrowingDiscardStillReportsNetworkChange() {
+        var checks = 0
+        val cleanup = IOException("discard failed")
+        val actual = assertFailsWith<IOException> {
+            guardedPersonalVpnPhysicalCall({ ++checks == 1 }, { _: Int -> throw cleanup }) { 1 }
+        }
+        assertEquals("physical network changed", actual.message)
+        assertEquals(listOf(cleanup), actual.suppressed.toList())
+    }
 }
