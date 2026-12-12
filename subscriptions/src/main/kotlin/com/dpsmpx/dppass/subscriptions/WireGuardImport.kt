@@ -26,7 +26,7 @@ import com.dpsmpx.dppass.diagnostics.Secret
 
 /** Read-only data conversion, never interprets wg-quick commands. */
 internal object WireGuardImport {
-    fun looksLike(text: String): Boolean = text.lineSequence().map { it.trim() }
+    fun looksLike(text: String): Boolean = text.lineSequence().map { it.substringBefore('#').trim() }
         .firstOrNull { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith(";") }
         ?.equals("[Interface]", ignoreCase = true) == true
 
@@ -196,10 +196,7 @@ internal object WireGuardImport {
         keepalive: Int,
         dns: List<String>,
     ): Outcome<ServerProfile> {
-        val hostText = remote.substringBeforeLast(':').removeSurrounding("[", "]")
-        require(hostText.isNotEmpty() && hostText.none { it in "@/?#%" || it.isWhitespace() })
-        require(':' !in hostText || remote.startsWith("["))
-        val endpoint = Endpoint(requireNotNull(Host.parse(hostText)), requireNotNull(remote.substringAfterLast(':').toIntOrNull()))
+        val endpoint = parseEndpoint(remote)
         val priv = requireNotNull(WireGuardKeys.canonical(privateKey))
         val pub = requireNotNull(WireGuardKeys.canonical(publicKey))
         val shared = psk?.let { requireNotNull(WireGuardKeys.canonical(it)) }
@@ -217,6 +214,26 @@ internal object WireGuardImport {
         val profile = ServerProfile(id, name, endpoint, protocol, TransportSpec.Native, SecuritySpec.None)
         val problems = ConfigValidator.validateProfile(profile, "profile")
         return if (problems.any { it.isError }) refused() else Outcome.Success(profile)
+    }
+
+    private fun parseEndpoint(remote: String): Endpoint {
+        val separator = remote.lastIndexOf(':')
+        require(separator > 0)
+        val authority = remote.substring(0, separator)
+        val port = remote.substring(separator + 1)
+        require(port.isNotEmpty() && port.all { it in '0'..'9' })
+        val bracketed = authority.startsWith("[")
+        val hostText = if (bracketed) {
+            require(authority.endsWith("]"))
+            authority.substring(1, authority.length - 1)
+        } else {
+            authority
+        }
+        require(hostText.isNotEmpty() && hostText.none { it in "@/?#%[]" || it.isWhitespace() })
+        val host = requireNotNull(Host.parse(hostText))
+        val ipv6 = host is Host.Ip && host.address.isV6
+        require(bracketed == ipv6)
+        return Endpoint(host, requireNotNull(port.toIntOrNull()))
     }
 
     private fun refused(): Outcome.Failure = Outcome.failure(

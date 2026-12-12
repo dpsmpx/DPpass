@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class WireGuardImportTest {
@@ -47,6 +48,75 @@ class WireGuardImportTest {
             val result = PayloadDecoder.decode(text.toByteArray(), "s", 10)
             assertFalse(result.isSuccess)
             assertTrue(result.diagnostics.none { key in it.message })
+        }
+    }
+    @Test
+    fun commentedInterfaceHeaderUsesSameRecognitionAsParser() {
+        val original = assertNotNull(PayloadDecoder.decode(conf.toByteArray(), "s", 10).valueOrNull())
+        for (text in listOf(
+            conf.replace("[Interface]", "[Interface] # synthetic comment"),
+            "# heading\n; another comment\n" + conf.replace("[Interface]", "[INTERFACE] # fixture"),
+            conf.replace("[Peer]", "[Peer] # synthetic comment"),
+        )) {
+            for (bytes in listOf(text.toByteArray(), Base64.getEncoder().encode(text.toByteArray()))) {
+                assertEquals(original, PayloadDecoder.decode(bytes, "s", 10).valueOrNull())
+            }
+        }
+    }
+
+    @Test
+    fun malformedEndpointAuthorityIsNeverSilentlyNormalized() {
+        for (endpoint in listOf(
+            "[example.com]:51820", "[192.0.2.1]:51820", "example.com]:51820",
+            "[example.com:51820", "2001:db8::1:51820", "[2001:db8::1]51820",
+            "[2001:db8::1]:+51820", "example.com:+51820", "example.com:0",
+            "example.com:65536", "example.com: 51820", "example.com:",
+            "example.com:51820/path", "example.com:51820?query", "example.com",
+            "192.0.2.1:999999999999999999",
+        )) {
+            val text = conf.replace("example.com:51820", endpoint)
+            for (bytes in listOf(text.toByteArray(), Base64.getEncoder().encode(text.toByteArray()))) {
+                val result = PayloadDecoder.decode(bytes, "s", 10)
+                assertFalse(result.isSuccess, endpoint)
+                assertTrue(result.diagnostics.none { key in it.message })
+            }
+        }
+    }
+
+    @Test
+    fun validEndpointFormsKeepCanonicalIdentityAcrossEncodings() {
+        for (endpoint in listOf("example.com:51820", "192.0.2.1:51820", "[2001:db8::1]:51820")) {
+            val text = conf.replace("example.com:51820", endpoint)
+            val plain = assertNotNull(PayloadDecoder.decode(text.toByteArray(), "s", 10).valueOrNull())
+            val wrapped = assertNotNull(PayloadDecoder.decode(Base64.getEncoder().encode(text.toByteArray()), "s", 10).valueOrNull())
+            assertEquals(endpoint, plain.profiles.single().endpoint.toString())
+            assertEquals(plain, wrapped)
+        }
+    }
+
+    @Test
+    fun commentedHeaderCannotBypassUnsupportedCommandsOrEntryBudget() {
+        val text = conf.replace("[Interface]", "[Interface] # fixture")
+        for (document in listOf(text, text.replace("[Peer]", "PostUp = echo synthetic\n[Peer]"))) {
+            for (bytes in listOf(document.toByteArray(), Base64.getEncoder().encode(document.toByteArray()))) {
+                assertFalse(PayloadDecoder.decode(bytes, "s", 0).isSuccess)
+                if (document != text) assertFalse(PayloadDecoder.decode(bytes, "s", 10).isSuccess)
+            }
+        }
+    }
+
+    @Test
+    fun xrayEndpointUsesSameStrictAuthorityRules() {
+        for (endpoint in listOf("[example.com]:51820", "2001:db8::1:51820", "example.com:+51820")) {
+            val json = """
+                {"outbounds":[{"protocol":"wireguard","settings":{"secretKey":"$key","address":["10.8.0.2/32"],
+                "peers":[{"publicKey":"$key","endpoint":"$endpoint","allowedIPs":["0.0.0.0/0"]}]}}]}
+            """.trimIndent()
+            for (bytes in listOf(json.toByteArray(), Base64.getEncoder().encode(json.toByteArray()))) {
+                val result = PayloadDecoder.decode(bytes, "s", 10)
+                assertTrue(result.valueOrNull()?.profiles.orEmpty().isEmpty())
+                assertTrue(result.diagnostics.none { key in it.message })
+            }
         }
     }
 }
