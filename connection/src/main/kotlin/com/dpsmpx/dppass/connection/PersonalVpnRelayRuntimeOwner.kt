@@ -30,7 +30,22 @@ class PersonalVpnRelayRuntimeOwner private constructor(
     @Volatile private var session: PersonalVpnRelaySession? = null
     override val relayPort: Int get() = handoff.relayPort
 
-    internal fun current(): Boolean = !retired.get() && !stopRequested.get() && physicalCurrent() && !retired.get() && !stopRequested.get()
+    internal fun current(): Boolean {
+        if (retired.get() || stopRequested.get()) return false
+        return try {
+            if (!physicalCurrent()) {
+                // A native/health query may see the loss before the pump
+                // starts. Retire the exact reservation immediately.
+                close()
+                false
+            } else {
+                !retired.get() && !stopRequested.get()
+            }
+        } catch (failure: RuntimeException) {
+            close()
+            throw failure
+        }
+    }
     internal fun claimRuntime(): Boolean = current() && claimed.compareAndSet(false, true) && current()
     internal fun ready(): Boolean = current() && session?.runtimeCurrent() == true && current()
 

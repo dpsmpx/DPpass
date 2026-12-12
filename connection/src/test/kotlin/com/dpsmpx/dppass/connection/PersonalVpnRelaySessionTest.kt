@@ -8,12 +8,14 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -281,6 +283,147 @@ class PersonalVpnRelaySessionTest {
                 assertFalse(socket.isClosed)
                 assertEquals(0, transport.attaches)
                 assertTrue(transport.operations.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun unexpectedTransportFailureRetiresEveryExchangeMode() {
+        for (operation in listOf(Kind.SEND, Kind.RECEIVE, Kind.SEND_RECEIVE, Kind.BATCH)) {
+            udp().use { peer ->
+                udp().use { socket ->
+                    connect(peer, socket)
+                    val calls = mutableListOf<Kind>()
+                    val transport = object : PersonalVpnRelaySession.Transport {
+                        override val duplex = operation == Kind.SEND_RECEIVE
+                        override val batching = operation == Kind.BATCH
+                        override fun attach() = true
+                        override fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? {
+                            calls.add(kind)
+                            error("synthetic transport failure")
+                        }
+                    }
+                    val session = assertNotNull(PersonalVpnRelaySession.start(socket, transport) { true })
+                    session.use {
+                        if (operation != Kind.RECEIVE) {
+                            val packet = ByteArray(64)
+                            peer.send(DatagramPacket(packet, packet.size, loop, socket.localPort))
+                        }
+                        assertFailsWith<IllegalStateException> { session.step() }
+                        assertEquals(State.FAILED, session.state)
+                        assertTrue(socket.isClosed)
+                        assertFalse(session.runtimeCurrent())
+                        assertEquals(State.FAILED, session.step().state)
+                        assertEquals(Cleanup.ALREADY_CLOSED, session.stop())
+                        assertEquals(listOf(operation), calls)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun throwingPhysicalCheckDuringReadyQueryRetiresSession() {
+        udp().use { peer ->
+            udp().use { socket ->
+                connect(peer, socket)
+                var fail = false
+                val transport = Fake { _, _ -> error("stale exchange") }
+                val session = assertNotNull(
+                    PersonalVpnRelaySession.start(socket, transport) {
+                        if (fail) error("synthetic network failure")
+                        true
+                    },
+                )
+                session.use {
+                    fail = true
+                    assertFailsWith<IllegalStateException> { session.runtimeCurrent() }
+                    fail = false
+                    assertEquals(State.STALE, session.state)
+                    assertTrue(socket.isClosed)
+                    assertFalse(session.claimRuntime())
+                    assertEquals(State.STALE, session.step().state)
+                    assertEquals(Cleanup.ALREADY_CLOSED, session.stop())
+                    assertTrue(transport.operations.isEmpty())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun throwingPhysicalCheckAfterExchangeRejectsLateReply() {
+        udp().use { peer ->
+            udp().use { socket ->
+                connect(peer, socket)
+                var fail = false
+                val transport = Fake { _, _ ->
+                    fail = true
+                    frame(Kind.DATAGRAM, ByteArray(64))
+                }
+                val session = assertNotNull(
+                    PersonalVpnRelaySession.start(socket, transport) {
+                        if (fail) error("synthetic network failure")
+                        true
+                    },
+                )
+                session.use {
+                    assertFailsWith<IllegalStateException> { session.step() }
+                    fail = false
+                    assertTrue(socket.isClosed)
+                    assertEquals(State.STALE, session.state)
+                    assertEquals(State.STALE, session.step().state)
+                    assertEquals(Cleanup.ALREADY_CLOSED, session.stop())
+                    assertEquals(listOf(Kind.RECEIVE), transport.operations)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun cancelledWorkerRetiresSessionWithoutClaimingTransportFailure() {
+        udp().use { peer ->
+            udp().use { socket ->
+                connect(peer, socket)
+                var cancelled = false
+                val transport = Fake { _, _ -> error("cancelled exchange") }
+                val session = assertNotNull(
+                    PersonalVpnRelaySession.startAttached(socket, transport, { true }) {
+                        if (cancelled) throw CancellationException("synthetic cancellation")
+                    },
+                )
+                session.use {
+                    cancelled = true
+                    assertFailsWith<CancellationException> { session.step() }
+                    cancelled = false
+                    assertTrue(socket.isClosed)
+                    assertEquals(State.STALE, session.state)
+                    assertEquals(State.STALE, session.step().state)
+                    assertEquals(Cleanup.ALREADY_CLOSED, session.stop())
+                    assertTrue(transport.operations.isEmpty())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun throwingProtocolCapabilityQueryClosesSessionBeforeExchange() {
+        udp().use { peer ->
+            udp().use { socket ->
+                connect(peer, socket)
+                val transport = object : PersonalVpnRelaySession.Transport {
+                    override val batching: Boolean get() = error("synthetic capability failure")
+                    override fun attach() = true
+                    override fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame? =
+                        error("unexpected exchange")
+                }
+                val session = assertNotNull(PersonalVpnRelaySession.start(socket, transport) { true })
+                session.use {
+                    assertFailsWith<IllegalStateException> { session.step() }
+                    assertEquals(State.FAILED, session.state)
+                    assertTrue(socket.isClosed)
+                    assertEquals(State.FAILED, session.step().state)
+                    assertEquals(Cleanup.ALREADY_CLOSED, session.stop())
+                }
             }
         }
     }

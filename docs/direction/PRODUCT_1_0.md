@@ -1099,6 +1099,20 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.75: hosted 47428d8 PASS 10/10 workflows (48939597618:
+full hostcheck, Go, portable Windows and Android candidates).
+Relay session step now retires on unexpected runtime exceptions
+instead of leaving ACTIVE: transport/capability failure -> FAILED,
+physical generation loss/exception and cancellation -> STALE.
+Exceptions still propagate; no replay, fallback or extra DETACH.
+A runtime owner observing physical loss or exception before the
+pump closes its exact bound/unbound reservation immediately.
+Seven new JVM regressions cover eleven scenarios, including four
+exchange modes, throwing ready/response predicates, cancellation,
+capability failure, immediate port reuse and no stale cleanup.
+New hosted CI pending; physical Android and CGNAT remain open.
+No new dependencies or release publication.
+
 B5.74: hosted b977587 PASS 10/10 workflows, including
 full hostcheck, Go, portable Windows and Android candidates
 (48932038198), subscription fetch (48932038097).

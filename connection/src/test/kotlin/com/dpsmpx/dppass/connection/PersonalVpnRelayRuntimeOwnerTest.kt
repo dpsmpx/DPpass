@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -401,6 +402,59 @@ class PersonalVpnRelayRuntimeOwnerTest {
             assertTrue(job.isCancelled)
             assertFalse(owner.current())
             assertEquals(1, transport.detaches.get())
+        }
+    }
+
+    @Test
+    fun observedNetworkLossBeforePumpReleasesReservationImmediately() = runBlocking {
+        for (bind in listOf(false, true)) {
+            val physical = AtomicBoolean(true)
+            val transport = CleanupTransport { error("stale exchange") }
+            val owner = assertNotNull(PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }, physical::get))
+            owner.use {
+                val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+                DatagramSocket(InetSocketAddress(loop, 0)).use { peer ->
+                    if (bind) {
+                        assertTrue(owner.claimRuntime())
+                        assertTrue(owner.relaySocketBound(peer.localPort))
+                    }
+                    physical.set(false)
+                    assertFalse(owner.current())
+                    physical.set(true)
+                    assertFalse(owner.current())
+                    assertFalse(owner.protect(42))
+                    DatagramSocket(InetSocketAddress(loop, owner.relayPort)).use {
+                        assertEquals(owner.relayPort, it.localPort)
+                    }
+                    assertEquals(PersonalVpnRelaySession.Cleanup.UNCONFIRMED, owner.pump())
+                    assertEquals(0, transport.detaches.get())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun throwingPhysicalCheckBeforePumpReleasesReservationImmediately() = runBlocking {
+        var fail = false
+        val transport = CleanupTransport { error("stale exchange") }
+        val owner = assertNotNull(
+            PersonalVpnRelayRuntimeOwner.create(transport, SocketProtector { true }) {
+                if (fail) error("synthetic network failure")
+                true
+            },
+        )
+        owner.use {
+            fail = true
+            assertFailsWith<IllegalStateException> { owner.isReady() }
+            fail = false
+            assertFalse(owner.current())
+            assertFalse(owner.claimRuntime())
+            val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+            DatagramSocket(InetSocketAddress(loop, owner.relayPort)).use {
+                assertEquals(owner.relayPort, it.localPort)
+            }
+            assertEquals(PersonalVpnRelaySession.Cleanup.UNCONFIRMED, owner.pump())
+            assertEquals(0, transport.detaches.get())
         }
     }
 }

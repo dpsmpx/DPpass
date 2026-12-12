@@ -5,6 +5,7 @@ import com.dpsmpx.dppass.connection.PersonalVpnRelayFrames.Kind
 import java.io.IOException
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -48,7 +49,12 @@ class PersonalVpnRelaySession private constructor(
 
     private fun checkCurrent(): Boolean {
         if (state != State.ACTIVE) return false
-        if (!live()) invalidate()
+        try {
+            if (!live()) invalidate()
+        } catch (failure: RuntimeException) {
+            invalidate()
+            throw failure
+        }
         return state == State.ACTIVE
     }
 
@@ -61,14 +67,29 @@ class PersonalVpnRelaySession private constructor(
     private fun accept(result: Result): Boolean {
         if (!checkCurrent()) return false
         if (result == Result.FAILED || result == Result.CLOSED) {
-            if (status.compareAndSet(State.ACTIVE, State.FAILED)) adapter.close()
+            failSession()
             return false
         }
         return true
     }
 
-    /** One bounded exchange step; no retry on ambiguous failure. */
-    fun step(): Step {
+    private fun failSession() {
+        if (status.compareAndSet(State.ACTIVE, State.FAILED)) adapter.close()
+    }
+
+    /** One bounded exchange step; no retry on ambiguous failure.
+     * Exceptions remain visible to the caller but cannot leave an active
+     * session behind. Cancellation and lost ownership are retirement,
+     * not evidence of a failed remote transport.
+     */
+    fun step(): Step = try {
+        stepOwned()
+    } catch (failure: RuntimeException) {
+        if (failure is CancellationException || invalid.get()) invalidate() else failSession()
+        throw failure
+    }
+
+    private fun stepOwned(): Step {
         workerCheck()
         if (!checkCurrent()) return Step(state, null, null)
         workerCheck()
@@ -146,8 +167,13 @@ class PersonalVpnRelaySession private constructor(
             val invalid = AtomicBoolean(false)
             fun live(): Boolean {
                 if (invalid.get()) return false
-                if (!current()) invalid.set(true)
-                return !invalid.get()
+                try {
+                    if (!current()) invalid.set(true)
+                    return !invalid.get()
+                } catch (failure: RuntimeException) {
+                    invalid.set(true)
+                    throw failure
+                }
             }
             workerCheck()
             if (!live()) return null
