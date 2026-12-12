@@ -271,6 +271,18 @@ object TunnelState {
     }
 
     @Synchronized
+    internal fun beginPersonalFailure(expected: StatusSnapshot, next: TunnelStatus.Failed): StatusSnapshot? =
+        if (failPersonal(expected, next)) snapshot() else null
+
+    @Synchronized
+    internal fun finishPersonalFailure(expected: StatusSnapshot, next: TunnelStatus.Failed): Boolean {
+        if (expected.revision != statusRevision || flow.value !is TunnelStatus.Failed) return false
+        trafficFlow.value = Traffic.ZERO
+        set(next)
+        return true
+    }
+
+    @Synchronized
     internal fun personalTraffic(expected: StatusSnapshot, next: Traffic): Boolean {
         if (expected.revision != statusRevision || flow.value !is TunnelStatus.Connected) return false
         trafficFlow.value = next

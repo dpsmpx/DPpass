@@ -1099,6 +1099,27 @@ fixtures проверяют схему и агрегирование. Режим
 
 ## B5 — персональный VPN-сервер на смартфоне
 
+B5.70: DP 295bf27 (48904463619) formatting PASS; Windows JVM and
+WSL full FAIL (engine 255/256 passed, bridgeAnswerDecoding expected
+old Kind list without CLEANUP=6). Verified Go/JNI wire contract,
+updated exact enumeration and added decode checks; no gate relaxed.
+Report artifact 16587411457; full hostcheck 35m39s, Android API and
+CLI smoke skipped after project.build failure. Personal direct/relay
+start rejects malformed native acknowledgements as uncertain ownership,
+explicit known status codes unchanged. Personal session samples native
+Running, latches loss/exception as FAILED without releasing ownership;
+missing traffic cannot preserve RUNNING, stale sessions cannot sample
+replacement. Stop no longer depends on pre-stop statistics; requires
+Ok, native not running and absent counters. Ordinary lifecycle unchanged.
+All three client routes recheck engine state after traffic sampling;
+terminal failure withdraws CONNECTED and traffic before native stop,
+finalizes only exact failure revision, preserves Stop/revoke priority.
+Recovery still requires existing bounded network/relay admission and
+confirmed stop. Twelve new JVM regressions. No new dependencies.
+Native Running is lifecycle evidence only, not remote WG health;
+JNI callback retirement after uncertain cleanup and physical device
+acceptance remain open. DP CI pending.
+
 B5.69: DP 42b7f8c (48898083529) formatting PASS, Windows JVM and
 WSL full FAIL; nine new engine tests were placed in PersonalVpnSessionHealthTest
 without its own compiled fixture. Added a real personal-pair compiled
@@ -1116,7 +1137,7 @@ directly in process scope. Cleanup publication/release exceptions retain
 ticket without repeating already confirmed native stop. Release callback
 must fail before mutation. New regression coverage for sticky stop,
 status/admission, callback failures and TUN evidence. No new dependencies.
-DP CI and physical acceptance pending.
+DP 295bf27 failed as recorded in B5.70; physical acceptance pending.
 
 B5.68: DP 40b35a9 (48891313492) FAIL: ktlint annotation spacing;
 connection 544 tests, 1 failed, 2 skipped (exception identity after

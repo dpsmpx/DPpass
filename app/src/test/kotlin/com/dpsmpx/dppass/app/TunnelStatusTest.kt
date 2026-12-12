@@ -250,6 +250,53 @@ class TunnelStatusTest {
         assertEquals(status, statusAfterServiceDestruction(status, true, false, reason))
     }
 
+    @Test
+    fun terminalFailureWithdrawsTrafficBeforeNativeStop() {
+        try {
+            val connected = personalConnected()
+            assertTrue(TunnelState.personalTraffic(connected, sample))
+            val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test")
+            val pending = TunnelStatus.Failed(reason, trafficBlocked = true, personalCleanup = PersonalCleanup.RETRY)
+            val token = assertNotNull(TunnelState.beginPersonalFailure(connected, pending))
+            assertEquals(Traffic.ZERO, TunnelState.traffic.value)
+            assertFalse(TunnelState.personalTraffic(connected, sample))
+            val finished = pending.copy(personalCleanup = PersonalCleanup.NONE)
+            assertTrue(TunnelState.finishPersonalFailure(token, finished))
+            assertEquals(finished, TunnelState.status.value)
+            assertFalse(TunnelState.finishPersonalFailure(token, pending))
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun terminalFailureCompletionCannotOverwriteExplicitStop() {
+        try {
+            val connected = personalConnected()
+            val failed = TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test"), personalCleanup = PersonalCleanup.RETRY)
+            val token = assertNotNull(TunnelState.beginPersonalFailure(connected, failed))
+            TunnelState.set(TunnelStatus.Stopping)
+            assertFalse(TunnelState.finishPersonalFailure(token, failed))
+            assertEquals(TunnelStatus.Stopping, TunnelState.status.value)
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun terminalFailureCannotOverwriteEqualReplacement() {
+        try {
+            val connected = personalConnected()
+            val failed = TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test"), personalCleanup = PersonalCleanup.RETRY)
+            val token = assertNotNull(TunnelState.beginPersonalFailure(connected, failed))
+            TunnelState.set(failed.copy())
+            assertFalse(TunnelState.finishPersonalFailure(token, failed.copy(personalCleanup = PersonalCleanup.NONE)))
+            assertEquals(failed, TunnelState.status.value)
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
     private fun connected() = TunnelStatus.Connected(ProfileId("personal"), "DIRECT", 0)
 
     private fun personalConnected(): TunnelState.StatusSnapshot {

@@ -129,6 +129,8 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
             val r = try {
                 if (relay != null) {
                     rt.startPersonalRelay(payload, tun.fd, tun.mtu, relay)
+                } else if (onOwned != null && tun != null) {
+                    rt.startPersonal(payload, tun.fd, tun.mtu, tun.protector)
                 } else if (initial == null) {
                     rt.start(payload, tun?.fd ?: NO_TUN, tun?.mtu ?: 0, tun?.protector)
                 } else {
@@ -489,11 +491,45 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         @Volatile
         private var last = TrafficStats(0, 0)
 
-        override fun state(): EngineState = state
+        // A missing native core is terminal for this exact personal owner.
+        // Never revive it merely because a later observation reports running.
+        override fun state(): EngineState {
+            if (!personal) return state
+            return synchronized(lock) {
+                if (state == EngineState.RUNNING && (current !== this || !nativeRunning())) state = EngineState.FAILED
+                state
+            }
+        }
+
+        private fun nativeRunning(): Boolean = try {
+            rt.personalRunning()
+        } catch (_: Exception) {
+            false
+        } catch (_: LinkageError) {
+            false
+        }
 
         override fun stats(): TrafficStats {
-            if (state == EngineState.RUNNING) rt.traffic()?.let { last = it }
-            return last
+            if (!personal) {
+                if (state == EngineState.RUNNING) rt.traffic()?.let { last = it }
+                return last
+            }
+            return synchronized(lock) {
+                if (state() != EngineState.RUNNING) return@synchronized last
+                val sample = try {
+                    rt.traffic()
+                } catch (_: Exception) {
+                    null
+                } catch (_: LinkageError) {
+                    null
+                }
+                if (sample == null || !nativeRunning()) {
+                    state = EngineState.FAILED
+                } else {
+                    last = sample
+                }
+                last
+            }
         }
 
         override fun serviceProbeAvailable(): Boolean = synchronized(lock) {
@@ -580,10 +616,17 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
                     if (current !== this || state == EngineState.STOPPED || requiresProcessRestart) return
                     state = EngineState.STOPPING
                     try {
-                        rt.traffic()?.let { last = it }
+                        // A broken statistics read must not prevent Stop.
                         val result = rt.stop()
                         if (result is XrayResult.Failed && result.kind == XrayFailureKind.CLEANUP) requiresProcessRestart = true
-                        state = if (result == XrayResult.Ok && rt.traffic() == null) EngineState.STOPPED else EngineState.FAILED
+                        state = if (result == XrayResult.Ok && !rt.personalRunning() && rt.traffic() == null) {
+                            EngineState.STOPPED
+                        } else {
+                            EngineState.FAILED
+                        }
+                    } catch (_: LinkageError) {
+                        requiresProcessRestart = true
+                        state = EngineState.FAILED
                     } catch (failure: Throwable) {
                         state = EngineState.FAILED
                         throw failure

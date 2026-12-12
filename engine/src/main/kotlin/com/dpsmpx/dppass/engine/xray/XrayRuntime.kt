@@ -40,6 +40,10 @@ interface XrayRuntime {
      */
     fun start(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): XrayResult
 
+    /** Personal direct start uses strict acknowledgement decoding on JNI. */
+    fun startPersonal(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector): XrayResult =
+        start(config, tunFd, tunMtu, protector)
+
     /** Separate opt-in native entry. A legacy library must not use ordinary Start. */
     fun startPersonalRelay(
         config: ByteArray, tunFd: Int, tunMtu: Int, protector: PersonalVpnRelaySocketProtector,
@@ -52,6 +56,10 @@ interface XrayRuntime {
 
     /** Остановка; без запущенного ядра — [XrayResult.Ok]. */
     fun stop(): XrayResult
+
+    /** Native lifecycle evidence, not proof of remote payload delivery.
+     * Legacy/test runtimes may use their existing traffic-presence contract. */
+    fun personalRunning(): Boolean = traffic() != null
 
     /** Трафик исходящего `proxy` с запуска; `null` — ядро не запущено. */
     fun traffic(): TrafficStats?
@@ -436,6 +444,17 @@ internal object XrayJni {
         }
     }
 
+    /** Unknown or truncated acknowledgement cannot prove absence of ownership. */
+    fun decodePersonalStart(answer: ByteArray): XrayResult {
+        val status = answer.firstOrNull()?.toInt()
+        if (status == null || (status != STATUS_OK && status != STATUS_PARTIAL && XrayFailureKind.of(status) == null) ||
+            (status == STATUS_OK && answer.size != 1)
+        ) {
+            return XrayResult.Failed(XrayFailureKind.CLEANUP, "неизвестное подтверждение запуска личного VPN")
+        }
+        return decode(answer)
+    }
+
     private const val STATUS_OK = 0
     private const val STATUS_PARTIAL = 5
     private const val PROBE_HEADER = 9
@@ -459,10 +478,13 @@ class JniXrayRuntime private constructor() : XrayRuntime {
     override fun start(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): XrayResult =
         XrayJni.decode(XrayJni.nativeStart(config, tunFd, tunMtu, protector))
 
+    override fun startPersonal(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector): XrayResult =
+        XrayJni.decodePersonalStart(XrayJni.nativeStart(config, tunFd, tunMtu, protector))
+
     override fun startPersonalRelay(
         config: ByteArray, tunFd: Int, tunMtu: Int, protector: PersonalVpnRelaySocketProtector,
     ): XrayResult = try {
-        XrayJni.decode(XrayJni.nativeStartPersonalRelay(config, tunFd, tunMtu, protector, protector.relayPort))
+        XrayJni.decodePersonalStart(XrayJni.nativeStartPersonalRelay(config, tunFd, tunMtu, protector, protector.relayPort))
     } catch (_: UnsatisfiedLinkError) {
         XrayResult.Failed(XrayFailureKind.CONTRACT, "personal relay unavailable")
     }
@@ -503,6 +525,8 @@ class JniXrayRuntime private constructor() : XrayRuntime {
     }
 
     internal fun candidateRunning(): Boolean = XrayJni.nativeRunning()
+
+    override fun personalRunning(): Boolean = XrayJni.nativeRunning()
 
     override fun stop(): XrayResult = XrayJni.decode(XrayJni.nativeStop())
 

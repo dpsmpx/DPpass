@@ -497,6 +497,43 @@ class DPpassVpnService : VpnService() {
         return next
     }
 
+    /** Withdraw CONNECTED before a terminal stop, not after a possibly
+     * blocking native call. Only the exact failed revision may be finalized. */
+    private suspend fun terminatePersonalRoute(expected: TunnelState.StatusSnapshot, owned: EngineSession, reason: Diagnostic) {
+        if (personalStopping || session !== owned) return
+        val pending = TunnelState.beginPersonalFailure(
+            expected,
+            TunnelStatus.Failed(
+                reason,
+                trafficBlocked = tunnel.present && !tunnel.closeUncertain && !personalRevoked,
+                personalCleanup = PersonalCleanup.RETRY,
+            ),
+        ) ?: return
+        announce()
+        startInForeground(pending.status)
+        val stopped = stopPersonalRoute(owned)
+        if (personalStopping) return
+        val failed = personalFailureStatus(reason, stopFailed = !stopped)
+        if (!TunnelState.finishPersonalFailure(pending, failed)) return
+        AppGraph.core(this).log.diagnostic(failed.reason)
+        announce()
+        if (failed.busy) startInForeground(failed) else stopSelf()
+    }
+
+    private suspend fun stopPersonalRoute(owned: EngineSession): Boolean = withContext(NonCancellable) {
+        state.withLock {
+            if (session !== owned) return@withLock false
+            val stopped = try {
+                owned.stop()
+                owned.state() == EngineState.STOPPED
+            } catch (_: Exception) {
+                false
+            }
+            if (stopped) session = null
+            stopped
+        }
+    }
+
     /**
      * One coroutine owns initial connection and every reattach. The TUN
      * is established once; only a confirmed STOPPED session may be
@@ -661,7 +698,7 @@ class DPpassVpnService : VpnService() {
             ) {
                 val traffic = meter.sample(owned.stats(), Clock.MONOTONIC.nowMillis())
                 if (!active() || !attempt.current() || !runtime.pairCurrent(candidate) ||
-                    session !== owned || !TunnelState.personalTraffic(connectedStatus, traffic)
+                    session !== owned || owned.state() != EngineState.RUNNING || !TunnelState.personalTraffic(connectedStatus, traffic)
                 ) {
                     break
                 }
@@ -678,28 +715,17 @@ class DPpassVpnService : VpnService() {
             attempt.current()
             val networkLost = attempt.networkLost
             attempt.retire()
-            val recovering = if (networkLost && runtime.pairCurrent(candidate)) {
-                beginPersonalRecovery(oldStatus) ?: return
-            } else {
-                null
+            if (!networkLost || !runtime.pairCurrent(candidate)) {
+                terminatePersonalRoute(
+                    oldStatus, owned,
+                    Diagnostic.error(DiagCode.PAYLOAD_STALLED, getString(R.string.personal_vpn_client_network_lost)),
+                )
+                return
             }
-            val stopped = withContext(NonCancellable) {
-                state.withLock {
-                    if (session !== owned) {
-                        false
-                    } else {
-                        owned.stop()
-                        if (owned.state() == EngineState.STOPPED) {
-                            session = null
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                }
-            }
+            val recovering = beginPersonalRecovery(oldStatus) ?: return
+            val stopped = stopPersonalRoute(owned)
             if (!active()) return
-            if (recovering == null || !stopped || !runtime.pairCurrent(candidate)) {
+            if (!stopped || !runtime.pairCurrent(candidate)) {
                 lost()
                 return
             }
@@ -961,7 +987,11 @@ class DPpassVpnService : VpnService() {
         val pace = NotificationPace()
         while (live() && session === owned && TunnelState.snapshot() == connectedStatus && owned.state() == EngineState.RUNNING) {
             val traffic = meter.sample(owned.stats(), Clock.MONOTONIC.nowMillis())
-            if (!live() || session !== owned || !TunnelState.personalTraffic(connectedStatus, traffic)) break
+            if (!live() || session !== owned || owned.state() != EngineState.RUNNING ||
+                !TunnelState.personalTraffic(connectedStatus, traffic)
+            ) {
+                break
+            }
             if (pace.tick(getSystemService(PowerManager::class.java).isInteractive) && TunnelState.snapshot() == connectedStatus) {
                 startInForeground(connectedStatus.status, traffic)
             }
@@ -972,28 +1002,17 @@ class DPpassVpnService : VpnService() {
         if (TunnelState.snapshot() != oldStatus || session !== owned) return PersonalRouteExit.TERMINAL
         epoch.current()
         val networkLost = epoch.networkLost
-        val recovering = if (networkLost && runtime.pairCurrent(pinned)) {
-            beginPersonalRecovery(oldStatus) ?: return PersonalRouteExit.TERMINAL
-        } else {
-            null
+        if (!networkLost || !runtime.pairCurrent(pinned)) {
+            terminatePersonalRoute(
+                oldStatus, owned,
+                Diagnostic.error(DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed)),
+            )
+            return PersonalRouteExit.TERMINAL
         }
-        val stopped = withContext(NonCancellable) {
-            state.withLock {
-                if (session !== owned) {
-                    false
-                } else {
-                    owned.stop()
-                    if (owned.state() == EngineState.STOPPED) {
-                        session = null
-                        true
-                    } else {
-                        false
-                    }
-                }
-            }
-        }
+        val recovering = beginPersonalRecovery(oldStatus) ?: return PersonalRouteExit.TERMINAL
+        val stopped = stopPersonalRoute(owned)
         if (!active()) return PersonalRouteExit.TERMINAL
-        if (recovering == null || !stopped || !runtime.pairCurrent(pinned)) {
+        if (!stopped || !runtime.pairCurrent(pinned)) {
             refused()
             return PersonalRouteExit.TERMINAL
         }
@@ -1138,7 +1157,11 @@ class DPpassVpnService : VpnService() {
                 owned.state() == EngineState.RUNNING && !returnPolicy.due(connectedAt)
             ) {
                 val traffic = meter.sample(owned.stats(), Clock.MONOTONIC.nowMillis())
-                if (!live() || !relay.isReady() || session !== owned || !TunnelState.personalTraffic(connectedStatus, traffic)) break
+                if (!live() || !relay.isReady() || session !== owned || owned.state() != EngineState.RUNNING ||
+                    !TunnelState.personalTraffic(connectedStatus, traffic)
+                ) {
+                    break
+                }
                 if (pace.tick(getSystemService(PowerManager::class.java).isInteractive) && TunnelState.snapshot() == connectedStatus) {
                     startInForeground(connectedStatus.status, traffic)
                 }
@@ -1150,28 +1173,17 @@ class DPpassVpnService : VpnService() {
             val timed = live() && relay.isReady() && owned.state() == EngineState.RUNNING && returnPolicy.due(connectedAt) && live()
             epoch.current()
             val networkLost = epoch.networkLost
-            val recovering = if ((networkLost || timed) && options.recovery != null && pairCurrent()) {
-                beginPersonalRecovery(oldStatus) ?: return@coroutineScope PersonalRouteExit.TERMINAL
-            } else {
-                null
+            if ((!networkLost && !timed) || options.recovery == null || !pairCurrent()) {
+                terminatePersonalRoute(
+                    oldStatus, owned,
+                    Diagnostic.error(DiagCode.PAIRING_REFUSED, getString(R.string.personal_vpn_relay_failed)),
+                )
+                return@coroutineScope PersonalRouteExit.TERMINAL
             }
-            val stopped = withContext(NonCancellable) {
-                state.withLock {
-                    if (session !== owned) {
-                        false
-                    } else {
-                        owned.stop()
-                        if (owned.state() == EngineState.STOPPED) {
-                            session = null
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                }
-            }
+            val recovering = beginPersonalRecovery(oldStatus) ?: return@coroutineScope PersonalRouteExit.TERMINAL
+            val stopped = stopPersonalRoute(owned)
             if (!active()) return@coroutineScope PersonalRouteExit.TERMINAL
-            if (recovering == null || !stopped || !pairCurrent()) {
+            if (!stopped || !pairCurrent()) {
                 refused()
                 return@coroutineScope PersonalRouteExit.TERMINAL
             }
