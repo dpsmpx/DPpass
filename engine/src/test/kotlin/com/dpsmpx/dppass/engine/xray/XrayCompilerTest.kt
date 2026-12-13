@@ -979,6 +979,35 @@ class XrayCompilerTest {
     }
 
     @Test
+    fun adultFilterPrecedesSplitAndDocumentInBothModes() {
+        val doc = ir(routing = """{"rules":[{"id":"direct","action":"direct","domain_suffix":["example.com"]}]}""")
+        val sites = SplitSites.parse("example.com").valueOrNull()!!
+        val plan = CompilePlan(doc.profiles.single().id, withTun = true, splitSites = sites)
+        val server = DnsServer("local", DnsTransport.System, DnsRoute.DIRECT)
+        val local = ServerlessPlan(DnsPolicy(listOf(server), "local", leakProtection = false), sites, splitRest = false)
+        var enabled = true
+        val compiler = XrayCompiler(blockAdult = { enabled })
+        val tag = "dppass:adult"
+        for (result in listOf(compiler.compile(doc, plan), compiler.compileServerless(local))) {
+            val p = Json.parse(result.valueOrNull()!!.payloadForEngine()) as JsonObject
+            val tags = ruleTags(p)
+            val index = tags.indexOf(tag)
+            assertTrue(tags.indexOf("dppass:dns-hijack") in 0 until index)
+            assertTrue(index < tags.indexOf(XrayBackend.RULE_SPLIT_QUIC))
+            if ("direct" in tags) assertTrue(index < tags.indexOf("direct"))
+            val rule = rules(p).single { it["ruleTag"].text == tag }
+            assertEquals(listOf("geosite:category-porn"), rule["domain"].items.map { it.text })
+            assertEquals(XrayBackend.TAG_BLOCK, rule["outboundTag"].text)
+            assertEquals("blackhole", outbound(p, XrayBackend.TAG_BLOCK)["protocol"].text)
+        }
+        enabled = false
+        assertEquals(XrayCompiler().compile(doc, plan).valueOrNull()!!.checksum, compiler.compile(doc, plan).valueOrNull()!!.checksum)
+        assertFalse(tag in compiler.compileServerless(local).valueOrNull()!!.payloadForEngine())
+        val missing = XrayCompiler(geodata = GeodataCodes.Missing("test"), blockAdult = { true })
+        assertTrue(errors(missing.compile(doc, plan)).any { it.first == DiagCode.GEODATA_UNAVAILABLE })
+    }
+
+    @Test
     fun splitSitesGoDirectThroughFragmentAndQuicIsBlocked() {
         // D-72: список телефона — после служебных правил и раньше правил документа; TCP —
         // на прямой выход с fragment, UDP 443 — закрыт; только вход TUN.

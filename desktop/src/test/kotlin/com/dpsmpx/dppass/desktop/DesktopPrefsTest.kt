@@ -27,6 +27,18 @@ class DesktopPrefsTest {
     }
 
     @Test
+    fun adultFilterDefaultsOnForExistingSettingsAndCanBeDisabled() {
+        val prefs = DesktopPrefs(file)
+        assertTrue(prefs.blockAdult)
+        prefs.autoSwitch = true
+        assertTrue(DesktopPrefs(file).blockAdult)
+        prefs.blockAdult = false
+        assertFalse(DesktopPrefs(file).blockAdult)
+        prefs.blockAdult = true
+        assertTrue(DesktopPrefs(file).blockAdult)
+    }
+
+    @Test
     fun choicesSurviveRestart() {
         DesktopPrefs(file).apply {
             selectedServer = ProfileId("s1")

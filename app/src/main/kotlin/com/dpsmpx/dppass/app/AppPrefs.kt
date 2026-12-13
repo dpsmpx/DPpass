@@ -23,6 +23,11 @@ import com.dpsmpx.dppass.subscriptions.ExpiryReminderSettings
 class AppPrefs(context: Context) {
     private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
+    /** Локальный фильтр 18+ (D-202). По умолчанию включён и после обновления. */
+    var blockAdult: Boolean
+        get() = prefs.getBoolean(BLOCK_ADULT, true)
+        set(value) { prefs.edit().putBoolean(BLOCK_ADULT, value).apply() }
+
     /** Отдельный локальный режим. При неизвестном значении root не включается. */
     var zapret2Backend: Zapret2Backend
         get() = Zapret2Backend.stored(prefs.getString(ZAPRET2_BACKEND, null))
@@ -243,6 +248,7 @@ class AppPrefs(context: Context) {
         const val RELAY = "selected_relay"
         const val AUTO_SWITCH = "auto_switch"
         const val DESYNC_EXPERIMENT = "desync_experiment"
+        const val BLOCK_ADULT = "block_adult"
         const val CHECK_ON_CHANGE = "check_on_network_change"
         const val SPLIT_CLIENT_HELLO = "split_client_hello"
         const val SPLIT_SITES = "split_sites"

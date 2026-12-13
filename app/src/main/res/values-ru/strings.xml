@@ -171,6 +171,9 @@
     <string name="subs_open_support">Поддержка поставщика</string>
 
     <string name="settings_routing">Маршрутизация</string>
+    <string name="settings_block_adult">Блокировать сайты для взрослых</string>
+    <string name="settings_block_adult_note">Известные домены 18+ в Xray. Фильтр не проверяет отдельные публикации и приложения вне туннеля.</string>
+    <string name="route_why_adult">Домен входит в список сайтов для взрослых.</string>
     <string name="settings_block_ads">Блокировать рекламу</string>
     <string name="settings_block_ads_note">По открытому списку рекламных доменов</string>
     <string name="settings_bypass_lan">Локальные сети мимо VPN</string>

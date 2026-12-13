@@ -173,6 +173,15 @@ class DesktopWindow(
                         }
                     },
                 )
+                add(
+                    JCheckBoxMenuItem("Блокировать сайты для взрослых", prefs.blockAdult).apply {
+                        toolTipText = "Известные домены 18+ в Xray. Не фильтрует отдельные публикации или приложения вне туннеля."
+                        addActionListener {
+                            prefs.blockAdult = isSelected
+                            session.reconnectIfConnected()
+                        }
+                    },
+                )
                 // Разбиение ClientHello к серверу (D-68, D-81): действует сразу — туннель переподключается.
                 add(
                     JCheckBoxMenuItem("Разбивать начало соединения с сервером", prefs.splitClientHello).apply {

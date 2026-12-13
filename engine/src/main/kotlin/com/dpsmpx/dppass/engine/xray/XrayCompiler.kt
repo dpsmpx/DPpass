@@ -97,6 +97,8 @@ class XrayCompiler(
     override val capabilities: EngineCapabilities = XrayBackend.CAPABILITIES,
     private val geodata: GeodataCodes = GeodataCodes.Unchecked,
     private val dnsHijackAnyAddress: Boolean = false,
+    // Настройка установки поступает из Android или Desktop. Документ её не задаёт.
+    private val blockAdult: () -> Boolean = { false },
 ) : BackendCompiler {
     override fun checkSplitSites(sites: SplitSites): List<Diagnostic> {
         val problems = mutableListOf<Diagnostic>()
@@ -175,7 +177,7 @@ class XrayCompiler(
             }
         }
         val dns = build.routes.dns(ir.dns)
-        val routing = build.routes.routing(ir, plan.withTun, plan.share, plan.splitSites)
+        val routing = build.routes.routing(ir, plan.withTun, plan.share, plan.splitSites, blockAdult = blockAdult())
         if (problems.any { it.isError }) return Outcome.Failure(problems)
 
         val terminal = mapOf(
@@ -248,6 +250,7 @@ class XrayCompiler(
         val dns = build.routes.dns(plan.dns)
         val routing = build.routes.routing(
             ir, plan.withTun, splitSites = plan.splitSites, splitTag = XrayBackend.TAG_PROXY,
+            blockAdult = blockAdult(),
             // Force-TCP is a separate user switch. When it is OFF, a
             // non-fake TCP strategy must not silently blackhole QUIC for the
             // hostlist: forward QUIC directly. Only fake-ttl has UDP decoys.

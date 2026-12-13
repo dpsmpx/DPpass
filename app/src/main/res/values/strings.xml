@@ -172,6 +172,9 @@
     <string name="subs_open_support">Provider’s support</string>
 
     <string name="settings_routing">Routing</string>
+    <string name="settings_block_adult">Block adult sites</string>
+    <string name="settings_block_adult_note">Known adult domains in Xray. Does not filter individual posts or apps outside the tunnel.</string>
+    <string name="route_why_adult">The domain matches the adult site filter.</string>
     <string name="settings_block_ads">Block ads</string>
     <string name="settings_block_ads_note">By the open list of ad domains</string>
     <string name="settings_bypass_lan">Local networks past VPN</string>

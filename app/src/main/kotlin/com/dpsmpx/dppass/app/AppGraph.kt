@@ -105,8 +105,9 @@ object AppGraph {
         val engine = XrayProxyEngine(runtime)
         val recovery = StorageReset(data, keys, Clock.SYSTEM, retireProvider = true)
         val encrypted = EncryptingBlobStore(data, keys)
+        val prefs = AppPrefs(context)
         val core = DPpassCore(
-            compiler = XrayCompiler(geodata = geoCodes),
+            compiler = XrayCompiler(geodata = geoCodes, blockAdult = { prefs.blockAdult }),
             engine = engine,
             store = encrypted,
             clock = Clock.SYSTEM,

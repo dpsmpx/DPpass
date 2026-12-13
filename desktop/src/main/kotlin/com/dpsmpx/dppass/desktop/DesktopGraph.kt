@@ -81,7 +81,7 @@ class DesktopGraph(
          */
         fun sessionLine(): String = "session_start version=$VERSION java=${Runtime.version().feature()} arch=${System.getProperty("os.arch")}"
 
-        fun build(paths: DesktopPaths): DesktopGraph {
+        fun build(paths: DesktopPaths, prefs: DesktopPrefs = DesktopPrefs(File(paths.data, "settings.properties"))): DesktopGraph {
             val sink = MemoryLogSink(LOG_CAPACITY)
             val logger = Logger("desktop", sink, Clock.SYSTEM::nowMillis)
             val problems = mutableListOf<Diagnostic>()
@@ -115,7 +115,7 @@ class DesktopGraph(
             val engine = XrayProxyEngine(runtime)
             val core = DPpassCore(
                 // На ПК ядро перехватывает DNS на порт 53 любого адреса (D-74, D-97).
-                compiler = XrayCompiler(geodata = geoCodes, dnsHijackAnyAddress = true),
+                compiler = XrayCompiler(geodata = geoCodes, dnsHijackAnyAddress = true, blockAdult = { prefs.blockAdult }),
                 engine = engine,
                 store = EncryptingBlobStore(data, keys),
                 clock = Clock.SYSTEM,

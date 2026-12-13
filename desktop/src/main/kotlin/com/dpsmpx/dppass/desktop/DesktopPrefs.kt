@@ -32,6 +32,11 @@ class DesktopPrefs(private val file: File) {
         get() = props.getProperty(SERVER)?.let(::ProfileId)
         set(value) = put(SERVER, value?.value)
 
+    /** Локальный фильтр 18+ (D-202). По умолчанию включён и после обновления. */
+    var blockAdult: Boolean
+        get() = props.getProperty(BLOCK_ADULT) != "false"
+        set(value) = put(BLOCK_ADULT, value.toString())
+
     /**
      * Устройство раздачи (D-55, D-85): выбрано — подключение только через
      * него; null — серверы, как обычно. Выбор сервера его снимает.
@@ -133,6 +138,7 @@ class DesktopPrefs(private val file: File) {
         const val RELAY = "relay"
         const val THEME = "theme"
         const val AUTO_SWITCH = "auto_switch"
+        const val BLOCK_ADULT = "block_adult"
         const val CHECK_ON_CHANGE = "check_on_network_change"
         const val SPLIT_CLIENT_HELLO = "split_client_hello"
         const val SPLIT_SITES = "split_sites"

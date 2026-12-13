@@ -82,6 +82,7 @@ internal class XrayRouting(
         forceQuicTcp: Boolean = false,
         catchAllHttps: Boolean = false,
         catchAllQuic: Boolean = false,
+        blockAdult: Boolean,
     ): JsonObject {
         val lowered = AppLowering.lower(ir.routing)
         val rules = mutableListOf<JsonValue>()
@@ -117,6 +118,17 @@ internal class XrayRouting(
                 "ruleTag" to Json.str("${XrayBackend.SYSTEM_PREFIX}dns:${s.id}"),
                 "inboundTag" to Json.strings(listOf(XrayBackend.dnsTag(s.id))),
                 "outboundTag" to Json.str(if (s.route == DnsRoute.TUNNEL) XrayBackend.TAG_PROXY else XrayBackend.TAG_DIRECT),
+            )
+        }
+        // D-202. Служебные маршруты выше. Списки разбиения, подписка
+        // и правила документа не должны отменять локальную блокировку.
+        if (blockAdult) {
+            val category = RouteEvaluator.SITE_ADULT
+            checkGeo(listOf(category), emptyList(), "settings.block_adult")
+            rules += Json.obj(
+                "ruleTag" to Json.str("${XrayBackend.SYSTEM_PREFIX}adult"),
+                "domain" to Json.strings(listOf("geosite:$category")),
+                "outboundTag" to Json.str(XrayBackend.TAG_BLOCK),
             )
         }
         // Только локальный Zapret2 VPN: при сбоях QUIC принудить HTTP/2 по TCP.
