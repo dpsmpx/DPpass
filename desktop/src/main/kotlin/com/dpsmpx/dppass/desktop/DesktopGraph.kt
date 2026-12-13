@@ -111,7 +111,7 @@ class DesktopGraph(
             val loaded = runtime is Outcome.Success
             val parts = if (paths.windows) windows(loaded, logger) else linux(SystemLinuxPlatform(), loaded, logger)
             // Ключ данных — в своём каталоге (D-19); поверх существующих записей новый не создаётся.
-            val keys = WrappedKeyProvider(FileBlobStore(paths.keys), parts.keyWrapper, dataPresent = { StorageReset.hasData(data) })
+            val keys = WrappedKeyProvider(FileBlobStore(paths.keys), parts.keyWrapper, data = data)
             val engine = XrayProxyEngine(runtime)
             val core = DPpassCore(
                 // На ПК ядро перехватывает DNS на порт 53 любого адреса (D-74, D-97).

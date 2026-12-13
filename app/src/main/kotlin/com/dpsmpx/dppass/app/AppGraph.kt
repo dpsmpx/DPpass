@@ -77,7 +77,7 @@ object AppGraph {
         val keys = WrappedKeyProvider(
             FileBlobStore(File(context.noBackupFilesDir, "keys")),
             KeystoreKeyWrapper(),
-            dataPresent = { StorageReset.hasData(data) },
+            data = data,
         )
         // Набор геоданных (D-27): из assets APK в noBackupFilesDir со сверкой SHA-256.
         // Не перенёсся — ядро работает, а правила с geoip/geosite компилятор отвергает

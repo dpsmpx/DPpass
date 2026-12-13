@@ -277,7 +277,7 @@ class DataKeyTest {
     private val wrapper = FakeKeyWrapper()
     private val keys = InMemoryBlobStore()
     private val data = InMemoryBlobStore()
-    private fun provider(store: BlobStore = keys) = WrappedKeyProvider(store, wrapper, dataPresent = { StorageReset.hasData(data) })
+    private fun provider(store: BlobStore = keys) = WrappedKeyProvider(store, wrapper, data)
 
     @Test
     fun firstUseCreatesKeyOnceAndKeepsItOnlyWrapped() {
@@ -291,6 +291,24 @@ class DataKeyTest {
         assertContentEquals(k, provider(onDisk).key().valueOrNull(), "после перезапуска — тот же ключ")
         assertEquals(1, wrapper.creates)
         dir.deleteRecursively()
+    }
+
+    @Test
+    fun failedInventoryIsRetryableAndCannotPromptForReset() {
+        var unreadable = true
+        val raw = object : BlobStore by data {
+            override fun keys(prefix: String): Outcome<List<String>> =
+                if (unreadable) Outcome.failure(DiagCode.STORAGE_READ_FAILED, "test") else data.keys(prefix)
+        }
+        val provider = WrappedKeyProvider(keys, wrapper, raw)
+        val problem = provider.key().errors.single()
+        assertEquals(DiagCode.STORAGE_DATA_KEY_UNAVAILABLE, problem.code)
+        assertEquals(DiagCode.STORAGE_READ_FAILED, problem.causes.single().code)
+        assertEquals(0, wrapper.creates)
+        assertTrue(keys.rawSnapshot().isEmpty())
+        unreadable = false
+        assertTrue(provider.key().isSuccess)
+        assertEquals(1, wrapper.creates)
     }
 
     @Test
@@ -344,6 +362,45 @@ class DataKeyTest {
         failing.fail = false
         val k = p.key().valueOrNull()!!
         assertContentEquals(k, provider().key().valueOrNull(), "используется только сохранённый ключ")
+    }
+
+    @Test
+    fun failedFileResetRetainsReadableCiphertextAndRetryCreatesCompleteSnapshot() {
+        val dir = Files.createTempDirectory("dppass-store-recovery").toFile()
+        try {
+            val stateDir = dir.resolve("state")
+            val keyDir = dir.resolve("keys")
+            val raw = FileBlobStore(stateDir)
+            val provider = WrappedKeyProvider(FileBlobStore(keyDir), wrapper, raw)
+            val encrypted = EncryptingBlobStore(raw, provider)
+            val records = mapOf("activation/state" to "version-1", "subscriptions/state" to "version-2")
+            records.forEach { (key, value) -> assertTrue(encrypted.write(key, value.encodeToByteArray()).isSuccess) }
+
+            // На месте последней копии каталог. Настоящий FileBlobStore откажет при попытке прочитать файл.
+            assertTrue(stateDir.resolve("lost/42/subscriptions/state").mkdirs())
+            val clock = ManualClock(42)
+            assertFalse(StorageReset(raw, provider, clock, retireProvider = true).reset().isSuccess)
+            assertFalse(encrypted.read("activation/state").isSuccess)
+
+            fun assertReadable(path: String) {
+                val files = FileBlobStore(stateDir.resolve(path))
+                val fresh = WrappedKeyProvider(FileBlobStore(keyDir.resolve(path)), wrapper, files)
+                val reopened = EncryptingBlobStore(files, fresh)
+                for ((key, value) in records) {
+                    assertContentEquals(value.encodeToByteArray(), reopened.read(key).valueOrNull())
+                }
+            }
+
+            assertReadable("")
+            val next = FileBlobStore(stateDir)
+            val retry = WrappedKeyProvider(FileBlobStore(keyDir), wrapper, next)
+            assertEquals("lost/42-1", StorageReset(next, retry, clock, retireProvider = true).reset().valueOrNull())
+            assertReadable("lost/42-1")
+            assertFalse(StorageReset.hasData(next))
+            assertEquals(1, wrapper.creates)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.dpsmpx.dppass.storage
 
-import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
@@ -55,14 +54,21 @@ interface KeyWrapper {
  * не возвращается: зашифрованное им после перезапуска было бы не
  * прочитать.
  */
-class WrappedKeyProvider(
+class WrappedKeyProvider private constructor(
     private val store: BlobStore,
     private val wrapper: KeyWrapper,
-    /** Есть ли уже зашифрованные записи (тогда новый ключ создавать нельзя). */
-    private val dataPresent: () -> Boolean,
-    private val random: SecureRandom = SecureRandom(),
+    private val random: SecureRandom,
+    private val inventory: () -> Outcome<Boolean>,
 ) : KeyProvider {
-    // The same monitor covers encrypted operations and explicit recovery.
+    /** D-204. Сбой чтения каталога не доказывает потерю ключа. */
+    constructor(store: BlobStore, wrapper: KeyWrapper, data: BlobStore, random: SecureRandom = SecureRandom()) :
+        this(store, wrapper, random, { StorageReset.inspectData(data) })
+
+    /** Для источников, у которых признак наличия данных известен без ошибок ввода-вывода. */
+    constructor(store: BlobStore, wrapper: KeyWrapper, dataPresent: () -> Boolean, random: SecureRandom = SecureRandom()) :
+        this(store, wrapper, random, { Outcome.Success(dataPresent()) })
+
+    // Общий замок для шифрования и явного сброса.
     private var cached: ByteArray? = null
     private var retired = false
 
@@ -88,10 +94,10 @@ class WrappedKeyProvider(
         }
     }
 
-    /** Inventory includes earlier key-only archives from interrupted resets. */
+    /** Учитываем и незавершённые архивы, где есть только конверт. */
     internal fun archiveKeys(): Outcome<List<String>> = store.keys("lost/")
 
-    /** Copy the current envelope before moving any encrypted record. */
+    /** Конверт сохраняем перед копированием записей. */
     internal fun backupForReset(prefix: String): Outcome<ByteArray?> = synchronized(this) {
         val sealed = when (val r = store.read(KEY)) {
             is Outcome.Failure -> return r
@@ -103,8 +109,8 @@ class WrappedKeyProvider(
         Outcome.Success(sealed)
     }
 
-    /** Forget the current key only if the saved envelope still matches it. */
-    internal fun finishReset(prefix: String, expected: ByteArray?): Outcome<Unit> = synchronized(this) {
+    /** Проверяется до первого удаления и повторно перед сменой ключа. */
+    internal fun verifyEnvelope(prefix: String, expected: ByteArray?): Outcome<Unit> = synchronized(this) {
         val current = when (val r = store.read(KEY)) {
             is Outcome.Failure -> return r
             is Outcome.Success -> r.value
@@ -119,8 +125,12 @@ class WrappedKeyProvider(
             }
             if (archived == null || !archived.contentEquals(expected)) return recoveryConflict()
         }
-        // Verify archive and absence of active records before asking the platform to
-        // recover its wrapper. Keep the original envelope if recovery itself fails.
+        Outcome.Success(Unit)
+    }
+
+    internal fun finishReset(prefix: String, expected: ByteArray?): Outcome<Unit> = synchronized(this) {
+        verifyEnvelope(prefix, expected).let { if (it is Outcome.Failure) return it }
+        // При сбое платформы сохраняем прежний конверт.
         try {
             wrapper.prepareAfterReset()
         } catch (e: Exception) {
@@ -157,7 +167,11 @@ class WrappedKeyProvider(
     }
 
     private fun create(): Outcome<ByteArray> {
-        if (dataPresent()) {
+        val present = when (val records = inventory()) {
+            is Outcome.Failure -> return unavailable("не удалось проверить наличие зашифрованных записей", records.diagnostics)
+            is Outcome.Success -> records.value
+        }
+        if (present) {
             return lost("обёрнутого ключа данных нет, а зашифрованные записи есть — новый ключ сделал бы их нечитаемыми")
         }
         val dek = ByteArray(KEY_BYTES).also(random::nextBytes)
@@ -195,109 +209,5 @@ class WrappedKeyProvider(
         /** Запись с обёрнутым ключом в своём [BlobStore]. */
         const val KEY = "dek.wrapped"
         private const val KEY_BYTES = 32
-    }
-}
-
-/** Восстановление хранилища, которое не читается; подключает оболочка (на Android — `AppGraph`). */
-fun interface StorageRecovery {
-    /** Отложить всё сохранённое и начать с чистого; результат — куда отложено. */
-    fun reset(): Outcome<String>
-}
-
-/**
- * Сброс хранилища без потери (D-19, D-06): когда сохранённое не
- * прочитать — прежде всего при `STORAGE_DATA_KEY_LOST`, — всё сохранённое
- * переносится как есть в `lost/<время>/`, обёрнутый ключ — туда же в
- * своём хранилище, и следующий доступ создаёт новый ключ. Ничего не
- * удаляется: исходники конфигураций и подписок — у пользователя, а
- * отложенное остаётся на случай, если ключ найдётся. Только действием
- * пользователя: молча хранилище не сбрасывается никогда.
- *
- * Сначала копируется конверт ключа, затем записи, только после проверки
- * остатка забывается действующий ключ. Прерванный сброс оставляет
- * частичный архив с копией конверта; новый сброс выбирает другое имя.
- */
-class StorageReset(
-    /** Записи как они лежат на диске — без шифрования поверх (под [EncryptingBlobStore]). */
-    private val data: BlobStore,
-    private val keys: WrappedKeyProvider,
-    private val clock: Clock,
-    /** Android retires the old graph even if recovery only partially succeeds. */
-    private val retireProvider: Boolean = false,
-) : StorageRecovery {
-    override fun reset(): Outcome<String> = synchronized(keys) {
-        if (retireProvider) keys.retire()
-        val inventory = when (val k = data.keys("")) {
-            is Outcome.Failure -> return k
-            is Outcome.Success -> k.value
-        }
-        val archivedKeys = when (val k = keys.archiveKeys()) {
-            is Outcome.Failure -> return k
-            is Outcome.Success -> k.value
-        }
-        val occupied = (inventory + archivedKeys).asSequence()
-            .filter { it.startsWith("$LOST/") }
-            .map { it.substringAfter('/').substringBefore('/') }.toSet()
-        val timestamp = clock.nowMillis().coerceAtLeast(0).toString()
-        val id = (0..1023).asSequence().map { if (it == 0) timestamp else "$timestamp-$it" }
-            .firstOrNull { it !in occupied }
-            ?: return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "не найдено свободное имя архива восстановления")
-        val prefix = "$LOST/$id"
-        val sealed = when (val backup = keys.backupForReset(prefix)) {
-            is Outcome.Failure -> return backup
-            is Outcome.Success -> backup.value
-        }
-        for (key in inventory.filter { !it.startsWith("$LOST/") }) {
-            val bytes = when (val r = data.read(key)) {
-                is Outcome.Failure -> return r
-                is Outcome.Success -> r.value ?: return recoveryConflict()
-            }
-            copyForRecovery(data, "$prefix/$key", bytes).let { if (it is Outcome.Failure) return it }
-            // Verify source again before deleting; changed data remains in place.
-            val current = when (val r = data.read(key)) {
-                is Outcome.Failure -> return r
-                is Outcome.Success -> r.value
-            }
-            if (current == null || !current.contentEquals(bytes)) return recoveryConflict()
-            data.delete(key).let { if (it is Outcome.Failure) return it }
-        }
-        val remaining = when (val k = data.keys("")) {
-            is Outcome.Failure -> return k
-            is Outcome.Success -> k.value
-        }
-        if (remaining.any { !it.startsWith("$LOST/") }) return recoveryConflict()
-        return when (val r = keys.finishReset(prefix, sealed)) {
-            is Outcome.Failure -> r
-            is Outcome.Success -> Outcome.Success(prefix)
-        }
-    }
-
-    companion object {
-        /** Куда откладывается сброшенное (вне чтения ядром). */
-        const val LOST = "lost"
-
-        /** Есть ли в [data] записи, кроме отложенных; не прочитать — считать, что есть. */
-        fun hasData(data: BlobStore): Boolean =
-            data.keys("").valueOrNull()?.any { !it.startsWith("$LOST/") } ?: true
-    }
-}
-
-private fun recoveryConflict(): Outcome.Failure =
-    Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "данные восстановления изменились; исходник не удалён")
-
-/** Never replace a different archive entry; verify the copy before deletion. */
-private fun copyForRecovery(store: BlobStore, target: String, bytes: ByteArray): Outcome<Unit> {
-    val existing = when (val r = store.read(target)) {
-        is Outcome.Failure -> return r
-        is Outcome.Success -> r.value
-    }
-    if (existing != null) {
-        if (!existing.contentEquals(bytes)) return recoveryConflict()
-    } else {
-        store.write(target, bytes).let { if (it is Outcome.Failure) return it }
-    }
-    return when (val r = store.read(target)) {
-        is Outcome.Failure -> r
-        is Outcome.Success -> if (r.value?.contentEquals(bytes) == true) Outcome.Success(Unit) else recoveryConflict()
     }
 }
