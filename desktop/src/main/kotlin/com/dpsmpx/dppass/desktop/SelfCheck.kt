@@ -9,6 +9,7 @@ import com.dpsmpx.dppass.diagnostics.Logger
 import com.dpsmpx.dppass.diagnostics.MemoryLogSink
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.CompilePlan
+import com.dpsmpx.dppass.engine.EngineState
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.TunInput
 import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
@@ -105,7 +106,11 @@ object SelfCheck {
         fun outcome(o: Outcome<*>): JsonValue? = Json.str(if (o is Outcome.Failure) o.errors.flatMap { it.renderWithCauses() }.joinToString("\n") else "ok")
         val first = engine.start(compiled, input)
         r["start1"] = outcome(first)
-        first.valueOrNull()?.stop()
+        val owner = first.valueOrNull() ?: return Json.obj(*r.toList().toTypedArray())
+        owner.stop()
+        val stopped = owner.state() == EngineState.STOPPED
+        r["stop1"] = Json.bool(stopped)
+        if (!stopped) return Json.obj(*r.toList().toTypedArray())
         val second = engine.start(compiled, input)
         r["start2"] = outcome(second)
         val session = second.valueOrNull()
@@ -125,6 +130,7 @@ object SelfCheck {
             }
             r["traffic"] = session.stats().let { Json.obj("up" to Json.num(it.uplinkBytes), "down" to Json.num(it.downlinkBytes)) }
             session.stop()
+            r["stop2"] = Json.bool(session.state() == EngineState.STOPPED)
         }
         r["protected_sockets"] = Json.num(protectedSockets.get().toLong())
         return Json.obj(*r.toList().toTypedArray())

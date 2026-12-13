@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
       - 'desktop/src/**'
+      - 'tools/desktop/*netns_check.py'
       - 'connection/src/**'
       - 'subscriptions/src/**'
       - 'config/src/**'
@@ -24,7 +25,10 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Test Linux acceptance report validation
+        run: python3 -m unittest discover -s tools/desktop -p 'test_netns_check.py'
+      - id: desktop-java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
@@ -34,7 +38,20 @@ jobs:
             **/*.gradle*
             **/gradle-wrapper.properties
             **/libs.versions.toml
+            gradle/verification-metadata.xml
             .github/workflows/desktop-subscription.yml
+      # Restore only if the workflow-specific cache is absent. Gradle still
+      # resolves pinned versions and verifies downloaded dependencies.
+      - name: Seed empty Desktop Gradle cache from available JVM cache
+        if: steps.desktop-java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: setup-java-Linux-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            setup-java-Linux-x64-gradle-
       - name: Test SOCKS4 configuration and compiler
         run: bash tools/ci/gradle-resolution-retry.sh :config:test :engine:test --tests '*XrayCompilerTest' --tests '*ProtocolSupportCatalogTest'
       - name: Test desktop subscription refresh

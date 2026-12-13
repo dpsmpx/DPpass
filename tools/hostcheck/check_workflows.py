@@ -27,7 +27,10 @@ READ_ONLY = {
         "actions/cache/restore@v4", "steps.fetch-java.outputs.cache-hit",
     ),
     "byedpi-quality.yml": ("tools/byedpi/build_android.py", "--quality-smoke"),
-    "desktop-subscription.yml": (":desktop:test",),
+    "desktop-subscription.yml": (
+        ":desktop:test", "DesktopSessionStopTest", "DesktopSessionResourcesTest", "LinuxRoutesTest",
+        "test_netns_check.py", "actions/cache/restore@v4", "steps.desktop-java.outputs.cache-hit",
+    ),
     "device-resources.yml": ("unittest discover -s tools/device", "test_summarize_"),
     "storage-recovery.yml": (":storage:test",),
     "storage-regression.yml": (":storage:test", ":connection:test"),

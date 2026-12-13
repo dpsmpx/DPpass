@@ -97,6 +97,12 @@ def check_tunnel(dist, problems, notes):
             return
         with open(report_path, encoding="utf-8") as f:
             rep = json.load(f)
+    check_report(rep, r.returncode, problems, notes)
+
+
+def check_report(rep, returncode, problems, notes):
+    if returncode != 0:
+        problems.append(f"self-check завершился с кодом {returncode}")
     if rep.get("establish") != "ok":
         problems.append(f"туннель не поднялся: {rep.get('establish')}")
         return
@@ -119,6 +125,11 @@ def check_tunnel(dist, problems, notes):
     for k in ("start1", "start2"):
         if eng.get(k) != "ok":
             problems.append(f"ядро Xray на TUN, запуск {k[-1]}: {eng.get(k) or eng.get('error')}")
+    for k in ("stop1", "stop2"):
+        if eng.get(k) is not True:
+            problems.append(f"нет подтверждения остановки Xray на TUN ({k})")
+    if rep.get("closed") is not True:
+        problems.append("нет подтверждения закрытия TUN")
     if eng.get("protected_sockets", 0) < 1:
         problems.append("соединение в туннель не дошло до ядра: ни один сокет ядра не прошёл защитника (метку)")
     if rep.get("mark_tun_fd") != -ENOTSOCK:
