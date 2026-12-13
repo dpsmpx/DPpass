@@ -1,5 +1,9 @@
 package com.dpsmpx.dppass.app
 
+import com.dpsmpx.dppass.engine.CompiledConfig
+import com.dpsmpx.dppass.engine.EngineSession
+import com.dpsmpx.dppass.engine.EngineState
+import com.dpsmpx.dppass.engine.TrafficStats
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -15,6 +19,36 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class PersonalVpnClientCleanupSlotTest {
+    @Test
+    fun abandonedXraySessionRetainsStorageUntilExactStop() = runBlocking {
+        val gate = StorageRecoveryGate()
+        val slot = PersonalVpnClientCleanupSlot()
+        assertTrue(gate.acquireTunnel())
+        var stops = 0
+        val owner = object : EngineSession {
+            override val compiled: CompiledConfig get() = error("нет конфигурации")
+            override fun stats(): TrafficStats = error("нет статистики")
+            override fun state() = if (stops >= 4) EngineState.STOPPED else EngineState.FAILED
+
+            override suspend fun stop() {
+                when (++stops) {
+                    1 -> throw IllegalStateException()
+                    2 -> throw UnsatisfiedLinkError()
+                }
+            }
+        }
+        val ticket = slot.install({ stopConfirmed(owner) }, release = gate::releaseTunnel) {}
+        repeat(3) {
+            assertFalse(slot.retry(ticket))
+            assertSame(ticket, slot.pending())
+            assertFalse(gate.begin(TunnelStatus.Idle))
+        }
+        assertTrue(slot.retry(ticket))
+        assertTrue(gate.begin(TunnelStatus.Idle))
+        assertFalse(slot.retry(ticket))
+        assertEquals(4, stops)
+    }
+
     @Test
     fun failedCleanupRetainsExactTicketAndPermit() = runBlocking {
         val slot = PersonalVpnClientCleanupSlot()

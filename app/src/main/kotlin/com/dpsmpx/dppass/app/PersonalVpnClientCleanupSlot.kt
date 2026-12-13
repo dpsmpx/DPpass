@@ -1,11 +1,25 @@
 package com.dpsmpx.dppass.app
 
+import com.dpsmpx.dppass.engine.EngineSession
+import com.dpsmpx.dppass.engine.EngineState
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Process-owned cleanup of an abandoned personal client. Exact ticket
+/** D-199. Ошибка моста сохраняет владельца для повторного отключения. */
+internal suspend fun stopConfirmed(owned: EngineSession): Boolean = withContext(NonCancellable) {
+    try {
+        owned.stop()
+        owned.state() == EngineState.STOPPED
+    } catch (_: Exception) {
+        false
+    } catch (_: LinkageError) {
+        false
+    }
+}
+
+/** Process-owned cleanup of an abandoned client. Exact ticket
  * and serialization prevent a delayed Stop from releasing a newer owner. */
 internal class PersonalVpnClientCleanupSlot {
     class Pending internal constructor(

@@ -445,7 +445,7 @@ class ConnectScreen(host: Host) : Screen(host) {
         if (status is TunnelStatus.Failed) {
             failureTitle.setText(Ui.kind(status.reason.kind))
             failureText.text = if (status.trafficBlocked) context.getString(R.string.vpn_failed_blocked, status.reason.message) else status.reason.message
-            failureOffer.visibility = if (status.personalCleanup == PersonalCleanup.NONE &&
+            failureOffer.visibility = if (!status.xrayCleanupPending && status.personalCleanup == PersonalCleanup.NONE &&
                 LocalProxyOffer.applies(status.reason, withoutVpn != null)
             ) {
                 View.VISIBLE

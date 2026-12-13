@@ -45,12 +45,13 @@ sealed interface TunnelStatus {
         val trafficBlocked: Boolean = false,
         val rootCleanupPending: Boolean = false,
         val personalCleanup: PersonalCleanup = PersonalCleanup.NONE,
+        val xrayCleanupPending: Boolean = false,
     ) : TunnelStatus
 
     /** Туннель есть или поднимается: кнопка экрана — «Отключить», выбор сервера — переподключение. */
     val busy: Boolean get() = when (this) {
         is Connecting, is Connected -> true
-        is Failed -> trafficBlocked || rootCleanupPending || personalCleanup != PersonalCleanup.NONE
+        is Failed -> trafficBlocked || rootCleanupPending || xrayCleanupPending || personalCleanup != PersonalCleanup.NONE
         else -> false
     }
 }
@@ -236,11 +237,14 @@ object TunnelState {
         localAutoFlow.value = evidence
     }
 
+    internal fun setIfCurrent(snapshot: StatusSnapshot, next: TunnelStatus): Boolean = replaceIfCurrent(snapshot, next) != null
+
+    /** Вернуть ровно свою ревизию, не захватив чужой статус между записью и чтением. */
     @Synchronized
-    internal fun setIfCurrent(snapshot: StatusSnapshot, next: TunnelStatus): Boolean {
-        if (snapshot.revision != statusRevision) return false
+    internal fun replaceIfCurrent(expected: StatusSnapshot, next: TunnelStatus): StatusSnapshot? {
+        if (expected.revision != statusRevision) return null
         set(next)
-        return true
+        return snapshot()
     }
 
     /** Exact revision, not value equality: old route evidence must not

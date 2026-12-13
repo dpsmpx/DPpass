@@ -88,6 +88,31 @@
 | S10 · #193 · миграция | [Проверка обновления RC6](../../tools/device/verify_rc6_migration.py) и `test_verify_rc6_migration.py` | Инструмент хоста. Для 0.9.2 требуется проверка обновления с 0.9.1 с сохранением данных. |
 | #198 · программа B1–B5 | [План продукта](../direction/PRODUCT_1_0.md) и матрица бэкендов | Описание требований. Решение о допуске каждого режима остаётся за S2–S10. |
 
+## Проверка состава RC2 от 13 декабря 2026 г.
+
+Исходный коммит [cab24d4c](https://github.com/dpsmpx/DPpass/commit/cab24d4c1921fc652e5130f07a84b64f0c37b366)
+содержит [исследование распространения](../research/DISTRIBUTION_AND_RUSTORE_2026-12-13.md).
+Дерево PR `a26fc12c` совпадает с деревом этого коммита.
+[Подписанный кандидат](https://github.com/dpsmpx/DPpass/actions/runs/49095614466)
+и [два отладочных варианта](https://github.com/dpsmpx/DPpass/actions/runs/49090287965)
+проверены по BUILD_SOURCE, SHA-256, apksigner и aapt. Все три APK
+имеют версию 0.9.2-rc.2 (177), ABI arm64-v8a и автотест v2 (D-198).
+
+| Пакет | Библиотеки в lib/arm64-v8a | SHA-256 APK |
+|---|---|---|
+| com.dpsmpx.dppass | libdppassxray.so | `e4e125c91300dbedf1ffc005c371768bb36ef9f09b249c0ad9ca634e24b02f4c` |
+| com.dpsmpx.dppass.personalvpn | libdppassxray.so, libdppasspersonalvpn.so | `f571a00efafe437bf57deddbdef3280cc3706f5dd76f2fa63069bb57a08b24ec` |
+| com.dpsmpx.dppass.v2fly | libdppassxray.so, libdppassv2fly.so | `63ca57f5fc1677152e6e1b57ed8b49534e7bbaf91b2e0badc759b468f7daffdc` |
+
+Подпись основного пакета совпадает с RC1. Вывод aapt по AndroidManifest.xml
+отличается только versionName и versionCode. У обоих debug-вариантов
+сменился сертификат, обновление поверх соответствующих RC1 невозможно.
+Хеши и размеры worker совпали с манифестами. Во всех трёх пакетах есть
+ресурсы root-packet, root-pidfd и root-socket с проверенными SHA-256.
+Наличие файлов не подтверждает работоспособность на устройстве.
+Открыты физическая приёмка, лицензии и проверка обновления с данными.
+Изменения остановки Xray (D-199) сделаны после сборки этих файлов.
+
 ## Найденные регрессии
 
 1. В [отчёте сборки](https://github.com/dpsmpx/DPpass/actions/runs/48995605307)

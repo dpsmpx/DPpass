@@ -13,6 +13,24 @@ import kotlin.test.assertTrue
 /** Состояние туннеля для интерфейса (D-34). */
 class TunnelStatusTest {
     @Test
+    fun retainedXrayDoesNotClaimTrafficBlockOrOverwriteReplacement() {
+        val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test")
+        val pending = TunnelStatus.Failed(reason, xrayCleanupPending = true)
+        assertTrue(pending.busy)
+        assertFalse(pending.rootCleanupPending)
+        assertFalse(pending.trafficBlocked)
+        val before = TunnelState.snapshot()
+        try {
+            val owned = checkNotNull(TunnelState.replaceIfCurrent(before, pending))
+            TunnelState.set(pending.copy())
+            assertFalse(TunnelState.setIfCurrent(owned, TunnelStatus.Idle))
+            assertEquals(pending, TunnelState.status.value)
+        } finally {
+            TunnelState.set(before.status)
+        }
+    }
+
+    @Test
     fun busyMeansTunnelExistsOrIsComing() {
         assertTrue(TunnelStatus.Connecting(null).busy)
         assertTrue(TunnelStatus.Connected(ProfileId("a"), "A", 0).busy)

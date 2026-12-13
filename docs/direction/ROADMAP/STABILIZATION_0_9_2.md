@@ -110,6 +110,20 @@ SHA, отсутствие необъяснённых уникальных нар
 
 ## S2 — Общий runtime, безопасность и данные
 
+[Исследование распространения](../../research/DISTRIBUTION_AND_RUSTORE_2026-12-13.md)
+сохранено на [cab24d4c](https://github.com/dpsmpx/DPpass/commit/cab24d4c1921fc652e5130f07a84b64f0c37b366).
+На этом срезе RC2 прошли 10 проверок PR, включая
+[Storage](https://github.com/dpsmpx/DPpass/actions/runs/49090287992)
+и [37 проверок hostcheck](https://github.com/dpsmpx/DPpass/actions/runs/49090287965).
+Предыдущий отказ Storage на 5941c8ef произошёл при разрешении плагина
+Gradle Kotlin DSL 6.7.6 до запуска тестов.
+
+После RC2 решение D-199 уточняет остановку Xray. Повторить на устройстве
+отключение из приложения и через отзыв VPN во время подключения,
+после подключения и во время автотеста. Проверить повторный старт,
+сохранность конфигурации и отсутствие старого владельца. Отдельно
+проверить Desktop, ROOT и отказ закрытия дескриптора TUN.
+
 - [ ] Проверить контракты BackendCompiler, ProxyEngine, BackendRegistry,
       Connection/Tunnel state, local AUTO, ROOT, desktop и B5.
       Каждый режим использует точного владельца сессии, защищённые

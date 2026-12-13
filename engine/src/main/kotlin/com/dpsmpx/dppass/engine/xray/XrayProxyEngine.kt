@@ -119,12 +119,12 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
                 return Outcome.failure(DiagCode.BACKEND_ALREADY_RUNNING, "ядро уже запущено; сначала stop()")
             }
             val payload = config.payloadForEngine().encodeToByteArray()
-            fun retainUncertain(canStop: Boolean) {
-                if (onOwned != null) {
-                    val session = Session(config, rt, null, 0, personal = true, canStop = canStop, initialState = EngineState.FAILED)
-                    current = session
-                    onOwned(session)
-                }
+            fun retainUncertain() {
+                val session = Session(
+                    config, rt, null, 0, personal = onOwned != null, canStop = false, initialState = EngineState.FAILED,
+                )
+                current = session
+                onOwned?.invoke(session)
             }
             val r = try {
                 if (relay != null) {
@@ -140,7 +140,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
                 // No native ownership acknowledgement: never issue a
                 // potentially foreign Stop. Quarantine until process exit.
                 try {
-                    retainUncertain(false)
+                    retainUncertain()
                 } catch (ownershipFailure: Throwable) {
                     if (ownershipFailure !== failure) failure.addSuppressed(ownershipFailure)
                 }
@@ -149,25 +149,37 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
                 payload.fill(0)
             }
             if (r is XrayResult.Failed) {
-                if (r.kind == XrayFailureKind.CLEANUP) retainUncertain(false)
+                if (r.kind == XrayFailureKind.CLEANUP) retainUncertain()
                 return failed(r, "ядро Xray не запустилось")
             }
-            if (onOwned != null && r != XrayResult.Ok) {
-                retainUncertain(false)
-                return Outcome.failure(DiagCode.BACKEND_START_FAILED, "неполный запуск личного VPN")
+            if (r != XrayResult.Ok) {
+                retainUncertain()
+                return Outcome.failure(DiagCode.BACKEND_START_FAILED, "запуск ядра не подтверждён")
             }
-            if ((initial != null || relay != null) && r != XrayResult.Ok) {
-                return Outcome.failure(DiagCode.BACKEND_START_FAILED, "запуск с фаерволом не подтверждён")
+            // D-199. Отказ необязательной пробы после Start не должен потерять владельца.
+            val token = try {
+                if (onOwned == null) rt.serviceProbeToken() else 0
+            } catch (_: Exception) {
+                0L
+            } catch (_: LinkageError) {
+                0L
             }
             val session = Session(
                 config, rt, initial?.let { ServiceFirewallApplied(it.scope, it.revision, it.ruleCount) },
-                if (onOwned == null) rt.serviceProbeToken() else 0,
+                token,
                 personal = onOwned != null,
             )
             current = session
             onOwned?.invoke(session)
             return Outcome.Success(session)
         }
+    }
+
+    /** D-199. Старт или ранняя проверка могли завершиться без выдачи
+     * сессии сервису. Сигнал не даёт прав на глобальный Stop. */
+    fun ordinaryCleanupPending(): Boolean = synchronized(lock) {
+        val owned = current
+        owned != null && !owned.personal && owned.state() == EngineState.FAILED
     }
 
     /** Reserve the shared app engine before acquiring a private hotspot TUN.
@@ -511,7 +523,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         initialState: EngineState = EngineState.RUNNING,
     ) : EngineSession, NewFlowFirewallSession, ServiceProbeEngineSession, ServiceRouteEngineSession, PersonalVpnCleanupEvidence {
         @Volatile
-        override var requiresProcessRestart = personal && !canStop
+        override var requiresProcessRestart = !canStop
             private set
 
         @Volatile
@@ -531,7 +543,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         }
 
         private fun nativeRunning(): Boolean = try {
-            rt.personalRunning()
+            rt.running()
         } catch (_: Exception) {
             false
         } catch (_: LinkageError) {
@@ -539,12 +551,12 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         }
 
         override fun stats(): TrafficStats {
-            if (!personal) {
-                if (state == EngineState.RUNNING) rt.traffic()?.let { last = it }
-                return last
-            }
             return synchronized(lock) {
-                if (state() != EngineState.RUNNING) return@synchronized last
+                if (current !== this || state() != EngineState.RUNNING) return@synchronized last
+                if (!personal) {
+                    rt.traffic()?.let { last = it }
+                    return@synchronized last
+                }
                 val sample = try {
                     rt.traffic()
                 } catch (_: Exception) {
@@ -641,34 +653,31 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
 
         override suspend fun stop() {
             synchronized(lock) {
-                if (personal) {
-                    if (current !== this || state == EngineState.STOPPED || requiresProcessRestart) return
-                    state = EngineState.STOPPING
-                    try {
-                        // A broken statistics read must not prevent Stop.
-                        val result = rt.stop()
-                        if (result is XrayResult.Failed && result.kind == XrayFailureKind.CLEANUP) requiresProcessRestart = true
-                        state = if (result == XrayResult.Ok && !rt.personalRunning() && rt.traffic() == null) {
-                            EngineState.STOPPED
-                        } else {
-                            EngineState.FAILED
-                        }
-                    } catch (_: LinkageError) {
-                        requiresProcessRestart = true
-                        state = EngineState.FAILED
-                    } catch (failure: Throwable) {
-                        state = EngineState.FAILED
-                        throw failure
-                    }
-                    if (state == EngineState.STOPPED) current = null
-                    return
-                }
-                // Остановленная сессия не трогает ядро: оно может быть уже чужим.
-                if (state != EngineState.RUNNING) return
+                // D-199. Повтор Stop допустим только для того же владельца.
+                if (current !== this || state == EngineState.STOPPING || requiresProcessRestart) return
+                val sample = !personal && state == EngineState.RUNNING
                 state = EngineState.STOPPING
-                rt.traffic()?.let { last = it }
-                state = if (rt.stop() is XrayResult.Failed) EngineState.FAILED else EngineState.STOPPED
-                current = null
+                try {
+                    if (sample) {
+                        try {
+                            rt.traffic()?.let { last = it }
+                        } catch (_: Exception) {
+                            // Оставляем последний снимок. Сбой статистики не отменяет Stop.
+                        } catch (_: LinkageError) {
+                            // Отсутствие метода статистики не исключает доступности Stop.
+                        }
+                    }
+                    val result = rt.stop()
+                    if (result is XrayResult.Failed && result.kind == XrayFailureKind.CLEANUP) requiresProcessRestart = true
+                    if (result == XrayResult.Ok && !rt.running() && rt.traffic() == null) {
+                        state = EngineState.STOPPED
+                        current = null
+                    }
+                } catch (_: LinkageError) {
+                    requiresProcessRestart = true
+                } finally {
+                    if (state == EngineState.STOPPING) state = EngineState.FAILED
+                }
             }
         }
     }

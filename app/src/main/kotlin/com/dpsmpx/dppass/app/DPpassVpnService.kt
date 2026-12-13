@@ -174,6 +174,9 @@ class DPpassVpnService : VpnService() {
     private var connecting: Job? = null
 
     @Volatile private var session: EngineSession? = null
+
+    // Включает интервал от запроса Start до передачи точной сессии из ядра.
+    @Volatile private var ordinaryXray = false
     private var rootRuntime: RootRuntimeHandle? = null
     private var rootWatch: Job? = null
 
@@ -254,21 +257,18 @@ class DPpassVpnService : VpnService() {
         recoveryPermit = if (PersonalVpnAndroidService.enabled(this)) {
             AppGraph.storageRecovery.acquirePersonalVpnClient()
         } else {
-            AppGraph.storageRecovery.acquireTunnel()
+            xrayCleanup.pending() == null && AppGraph.storageRecovery.acquireTunnel()
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!recoveryPermit) {
-            val pending = if (PersonalVpnAndroidService.enabled(this) && intent?.action == ACTION_STOP) {
-                personalCleanup.pending()
-            } else {
-                null
-            }
+            val slot = if (PersonalVpnAndroidService.enabled(this)) personalCleanup else xrayCleanup
+            val pending = if (intent?.action == ACTION_STOP) slot.pending() else null
             if (pending != null) {
                 AppGraph.scope.launch {
                     try {
-                        personalCleanup.retry(pending)
+                        slot.retry(pending)
                     } finally {
                         stopSelf(startId)
                     }
@@ -361,7 +361,7 @@ class DPpassVpnService : VpnService() {
                             announce()
                             stopSelf()
                         } else {
-                            reportRootCleanupFailure()
+                            reportShutdownFailure()
                         }
                     }
                 }
@@ -1420,7 +1420,7 @@ class DPpassVpnService : VpnService() {
             val cleaned = shutdown(keepTunnel = !backend.rooted)
             val remaining = restarts.decrementAndGet()
             if (!cleaned) {
-                if (remaining == 0) reportRootCleanupFailure()
+                if (remaining == 0) reportShutdownFailure()
             } else if (remaining == 0) {
                 start(backend)
             } else {
@@ -1438,6 +1438,7 @@ class DPpassVpnService : VpnService() {
             TunnelState.set(TunnelStatus.Connecting(null))
             announce()
             val performance = ConnectionPerformance(Clock.MONOTONIC.nowMillis())
+            ordinaryXray = !backend.rooted
             connecting = scope.launch { connectOrFail(backend, performance) }
         }
     }
@@ -1682,15 +1683,10 @@ class DPpassVpnService : VpnService() {
         }
         when (report) {
             is ConnectionReport.Connected -> withContext(NonCancellable) {
-                // Вызовы ядра не прерываются отменой: остановка могла прийти, пока
-                // шёл запуск. Тогда сеанс не принимается, а сразу останавливается.
                 val accepted = state.withLock {
-                    if (job.isCancelled) {
-                        false
-                    } else {
-                        session = report.session
-                        true
-                    }
+                    // После отмены владелец нужен shutdown() для подтверждённого Stop.
+                    session = report.session
+                    !job.isCancelled
                 }
                 if (accepted) {
                     core.log.info("connected", "profile" to Safe(report.profileId.value), "attempts" to report.attempts.size)
@@ -1763,8 +1759,6 @@ class DPpassVpnService : VpnService() {
                         core.log.info("share", "endpoints" to offered.size, "refused" to refused)
                         startShareWatch(core, offered)
                     }
-                } else {
-                    report.session.stop()
                 }
             }
             is ConnectionReport.Failed -> {
@@ -2043,12 +2037,9 @@ class DPpassVpnService : VpnService() {
             is Outcome.Success -> withContext(NonCancellable) {
                 val session = result.value
                 val accepted = state.withLock {
-                    if (job.isCancelled) {
-                        false
-                    } else {
-                        this@DPpassVpnService.session = session
-                        true
-                    }
+                    // После отмены владелец нужен shutdown() для подтверждённого Stop.
+                    this@DPpassVpnService.session = session
+                    !job.isCancelled
                 }
                 if (accepted) {
                     core.log.info(
@@ -2068,8 +2059,6 @@ class DPpassVpnService : VpnService() {
                         else -> ConnectionPerformance.Mode.SERVERLESS
                     }
                     startTicker(session, backend, performance.ready(mode))
-                } else {
-                    session.stop()
                 }
             }
         }
@@ -2949,6 +2938,21 @@ class DPpassVpnService : VpnService() {
         startInForeground(failed)
     }
 
+    private fun xrayFailureStatus(owned: EngineSession?): TunnelStatus.Failed {
+        val restart = owned == null || (owned as? PersonalVpnCleanupEvidence)?.requiresProcessRestart == true
+        val message = if (restart) R.string.xray_cleanup_restart else R.string.xray_cleanup_retry
+        val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, getString(message))
+        // Сохранённый fd сам по себе не подтверждает блокировку трафика.
+        return TunnelStatus.Failed(reason, xrayCleanupPending = true)
+    }
+
+    private fun reportShutdownFailure() {
+        if (!ordinaryXray) return reportRootCleanupFailure()
+        val failure = xrayFailureStatus(session)
+        DeviceLog.log.diagnostic(failure.reason)
+        progress(failure)
+    }
+
     private fun reportRootCleanupFailure() {
         val reason = Diagnostic.error(
             DiagCode.BACKEND_NOT_AVAILABLE,
@@ -2972,47 +2976,27 @@ class DPpassVpnService : VpnService() {
         rootWatch = null
         val hadStrategySession = zapret2FinalState != null
         stopObservers()
-        if (PersonalVpnAndroidService.enabled(this)) {
-            // Personal client may publish a late session during cancelled
-            // startup. Join without the state mutex before reading it.
-            val stopped = withContext(NonCancellable) {
-                val pending = state.withLock {
-                    sessionRegime = null
-                    connecting.also { it?.cancel() }
-                }
-                pending?.join()
-                state.withLock {
-                    if (connecting === pending) connecting = null
-                    val owned = session
-                    if (owned == null) {
-                        true
-                    } else {
-                        val confirmed = try {
-                            owned.stop()
-                            owned.state() == EngineState.STOPPED
-                        } catch (_: Exception) {
-                            false
-                        }
-                        if (confirmed) session = null
-                        confirmed
-                    }
-                }
-            }
-            if (!stopped) return false
-        } else {
-            state.withLock {
+        // D-199. После отмены Start может ещё передать сессию. Ждём вне
+        // замка состояния, затем останавливаем именно переданного владельца.
+        val personal = PersonalVpnAndroidService.enabled(this)
+        val stopped = withContext(NonCancellable) {
+            val pending = state.withLock {
                 sessionRegime = null
-                val pending = connecting
-                connecting = null
-                pending?.cancel()
-                session?.let { owned ->
-                    AppGraph.core(this@DPpassVpnService).serviceProbeController.unbind(owned)
-                    owned.stop()
+                connecting.also { it?.cancel() }
+            }
+            pending?.join()
+            state.withLock {
+                if (connecting === pending) connecting = null
+                val owned = session
+                if (owned != null) {
+                    if (!personal) AppGraph.core(this@DPpassVpnService).serviceProbeController.unbind(owned)
+                    if (stopConfirmed(owned)) session = null
                 }
-                session = null
-                pending
-            }?.join()
+                session == null
+            }
         }
+        if (!stopped) return false
+        if (ordinaryXray && AppGraph.graph(this).engine.ordinaryCleanupPending()) return false
         // A successful ROOT start could have installed its observer just
         // before cancellation. Join both early and late observers before
         // touching the daemon or starting another session.
@@ -3067,6 +3051,7 @@ class DPpassVpnService : VpnService() {
             core.usage.flush().diagnostics.forEach(core.log::diagnostic)
             core.analyzer.flush().diagnostics.forEach(core.log::diagnostic)
         }
+        ordinaryXray = false
         return rootCleaned
     }
 
@@ -3107,7 +3092,7 @@ class DPpassVpnService : VpnService() {
                     if (personal) {
                         reportPersonalCleanupFailure()
                     } else {
-                        reportRootCleanupFailure()
+                        reportShutdownFailure()
                     }
                 }
             }
@@ -3148,39 +3133,50 @@ class DPpassVpnService : VpnService() {
             super.onDestroy()
             return
         }
-        if (PersonalVpnAndroidService.enabled(this)) {
-            // Keep the old service's exact cleanup and exclusive storage
-            // permit until confirmed. A new service can only retry Stop.
+        val personal = PersonalVpnAndroidService.enabled(this)
+        if (personal || ordinaryXray) {
+            // До первого асинхронного вызова закрепляем повторную остановку
+            // за старым сервисом. Новый сервис не может забрать его TUN.
+            val slot = if (personal) personalCleanup else xrayCleanup
             val previous = TunnelState.snapshot()
-            var cleanupStatus = previous
-            if (previous.status.busy && TunnelState.setIfCurrent(previous, TunnelStatus.Stopping)) {
-                cleanupStatus = TunnelState.snapshot()
-                announce()
+            var expected = previous
+            if (previous.status.busy) {
+                TunnelState.replaceIfCurrent(previous, TunnelStatus.Stopping)?.let {
+                    expected = it
+                    announce()
+                }
             }
             var cleanupFailed = false
-            val pending = personalCleanup.install(
+            val pending = slot.install(
                 cleanup = { lifecycle.withLock { shutdown(retryAbandonedRoot = false) } },
-                release = { AppGraph.storageRecovery.releasePersonalVpnClient() },
+                release = {
+                    if (personal) AppGraph.storageRecovery.releasePersonalVpnClient() else AppGraph.storageRecovery.releaseTunnel()
+                },
                 finished = { cleaned ->
-                    val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, getString(R.string.personal_vpn_client_cleanup_failed))
-                    val next = if (cleaned) {
-                        if (cleanupFailed || (previous.status as? TunnelStatus.Failed)?.personalCleanup?.let { it != PersonalCleanup.NONE } == true) {
-                            TunnelStatus.Idle
-                        } else {
-                            statusAfterServiceDestruction(previous.status, true, false, reason)
+                    val prior = previous.status as? TunnelStatus.Failed
+                    val next = when {
+                        !cleaned && !personal -> xrayFailureStatus(session)
+                        !cleaned -> {
+                            val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, getString(R.string.personal_vpn_client_cleanup_failed))
+                            personalFailureStatus(reason, stopFailed = true)
                         }
-                    } else {
-                        personalFailureStatus(reason, stopFailed = true)
+                        cleanupFailed || prior?.xrayCleanupPending == true ||
+                            (prior != null && prior.personalCleanup != PersonalCleanup.NONE) -> TunnelStatus.Idle
+                        else -> prior?.copy(trafficBlocked = false) ?: TunnelStatus.Idle
                     }
-                    if (TunnelState.setIfCurrent(cleanupStatus, next)) {
-                        cleanupStatus = TunnelState.snapshot()
+                    TunnelState.replaceIfCurrent(expected, next)?.let {
+                        expected = it
                         announce()
                     }
                     cleanupFailed = !cleaned
                 },
             )
+            if (!personal) {
+                ServerSwitch.clear(this)
+                DeviceLog.onWorkFinished(this, "service_stop")
+            }
             scope.cancel()
-            AppGraph.scope.launch { personalCleanup.retry(pending) }
+            AppGraph.scope.launch { slot.retry(pending) }
             super.onDestroy()
             return
         }
@@ -3347,6 +3343,7 @@ class DPpassVpnService : VpnService() {
 
         @Volatile private var processCandidateOwner: V2FlyTunOwner? = null
         private val personalCleanup = PersonalVpnClientCleanupSlot()
+        private val xrayCleanup = PersonalVpnClientCleanupSlot()
         private val personalClientTickets = PersonalVpnClientStartTickets(Clock.MONOTONIC::nowMillis)
         private const val ACTION_PERSONAL_CLIENT = "com.dpsmpx.dppass.action.PERSONAL_CLIENT"
         private const val EXTRA_PERSONAL_CLIENT = "personal_client_ticket"
@@ -3415,12 +3412,11 @@ class DPpassVpnService : VpnService() {
         }
 
         fun stop(context: Context) {
-            if (PersonalVpnAndroidService.enabled(context)) {
-                val pending = personalCleanup.pending()
-                if (pending != null) {
-                    AppGraph.scope.launch { personalCleanup.retry(pending) }
-                    return
-                }
+            val slot = if (PersonalVpnAndroidService.enabled(context)) personalCleanup else xrayCleanup
+            val pending = slot.pending()
+            if (pending != null) {
+                AppGraph.scope.launch { slot.retry(pending) }
+                return
             }
             context.startService(Intent(context, DPpassVpnService::class.java).setAction(ACTION_STOP))
         }
