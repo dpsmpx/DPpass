@@ -1,0 +1,52 @@
+name: Attach verified ARM64 artifacts to the RC2 draft
+on:
+  push:
+    branches: [ci/upload-rc2-480325108]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    if: github.repository == 'dpsmpx/DPpass' && github.ref == 'refs/heads/ci/upload-rc2-480325108'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/releases/0.9.2-rc.2
+      - name: Check draft and verify signed APKs by digest before upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: dpsmpx/DPpass
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir assets
+          cp "$GITHUB_WORKSPACE"/docs/releases/0.9.2-rc.2/{SHA256SUMS,V2Fly-NOTICES}.txt assets/
+          draft() {
+            gh api "repos/$GH_REPO/releases/480325108" | jq -e '
+              select(.draft and .prerelease and .tag_name == "v0.9.2-rc.2" and .target_commitish == "cab24d4c1921fc652e5130f07a84b64f0c37b366")
+              | .assets | map({name, digest, state})'
+          }
+          draft
+          extract_apk() {
+            gh api "repos/$GH_REPO/actions/artifacts/$1/zip" > "$1.zip"
+            echo "$2  $1.zip" | sha256sum --check -
+            unzip -p "$1.zip" '*.apk' > "assets/$3"
+          }
+          extract_apk 16668897065 733a44c109a6e0373b95993e5642398b9ba72c460d5e14b2e0264984cc7d17be DPpass-0.9.2-rc.2-arm64-v8a.apk
+          extract_apk 16665654287 356b5f0a225ab648ab81d882c949544ac560453854c73e23d05811cf099f7534 DPpass-PersonalVPN-0.9.2-rc.2-arm64-debug.apk
+          extract_apk 16666400959 e52b250fcdefb9db6b27df185e237442d2a4026b21feec8ee89ba77f05f44e69 DPpass-V2Fly-0.9.2-rc.2-arm64-debug.apk
+          cd assets
+          echo '76e084383eacca12cf28ef8ba28e6a985aeb84fa7ae338b266261e71287dea7f  SHA256SUMS.txt' | sha256sum --check -
+          sha256sum --check SHA256SUMS.txt
+          draft > ../existing.json
+          for file in *.txt *.apk; do
+            if jq -e --arg name "$file" 'any(.name == $name)' ../existing.json >/dev/null; then
+              jq -e --arg name "$file" --arg digest "sha256:$(sha256sum "$file" | cut -d' ' -f1)" 'any(.name == $name and .digest == $digest and .state == "uploaded")' ../existing.json
+            else
+              gh release upload v0.9.2-rc.2 --repo "$GH_REPO" "$file"
+            fi
+          done
+          draft

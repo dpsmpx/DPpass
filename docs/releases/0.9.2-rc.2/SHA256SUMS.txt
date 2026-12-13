@@ -1,0 +1,4 @@
+e4e125c91300dbedf1ffc005c371768bb36ef9f09b249c0ad9ca634e24b02f4c  DPpass-0.9.2-rc.2-arm64-v8a.apk
+f571a00efafe437bf57deddbdef3280cc3706f5dd76f2fa63069bb57a08b24ec  DPpass-PersonalVPN-0.9.2-rc.2-arm64-debug.apk
+63ca57f5fc1677152e6e1b57ed8b49534e7bbaf91b2e0badc759b468f7daffdc  DPpass-V2Fly-0.9.2-rc.2-arm64-debug.apk
+12d52a655fa397ec112c2ed93e64446aa358503aa4ca2eff1169ad883b96b818  V2Fly-NOTICES.txt
