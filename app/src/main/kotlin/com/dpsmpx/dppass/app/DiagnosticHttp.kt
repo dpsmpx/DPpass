@@ -1,6 +1,13 @@
 package com.dpsmpx.dppass.app
 
+import android.system.ErrnoException
+import android.system.OsConstants
 import com.dpsmpx.dppass.app.NetworkComparison.Result
+import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URLDecoder
@@ -68,15 +75,60 @@ internal object DiagnosticHttp {
         }
     }
 
+    /** D-200. Текст IOException может содержать адрес, путь и секреты. */
+    fun ioReason(failure: IOException): String {
+        var cause: Throwable? = failure
+        var category = "io"
+        repeat(6) {
+            when (val error = cause) {
+                null -> return category
+                is ErrnoException -> return when (error.errno) {
+                    OsConstants.ECONNREFUSED -> "refused"
+                    OsConstants.ECONNRESET -> "reset"
+                    OsConstants.ENETUNREACH -> "network_unreachable"
+                    OsConstants.EHOSTUNREACH -> "host_unreachable"
+                    OsConstants.EACCES, OsConstants.EPERM -> "denied"
+                    OsConstants.ETIMEDOUT -> "timeout"
+                    else -> category
+                }
+                is SocketTimeoutException -> return "timeout"
+                is NoRouteToHostException -> category = "no_route"
+                is ConnectException -> category = "connect_error"
+                is SocketException -> if (category == "io") category = "socket_error"
+            }
+            cause = cause.cause
+        }
+        return category
+    }
+
+    private val video = Regex(
+        """["](?:videoWithContextRenderer|compactVideoRenderer|videoRenderer)["]\s*:\s*\{[^{}]{0,256}["]videoId["]\s*:\s*["][A-Za-z0-9_-]{11}["]""",
+    )
+    private val lockup = Regex(
+        """["]contentId["]\s*:\s*["][A-Za-z0-9_-]{11}["]\s*,\s*["]contentType["]\s*:\s*["]LOCKUP_CONTENT_TYPE_VIDEO["]""",
+    )
+
     fun evaluateHtml(kind: String, html: String): Pair<Result, String> {
-        if ("/sorry/index" in html || "recaptcha" in html.lowercase()) return Result.INCONCLUSIVE to "challenge"
+        if ("/sorry/index" in html || html.contains("recaptcha", ignoreCase = true)) return Result.INCONCLUSIVE to "challenge"
         if ("consent.google.com" in html || "consent.youtube.com" in html) return Result.INCONCLUSIVE to "consent"
+        val initial = "ytInitialData" in html
         val verified = when (kind) {
             "SEARCH" -> anchor.findAll(html).any { searchLink(it.groupValues[1]) }
-            "FEED" -> "ytInitialData" in html && ("richItemRenderer" in html || "videoRenderer" in html)
+            "FEED" -> initial && (video.containsMatchIn(html) || lockup.containsMatchIn(html))
             "COMMENTS" -> "commentThreadRenderer" in html && ("commentRenderer" in html || "commentViewModel" in html)
             else -> false
         }
-        return if (verified) Result.PASS to "content_verified" else Result.INCONCLUSIVE to "content_not_observed"
+        if (verified) return Result.PASS to "content_verified"
+        val reason = when {
+            html.isBlank() -> "content_empty"
+            kind == "SEARCH" && ("/httpservice/retry/enablejs" in html || html.contains("enable javascript", ignoreCase = true)) -> "javascript_required"
+            kind == "SEARCH" && ("id=\"search\"" in html || "id=\"rso\"" in html) -> "search_link_missing"
+            kind == "COMMENTS" && ("commentsEntryPointHeaderRenderer" in html || "comments-section" in html) -> "comments_entry_only"
+            kind == "COMMENTS" && ("ytInitialPlayerResponse" in html || initial) -> "watch_page_only"
+            kind == "FEED" && initial -> "feed_data_only"
+            kind == "FEED" && ("<ytm-app" in html || "<ytd-app" in html) -> "feed_shell_only"
+            else -> "content_not_observed"
+        }
+        return Result.INCONCLUSIVE to reason
     }
 }

@@ -7,6 +7,11 @@ import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.engine.xray.DnsProbeOutcome
 import kotlinx.coroutines.runBlocking
+import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -130,7 +135,70 @@ class DiagnosticHttpTest {
         assertEquals("youtube_web_start", rows.last().check)
     }
 
-    @Test fun playerOutputOnlyUsesKnownCodes() {
+    @Test fun networkErrorsUseOnlyTypedCategories() {
+        val privateText = "https://private.example.org/?token=secret"
+        for ((failure, reason) in listOf(
+            IOException(privateText) to "io",
+            ConnectException(privateText) to "connect_error",
+            NoRouteToHostException(privateText) to "no_route",
+            SocketException(privateText) to "socket_error",
+            SocketTimeoutException(privateText) to "timeout",
+        )) {
+            assertEquals(reason, DiagnosticHttp.ioReason(failure))
+            assertEquals(reason, DiagnosticHttp.ioReason(IOException(privateText, failure)))
+        }
+    }
+
+    @Test fun emptyPagesAndDelayedContentStayInconclusive() {
+        for ((kind, html, reason) in listOf(
+            Triple("SEARCH", "", "content_empty"),
+            Triple("SEARCH", "<noscript>/httpservice/retry/enablejs</noscript>", "javascript_required"),
+            Triple("SEARCH", """<div id="rso"></div>""", "search_link_missing"),
+            Triple("FEED", "<ytm-app></ytm-app>", "feed_shell_only"),
+            Triple("FEED", "ytInitialData = {}", "feed_data_only"),
+            Triple("COMMENTS", "ytInitialPlayerResponse = {}", "watch_page_only"),
+            Triple("COMMENTS", "commentsEntryPointHeaderRenderer", "comments_entry_only"),
+        )) {
+            assertEquals(Result.INCONCLUSIVE to reason, DiagnosticHttp.evaluateHtml(kind, html))
+        }
+    }
+
+    @Test fun mobileFeedRequiresAnIdentifiableVideo() {
+        val item = """{"videoWithContextRenderer":{"videoId":"M7lc1UVf-VE"}}"""
+        assertEquals(Result.INCONCLUSIVE, DiagnosticHttp.evaluateHtml("FEED", item).first)
+        val feed = "ytInitialData = $item"
+        assertEquals(Result.PASS, DiagnosticHttp.evaluateHtml("FEED", feed).first)
+        assertEquals(Result.INCONCLUSIVE, DiagnosticHttp.evaluateHtml("FEED", feed.replace("M7lc1UVf-VE", "short")).first)
+        assertEquals(Result.INCONCLUSIVE, DiagnosticHttp.evaluateHtml("COMMENTS", feed).first)
+        assertEquals(Result.INCONCLUSIVE to "challenge", DiagnosticHttp.evaluateHtml("FEED", "recaptcha $feed"))
+    }
+
+    @Test fun feedMarkersAloneDoNotProveVideoAvailability() {
+        val unrelated = """ytInitialData = {"richItemRenderer":{},"videoRenderer":{},"other":{"videoId":"M7lc1UVf-VE"}}"""
+        val lockup = """ytInitialData = {"contentId":"M7lc1UVf-VE","contentType":"LOCKUP_CONTENT_TYPE_VIDEO"}"""
+        assertEquals(Result.INCONCLUSIVE, DiagnosticHttp.evaluateHtml("FEED", unrelated).first)
+        assertEquals(Result.PASS, DiagnosticHttp.evaluateHtml("FEED", lockup).first)
+        assertEquals(Result.INCONCLUSIVE, DiagnosticHttp.evaluateHtml("FEED", lockup.replace("VIDEO", "CHANNEL")).first)
+    }
+
+    @Test fun embedUsesTheInstalledPackageAsOrigin() {
+        for (suffix in listOf("", ".personalvpn", ".v2fly")) {
+            val name = "com.dpsmpx.dppass$suffix"
+            assertEquals("https://$name/", ComparisonPlayback.embedOrigin(name))
+        }
+        assertNull(ComparisonPlayback.embedOrigin("com.dpsmpx.dppass@youtube.com"))
+    }
+
+    @Test fun playerCodesAreBoundedAndNeverCopiedAsFreeText() {
+        for (code in listOf("0", "-1", "152", "999")) {
+            assertEquals("player_error_$code", ComparisonPlayback.safeError("player_error_$code"))
+        }
+        for (code in listOf("1000", "153\nprivate", "12?token=abcd", "undefined", "１２", "")) {
+            assertEquals("player_error_unknown", ComparisonPlayback.safeError("player_error_$code"))
+        }
+    }
+
+    @Test fun playerOutputDropsUntrustedText() {
         assertEquals("player_error_153", ComparisonPlayback.safeError("player_error_153"))
         assertEquals("player_error_unknown", ComparisonPlayback.safeError("private_profile"))
         assertEquals("player_error_unknown", ComparisonPlayback.safeError("https://example.org/?token=test"))

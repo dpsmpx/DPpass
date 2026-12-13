@@ -53,7 +53,10 @@ internal object ComparisonPlayback {
             container.visibility = View.VISIBLE
             container.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, Ui.dp(container.context, 230)))
             val results = ArrayList<Observation>(3)
-            web.loadDataWithBaseURL("https://www.youtube.com/", PAGE, "text/html", "UTF-8", null)
+            // D-200. Родительская страница IFrame принадлежит приложению.
+            val origin = embedOrigin(container.context.packageName)
+                ?: return listOf(row("youtube_web_start", Result.SKIPPED, "player_origin_unavailable"))
+            web.loadDataWithBaseURL(origin, PAGE, "text/html", "UTF-8", null)
             suspend fun until(timeout: Long, condition: (Snapshot) -> Boolean): Snapshot? = withTimeoutOrNull(timeout) {
                 var previous: Snapshot? = null
                 while (!rendererGone && stable()) {
@@ -103,7 +106,10 @@ internal object ComparisonPlayback {
                 sawSeek && it.state == 1 && it.time > target + 2.0
             }
             val resumed = sawSeek && seek != null && seek.error.isEmpty()
-            results += row("youtube_web_seek", if (resumed) Result.PASS else Result.INCONCLUSIVE, if (resumed) "playback_after_seek" else "seek_unconfirmed")
+            results += row(
+                "youtube_web_seek", if (resumed) Result.PASS else Result.INCONCLUSIVE,
+                if (resumed) "playback_after_seek" else seek?.error?.takeIf(String::isNotEmpty) ?: "seek_unconfirmed",
+            )
             return results
         } finally {
             if (!rendererGone) {
@@ -127,15 +133,22 @@ internal object ComparisonPlayback {
         }
     }
 
-    internal fun safeError(value: String): String = when (value) {
-        "", "player_script_unavailable", "autoplay_blocked", "player_error_2", "player_error_5",
-        "player_error_100", "player_error_101", "player_error_150", "player_error_153",
-        -> value
+    internal fun embedOrigin(packageName: String): String? = when (packageName) {
+        "com.dpsmpx.dppass", "com.dpsmpx.dppass.v2fly", "com.dpsmpx.dppass.personalvpn" -> "https://$packageName/"
+        else -> null
+    }
+
+    private val playerCode = Regex("player_error_-?[0-9]{1,3}")
+
+    internal fun safeError(value: String): String = when {
+        value.isEmpty() || value == "player_script_unavailable" || value == "autoplay_blocked" -> value
+        playerCode.matches(value) -> value
         else -> "player_error_unknown"
     }
 
     private const val PAGE = """
         <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+        <meta name="referrer" content="strict-origin-when-cross-origin">
         <style>body{margin:0;background:#111}iframe{width:100%;height:100vh;border:0}</style>
         <div id="video"></div><script>
         window.player=null; let state=-1,error='';

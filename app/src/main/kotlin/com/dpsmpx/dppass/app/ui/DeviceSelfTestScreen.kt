@@ -76,6 +76,7 @@ internal class DeviceSelfTestScreen(host: Host, private val withVideo: Boolean) 
             val report = DeviceSelfTest.run(context.applicationContext, graph, if (withVideo) ::play else null) { phase, index ->
                 withContext(MainThread) {
                     bar.progress = when (phase) {
+                        Phase.ARCHIVE -> bar.max - 1
                         Phase.TRANSFER -> 4
                         else -> phase.ordinal + (index - 1).coerceAtLeast(0)
                     }

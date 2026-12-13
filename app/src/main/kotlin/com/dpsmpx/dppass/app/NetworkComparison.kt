@@ -306,9 +306,12 @@ internal object NetworkComparison {
         val start = Clock.MONOTONIC.nowMillis()
         var stage = "dns"
         val redirects = DiagnosticRedirects(URI("https://${target.host}${target.path}"))
-        fun answer(result: Result, reason: String) = Observation(
-            target.id, result, if (redirects.count == 0) reason else "${reason}_hops_${redirects.count}", Clock.MONOTONIC.nowMillis() - start,
-        )
+        var family = ""
+        var response = ""
+        fun answer(result: Result, reason: String): Observation {
+            val hops = if (redirects.count == 0) "" else "_hops_${redirects.count}"
+            return Observation(target.id, result, "$reason$hops$family$response", Clock.MONOTONIC.nowMillis() - start)
+        }
         fun remaining(): Int = (18_000 - (Clock.MONOTONIC.nowMillis() - start)).coerceIn(1, 5_000).toInt()
         fun expired() = Clock.MONOTONIC.nowMillis() - start >= 18_000
         try {
@@ -317,9 +320,11 @@ internal object NetworkComparison {
             val addresses = route.resolve(target.host)
             val address = addresses.firstOrNull { it is Inet4Address } ?: addresses.firstOrNull()
                 ?: return answer(Result.FAIL, "dns_empty")
-            stage = "tcp"
+            family = if (address is Inet4Address) " probe_ip=v4" else " probe_ip=v6"
+            stage = "tcp_socket"
             route.tcpSocket().use { socket ->
                 socket.soTimeout = remaining()
+                stage = "tcp"
                 socket.connect(InetSocketAddress(address, 443), remaining())
                 stage = "tls"
                 PlatformTls.wrap(socket, target.host, 443).close()
@@ -347,6 +352,7 @@ internal object NetworkComparison {
                         return answer(result, "http_$status")
                     }
                     stage = "content"
+                    response = " http=$status"
                     val bytes = connection.inputStream.use { input ->
                         val output = ByteArrayOutputStream()
                         val buffer = ByteArray(4096)
@@ -357,6 +363,8 @@ internal object NetworkComparison {
                         }
                         output.toByteArray()
                     }
+                    val limit = bytes.size == MAX_BYTES
+                    response += " bytes=${bytes.size}" + if (limit) " limit=true" else ""
                     if (expired()) return answer(Result.INCONCLUSIVE, "content_deadline")
                     val (result, reason) = if (target.content == Content.JPEG) {
                         if (bytes.size >= 3 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte() && bytes[2] == 0xff.toByte()) {
@@ -367,7 +375,7 @@ internal object NetworkComparison {
                     } else {
                         evaluateHtml(target.content.name, bytes.decodeToString())
                     }
-                    return answer(result, if (reason == "content_not_observed" && bytes.size == MAX_BYTES) "content_limit" else reason)
+                    return answer(result, if (reason == "content_not_observed" && limit) "content_limit" else reason)
                 } finally {
                     connection.disconnect()
                 }
@@ -376,10 +384,8 @@ internal object NetworkComparison {
             return answer(Result.FAIL, "dns_resolution")
         } catch (_: SSLException) {
             return answer(Result.FAIL, "tls_handshake_or_verification")
-        } catch (_: java.net.SocketTimeoutException) {
-            return answer(Result.FAIL, "${stage}_timeout")
-        } catch (_: java.io.IOException) {
-            return answer(Result.FAIL, "${stage}_io")
+        } catch (failure: java.io.IOException) {
+            return answer(Result.FAIL, "${stage}_${DiagnosticHttp.ioReason(failure)}")
         }
     }
 

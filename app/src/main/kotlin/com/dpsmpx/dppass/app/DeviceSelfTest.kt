@@ -16,6 +16,7 @@ import com.dpsmpx.dppass.routing.RouteQuery
 import com.dpsmpx.dppass.storage.PortableArchiveCipher
 import com.dpsmpx.dppass.subscriptions.PayloadDecoder
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
@@ -98,6 +99,29 @@ internal object DeviceSelfTest {
         return Observation(name, if (success) Result.PASS else Result.FAIL, "local", Clock.MONOTONIC.nowMillis() - start)
     }
 
+    /** D-200. Запускаем сеть, пока занят архив. Результат публикуем лишь
+     * после обеих проверок и повторной сверки маршрута. */
+    internal suspend fun finishChecks(
+        archive: Deferred<Observation>,
+        waiting: suspend () -> Unit,
+        stable: () -> Boolean,
+        probe: suspend () -> List<Observation>,
+    ): List<Observation> {
+        val network = try {
+            probe()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            listOf(Observation("network", Result.FAIL, "unavailable"))
+        } catch (_: LinkageError) {
+            listOf(Observation("network", Result.FAIL, "native_unavailable"))
+        }
+        if (!archive.isCompleted) waiting()
+        val local = archive.await()
+        currentCoroutineContext().ensureActive()
+        return if (stable()) listOf(local) + network else listOf(local, Observation("network", Result.SKIPPED, "route_changed"))
+    }
+
     suspend fun run(
         context: Context,
         graph: AppGraph.Graph,
@@ -155,22 +179,24 @@ internal object DeviceSelfTest {
         rows += if (partial && engine.result == Result.PASS) engine.copy(result = Result.INCONCLUSIVE, stage = "partial") else engine
         progress(Phase.IMPORT, 0)
         rows += checkRow("wireguard_import") { wireGuard() }
-        progress(Phase.ARCHIVE, 0)
-        rows += roundtrip.await()
-        val network = try {
+        var current = initial
+        rows += finishChecks(
+            roundtrip, { progress(Phase.ARCHIVE, 0) },
+            stable = {
+                val sameRoute = try {
+                    NetworkComparison.appRoute(context) == route
+                } catch (_: SecurityException) {
+                    false
+                }
+                current = TunnelState.snapshot()
+                sameRoute && initial.revision == current.revision
+            },
+        ) {
             NetworkComparison.checkCurrentRoute(context, initial, route, transfer, playback) {
                 progress(if (it == 0) Phase.TRANSFER else Phase.NETWORK, it)
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            listOf(Observation("network", Result.FAIL, "unavailable"))
-        } catch (_: LinkageError) {
-            listOf(Observation("network", Result.FAIL, "native_unavailable"))
         }
         job.ensureActive()
-        val current = TunnelState.snapshot()
-        rows += if (initial.revision == current.revision) network else listOf(Observation("network", Result.SKIPPED, "route_changed"))
         val scope = when {
             rows.any { it.check == "xray_cloudflare" } -> "xray_outbound"
             rows.any { it.check == "google_search" } -> if (route?.vpn == true) "android_app_vpn" else "android_app_default"
