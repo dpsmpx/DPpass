@@ -12,9 +12,9 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import com.dpsmpx.dppass.R
+import com.dpsmpx.dppass.app.ui.MainThread
 import com.dpsmpx.dppass.engine.xray.PersonalVpnProtectedEgressCompiler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 /** D-163: explicit local experiment only; no boot, external Intent,
  * autostart, public listener or production release activation. */
 internal class PersonalVpnAndroidService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + MainThread)
     private var owned: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null

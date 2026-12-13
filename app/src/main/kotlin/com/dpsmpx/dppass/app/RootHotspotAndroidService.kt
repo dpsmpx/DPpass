@@ -13,8 +13,8 @@ import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import com.dpsmpx.dppass.R
+import com.dpsmpx.dppass.app.ui.MainThread
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -25,7 +25,7 @@ import kotlinx.coroutines.launch
  * Notification is established before a worker can touch network resources.
  */
 internal class RootHotspotAndroidService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + MainThread)
     private var lease: RootHotspotServiceLease? = null
 
     override fun onBind(intent: Intent?): IBinder? = null

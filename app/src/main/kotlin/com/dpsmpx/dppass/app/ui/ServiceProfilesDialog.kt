@@ -178,7 +178,7 @@ class ServiceProfilesDialog(private val host: Host) {
             val result = try {
                 withContext(Dispatchers.IO) {
                     core.serviceProbeController.runBatch(batch, stop::get) { row ->
-                        withContext(Dispatchers.Main) {
+                        withContext(MainThread) {
                             completed++
                             if (!stop.get()) {
                                 progress.setMessage(

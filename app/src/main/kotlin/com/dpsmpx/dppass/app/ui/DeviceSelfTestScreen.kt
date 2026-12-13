@@ -7,7 +7,6 @@ import com.dpsmpx.dppass.app.DeviceSelfTest
 import com.dpsmpx.dppass.app.DeviceSelfTest.Phase
 import com.dpsmpx.dppass.app.DptsDiagnosticJob
 import com.dpsmpx.dppass.app.TunnelStatus
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
@@ -72,7 +71,7 @@ internal class DeviceSelfTestScreen(host: Host) : SubScreen(host, R.string.self_
             bar.progress = 0
             message.setText(R.string.self_test_package)
             val report = DeviceSelfTest.run(context.applicationContext, graph) { phase, index ->
-                withContext(Dispatchers.Main.immediate) {
+                withContext(MainThread) {
                     bar.progress = phase.ordinal + (index - 1).coerceAtLeast(0)
                     message.text = when (phase) {
                         Phase.PACKAGE -> context.getString(R.string.self_test_package)
