@@ -104,16 +104,14 @@ object NetworkCheck {
      * поднятой сессии. Один замер за раз; null — замер уже идёт или пауза
      * после прошлого ещё не прошла ([speedReadyInMillis]).
      */
-    suspend fun speed(engine: XrayProxyEngine, log: Logger, profile: ProfileId?): Outcome<SpeedReport>? {
-        if (speedCooldown.remainingMillis() > 0 || !diagnosticSlot.compareAndSet(false, true)) return null
-        measuring.set(true)
-        quiet.begin()
+    suspend fun speed(engine: XrayProxyEngine, log: Logger, profile: ProfileId?): Outcome<SpeedReport>? = exclusive(measuring) {
+        if (speedCooldown.remainingMillis() > 0) return@exclusive null
         // Counters are process-wide, not per speed-test request. These
         // deltas still show whether DPI tricks were attempted while the
         // measurement ran, without exposing destinations or user payloads.
-        val desyncBefore = engine.desyncCounters()
         var r: Outcome<SpeedReport>? = null
-        return try {
+        try {
+            val desyncBefore = engine.desyncCounters()
             r = withContext(Dispatchers.IO) { engine.speedTest() }
             val desyncAfter = engine.desyncCounters()
             if (desyncBefore != null && desyncAfter != null) {
@@ -144,9 +142,6 @@ object NetworkCheck {
         } finally {
             // Прерванный замер (ушли с экрана) — тоже трафик: пауза как после удачного.
             speedCooldown.restart(if (r is Outcome.Failure) SPEED_RETRY_MILLIS else SPEED_COOLDOWN_MILLIS)
-            quiet.end()
-            measuring.set(false)
-            diagnosticSlot.set(false)
         }
     }
 
@@ -180,14 +175,21 @@ object NetworkCheck {
         trigger: Trigger = Trigger.BUTTON,
         onResult: (ProbeResult) -> Unit = {},
     ): NetworkAssessment? = withContext(Dispatchers.IO) {
-        if (!diagnosticSlot.compareAndSet(false, true)) return@withContext null
-        checking.set(true)
+        exclusive(checking) { assess(context, log, trigger, onResult) }
+    }
+
+    /** D-197. Не оставлять слот занятым даже при сбое первого вызова JNI. */
+    internal suspend fun <T> selfTest(block: suspend () -> T): T? = exclusive(checking, block)
+
+    private suspend fun <T> exclusive(flag: AtomicBoolean, block: suspend () -> T): T? {
+        if (!diagnosticSlot.compareAndSet(false, true)) return null
+        flag.set(true)
         quiet.begin()
         try {
-            assess(context, log, trigger, onResult)
+            return block()
         } finally {
             quiet.end()
-            checking.set(false)
+            flag.set(false)
             diagnosticSlot.set(false)
         }
     }

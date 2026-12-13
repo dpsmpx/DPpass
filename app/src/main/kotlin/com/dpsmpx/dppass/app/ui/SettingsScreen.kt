@@ -64,6 +64,19 @@ class SettingsScreen(host: Host) : Screen(host) {
         val policy = core?.userPolicy?.currentOrDefault() ?: UserPolicy.DEFAULT
         val own = core?.activation?.state?.active?.source == PolicyService.OWN_DOCUMENT
         body.removeAllViews()
+        body.addView(
+            Ui.card(context).apply {
+                addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.self_test_note)), Ui.matchWidth())
+                addView(
+                    Ui.button(context, R.string.self_test_start, Ui.Style.PRIMARY, R.drawable.ic_speed).apply {
+                        isEnabled = core != null
+                        setOnClickListener { host.push(DeviceSelfTestScreen(host)) }
+                    },
+                    Ui.matchWidth(),
+                )
+            },
+            Ui.matchWidth(),
+        )
         (context as? MainActivity)?.updates?.let { updates ->
             body.addView(Ui.section(context, context.getString(R.string.app_update_title)))
             body.addView(

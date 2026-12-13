@@ -107,6 +107,7 @@ on:
       - release/dppass-v0.8.3-rc5
       - release/dppass-v0.8.3-rc6
       - release/dppass-v0.9.1
+      - release/dppass-v0.9.2-rc1
   workflow_dispatch:
     inputs:
       publication:
@@ -143,10 +144,11 @@ env:
 
 jobs:
   unified-android:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/dppass-v0.9.0' || (github.ref == 'refs/heads/release/dppass-v0.9.1' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish stable 0.9.1]')) || (github.event_name == 'workflow_dispatch' && (inputs.publication == 'artifact' || inputs.publication == 'stable')))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/b1-json-subscriptions' && inputs.publication == 'artifact')
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/release/dppass-v0.9.2-rc1') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/dppass-v0.9.0' || (github.ref == 'refs/heads/release/dppass-v0.9.1' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish stable 0.9.1]')) || (github.event_name == 'workflow_dispatch' && (inputs.publication == 'artifact' || inputs.publication == 'stable')))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/b1-json-subscriptions' && inputs.publication == 'artifact')
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -160,6 +162,11 @@ jobs:
         with:
           go-version-file: tools/xray/go.mod
           cache-dependency-path: tools/xray/go.sum
+      - name: Require verified PR source for the private 0.9.2 RC1 artifact
+        if: github.ref == 'refs/heads/release/dppass-v0.9.2-rc1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release/check_rc1_ci.py
       - name: Require exact DP CI and release authorization before 0.9.1 signing
         if: github.ref == 'refs/heads/release/dppass-v0.9.1'
         env:
@@ -196,7 +203,7 @@ jobs:
       - name: Check release version and build inputs
         env:
           GH_TOKEN: ${{ github.token }}
-          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ inputs.publication != 'stable' && !(github.event_name == 'push' && github.ref == 'refs/heads/release/dppass-v0.9.1') }}
+          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ github.ref != 'refs/heads/release/dppass-v0.9.2-rc1' && inputs.publication != 'stable' && !(github.event_name == 'push' && github.ref == 'refs/heads/release/dppass-v0.9.1') }}
         run: |
           python3 tools/release/check_upgrade_code.py
           python3 -m unittest discover -s tools/release/tests -p 'test_*.py'
@@ -225,17 +232,22 @@ jobs:
           python3 tools/xray/native.py host
           bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest -Pdppass.robolectric -Pdppass.robolectric.sdk=29 \
             -Pdppass.nativeAbis=arm64-v8a -Pdppass.xray.lib=build/xray/host/libdppassxray.so \
-            --tests '*ExecutorModelStorageTest' --tests '*RootSocketModelLearningTest' --tests '*DptsLocalAutoPathTest'
+            --tests '*ExecutorModelStorageTest' --tests '*RootSocketModelLearningTest' --tests '*DptsLocalAutoPathTest' --tests '*DeviceSelfTestPathTest'
       - name: Build optimized unified Android ARM64 app
         run: bash tools/ci/gradle-resolution-retry.sh :app:assembleRelease -Pdppass.nativeAbis=arm64-v8a -Pdppass.abiSplit=true
-      - name: Sign stable Android APK with the established distribution key
+      - name: Sign unified Android APK with the established distribution key
         env:
           DPPASS_SIGNING_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           DPPASS_SIGNING_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           DPPASS_SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           DPPASS_SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          python3 tools/release/sign_apks.py --stable --skip-build --abis arm64-v8a --out build/unified-signed \
+          if [[ "$GITHUB_REF" == refs/heads/release/dppass-v0.9.2-rc1 ]]; then
+            args=(--skip-build --abis arm64-v8a)
+          else
+            args=(--stable --skip-build --abis arm64-v8a)
+          fi
+          python3 tools/release/sign_apks.py "${args[@]}" --out build/unified-signed \
             --pinned-fingerprint c18792812566ca4a18b518d51313515ff2d62bf8299446e99943eeb5d0630d11
       - name: Verify native code, migration identity and release contents
         run: |
@@ -246,7 +258,11 @@ jobs:
           grep -Fx "native-code: 'arm64-v8a'" "$RUNNER_TEMP/unified-badging.txt"
           "${sdk_build_tools}/aapt" dump xmltree "${apks[0]}" AndroidManifest.xml > "$RUNNER_TEMP/unified-manifest.txt"
           python3 tools/release/check_root_candidate_manifest.py "$RUNNER_TEMP/unified-manifest.txt" candidate
-          python3 tools/release/prepare_update_asset.py --apk "${apks[0]}" --badging "$RUNNER_TEMP/unified-badging.txt" --mode stable --out build/unified-update
+          if [[ "$GITHUB_REF" == refs/heads/release/dppass-v0.9.2-rc1 ]]; then
+            python3 tools/release/prepare_update_asset.py --apk "${apks[0]}" --badging "$RUNNER_TEMP/unified-badging.txt" --mode prerelease --out build/unified-update
+          else
+            python3 tools/release/prepare_update_asset.py --apk "${apks[0]}" --badging "$RUNNER_TEMP/unified-badging.txt" --mode stable --out build/unified-update
+          fi
           python3 tools/localdpi/check_debug_apk.py --unified "${apks[0]}" --commit "$GITHUB_SHA" --manifest build/unified-update/NATIVE_CANDIDATE.txt
           cp build/unified-signed/CERTIFICATE.txt build/unified-update/
           printf 'Commit: %s\nActions run: https://github.com/%s/actions/runs/%s\n' \
@@ -298,7 +314,7 @@ jobs:
           gh release view "$tag" --json url,isDraft,isPrerelease,assets
 
   alpine-android:
-    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/dppass-v0.9.0' && github.ref != 'refs/heads/release/dppass-v0.9.1' && github.ref != 'refs/heads/feat/b1-json-subscriptions' && inputs.publication != 'stable'
+    if: github.ref != 'refs/heads/release/dppass-v0.9.2-rc1' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/dppass-v0.9.0' && github.ref != 'refs/heads/release/dppass-v0.9.1' && github.ref != 'refs/heads/feat/b1-json-subscriptions' && inputs.publication != 'stable'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:

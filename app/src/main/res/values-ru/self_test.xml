@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="self_test_title">Автотест устройства</string>
+    <string name="self_test_start">Запустить автотест</string>
+    <string name="self_test_note">Проверка на тестовых данных и запросы к Google и YouTube по HTTPS через текущую сеть приложения (до 2 МиБ содержимого ответов). Оставайтесь на экране. Отчёт заменит содержимое буфера обмена. Отправить его можно вручную.</string>
+    <string name="self_test_package">Проверяем APK и ресурсы…</string>
+    <string name="self_test_engine">Проверяем маршрутизацию, DPTS и Xray…</string>
+    <string name="self_test_import">Проверяем импорт тестовой конфигурации…</string>
+    <string name="self_test_archive">Шифруем и восстанавливаем тестовый архив…</string>
+    <string name="self_test_network">Проверяем доступ по HTTPS · %1$d из 4</string>
+    <string name="self_test_cancelled">Автотест отменён. Буфер обмена не изменён.</string>
+    <string name="self_test_error">Проверка прервалась из-за ошибки. Попробуйте ещё раз.</string>
+    <string name="self_test_copied">Отчёт скопирован. Вставьте его в чат и отправьте.</string>
+    <string name="self_test_manual">Буфер обмена недоступен. Выделите текст отчёта ниже или повторите копирование.</string>
+    <string name="self_test_copy">Скопировать отчёт ещё раз</string>
+    <string name="self_test_retry">Повторить автотест</string>
+</resources>

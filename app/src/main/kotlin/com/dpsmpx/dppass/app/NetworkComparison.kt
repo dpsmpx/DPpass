@@ -188,6 +188,49 @@ internal object NetworkComparison {
         Target("youtube_comments", "www.youtube.com", "/watch?v=M7lc1UVf-VE&hl=en", Content.COMMENTS),
     )
 
+    internal data class AppRoute(val active: Network, val physical: Network?, val type: String, val vpn: Boolean)
+
+    internal fun appRoute(context: Context): AppRoute? {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
+        val network = manager.activeNetwork ?: return null
+        val caps = manager.getNetworkCapabilities(network) ?: return null
+        val underlying = NetworkCheck.underlying(context)
+        return AppRoute(network, underlying.network, underlying.type.name, caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+    }
+
+    /** D-197. Только текущий маршрут приложения, без запуска и остановки сервисов. */
+    internal suspend fun checkCurrentRoute(
+        context: Context,
+        initial: TunnelState.StatusSnapshot,
+        route: AppRoute?,
+        progress: suspend (Int) -> Unit,
+    ): List<Observation> {
+        val network = route?.active ?: return skipped("no_network")
+        val status = initial.status
+        if (status != TunnelStatus.Idle && status !is TunnelStatus.Connected) return skipped("transition_or_failure")
+        if (status is TunnelStatus.Connected && (status.localBackend?.rooted == true || !route.vpn || TunnelState.localProxy.value != null)) {
+            return skipped("route_unverified")
+        }
+        if (running) return skipped("busy")
+        fun stable(): Boolean = !running && initial.revision == TunnelState.snapshot().revision &&
+            appRoute(context) == route
+        return NetworkCheck.selfTest {
+            withTimeoutOrNull(75_000) {
+                val rows = mutableListOf<Observation>()
+                for ((index, target) in targets.withIndex()) {
+                    if (!stable()) return@withTimeoutOrNull skipped("route_changed")
+                    progress(index + 1)
+                    val row = runInterruptible(Dispatchers.IO) { observe(network, target) }
+                    if (!stable()) return@withTimeoutOrNull skipped("route_changed")
+                    rows += row
+                }
+                rows
+            } ?: skipped("timeout")
+        } ?: skipped("busy")
+    }
+
+    private fun skipped(reason: String) = listOf(Observation("network", Result.SKIPPED, reason))
+
     private fun observe(network: Network, target: Target): Observation {
         val start = Clock.MONOTONIC.nowMillis()
         var stage = "dns"
