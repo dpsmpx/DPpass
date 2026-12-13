@@ -20,6 +20,11 @@ P0–P3 из исследования резервных транспортов 
 
 ## B1 — подписки, форматы и протоколы
 
+[Исследование от 13 декабря](../research/VPN_TRANSPORTS_2026-12-13.md)
+уточняет приёмку AmneziaWG, TUIC v5 и XHTTP. Сравнение TrustTunnel
+с действующим клиентом запланировано после C10.
+[Проверяемые задачи](../../TODO.md#после-092) не меняют очередь P0–P3.
+
 Дополнение автора 12.12.2026: универсальные резервные транспорты
 WDTT/qWDTT, Turnable, FreeTurn, WireTurn (референс агрегатора),
 DNSTT/XDNS, Slipstream, MasterDnsVPN, WebDAV, Snowflake/WebTunnel.

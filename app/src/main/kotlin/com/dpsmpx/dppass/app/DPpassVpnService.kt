@@ -1,15 +1,10 @@
 package com.dpsmpx.dppass.app
 
 import android.app.ForegroundServiceStartNotAllowedException
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -19,7 +14,6 @@ import android.os.Build
 import android.os.PowerManager
 import android.service.quicksettings.TileService
 import com.dpsmpx.dppass.R
-import com.dpsmpx.dppass.app.ui.Formats
 import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.connection.ConnectionReport
 import com.dpsmpx.dppass.connection.DPpassCore
@@ -2068,61 +2062,6 @@ class DPpassVpnService : VpnService() {
      * Счётчики ядра → скорость и итоги (D-40). Раз в секунду, пока экран
      * включён; уведомление — реже: каждое обновление стоит батареи.
      */
-    // Aggregate counters only. They do not identify an app or certify
-    // DNS, TLS handshake completion, HTTP response, or media playback.
-    private fun logZapret2Stages(event: String, s: Zapret2Stages) {
-        AppGraph.core(this).log.info(
-            event,
-            "scope" to Safe("experimental_outbounds"),
-            "tcp_dial_ok" to s.tcpDialOk,
-            "tcp_dial_timeout" to s.tcpDialTimeout,
-            "tcp_dial_refused" to s.tcpDialRefused,
-            "tcp_dial_unreachable" to s.tcpDialUnreachable,
-            "tcp_dial_other" to s.tcpDialOther,
-            "tcp_dial_ok_ipv4" to s.tcpDialOkV4,
-            "tcp_dial_ok_ipv6" to s.tcpDialOkV6,
-            "tcp_dial_ok_unknown" to s.tcpDialOkUnknown,
-            "tcp_unreachable_ipv4" to s.tcpDialUnreachableV4,
-            "tcp_unreachable_ipv6" to s.tcpDialUnreachableV6,
-            "tcp_unreachable_unknown" to s.tcpDialUnreachableUnknown,
-            "tcp_clienthello_sent" to s.tcpHelloSent,
-            "tcp_clienthello_failed" to s.tcpHelloFailed,
-            "tcp_first_reply" to s.tcpFirstReply,
-            "tcp_closed_no_reply" to s.tcpClosedNoReply,
-            "tcp_tls_alert" to s.tcpFirstTlsAlert,
-            "tcp_read_timeout" to s.tcpReadTimeout,
-            "quic_initial_sent" to s.udpInitialSent,
-            "quic_initial_failed" to s.udpInitialFailed,
-            "udp_first_reply" to s.udpFirstReply,
-            "udp_closed_no_reply" to s.udpClosedNoReply,
-            "native_tls_encoded" to s.nativeTlsEncoded,
-            "native_tls_reference_fallback" to s.nativeTlsReferenceFallback,
-        )
-    }
-
-    private fun localPathSample(session: EngineSession): LocalPathSample? = runCatching {
-        val proxy = session.stats()
-        JniXrayRuntime.displayTraffic()?.let { LocalPathSample(proxy, it) }
-    }.getOrNull()
-
-    private fun logLocalPath(
-        event: String, backend: String, before: LocalPathSample,
-        after: LocalPathSample, durationMillis: Long,
-    ) {
-        val d = after.deltaFrom(before)
-        if (d == null) {
-            DeviceLog.log.warning("local_path_counter_reset", "backend" to Safe(backend))
-            return
-        }
-        DeviceLog.log.info(
-            event, "backend" to Safe(backend),
-            "scope" to Safe("terminal_outbounds_after_control"),
-            "duration_ms" to durationMillis.coerceAtLeast(0L),
-            "proxy_up" to d.proxyUp, "proxy_down" to d.proxyDown,
-            "other_up" to d.otherUp, "other_down" to d.otherDown,
-        )
-    }
-
     private fun startTicker(
         session: EngineSession, localBackend: Zapret2Backend? = null,
         timing: ConnectionPerformance.Ready? = null,
@@ -3232,7 +3171,7 @@ class DPpassVpnService : VpnService() {
      * foreground (Android 12+ из фона); тогда сервис уходит с причиной.
      */
     private fun startInForeground(status: TunnelStatus, traffic: Traffic? = null): Boolean {
-        val n = notification(status, traffic)
+        val n = tunnelNotification(status, traffic)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -3251,91 +3190,6 @@ class DPpassVpnService : VpnService() {
             throw e
         }
         return true
-    }
-
-    private fun notification(status: TunnelStatus, traffic: Traffic?): Notification {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW))
-        val units = resources.getStringArray(R.array.units_bytes).toList()
-        val locale = resources.configuration.locales[0]
-        val text = when (status) {
-            is TunnelStatus.Connected -> if (traffic != null && (traffic.downPerSec > 0 || traffic.upPerSec > 0)) {
-                getString(
-                    R.string.notification_connected_traffic,
-                    status.profileName,
-                    Formats.speed(traffic.downPerSec, units, locale, getString(R.string.per_second)),
-                    Formats.speed(traffic.upPerSec, units, locale, getString(R.string.per_second)),
-                )
-            } else {
-                getString(R.string.notification_connected, status.profileName)
-            }
-            is TunnelStatus.Failed -> when (status.personalCleanup) {
-                PersonalCleanup.RETRY -> getString(R.string.personal_vpn_client_cleanup_failed)
-                PersonalCleanup.RESTART_REQUIRED -> getString(R.string.personal_vpn_client_restart_required)
-                PersonalCleanup.NONE -> getString(if (status.trafficBlocked) R.string.vpn_blocked_note else R.string.status_failed)
-            }
-            TunnelStatus.Stopping -> getString(R.string.status_stopping)
-            is TunnelStatus.Connecting -> status.profileName?.let { getString(R.string.notification_checking, it) }
-                ?: getString(R.string.notification_connecting)
-            else -> getString(R.string.notification_connecting)
-        }
-        val open = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val stop = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, DPpassVpnService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        // На заблокированном экране — только «DPpass подключён», без имени сервера (T9):
-        // имя часто называет страну и поставщика.
-        val public = Notification.Builder(this, CHANNEL)
-            .setContentTitle(getString(R.string.app_name))
-            .setContentText(
-                getString(
-                    when {
-                        status is TunnelStatus.Connected -> R.string.notification_public_connected
-                        status is TunnelStatus.Failed && status.personalCleanup != PersonalCleanup.NONE -> R.string.personal_vpn_client_cleanup_pending
-                        status is TunnelStatus.Failed && status.trafficBlocked -> R.string.status_blocked
-                        status is TunnelStatus.Failed -> R.string.status_failed
-                        status == TunnelStatus.Stopping -> R.string.status_stopping
-                        else -> R.string.notification_connecting
-                    },
-                ),
-            )
-            .setSmallIcon(R.drawable.ic_stat_tunnel)
-            .build()
-        val b = Notification.Builder(this, CHANNEL)
-            .setContentTitle(getString(if (status is TunnelStatus.Connected) R.string.notification_title_connected else R.string.app_name))
-            .setContentText(text)
-            .setSmallIcon(R.drawable.ic_stat_tunnel)
-            .setContentIntent(open)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(public)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setCategory(Notification.CATEGORY_SERVICE)
-        if (status !is TunnelStatus.Failed || status.personalCleanup != PersonalCleanup.RESTART_REQUIRED) {
-            val label = if (status is TunnelStatus.Failed && status.personalCleanup == PersonalCleanup.RETRY) {
-                R.string.personal_vpn_client_retry_stop
-            } else {
-                R.string.action_disconnect
-            }
-            b.addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_power), getString(label), stop).build())
-        }
-        // Без VPN (D-95): куда направить приложения — адрес и порт, без логина и пароля.
-        TunnelState.localProxy.value?.takeIf { status is TunnelStatus.Connected }?.let { b.setSubText(getString(R.string.local_proxy_connected, it.port)) }
-        if (status is TunnelStatus.Connected) {
-            // Время с подключения считает сама шторка — без обновлений уведомления.
-            b.setWhen(status.sinceMillis).setShowWhen(true).setUsesChronometer(true)
-        } else {
-            b.setShowWhen(false)
-        }
-        return b.build()
     }
 
     companion object {
@@ -3361,7 +3215,6 @@ class DPpassVpnService : VpnService() {
         private const val ACTION_COMPARISON_START = "com.dpsmpx.dppass.action.COMPARISON_START"
         private const val EXTRA_COMPARISON_OWNER = "comparison_owner"
         private const val EXTRA_COMPARISON_BACKEND = "comparison_backend"
-        private const val CHANNEL = "tunnel"
         private const val NOTIFICATION_ID = 1
         private const val PROBE_MARGIN_MILLIS = 2_000L
 

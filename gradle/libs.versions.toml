@@ -12,7 +12,7 @@ kotlinx-coroutines = "1.11.0"
 junit = "6.1.3"
 # Форматтер Kotlin (D-63): только задачи ktlintCheck/ktlintFormat, в APK и cli не попадает.
 ktlint = "1.8.0"
-# Распознавание QR с картинки (D-65): только в app, только формат QR.
+# Чтение QR в app и генерация QR в app и cli (D-65, D-71, D-201).
 zxing = "3.5.4"
 # YAML external subscription data only; pinned already for Robolectric.
 snakeyaml = "2.6"

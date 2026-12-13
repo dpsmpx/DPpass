@@ -1,10 +1,13 @@
 package com.dpsmpx.dppass.cli
 
 import com.dpsmpx.dppass.connection.PersonalVpnBundleText
+import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
+import com.google.zxing.EncodeHintType
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import com.google.zxing.qrcode.QRCodeWriter
 import java.nio.file.Files
 import java.util.Base64
 import javax.imageio.ImageIO
@@ -31,6 +34,11 @@ class RelayBundleQrTest {
                 val image = ImageIO.read(path.toFile())
                 val size = RelayBundleQr.SIZE
                 val pixels = image.getRGB(0, 0, size, size, null, 0, size)
+                val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size, mapOf(EncodeHintType.MARGIN to 4))
+                val exact = pixels.indices.all { i ->
+                    pixels[i] == if (matrix[i % size, i / size]) 0xff000000.toInt() else 0xffffffff.toInt()
+                }
+                assertTrue(exact)
                 val decoded = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(size, size, pixels)))).text
                 assertEquals(text, decoded)
             }

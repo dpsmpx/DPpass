@@ -4,23 +4,23 @@
 маршрутизации и подписок, рассчитанный на сети с ограничениями
 (`docs/research/RUSSIA_NETWORK_RESTRICTIONS.md`).
 
-> **Состояние: Android-клиент с интерфейсом и туннелем Xray.**
-> Базовое подключение через TUN и отсутствие утечек DNS и IPv6 проверены
-> на Android в рамках этапа 2. Продолжается приёмка Android, Linux и
-> Windows. Критерии по этапам собраны в разделе [Прогресс](#прогресс).
+**Стабильный выпуск** — [0.9.1](https://github.com/dpsmpx/DPpass/releases/tag/v0.9.1).
+**Для проверки** — [0.9.2-rc.2](https://github.com/dpsmpx/DPpass/releases/tag/v0.9.2-rc.2)
+для Android ARM64. В [реестре сборок](docs/audits/S1_INTEGRATION_0_9_2.md)
+указаны состав трёх APK, подписи и контрольные суммы.
 
-Ядро Xray-core 26.11.9 работает в процессе приложения (D-24, D-25).
-APK включает геоданные (D-27), а сервис туннеля проверяет сервер запросом
-DNS через него (D-32). Стабильные Android-выпуски и подписанные
-предварительные сборки ARM64 доступны в [GitHub Releases](https://github.com/dpsmpx/DPpass/releases).
+## Стабилизация 0.9.2
 
-## Направление 0.9: единый локальный DPI-движок
-
-Цель — один локальный AUTO для VpnService и ROOT, общий каталог методов
-DPpass/Zapret2/ByeDPI, собственные исполнители и постепенное удаление
-отдельных сторонних исполняемых файлов. VPN подписки не меняется.
-Подробный [план миграции и критерии](docs/direction/LOCAL_DPI_ENGINE.md).
-RC6 остаётся эталоном для физических испытаний; переход ещё не завершён.
+- [План S1–S10](docs/direction/ROADMAP/STABILIZATION_0_9_2.md) и
+  [текущие задачи](TODO.md) описывают работу до стабильного выпуска.
+- [Инструкция по проверке](docs/TESTING.md) и
+  [результаты RC2 на API 32](docs/research/field-logs/2026-12-13-rc2-api32.md)
+  разделяют локальные тесты и испытания на устройстве.
+- [Матрица совместимости](docs/direction/BACKEND_SUPPORT.md) описывает
+  поддерживаемые профили. Основной клиент использует Xray-core 26.11.9
+  (D-24, D-25) и встроенные геоданные (D-27).
+- [Единый локальный движок](docs/direction/LOCAL_DPI_ENGINE.md)
+  для VpnService и ROOT проходит отдельную физическую приёмку A8.
 
 ## Прогресс
 
@@ -44,9 +44,9 @@ RC6 остаётся эталоном для физических испытан
 | 6 | Linux: оболочка для ПК с туннелем TUN (D-74) | в работе | 3 из 4 |
 | 7 | Windows: оболочка для ПК с туннелем Wintun (D-97) | в работе | 3 из 4 |
 
-- **Решения** (`docs/direction/DECISIONS.md`): принято 200, из них частично или полностью заменено 10; отложенных вопросов — 9.
-- **Задачи и долги** (`TODO.md`): открыто 104: b1–B5 и выпуск 0.9.1 — 2, проверка медиаконтента Zapret2 VpnService (D-119) — 10, следующее (этап 2) — 3, подписки Remnawave (цель автора) — 2, анализатор соединений (D-106) — 1, linux — этап 6 (D-74) — 20, windows — этап 7 (D-97) — 5, на устройстве — 60, исследования — 1.
-- **Аудиты:** `docs/audits/INITIAL_ARCHITECTURE_AUDIT.md` (4 октября 2026); `docs/audits/S1_INTEGRATION_0_9_2.md` (12 декабря 2026); `docs/audits/SECURITY_REVIEW_0.7.48.md` (31 октября 2026); `docs/audits/SECURITY_STABILITY_AUDIT_0.5.0.md` (6 октября 2026).
+- **Решения** (`docs/direction/DECISIONS.md`): принято 201, из них частично или полностью заменено 10; отложенных вопросов — 9.
+- **Задачи и долги** (`TODO.md`): открыто 113: отложено до RC3 — 4, b1–B5 и стабилизация 0.9.2 — 2, проверка медиаконтента Zapret2 VpnService (D-119) — 10, следующее (этап 2) — 3, подписки Remnawave (цель автора) — 2, анализатор соединений (D-106) — 1, linux — этап 6 (D-74) — 20, windows — этап 7 (D-97) — 5, на устройстве — 60, после 0.9.2 — 5, исследования — 1.
+- **Аудиты:** `docs/audits/INITIAL_ARCHITECTURE_AUDIT.md` (4 октября 2026); `docs/audits/MODULARITY_2026-12-13.md` (13 декабря 2026); `docs/audits/S1_INTEGRATION_0_9_2.md` (12 декабря 2026); `docs/audits/SECURITY_REVIEW_0.7.48.md` (31 октября 2026); `docs/audits/SECURITY_STABILITY_AUDIT_0.5.0.md` (6 октября 2026).
 <!-- progress:end -->
 
 ## Чем DPpass отличается
@@ -149,22 +149,22 @@ cli/build/install/dppass-cli/bin/dppass-cli connect tests/data/configs/valid-mul
 
 | Что | Где |
 |---|---|
-| Решения (D-NN) и отложенные вопросы | `docs/direction/DECISIONS.md` |
-| План по этапам | `docs/direction/ROADMAP/README.md` |
-| Рамки и правила исследований | `docs/direction/RESEARCH_SCOPE.md` |
-| Исследования (датированные факты) | `docs/research/` |
-| Архитектура | `docs/ARCHITECTURE.md` |
-| Формат конфигурации | `docs/CONFIG_FORMAT.md` |
-| Модель безопасности | `docs/SECURITY_MODEL.md` |
-| Тестирование | `docs/TESTING.md` |
-| Бюджет производительности | `docs/PERFORMANCE_BUDGET.md` |
-| Процесс, проверки, зависимости | `docs/PROCESS.md` |
-| Лицензии и происхождение | `docs/legal/THIRD_PARTY_MATRIX.md`, `docs/PROVENANCE.md` |
-| Аудиты | `docs/audits/` |
-| Текущие задачи и долги | `TODO.md` |
+| Решения (D-NN) и отложенные вопросы | [`docs/direction/DECISIONS.md`](docs/direction/DECISIONS.md) |
+| План по этапам | [`docs/direction/ROADMAP/README.md`](docs/direction/ROADMAP/README.md) |
+| Рамки и правила исследований | [`docs/direction/RESEARCH_SCOPE.md`](docs/direction/RESEARCH_SCOPE.md) |
+| Исследования (датированные факты) | [`docs/research/`](docs/research/) |
+| Архитектура | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
+| Формат конфигурации | [`docs/CONFIG_FORMAT.md`](docs/CONFIG_FORMAT.md) |
+| Модель безопасности | [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) |
+| Тестирование | [`docs/TESTING.md`](docs/TESTING.md) |
+| Бюджет производительности | [`docs/PERFORMANCE_BUDGET.md`](docs/PERFORMANCE_BUDGET.md) |
+| Процесс, проверки, зависимости | [`docs/PROCESS.md`](docs/PROCESS.md) |
+| Лицензии и происхождение | [`docs/legal/THIRD_PARTY_MATRIX.md`](docs/legal/THIRD_PARTY_MATRIX.md), [`docs/PROVENANCE.md`](docs/PROVENANCE.md) |
+| Аудиты | [`docs/audits/`](docs/audits/) |
+| Текущие задачи и долги | [`TODO.md`](TODO.md) |
 
 Правила для всех, кто меняет код и документы, — людей и ИИ-ассистентов:
-`CLAUDE.md`.
+[`CLAUDE.md`](CLAUDE.md).
 
 ## Лицензия
 

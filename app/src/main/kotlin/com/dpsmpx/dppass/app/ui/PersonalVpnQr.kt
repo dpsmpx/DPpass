@@ -17,7 +17,12 @@ internal object PersonalVpnQr {
     fun pixels(text: String): IntArray {
         require(text.length in 1..2048)
         val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, SIZE, SIZE, mapOf(EncodeHintType.MARGIN to 4))
-        return IntArray(SIZE * SIZE) { i -> if (matrix[i % SIZE, i / SIZE]) 0xff000000.toInt() else 0xffffffff.toInt() }
+        val pixels = IntArray(SIZE * SIZE)
+        for (y in 0 until SIZE) {
+            val row = y * SIZE
+            for (x in 0 until SIZE) pixels[row + x] = if (matrix[x, y]) 0xff000000.toInt() else 0xffffffff.toInt()
+        }
+        return pixels
     }
 
     /** Payload is only copied on explicit action, with sensitive clipboard flag.

@@ -1,9 +1,10 @@
 """Allow only an RC test build from the exact integration PR tested by Actions."""
-import json
 import os
 import re
 import subprocess
 from pathlib import Path
+
+from github_read import api as read_api
 
 REPO = "dpsmpx/DPpass"
 BRANCH = "integration/dppass-debt-release-20261208"
@@ -17,7 +18,7 @@ JOBS = {"full-hostcheck", "go-regression", "portable-windows", "v2fly-android-ca
 
 
 def api(path):
-    return json.loads(subprocess.check_output(["gh", "api", f"repos/{REPO}/{path}"]))
+    return read_api(f"repos/{REPO}/{path}")
 
 
 def require(condition, reason):

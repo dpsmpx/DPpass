@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Не выдавать подписанный тестовый APK, который Android отвергнет как downgrade.
 
-Сверяем versionCode исходников с последним публичным Android alpha-релизом.
-В GitHub Actions gh использует предоставленный токен только для чтения API.
+Сверяем versionCode исходников с последним публичным Android-релизом.
+В GitHub Actions проверка использует предоставленный токен только для чтения API.
 """
 import base64
-import json
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
+
+from github_read import api
 
 ROOT = Path(__file__).resolve().parents[2]
 GRADLE = "app/build.gradle.kts"
@@ -33,11 +33,6 @@ def version_code(source: str) -> int:
     if not match:
         raise ValueError("Не найден буквальный versionCode в app/build.gradle.kts")
     return int(match.group(1))
-
-
-def api(path: str):
-    output = subprocess.check_output(["gh", "api", path], text=True)
-    return json.loads(output)
 
 
 def latest_published_alpha(repo: str):
@@ -75,6 +70,6 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ValueError, KeyError, subprocess.CalledProcessError) as e:
+    except (ValueError, KeyError) as e:
         print(f"✗ проверка версии: {e}")
         sys.exit(1)

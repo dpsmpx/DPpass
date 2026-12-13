@@ -23,7 +23,12 @@ internal object RelayBundleQr {
             QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, SIZE, SIZE, mapOf(EncodeHintType.MARGIN to 4))
         } catch (_: Exception) { return null }
         return BufferedImage(SIZE, SIZE, BufferedImage.TYPE_INT_RGB).apply {
-            for (y in 0 until SIZE) for (x in 0 until SIZE) setRGB(x, y, if (matrix[x, y]) 0 else 0xffffff)
+            val row = IntArray(SIZE)
+            for (y in 0 until SIZE) {
+                for (x in 0 until SIZE) row[x] = if (matrix[x, y]) 0 else 0xffffff
+                // TYPE_INT_RGB хранит 0xRRGGBB напрямую, без преобразования цвета каждого пикселя.
+                raster.setDataElements(0, y, SIZE, 1, row)
+            }
         }
     }
 
