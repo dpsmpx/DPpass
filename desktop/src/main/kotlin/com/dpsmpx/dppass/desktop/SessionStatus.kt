@@ -17,6 +17,16 @@ sealed interface SessionStatus {
 
     data class Failed(val reason: Diagnostic) : SessionStatus
 
+    /** Наличие TUN само по себе не подтверждает блокировку трафика. */
+    enum class CleanupRequired(val message: String) : SessionStatus {
+        RETRY_STOP("Ядро не подтвердило остановку. Прокси или раздача могут работать. Нажмите кнопку ещё раз для остановки."),
+        RESTART_ENGINE("Состояние ядра неизвестно. Прокси или раздача могут работать. Полностью завершите DPpass и запустите снова."),
+        RESTART_TUNNEL("Не удалось подтвердить закрытие туннеля. Полностью завершите DPpass и запустите снова."),
+        ;
+
+        val restartRequired: Boolean get() = this != RETRY_STOP
+    }
+
     /**
      * Туннель стоит, а соединения нет (D-115): сеть пропала, идёт восстановление
      * или сервер не отвечает. Весь трафик заблокирован до восстановления или

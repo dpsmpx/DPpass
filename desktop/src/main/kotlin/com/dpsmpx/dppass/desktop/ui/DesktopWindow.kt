@@ -142,7 +142,7 @@ class DesktopWindow(
                 relaysPanel?.render()
                 servers.refresh()
                 // Подключение или его отказ мог сменить «последний удачный» и паузы серверов (D-15).
-                if (s is SessionStatus.Failed) log.reload()
+                if (s is SessionStatus.Failed || s is SessionStatus.CleanupRequired) log.reload()
             }
         }
         frame.isVisible = true

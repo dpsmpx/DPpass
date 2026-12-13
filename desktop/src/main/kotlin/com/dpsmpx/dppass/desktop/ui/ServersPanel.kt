@@ -93,12 +93,12 @@ class ServersPanel(
         if (keep in 0 until model.size()) list.selectedIndex = keep
         note.text = when {
             profiles.isEmpty() -> "Серверов нет: добавьте подписку или импортируйте ссылки из буфера обмена."
-            s is SessionStatus.Connected || s is SessionStatus.Connecting || s is SessionStatus.Blocked ->
+            s !is SessionStatus.Disconnected && s !is SessionStatus.Failed ->
                 "Задержка мерится без туннеля: отключитесь, чтобы проверить."
             else -> "Двойной щелчок или «Подключаться к выбранному» — этот сервер будет первым при подключении."
         }
-        measureButton.isEnabled = profiles.isNotEmpty() && measuring?.isActive != true && s !is SessionStatus.Connected &&
-            s !is SessionStatus.Connecting && s !is SessionStatus.Blocked
+        measureButton.isEnabled = profiles.isNotEmpty() && measuring?.isActive != true &&
+            (s is SessionStatus.Disconnected || s is SessionStatus.Failed)
     }
 
     /** Выбор сервера — и отказ от устройства раздачи (D-55, D-85): через него подключён — переподключение к серверам. */

@@ -157,11 +157,17 @@ object SelfCheck {
                 // Метка — тем же вызовом моста, что у сокетов ядра: на fd не сокета — отказ (ENOTSOCK).
                 report["mark_tun_fd"] = Json.num(platform.markSocket(t.value.fd, LinuxRoutes.MARK).toLong())
                 report["engine"] = engine(DesktopPaths(install, install), t.value)
-                t.value.close()
+                val closed = try {
+                    t.value.close()
+                    true
+                } catch (_: IllegalStateException) {
+                    false
+                }
+                report["closed"] = Json.bool(closed)
                 report["rules4_after"] = ip(listOf("-4", "rule", "show"))
                 report["rules6_after"] = ip(listOf("-6", "rule", "show"))
                 report["link_after"] = ip(listOf("link", "show", "dev", LinuxRoutes.DEVICE))
-                true
+                closed
             }
         }
         report["log"] = Json.strings(sink.snapshot().map { it.render() })

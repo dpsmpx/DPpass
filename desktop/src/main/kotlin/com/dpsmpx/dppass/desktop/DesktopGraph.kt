@@ -37,7 +37,7 @@ import java.io.File
 class DesktopGraph(
     val core: DPpassCore,
     val engine: XrayProxyEngine,
-    /** Мост ядра — для остановки при выходе без корутин (`Runtime.addShutdownHook`). */
+    /** Мост для сведений о версии. Остановкой распоряжается владелец сессии. */
     val runtime: XrayRuntime?,
     /** Система ПК (D-74, D-97): можно ли поднять туннель, какая сеть. */
     val host: DesktopHost,
