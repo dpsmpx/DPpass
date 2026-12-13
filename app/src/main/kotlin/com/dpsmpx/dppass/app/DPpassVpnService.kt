@@ -672,6 +672,7 @@ class DPpassVpnService : VpnService() {
                             TunnelStatus.Connected(
                                 connected.profileId, getString(R.string.personal_vpn_client_direct_active),
                                 graph.core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
+                                path = TunnelStatus.Path.PERSONAL_DIRECT,
                             ),
                         )
                     }
@@ -991,6 +992,7 @@ class DPpassVpnService : VpnService() {
                         TunnelStatus.Connected(
                             connected.profileId, getString(R.string.personal_vpn_client_direct_active),
                             graph.core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
+                            path = TunnelStatus.Path.PERSONAL_DIRECT,
                         ),
                     )
                 }
@@ -1156,6 +1158,7 @@ class DPpassVpnService : VpnService() {
                             TunnelStatus.Connected(
                                 connected.profileId, getString(R.string.personal_vpn_client_relay_active),
                                 graph.core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(),
+                                path = TunnelStatus.Path.PERSONAL_RELAY,
                             ),
                         )
                     }
@@ -1341,7 +1344,7 @@ class DPpassVpnService : VpnService() {
             }
             return
         }
-        progress(TunnelStatus.Connected(profile.id, profile.name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis()))
+        progress(TunnelStatus.Connected(profile.id, profile.name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(), path = TunnelStatus.Path.V2FLY))
         watchCandidate(lease, owner, underlying?.networkHandle)
     }
 
@@ -1718,7 +1721,12 @@ class DPpassVpnService : VpnService() {
                     val name = ir.profiles.firstOrNull { it.id == report.profileId }?.name ?: report.profileId.value
                     // Без VPN (D-95): адрес прокси — на экране подключения и в уведомлении.
                     TunnelState.localProxy(local)
-                    progress(TunnelStatus.Connected(report.profileId, name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis()))
+                    val path = when {
+                        local != null -> TunnelStatus.Path.XRAY_LOCAL_PROXY
+                        relay != null -> TunnelStatus.Path.XRAY_RELAY
+                        else -> TunnelStatus.Path.XRAY_TUN
+                    }
+                    progress(TunnelStatus.Connected(report.profileId, name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(), path = path))
                     // Режим сессии — до того, как колбэк сети может взять его заново (D-67).
                     sessionRegime = SessionNetworkRegime(serverAutoHandle, if (contradicted) null else regime)
                     watchNetwork(target?.network)

@@ -1,4 +1,4 @@
-"""Allow only a private RC1 build from the exact integration PR tested by Actions."""
+"""Allow only an RC test build from the exact integration PR tested by Actions."""
 import json
 import os
 import re
@@ -7,7 +7,7 @@ from pathlib import Path
 
 REPO = "dpsmpx/DPpass"
 BRANCH = "integration/dppass-debt-release-20261208"
-REF = "refs/heads/release/dppass-v0.9.2-rc1"
+REF = "refs/heads/release/dppass-v0.9.2-rc2"
 FULL = ".github/workflows/zapret2-auto-regression.yml"
 REQUIRED = {FULL} | {f".github/workflows/{name}.yml" for name in (
     "android-portable-model", "byedpi-quality", "desktop-subscription", "device-resources",
@@ -48,12 +48,17 @@ def verify(sha, tree, fetch=api):
     require(JOBS <= {j["name"] for j in jobs if j["conclusion"] == "success"}, "missing regression jobs")
 
 
+def verify_version(ref, gradle):
+    require(ref == REF, "unexpected signing branch")
+    require(re.findall(r'^\s*versionCode\s*=\s*(\d+)\s*$', gradle, re.M) == ["177"] and
+            re.findall(r'^\s*versionName\s*=\s*"([^"]+)"\s*$', gradle, re.M) == ["0.9.2-rc.2"],
+            "unexpected RC2 version")
+
+
 if __name__ == "__main__":
     sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     require(os.environ["GITHUB_REPOSITORY"] == REPO and os.environ["GITHUB_EVENT_NAME"] == "push" and
-            os.environ["GITHUB_REF"] == REF and os.environ["GITHUB_SHA"] == sha, "unexpected signing source")
-    gradle = Path("app/build.gradle.kts").read_text(encoding="utf-8")
-    require(re.search(r'^\s*versionCode\s*=\s*176\s*$', gradle, re.M) and
-            re.search(r'^\s*versionName\s*=\s*"0\.9\.2-rc\.1"\s*$', gradle, re.M), "unexpected RC1 version")
+            os.environ["GITHUB_SHA"] == sha, "unexpected signing source")
+    verify_version(os.environ["GITHUB_REF"], Path("app/build.gradle.kts").read_text(encoding="utf-8"))
     verify(sha, subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip())
-    print(f"Verified RC1 source and PR checks for {sha}")
+    print(f"Verified RC2 source and PR checks for {sha}")

@@ -2,7 +2,11 @@
 <resources>
     <string name="self_test_title">Device self-test</string>
     <string name="self_test_start">Run self-test</string>
-    <string name="self_test_note">Checks the app with sample data, then requests Google and YouTube over HTTPS via the current app route (up to 2 MiB of response bodies). Stay on this screen. The report replaces your clipboard contents. Share it manually.</string>
+    <string name="self_test_note">Checks sample data and, for an active Xray session, a transfer from speed.cloudflare.com (up to 128 KiB of response bodies). When disconnected, checks Google and YouTube via the app network (up to 2 MiB). Stay on this screen. The report replaces your clipboard contents. Share it manually.</string>
+    <string name="self_test_video">Include YouTube playback</string>
+    <string name="self_test_video_note">Additional data usage, including on mobile. Opens a muted YouTube web player for up to 75 seconds on this app’s route. Only while DPpass is disconnected.</string>
+    <string name="self_test_transfer">Testing a 64 KiB download through Xray…</string>
+    <string name="self_test_playback">Checking playback and seeking…</string>
     <string name="self_test_package">Checking the APK and resources…</string>
     <string name="self_test_engine">Checking routing, DPTS and Xray…</string>
     <string name="self_test_import">Importing a sample configuration…</string>

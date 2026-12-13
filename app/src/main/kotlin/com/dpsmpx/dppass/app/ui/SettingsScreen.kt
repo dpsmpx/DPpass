@@ -50,6 +50,7 @@ import kotlinx.coroutines.withContext
 class SettingsScreen(host: Host) : Screen(host) {
     private val body = Ui.column(context, 12)
     private var applying = false
+    private var withVideo = false
 
     override val view: View = scroll(
         Ui.column(context, 12).apply {
@@ -67,10 +68,25 @@ class SettingsScreen(host: Host) : Screen(host) {
         body.addView(
             Ui.card(context).apply {
                 addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.self_test_note)), Ui.matchWidth())
+                if (status == TunnelStatus.Idle) {
+                    addView(
+                        Ui.switchRow(
+                            context, null, context.getString(R.string.self_test_video),
+                            context.getString(R.string.self_test_video_note), withVideo,
+                        ) { withVideo = it },
+                        Ui.matchWidth(),
+                    )
+                } else {
+                    withVideo = false
+                }
                 addView(
                     Ui.button(context, R.string.self_test_start, Ui.Style.PRIMARY, R.drawable.ic_speed).apply {
                         isEnabled = core != null
-                        setOnClickListener { host.push(DeviceSelfTestScreen(host)) }
+                        setOnClickListener {
+                            val video = withVideo
+                            withVideo = false
+                            host.push(DeviceSelfTestScreen(host, video))
+                        }
                     },
                     Ui.matchWidth(),
                 )

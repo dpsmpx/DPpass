@@ -17,6 +17,7 @@ import com.dpsmpx.dppass.storage.PortableArchiveCipher
 import com.dpsmpx.dppass.subscriptions.PayloadDecoder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -25,7 +26,7 @@ import java.util.Base64
 
 /** D-197. Отчёт не принимает текст журнала, имена профилей, ответы сайтов и сообщения исключений. */
 internal object DeviceSelfTest {
-    enum class Phase { PACKAGE, ENGINE, IMPORT, ARCHIVE, NETWORK }
+    enum class Phase { PACKAGE, ENGINE, IMPORT, ARCHIVE, NETWORK, TRANSFER }
 
     private const val DOCUMENT = """{"format":"dppass.config","format_version":1,
         "profiles":[{"id":"probe","name":"Synthetic","server":"192.0.2.1","port":443,
@@ -57,16 +58,23 @@ internal object DeviceSelfTest {
             decode(input.replace("db8::1", "db8:192.0.2.1::1").toByteArray()) == null
     }
 
-    internal fun archive(): Boolean {
+    internal suspend fun archive(timing: (Long, Long) -> Unit = { _, _ -> }): Boolean {
         val password = "DPpass-test-only".toCharArray()
         val sample = DOCUMENT.toByteArray()
+        val start = Clock.MONOTONIC.nowMillis()
         try {
             val archive = PortableArchiveCipher.seal(sample, password).valueOrNull() ?: return false
-            val opened = PortableArchiveCipher.open(archive, password).valueOrNull() ?: return false
-            return try {
-                sample.contentEquals(opened)
+            try {
+                currentCoroutineContext().ensureActive()
+                val sealed = Clock.MONOTONIC.nowMillis()
+                val opened = PortableArchiveCipher.open(archive, password).valueOrNull() ?: return false
+                return try {
+                    timing(sealed - start, Clock.MONOTONIC.nowMillis() - sealed)
+                    sample.contentEquals(opened)
+                } finally {
+                    opened.fill(0)
+                }
             } finally {
-                opened.fill(0)
                 archive.fill(0)
             }
         } finally {
@@ -90,7 +98,12 @@ internal object DeviceSelfTest {
         return Observation(name, if (success) Result.PASS else Result.FAIL, "local", Clock.MONOTONIC.nowMillis() - start)
     }
 
-    suspend fun run(context: Context, graph: AppGraph.Graph, progress: suspend (Phase, Int) -> Unit): String = withContext(Dispatchers.IO) {
+    suspend fun run(
+        context: Context,
+        graph: AppGraph.Graph,
+        playback: (suspend (() -> Boolean) -> List<Observation>)?,
+        progress: suspend (Phase, Int) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
         val started = Clock.MONOTONIC.nowMillis()
         val initial = TunnelState.snapshot()
         val route = try {
@@ -101,6 +114,16 @@ internal object DeviceSelfTest {
         val rows = mutableListOf<Observation>()
         val job = currentCoroutineContext()
         progress(Phase.PACKAGE, 0)
+        val transfer = (initial.status as? TunnelStatus.Connected)
+            ?.takeIf(NetworkComparison::supportsTransfer)
+            ?.let { graph.engine.captureTransferProbe(it.profileId) }
+        val roundtrip = async(Dispatchers.Default) {
+            var timing = "local"
+            val row = checkRow("archive_roundtrip") {
+                archive { seal, open -> timing = "seal_ms=$seal open_ms=$open" }
+            }
+            row.copy(stage = timing)
+        }
         val info = context.applicationInfo
         val identity = DptsBuildIdentity.capture(File(info.sourceDir), info.splitSourceDirs?.size ?: 0, graph.appVersion) { job.ensureActive() }
         rows += checkRow("apk_read") { identity.baseDigest != null }
@@ -133,24 +156,37 @@ internal object DeviceSelfTest {
         progress(Phase.IMPORT, 0)
         rows += checkRow("wireguard_import") { wireGuard() }
         progress(Phase.ARCHIVE, 0)
-        rows += checkRow("archive_roundtrip") { archive() }
-        progress(Phase.NETWORK, 0)
+        rows += roundtrip.await()
         val network = try {
-            NetworkComparison.checkCurrentRoute(context, initial, route) { progress(Phase.NETWORK, it) }
+            NetworkComparison.checkCurrentRoute(context, initial, route, transfer, playback) {
+                progress(if (it == 0) Phase.TRANSFER else Phase.NETWORK, it)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             listOf(Observation("network", Result.FAIL, "unavailable"))
+        } catch (_: LinkageError) {
+            listOf(Observation("network", Result.FAIL, "native_unavailable"))
         }
         job.ensureActive()
         val current = TunnelState.snapshot()
         rows += if (initial.revision == current.revision) network else listOf(Observation("network", Result.SKIPPED, "route_changed"))
+        val scope = when {
+            rows.any { it.check == "xray_cloudflare" } -> "xray_outbound"
+            rows.any { it.check == "google_search" } -> if (route?.vpn == true) "android_app_vpn" else "android_app_default"
+            else -> "unverified"
+        }
+        val player = when {
+            playback == null -> "off"
+            rows.any { it.check == "youtube_web_start" && it.result != Result.SKIPPED } -> "webview"
+            else -> "skipped"
+        }
         buildString {
-            appendLine("DPpass self-test v1 | " + identity.version + " | " + variant + " | API " + Build.VERSION.SDK_INT)
+            appendLine("DPpass self-test v2 | " + identity.version + " | " + variant + " | API " + Build.VERSION.SDK_INT)
             appendLine("apk_sha256=" + (identity.baseDigest ?: "unknown"))
             appendLine("tunnel=" + state(initial.status) + " -> " + state(current.status) + " changed=" + (initial.revision != current.revision))
             appendLine("network=" + (route?.type ?: "unknown") + " app_vpn=" + (route?.vpn ?: "unknown"))
-            appendLine("scope=synthetic_local + Android_app_route_https playback=not_tested root_execution=not_tested")
+            appendLine("scope=$scope playback=$player root_execution=not_tested")
             rows.forEach { appendLine("${it.check} ${it.result} ${it.stage} ${it.elapsedMs}ms") }
             append(Result.entries.joinToString(" ") { result -> "$result=" + rows.count { it.result == result } })
             append(" elapsed_ms=" + (Clock.MONOTONIC.nowMillis() - started))
@@ -162,6 +198,6 @@ internal object DeviceSelfTest {
         TunnelStatus.Stopping -> "stopping"
         is TunnelStatus.Connecting -> "connecting"
         is TunnelStatus.Failed -> "failed_" + status.reason.code.name
-        is TunnelStatus.Connected -> "connected_" + (status.localBackend?.name ?: "unspecified")
+        is TunnelStatus.Connected -> "connected_" + (status.localBackend?.name ?: status.path.name).lowercase()
     }
 }

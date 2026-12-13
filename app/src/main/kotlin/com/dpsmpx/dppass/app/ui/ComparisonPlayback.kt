@@ -22,46 +22,47 @@ internal object ComparisonPlayback {
     private data class Snapshot(val state: Int, val time: Double, val duration: Double, val error: String)
 
     @SuppressLint("SetJavaScriptEnabled") // Fixed IFrame API document, no native JavaScript interface.
-    suspend fun measure(container: FrameLayout): List<Observation> {
+    suspend fun measure(container: FrameLayout, stable: () -> Boolean = { true }): List<Observation> {
         val started = Clock.MONOTONIC.nowMillis()
         fun row(check: String, result: Result, reason: String) = Observation(check, result, reason, Clock.MONOTONIC.nowMillis() - started)
+        if (!stable()) return listOf(row("youtube_web_start", Result.SKIPPED, "route_changed"))
         val web = try {
             WebView(container.context)
         } catch (_: RuntimeException) {
             return listOf(row("youtube_web_start", Result.SKIPPED, "webview_unavailable"))
         }
         var rendererGone = false
-        web.settings.apply {
-            javaScriptEnabled = true
-            mediaPlaybackRequiresUserGesture = false
-            allowFileAccess = false
-            allowContentAccess = false
-        }
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
-        web.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = request.isForMainFrame
-
-            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                rendererGone = true
-                container.removeView(view)
-                view.destroy()
-                return true
-            }
-        }
-        container.visibility = View.VISIBLE
-        container.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, Ui.dp(container.context, 230)))
-        val results = ArrayList<Observation>(3)
         try {
+            web.settings.apply {
+                javaScriptEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                allowFileAccess = false
+                allowContentAccess = false
+            }
+            CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
+            web.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = request.isForMainFrame
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    rendererGone = true
+                    container.removeView(view)
+                    view.destroy()
+                    return true
+                }
+            }
+            container.visibility = View.VISIBLE
+            container.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, Ui.dp(container.context, 230)))
+            val results = ArrayList<Observation>(3)
             web.loadDataWithBaseURL("https://www.youtube.com/", PAGE, "text/html", "UTF-8", null)
             suspend fun until(timeout: Long, condition: (Snapshot) -> Boolean): Snapshot? = withTimeoutOrNull(timeout) {
                 var previous: Snapshot? = null
-                while (!rendererGone) {
+                while (!rendererGone && stable()) {
                     val state = web.snapshot()
                     if (state != null && (state.error.isNotEmpty() || condition(state))) return@withTimeoutOrNull state
                     previous = state
                     delay(450)
                 }
-                previous?.copy(error = "renderer_gone")
+                previous?.copy(error = if (rendererGone) "renderer_gone" else "route_changed")
             }
 
             val first = until(23_000) { it.state == 1 && it.time > 0.3 }
@@ -87,13 +88,14 @@ internal object ComparisonPlayback {
                 "youtube_web_30s", if (passed) Result.PASS else Result.INCONCLUSIVE,
                 if (passed) "playhead_advanced_30s" else continuous?.error?.takeIf(String::isNotEmpty) ?: "continuous_playback_unconfirmed",
             )
-            if (rendererGone) return results
+            if (rendererGone || !stable()) return results
             val beforeSeek = web.snapshot()
             val target = if (beforeSeek != null && beforeSeek.time >= 17) 8 else 35
             if (beforeSeek == null || beforeSeek.duration <= target + 3 || kotlin.math.abs(beforeSeek.time - target) < 8) {
                 results += row("youtube_web_seek", Result.INCONCLUSIVE, "seek_target_unavailable")
                 return results
             }
+            if (rendererGone || !stable()) return results
             web.evaluateJavascript("if (window.player && player.seekTo) { player.seekTo($target, true); player.playVideo(); }") { }
             var sawSeek = false
             val seek = until(12_000) {
@@ -105,7 +107,6 @@ internal object ComparisonPlayback {
             return results
         } finally {
             if (!rendererGone) {
-                web.stopLoading()
                 container.removeView(web)
                 web.destroy()
             }
@@ -118,12 +119,19 @@ internal object ComparisonPlayback {
             evaluateJavascript("window.probe && window.probe()") { text ->
                 val result = runCatching {
                     val json = JSONObject(text)
-                    val error = json.optString("error").takeIf { it.matches(Regex("[a-z0-9_]{0,40}")) }.orEmpty()
+                    val error = safeError(json.optString("error"))
                     Snapshot(json.optInt("state", -1), json.optDouble("time", 0.0), json.optDouble("duration", 0.0), error)
                 }.getOrNull()
                 if (continuation.isActive) continuation.resume(result)
             }
         }
+    }
+
+    internal fun safeError(value: String): String = when (value) {
+        "", "player_script_unavailable", "autoplay_blocked", "player_error_2", "player_error_5",
+        "player_error_100", "player_error_101", "player_error_150", "player_error_153",
+        -> value
+        else -> "player_error_unknown"
     }
 
     private const val PAGE = """

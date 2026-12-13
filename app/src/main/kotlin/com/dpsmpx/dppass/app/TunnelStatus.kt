@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * переходы проверяются на хосте.
  */
 sealed interface TunnelStatus {
+    enum class Path { XRAY_TUN, XRAY_RELAY, XRAY_LOCAL_PROXY, PERSONAL_DIRECT, PERSONAL_RELAY, V2FLY, UNKNOWN }
+
     /** Туннеля нет и не было отказа с прошлого запуска. */
     data object Idle : TunnelStatus
 
@@ -30,6 +32,7 @@ sealed interface TunnelStatus {
         val profileId: ProfileId, val profileName: String, val sinceMillis: Long, val sinceMonotonic: Long = 0,
         val localBackend: Zapret2Backend? = null,
         val rootSocketLifecycle: String? = null,
+        val path: Path = Path.UNKNOWN,
     ) : TunnelStatus
 
     data object Stopping : TunnelStatus

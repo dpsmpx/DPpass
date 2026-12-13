@@ -138,8 +138,12 @@ private class FakeRuntime : XrayRuntime {
 
     var speedAnswer = SpeedProbeResult(DnsProbeOutcome.OK, listOf(40_000, 50_000, 44_000), 1_000_000, 500_000, "")
 
-    override fun speedTest(target: String, pings: Int, maxBytes: Long, maxTimeMillis: Int, timeoutMillis: Int): SpeedProbeResult =
-        if (running) speedAnswer else SpeedProbeResult(DnsProbeOutcome.NOT_RUNNING, emptyList(), 0, 0, "ядро не запущено")
+    val measurements = mutableListOf<String>()
+
+    override fun speedTest(target: String, pings: Int, maxBytes: Long, maxTimeMillis: Int, timeoutMillis: Int): SpeedProbeResult {
+        measurements += "$target $pings $maxBytes $maxTimeMillis $timeoutMillis"
+        return if (running) speedAnswer else SpeedProbeResult(DnsProbeOutcome.NOT_RUNNING, emptyList(), 0, 0, "ядро не запущено")
+    }
 
     /** Набор геоданных моста: вид и код → значения, которые в него попадают. */
     var geodata: Map<Pair<GeoKind, String>, Set<String>> = emptyMap()
@@ -170,6 +174,28 @@ class XrayProxyEngineTest {
     private val ir = ConfigLoader().load(File(System.getProperty("dppass.repoRoot"), "tests/data/configs/valid-minimal.json").readText())
         .valueOrNull()!!.ir
     private val compiled: CompiledConfig = XrayCompiler().compile(ir, CompilePlan(ir.profiles[0].id, withTun = true)).valueOrNull()!!
+
+    @Test
+    fun transferProbeRequiresExactLiveOwnerAndFullPayload() = runBlocking {
+        val rt = FakeRuntime()
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        assertNull(engine.captureTransferProbe(compiled.profileId))
+        val session = engine.start(compiled, null).valueOrNull()!!
+        assertNull(engine.captureTransferProbe(ProfileId("different")))
+        val probe = engine.captureTransferProbe(compiled.profileId)!!
+        rt.speedAnswer = SpeedProbeResult(DnsProbeOutcome.OK, listOf(50), 65536, 100, "")
+        assertEquals(DnsProbeOutcome.OK, probe.measure())
+        assertEquals("https://speed.cloudflare.com/__down 1 65536 4000 8000", rt.measurements.single())
+        rt.speedAnswer = SpeedProbeResult(DnsProbeOutcome.OK, listOf(50), 1024, 100, "")
+        assertEquals(DnsProbeOutcome.BAD_ANSWER, probe.measure())
+        rt.speedAnswer = SpeedProbeResult(DnsProbeOutcome.TLS, emptyList(), 0, 0, "private")
+        assertEquals(DnsProbeOutcome.TLS, probe.measure())
+        session.stop()
+        val replacement = engine.start(compiled, null).valueOrNull()!!
+        assertNull(probe.measure())
+        assertEquals(3, rt.measurements.size)
+        replacement.stop()
+    }
 
     @Test
     fun validateAcceptsAndRefusesForeignConfig() = runBlocking {

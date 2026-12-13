@@ -2,7 +2,11 @@
 <resources>
     <string name="self_test_title">Автотест устройства</string>
     <string name="self_test_start">Запустить автотест</string>
-    <string name="self_test_note">Проверка на тестовых данных и запросы к Google и YouTube по HTTPS через текущую сеть приложения (до 2 МиБ содержимого ответов). Оставайтесь на экране. Отчёт заменит содержимое буфера обмена. Отправить его можно вручную.</string>
+    <string name="self_test_note">Проверка на тестовых данных. При активной сессии Xray проверяем передачу со speed.cloudflare.com (до 128 КиБ содержимого ответов). Без подключения проверяем Google и YouTube через сеть приложения (до 2 МиБ). Оставайтесь на экране. Отчёт заменит содержимое буфера обмена. Отправка вручную.</string>
+    <string name="self_test_video">Проверить воспроизведение YouTube</string>
+    <string name="self_test_video_note">Дополнительный трафик, в том числе мобильный. Откроется веб-плеер без звука на срок до 75 секунд через сеть приложения. Доступно, когда в этом приложении нет подключения.</string>
+    <string name="self_test_transfer">Проверяем загрузку 64 КиБ через Xray…</string>
+    <string name="self_test_playback">Проверяем воспроизведение и перемотку…</string>
     <string name="self_test_package">Проверяем APK и ресурсы…</string>
     <string name="self_test_engine">Проверяем маршрутизацию, DPTS и Xray…</string>
     <string name="self_test_import">Проверяем импорт тестовой конфигурации…</string>

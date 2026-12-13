@@ -11,7 +11,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DeviceSelfTestTest {
-    @Test fun syntheticInputsWorkWithoutUserData() {
+    @Test fun syntheticInputsWorkWithoutUserData() = runBlocking {
         assertTrue(DeviceSelfTest.routing())
         assertNotNull(DeviceSelfTest.compiledProbe())
         assertTrue(DeviceSelfTest.wireGuard())

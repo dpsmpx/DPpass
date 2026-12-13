@@ -423,6 +423,35 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         return XraySpeed.report(rt.speedTest(XraySpeed.TARGET, XraySpeed.PINGS, XraySpeed.MAX_BYTES, XraySpeed.MAX_TIME_MILLIS, XraySpeed.TIMEOUT_MILLIS))
     }
 
+    /** D-198. Capture this exact engine owner, including across reconnects to the same profile.
+     * As for probeSessionHealth, do not allow a replacement during the bounded JNI call.
+     * Only the fixed D-61 destination is admitted. No native text crosses this boundary. */
+    fun captureTransferProbe(profile: ProfileId): TransferProbe? = synchronized(lock) {
+        val owner = current ?: return@synchronized null
+        if (owner.compiled.profileId != profile || owner.state() != EngineState.RUNNING || owner.personal) return@synchronized null
+        val rt = runtime.valueOrNull() ?: return@synchronized null
+        TransferProbe {
+            synchronized(lock) {
+                if (current !== owner || owner.state() != EngineState.RUNNING) {
+                    null
+                } else {
+                    val bytes = 64L * 1024
+                    val result = rt.speedTest(XraySpeed.TARGET, 1, bytes, 4_000, 8_000)
+                    when {
+                        current !== owner || owner.state() != EngineState.RUNNING -> null
+                        result.outcome != DnsProbeOutcome.OK -> result.outcome
+                        result.pingMicros.size != 1 || result.receivedBytes != bytes -> DnsProbeOutcome.BAD_ANSWER
+                        else -> DnsProbeOutcome.OK
+                    }
+                }
+            }
+        }
+    }
+
+    fun interface TransferProbe {
+        fun measure(): DnsProbeOutcome?
+    }
+
     /**
      * Объяснение решения (D-09) на наборе геоданных ядра ([XrayGeoResolver],
      * D-27). Ядро не запускается и не трогается; запущенному не мешает.
@@ -477,7 +506,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         private val rt: XrayRuntime,
         private var confirmedFirewall: ServiceFirewallApplied?,
         private val probeToken: Long,
-        private val personal: Boolean = false,
+        val personal: Boolean = false,
         private val canStop: Boolean = true,
         initialState: EngineState = EngineState.RUNNING,
     ) : EngineSession, NewFlowFirewallSession, ServiceProbeEngineSession, ServiceRouteEngineSession, PersonalVpnCleanupEvidence {

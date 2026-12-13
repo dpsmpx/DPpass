@@ -3,10 +3,20 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import check_rc1_ci as ci
+import check_rc_ci as ci
 
 
-class Rc1Test(unittest.TestCase):
+class RcTest(unittest.TestCase):
+    def test_only_exact_candidate_version_on_its_branch(self):
+        gradle = 'versionCode = 177\nversionName = "0.9.2-rc.2"'
+        ci.verify_version("refs/heads/release/dppass-v0.9.2-rc2", gradle)
+        for ref, source in [(ci.REF, gradle.replace("177", "176")),
+                            (ci.REF, gradle.replace("-rc.2", "")),
+                            (ci.REF, gradle + "\nversionCode = 178"),
+                            ("refs/heads/main", gradle)]:
+            with self.assertRaises(ValueError):
+                ci.verify_version(ref, source)
+
     def setUp(self):
         self.pr = dict(state="open", base=dict(ref="main", sha="base"),
                        head=dict(ref=ci.BRANCH, repo=dict(full_name=ci.REPO), sha="head"), merge_commit_sha="merge")

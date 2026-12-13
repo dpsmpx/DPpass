@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.app.ui
 
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.ProgressBar
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.DeviceSelfTest
@@ -10,11 +11,12 @@ import com.dpsmpx.dppass.app.TunnelStatus
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-internal class DeviceSelfTestScreen(host: Host) : SubScreen(host, R.string.self_test_title) {
+internal class DeviceSelfTestScreen(host: Host, private val withVideo: Boolean) : SubScreen(host, R.string.self_test_title) {
     private val message = Ui.text(context, R.style.Text_DPpass_Secondary).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    private val bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 8 }
+    private val bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = if (withVideo) 9 else 8 }
+    private val player = FrameLayout(context).apply { visibility = View.GONE }
     private val output = Ui.text(context, R.style.Text_DPpass_Secondary).apply { setTextIsSelectable(true) }
     private val copy = Ui.button(context, R.string.self_test_copy, Ui.Style.TONAL)
     private val retry = Ui.button(context, R.string.self_test_retry, Ui.Style.PRIMARY)
@@ -27,6 +29,7 @@ internal class DeviceSelfTestScreen(host: Host) : SubScreen(host, R.string.self_
         addView(message, Ui.matchWidth())
         addView(bar, Ui.matchWidth())
         addView(stop, Ui.matchWidth())
+        addView(player, Ui.matchWidth())
         addView(copy, Ui.matchWidth())
         addView(retry, Ui.matchWidth())
         addView(output, Ui.matchWidth())
@@ -70,15 +73,19 @@ internal class DeviceSelfTestScreen(host: Host) : SubScreen(host, R.string.self_
             output.text = null
             bar.progress = 0
             message.setText(R.string.self_test_package)
-            val report = DeviceSelfTest.run(context.applicationContext, graph) { phase, index ->
+            val report = DeviceSelfTest.run(context.applicationContext, graph, if (withVideo) ::play else null) { phase, index ->
                 withContext(MainThread) {
-                    bar.progress = phase.ordinal + (index - 1).coerceAtLeast(0)
+                    bar.progress = when (phase) {
+                        Phase.TRANSFER -> 4
+                        else -> phase.ordinal + (index - 1).coerceAtLeast(0)
+                    }
                     message.text = when (phase) {
                         Phase.PACKAGE -> context.getString(R.string.self_test_package)
                         Phase.ENGINE -> context.getString(R.string.self_test_engine)
                         Phase.IMPORT -> context.getString(R.string.self_test_import)
                         Phase.ARCHIVE -> context.getString(R.string.self_test_archive)
-                        Phase.NETWORK -> context.getString(R.string.self_test_network, index.coerceAtLeast(1))
+                        Phase.NETWORK -> context.getString(R.string.self_test_network, index)
+                        Phase.TRANSFER -> context.getString(R.string.self_test_transfer)
                     }
                 }
             }
@@ -89,6 +96,12 @@ internal class DeviceSelfTestScreen(host: Host) : SubScreen(host, R.string.self_
                 copyResult()
             }
         }
+    }
+
+    private suspend fun play(stable: () -> Boolean) = withContext(MainThread) {
+        bar.progress = 8
+        message.setText(R.string.self_test_playback)
+        ComparisonPlayback.measure(player, stable)
     }
 
     private fun copyResult() {
