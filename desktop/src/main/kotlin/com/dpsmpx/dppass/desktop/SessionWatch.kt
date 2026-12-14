@@ -12,6 +12,10 @@ import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe
 import com.dpsmpx.dppass.network.NetworkAssessment
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 
 /**
  * Наблюдатель сеанса на ПК (D-78, к D-44 и D-58) — как у сервиса туннеля
@@ -52,6 +56,8 @@ class SessionWatch(
     private val networkUp: () -> Boolean = { true },
     /** Observed route generation; relay sessions retain their independent context. */
     private val networkGeneration: () -> Long = { 0L },
+    /** Exact engine/session owner; a completed native probe can outlive Stop. */
+    private val ownsSession: () -> Boolean = { true },
 ) {
     /** Чем кончилось наблюдение. */
     sealed interface End {
@@ -69,7 +75,11 @@ class SessionWatch(
     private var appliedGeneration: Long? = null
 
     /** Одна проба. null — держаться; иначе деградация подтверждена, и ядро решило, что делать. */
-    fun step(): Degradation? {
+    fun step(): Degradation? = step { true }
+
+    private fun step(running: () -> Boolean): Degradation? {
+        fun current() = running() && ownsSession()
+        if (!current()) return null
         if (quiet()) {
             core.log.info("adaptive_probe_skipped", "profile" to Safe(profileId.value), "reason" to Safe("measurement"))
             return null
@@ -91,10 +101,15 @@ class SessionWatch(
             applied = beforeRegime
             appliedGeneration = generation
         }
+        if (!current()) return null
         val started = monotonic()
         val result = probe()
         val elapsed = (monotonic() - started).coerceAtLeast(1)
         val failed = result is Outcome.Failure
+        if (!current()) {
+            core.log.info("adaptive_probe_discarded", "profile" to Safe(profileId.value), "ok" to !failed, "reason" to Safe("session_retired"))
+            return null
+        }
         // Сеть пропала, пока шла проба: исход — не про сервер, в модель и журнал здоровья не идёт (D-115).
         if (!networkUp()) {
             core.log.info("adaptive_probe_discarded", "profile" to Safe(profileId.value), "ok" to !failed, "reason" to Safe("network_down"))
@@ -113,6 +128,7 @@ class SessionWatch(
             )
             return null
         }
+        if (!current()) return null
         val stalled = failed && result.errors.any { it.code == DiagCode.PAYLOAD_STALLED }
         val decision = supervisor.onObservation(
             StabilityObservation(success = !failed, rttMillis = elapsed, stalled = stalled, timestampMillis = core.clock.nowMillis()),
@@ -134,7 +150,7 @@ class SessionWatch(
             )
         }
         if (++samples % PERSIST_EVERY_SAMPLES == 0 || decision == SessionSupervisor.Decision.RECONNECT) core.persistStability()
-        if (decision != SessionSupervisor.Decision.RECONNECT) return null
+        if (decision != SessionSupervisor.Decision.RECONNECT || !current()) return null
         core.log.warning("adaptive_reconnect", "profile" to Safe(profileId.value))
         // Деградация подтверждена скачком задержки, без проваленной пробы — общая причина.
         val reason = lastFailure ?: Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "пробы через сервер раз за разом отвечают с перебоями")
@@ -147,10 +163,17 @@ class SessionWatch(
      * Отмена — остановка сеанса.
      */
     suspend fun run(sleep: suspend (Long) -> Unit): End {
+        val context = currentCoroutineContext()
+        fun requireOwner() {
+            context.ensureActive()
+            if (!ownsSession()) throw CancellationException("session watch retired")
+        }
         var left = INTERVAL_MILLIS
         while (true) {
+            requireOwner()
             val nap = minOf(NETWORK_POLL_MILLIS, left)
             sleep(nap)
+            requireOwner()
             left -= nap
             if (!networkUp()) {
                 core.log.info("adaptive_network_lost", "profile" to Safe(profileId.value))
@@ -158,7 +181,9 @@ class SessionWatch(
             }
             if (left > 0) continue
             left = INTERVAL_MILLIS
-            step()?.let { return End.Degraded(it) }
+            val decision = step { context.isActive }
+            requireOwner()
+            if (decision != null) return End.Degraded(decision)
         }
     }
 

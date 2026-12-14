@@ -15,9 +15,12 @@ import com.dpsmpx.dppass.subscriptions.FetchedPayload
 import com.dpsmpx.dppass.subscriptions.SubscriptionFetcher
 import com.dpsmpx.dppass.subscriptions.SubscriptionRequest
 import com.dpsmpx.dppass.tunnel.PlatformTraits
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -35,6 +38,7 @@ class SessionWatchTest {
     private var quiet = false
     private var network = true
     private var generation = 1L
+    private var ownsSession = true
 
     private val first: ProfileId by lazy {
         runBlocking {
@@ -78,6 +82,7 @@ class SessionWatchTest {
             monotonic = { monotonic },
             networkUp = { network },
             networkGeneration = { generation },
+            ownsSession = { ownsSession },
         )
         return w to { n }
     }
@@ -225,6 +230,76 @@ class SessionWatchTest {
                     it.fields["reason"] == "network_changed" && it.fields["ok"] == "true"
             },
         )
+    }
+
+    @Test
+    fun retiredOwnerCannotStartProbe() {
+        val (w, probes) = watch { true }
+        ownsSession = false
+        assertNull(until(w, 10))
+        assertEquals(0, probes())
+    }
+
+    @Test
+    fun retiredOwnerFailureDoesNotTrainOrTriggerRecovery() {
+        val (w, probes) = watch {
+            ownsSession = false
+            true
+        }
+        assertNull(until(w, 20))
+        assertEquals(1, probes())
+        val events = (core.logSink as LogHistory).snapshot()
+        assertTrue(events.none { it.event == "adaptive_probe_failed" || it.event == "adaptive_reconnect" })
+        assertTrue(events.any { it.event == "adaptive_probe_discarded" && it.fields["reason"] == "session_retired" })
+        assertNull(core.health.of(first).lastFailure)
+    }
+
+    @Test
+    fun retiredOwnerSuccessIsDiscardedToo() {
+        val (w, probes) = watch {
+            ownsSession = false
+            false
+        }
+        assertNull(until(w, 4))
+        assertEquals(1, probes())
+        assertTrue(
+            (core.logSink as LogHistory).snapshot().any {
+                it.event == "adaptive_probe_discarded" && it.fields["reason"] == "session_retired" && it.fields["ok"] == "true"
+            },
+        )
+    }
+
+    @Test
+    fun retirementDuringSleepDoesNotReportNetworkLoss() = runBlocking {
+        val (w, probes) = watch { true }
+        assertFailsWith<CancellationException> {
+            w.run {
+                ownsSession = false
+                network = false
+            }
+        }
+        assertEquals(0, probes())
+        assertTrue((core.logSink as LogHistory).snapshot().none { it.event == "adaptive_network_lost" })
+    }
+
+    @Test
+    fun cancellationDuringNativeProbeDiscardsFailureEvenWithSameOwner() = runBlocking {
+        var cancelProbe = {}
+        val (w, probes) = watch {
+            cancelProbe()
+            true
+        }
+        val job = launch { w.run {} }
+        cancelProbe = { job.cancel() }
+        job.join()
+        assertEquals(1, probes())
+        assertTrue(job.isCancelled)
+        assertTrue(
+            (core.logSink as LogHistory).snapshot().none {
+                it.event == "adaptive_probe_failed" || it.event == "adaptive_reconnect"
+            },
+        )
+        assertNull(core.health.of(first).lastFailure)
     }
 
     @Test

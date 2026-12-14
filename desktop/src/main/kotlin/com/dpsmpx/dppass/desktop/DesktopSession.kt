@@ -687,6 +687,8 @@ class DesktopSession(
 
     /** Наблюдатель сеанса (D-78): пробы через сервер; пропажа сети и подтверждённый сбой — [onWatch]. */
     private fun startWatch(ctx: Current) {
+        val owner = session ?: return
+        fun ownsSession() = !disconnectRequested.get() && on && current === ctx && session === owner
         val w = SessionWatch(
             graph.core,
             ctx.profileId,
@@ -703,8 +705,12 @@ class DesktopSession(
             // Через устройство раздачи сеть своя (D-55): «сеть ПК пропала» к нему не относится.
             networkUp = if (ctx.viaRelay) ({ true }) else ::networkUp,
             networkGeneration = { if (ctx.viaRelay) 0L else graph.networkCheck.observeNetwork().generation },
+            ownsSession = ::ownsSession,
         )
-        watch = scope.launch { onWatch(ctx, withContext(Dispatchers.IO) { w.run { delay(it) } }) }
+        watch = scope.launch {
+            val end = withContext(Dispatchers.IO) { w.run { delay(it) } }
+            if (ownsSession()) onWatch(ctx, end)
+        }
     }
 
     private fun onWatch(ctx: Current, end: SessionWatch.End) {
