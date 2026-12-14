@@ -405,6 +405,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # Check generated documentation before downloading SDKs and dependencies.
+      # The full hostcheck repeats the same assertion on successful preflight.
+      - name: Check generated README before toolchain setup
+        run: python3 tools/hostcheck/readme_progress.py --check
       - id: full-java
         uses: actions/setup-java@v4
         with:
@@ -492,7 +496,7 @@ jobs:
           path: app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
           if-no-files-found: warn
       - name: Prepare reviewable Kotlin formatting patch after failed hostcheck
-        if: ${{ failure() && !cancelled() }}
+        if: ${{ failure() && !cancelled() && steps.full-check.outcome == 'failure' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -507,7 +511,7 @@ jobs:
           cat "$RUNNER_TEMP/ktlint-format.patch"
           echo 'DPPASS_KTLINT_PATCH_END'
       - uses: actions/upload-artifact@v4
-        if: ${{ failure() && !cancelled() }}
+        if: ${{ failure() && !cancelled() && steps.full-check.outcome == 'failure' }}
         with:
           name: kotlin-format-review-patch
           path: ${{ runner.temp }}/ktlint-format.patch

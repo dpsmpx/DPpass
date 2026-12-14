@@ -119,10 +119,12 @@ class V2FlyTunOwnerTest {
             { stops++; true },
             { error("must retain lease") },
         )
-        owner.attach(handle {
-            closes++
-            throw UnsatisfiedLinkError("fixture")
-        })
+        owner.attach(
+            handle {
+                closes++
+                throw UnsatisfiedLinkError("fixture")
+            },
+        )
         assertTrue(gate.acquireTunnel())
         val pending = slot.install({ owner.stop() }, gate::releaseTunnel) {}
         repeat(3) {
