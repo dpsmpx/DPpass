@@ -1,0 +1,12 @@
+DPpass 0.9.2-rc.3 (178) / Desktop 0.1.33-dev
+Commit: e62a8a4e2e833124202d9904882f76dfb98a0209
+Source: https://github.com/dpsmpx/DPpass/commit/e62a8a4e2e833124202d9904882f76dfb98a0209
+Integration PR: https://github.com/dpsmpx/DPpass/pull/200
+Android signing: https://github.com/dpsmpx/DPpass/actions/runs/49268690683
+PR tests and debug APKs: https://github.com/dpsmpx/DPpass/actions/runs/49258932443
+Desktop: https://github.com/dpsmpx/DPpass/actions/runs/49258930755
+
+Android signer certificates (SHA-256)
+com.dpsmpx.dppass.personalvpn  a1adc688229d2cae6b8848f044ecd8832713615fb27609e432b7ca8075517282
+com.dpsmpx.dppass  c18792812566ca4a18b518d51313515ff2d62bf8299446e99943eeb5d0630d11
+com.dpsmpx.dppass.v2fly  a1adc688229d2cae6b8848f044ecd8832713615fb27609e432b7ca8075517282

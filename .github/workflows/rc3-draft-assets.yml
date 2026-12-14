@@ -1,0 +1,58 @@
+name: Attach verified Android and desktop artifacts to the RC3 draft
+on:
+  push:
+    branches: [ci/upload-rc3-481505554]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    if: github.repository == 'dpsmpx/DPpass' && github.ref == 'refs/heads/ci/upload-rc3-481505554'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/releases/0.9.2-rc.3
+      - name: Verify the RC3 draft and every digest before attaching the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: dpsmpx/DPpass
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir assets
+          cp "$GITHUB_WORKSPACE"/docs/releases/0.9.2-rc.3/{BUILD_SOURCE,SHA256SUMS,V2Fly-NOTICES}.txt assets/
+          draft() {
+            gh api "repos/$GH_REPO/releases/481505554" | jq -e '
+              select(.draft and .prerelease and .tag_name == "v0.9.2-rc.3" and .target_commitish == "e62a8a4e2e833124202d9904882f76dfb98a0209")
+              | .assets | map({name, digest, state})'
+          }
+          draft
+          artifact() {
+            gh api "repos/$GH_REPO/actions/artifacts/$1/zip" > "$1.zip"
+            echo "$2  $1.zip" | sha256sum --check -
+            if [[ "$3" = archive ]]; then
+              mv "$1.zip" "assets/$4"
+            else
+              unzip -p "$1.zip" "$3" > "assets/$4"
+            fi
+          }
+          artifact 16742289697 eb61714020f858a788335688f817521ae26e94154add56301e295fcf99490430 '*.apk' DPpass-0.9.2-rc.3-arm64-v8a.apk
+          artifact 16741431840 10644df884fa260a6e8fadfeb00e5396a45be4e4b0ec2cbd5f4ba5fb024cf325 '*.apk' DPpass-PersonalVPN-0.9.2-rc.3-arm64-debug.apk
+          artifact 16741891845 61611e720c83d41f8018fdcf46bae8c66316a1393df8f8ada45ae42c8780126b '*.apk' DPpass-V2Fly-0.9.2-rc.3-arm64-debug.apk
+          artifact 16741288458 b4df7be204afa1bda6e28fe5a135eedf07916ea4fa3ab9e766042188fb43a1c4 archive DPpass-Linux-x86_64-0.1.33-dev.zip
+          artifact 16742700310 657101ad093cafd16b27c50a2d5d7e088ae8848dfa59c8465d3d588f0de416e4 dppass-windows-0.1.33-dev.zip dppass-windows-0.1.33-dev.zip
+          cd assets
+          echo '3482d3a46023ca95192f13a63422fed22721bbc719e5ea534f10386419cfc2fa  SHA256SUMS.txt' | sha256sum --check -
+          sha256sum --check SHA256SUMS.txt
+          for file in *.txt *.apk *.zip; do
+            draft > ../existing.json
+            if jq -e --arg name "$file" 'any(.name == $name)' ../existing.json >/dev/null; then
+              jq -e --arg name "$file" --arg digest "sha256:$(sha256sum "$file" | cut -d' ' -f1)" 'any(.name == $name and .digest == $digest and .state == "uploaded")' ../existing.json
+            else
+              gh release upload v0.9.2-rc.3 --repo "$GH_REPO" "$file"
+            fi
+          done
+          draft | jq -e 'length == 8'
