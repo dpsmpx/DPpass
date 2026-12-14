@@ -247,11 +247,13 @@ internal object DeviceSelfTest {
             appendLine("tunnel=" + state(initial.status) + " -> " + state(current.status) + " changed=" + (initial.revision != current.revision))
             appendLine("network=" + (route?.type ?: "unknown") + " app_vpn=" + (route?.vpn ?: "unknown"))
             appendLine("scope=$scope playback=$player root_execution=not_tested")
-            appendLine("app_route_evidence=" + when (route?.vpn) {
-                true -> "vpn_transport_observed"
-                false -> "vpn_transport_not_observed"
-                null -> "unknown"
-            })
+            appendLine(
+                "app_route_evidence=" + when (route?.vpn) {
+                    true -> "vpn_transport_observed"
+                    false -> "vpn_transport_not_observed"
+                    null -> "unknown"
+                },
+            )
             coverage.forEach { appendLine("${it.check} ${it.result} ${it.stage} ${it.elapsedMs}ms") }
             append(Result.entries.joinToString(" ") { result -> "$result=" + coverage.count { it.result == result } })
             append(" elapsed_ms=" + (Clock.MONOTONIC.nowMillis() - started))

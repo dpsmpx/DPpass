@@ -64,9 +64,11 @@ class DeviceSelfTestTest {
         val rows = DeviceSelfTest.completeCoverage(status, listOf(transfer), true)
         assertEquals(8, rows.size)
         assertEquals(transfer, rows.single { it.check == "xray_cloudflare" })
-        assertTrue(rows.filter { it.check != transfer.check }.all {
-            it.result == Result.SKIPPED && it.stage == "active_session_outbound_only"
-        })
+        assertTrue(
+            rows.filter { it.check != transfer.check }.all {
+                it.result == Result.SKIPPED && it.stage == "active_session_outbound_only"
+            },
+        )
         assertEquals(rows.size, rows.map { it.check }.distinct().size)
     }
 
@@ -75,9 +77,11 @@ class DeviceSelfTestTest {
         val rows = DeviceSelfTest.completeCoverage(TunnelStatus.Idle, listOf(failed), false)
         assertEquals(failed, rows.single { it.check == failed.check })
         assertEquals("no_active_session", rows.single { it.check == "xray_cloudflare" }.stage)
-        assertTrue(rows.filter { it.check.startsWith("youtube_web_") }.all {
-            it.result == Result.SKIPPED && it.stage == "playback_not_requested"
-        })
+        assertTrue(
+            rows.filter { it.check.startsWith("youtube_web_") }.all {
+                it.result == Result.SKIPPED && it.stage == "playback_not_requested"
+            },
+        )
     }
 
     @Test fun routeChangeDoesNotInventSuccessfulCoverage() {
@@ -91,9 +95,11 @@ class DeviceSelfTestTest {
         val start = Observation("youtube_web_start", Result.INCONCLUSIVE, "player_start_unconfirmed")
         val rows = DeviceSelfTest.completeCoverage(TunnelStatus.Idle, listOf(start), true)
         assertEquals(start, rows.single { it.check == start.check })
-        assertTrue(rows.filter { it.check == "youtube_web_30s" || it.check == "youtube_web_seek" }.all {
-            it.result == Result.SKIPPED && it.stage == "player_stage_not_observed"
-        })
+        assertTrue(
+            rows.filter { it.check == "youtube_web_30s" || it.check == "youtube_web_seek" }.all {
+                it.result == Result.SKIPPED && it.stage == "player_stage_not_observed"
+            },
+        )
     }
 
     @Test fun syntheticInputsWorkWithoutUserData() = runBlocking {
