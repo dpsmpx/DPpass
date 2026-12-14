@@ -94,6 +94,24 @@ class XrayDnsTest {
     }
 
     @Test
+    fun malformedProgrammaticRulesFailBeforeEitherCompilerCanSelectAResolver() {
+        val local = DnsServer("local", DnsTransport.System, DnsRoute.DIRECT)
+        val invalidRules = listOf(
+            DnsRule(listOf(DomainMatcher.Full("")), emptyList(), local.id) to DiagCode.DOMAIN_INVALID,
+            DnsRule(listOf(DomainMatcher.Suffix("EXAMPLE.org")), emptyList(), local.id) to DiagCode.DOMAIN_INVALID,
+            DnsRule(listOf(DomainMatcher.Keyword("example")), emptyList(), local.id) to DiagCode.DOMAIN_INVALID,
+            DnsRule(emptyList(), listOf("invalid:geo"), local.id) to DiagCode.GEO_CODE_INVALID,
+        )
+        for ((rule, code) in invalidRules) {
+            val policy = DnsPolicy(listOf(local), local.id, listOf(rule), leakProtection = false)
+            for (result in listOf(compile(policy), compiler.compileServerless(ServerlessPlan(policy, SplitSites.NONE, splitRest = true)))) {
+                assertIs<Outcome.Failure>(result)
+                assertEquals(code, result.errors.single().code)
+            }
+        }
+    }
+
+    @Test
     fun ipv6AndDohQuerySurviveCompilation() {
         val doh = "https://[2001:db8::53]:8443/dns-query?name=abc%20xyz"
         val endpoint = Endpoint(Host.parse("2001:db8::53")!!, 5353)
