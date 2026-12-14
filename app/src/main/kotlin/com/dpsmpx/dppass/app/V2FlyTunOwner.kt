@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.tunnel.TunnelHandle
+import com.dpsmpx.dppass.tunnel.TunnelOwner
 
 /**
  * Exact owner of the candidate's platform descriptor. Only the matching
@@ -11,15 +12,16 @@ internal class V2FlyTunOwner(
     private val stopEngine: () -> Boolean,
     private val releaseLease: (Boolean) -> Boolean,
 ) {
-    private var handle: TunnelHandle? = null
+    private val tunnel = TunnelOwner()
     private var engineStopped = false
     private var released = false
 
-    val present: Boolean get() = handle != null
+    val present: Boolean get() = tunnel.present
+    val closeUncertain: Boolean get() = tunnel.closeUncertain
 
     fun attach(tun: TunnelHandle) {
-        check(handle == null && !engineStopped && !released)
-        handle = tun
+        check(!tunnel.present && !engineStopped && !released)
+        tunnel.replace(tun)
     }
 
     fun stop(): Boolean {
@@ -28,12 +30,9 @@ internal class V2FlyTunOwner(
             if (!stopEngine()) return false
             engineStopped = true
         }
-        val exact = handle
-        if (exact != null) {
-            // Never drop ownership if platform closure throws.
-            exact.close()
-            handle = null
-        }
+        // A descriptor number may have been reused after a throwing close.
+        // Do not retry it, and do not release an uncertain lease.
+        if (!tunnel.closeConfirmed()) return false
         if (!releaseLease(true)) return false
         released = true
         return true

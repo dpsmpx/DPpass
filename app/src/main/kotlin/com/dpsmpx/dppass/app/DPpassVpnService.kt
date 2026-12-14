@@ -1237,35 +1237,23 @@ class DPpassVpnService : VpnService() {
 
     private fun candidateCommand(action: String?, fresh: Boolean, startId: Int): Int {
         if (action == ACTION_STOP) {
-            TunnelState.set(TunnelStatus.Stopping)
-            announce()
-            scope.launch {
-                ticker?.cancelAndJoin()
-                ticker = null
-                candidateLifecycle.withLock {
-                    if (stopCandidate(processCandidateOwner)) {
-                        TunnelState.set(TunnelStatus.Idle)
-                        announce()
-                        stopSelf()
-                    } else {
-                        candidateFailure("V2Fly: остановка не подтверждена; повторите остановку")
-                    }
-                }
-            }
-        } else if (action == ACTION_START && fresh && !TunnelState.status.value.busy &&
+            stopCandidateCommand()
+        } else if (action == ACTION_START && fresh && !xrayTunnel.revoked && !TunnelState.status.value.busy &&
             TunnelState.status.value != TunnelStatus.Stopping && processCandidateOwner == null
         ) {
             if (!startInForeground(TunnelStatus.Connecting(null))) return START_NOT_STICKY
-            TunnelState.set(TunnelStatus.Connecting(null))
+            val start = TunnelState.replaceIfCurrent(TunnelState.snapshot(), TunnelStatus.Connecting(null))
+                ?: return START_NOT_STICKY
             announce()
             scope.launch {
                 candidateLifecycle.withLock {
+                    if (xrayTunnel.revoked || TunnelState.snapshot() != start) return@withLock
                     try {
-                        connectCandidate()
+                        connectCandidate(start)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        candidateFailure("V2Fly: экспериментальное подключение не выполнено")
+                        candidateFailure(start, "V2Fly: экспериментальное подключение не выполнено")
                     }
                 }
             }
@@ -1275,13 +1263,33 @@ class DPpassVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    private suspend fun connectCandidate() {
+    private fun stopCandidateCommand() {
+        val stopping = TunnelState.replaceIfCurrent(TunnelState.snapshot(), TunnelStatus.Stopping) ?: return
+        announce()
+        scope.launch {
+            candidateLifecycle.withLock {
+                if (TunnelState.snapshot() != stopping) return@withLock
+                ticker?.cancelAndJoin()
+                ticker = null
+                if (stopCandidate(processCandidateOwner)) {
+                    if (TunnelState.setIfCurrent(stopping, TunnelStatus.Idle)) {
+                        announce()
+                        stopSelf()
+                    }
+                } else {
+                    candidateFailure(stopping, "V2Fly: остановка не подтверждена; повторите остановку")
+                }
+            }
+        }
+    }
+
+    private suspend fun connectCandidate(start: TunnelState.StatusSnapshot) {
         if (processCandidateOwner != null || (
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                     (isAlwaysOn || isLockdownEnabled)
                 ) || VpnService.prepare(this) != null
         ) {
-            candidateFailure("V2Fly: требуется явное согласие VPN и свободный движок")
+            candidateFailure(start, "V2Fly: требуется явное согласие VPN и свободный движок")
             return
         }
         val graph = AppGraph.graph(this)
@@ -1294,27 +1302,28 @@ class DPpassVpnService : VpnService() {
             prefs.selectedRelay != null || core.localProxy.current().valueOrNull()?.enabled != false ||
             core.share.current().valueOrNull()?.enabled != false || !prefs.splitSites().isEmpty
         ) {
-            candidateFailure("V2Fly: выберите один профиль, отключите локальный прокси, раздачу и локальные режимы")
+            candidateFailure(start, "V2Fly: выберите один профиль, отключите локальный прокси, раздачу и локальные режимы")
             return
         }
         val dns = ir.dns.server(ir.dns.defaultServerId)
         if (dns?.route != DnsRoute.TUNNEL || dns.transport !is DnsTransport.Udp) {
-            candidateFailure("V2Fly: для приёмки нужен UDP DNS через туннель")
+            candidateFailure(start, "V2Fly: для приёмки нужен UDP DNS через туннель")
             return
         }
         val artifact = AndroidV2FlyArtifact.resolve(this).valueOrNull()
         val spec = core.tunnelSpecFor(ir).valueOrNull()
         if (artifact == null || spec == null) {
-            candidateFailure("V2Fly: бинарник или политика TUN не прошли проверку")
+            candidateFailure(start, "V2Fly: бинарник или политика TUN не прошли проверку")
             return
         }
         if (processRootRuntimeCoordinator.prepareForConnection().isFailure) {
-            candidateFailure("V2Fly: ROOT-ресурсы заняты")
+            candidateFailure(start, "V2Fly: ROOT-ресурсы заняты")
             return
         }
+        if (xrayTunnel.revoked || TunnelState.snapshot() != start) return
         val lease = graph.engine.reserveV2FlyCandidate()
         if (lease == null) {
-            candidateFailure("V2Fly: движок занят")
+            candidateFailure(start, "V2Fly: движок занят")
             return
         }
         val owner = V2FlyTunOwner(lease::stop, lease::releaseAfterTunClosed)
@@ -1327,35 +1336,49 @@ class DPpassVpnService : VpnService() {
             val handle = AndroidTunnelProvider(this@DPpassVpnService, underlying).establish(spec).valueOrNull()
                 ?: return@withContext false
             owner.attach(handle)
+            if (xrayTunnel.revoked || TunnelState.snapshot() != start) return@withContext false
             val result = lease.start(ir, CompilePlan(profile.id, true), artifact, handle.toTunInput())
             result.isSuccess && lease.probe(ir.dns, 8_000).isSuccess && lease.healthy()
         }
         currentCoroutineContext().ensureActive()
+        // Stop/revoke has already queued cleanup of this exact owner.
+        if (xrayTunnel.revoked || TunnelState.snapshot() != start) return
         if (!started) {
             if (stopCandidate(owner)) {
-                candidateFailure("V2Fly: запуск или DNS-проба отклонены")
+                candidateFailure(start, "V2Fly: запуск или DNS-проба отклонены")
             } else {
-                candidateFailure("V2Fly: очистка не подтверждена")
+                candidateFailure(start, "V2Fly: очистка не подтверждена")
             }
             return
         }
-        progress(TunnelStatus.Connected(profile.id, profile.name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(), path = TunnelStatus.Path.V2FLY))
-        watchCandidate(lease, owner, underlying?.networkHandle)
+        val connected = TunnelStatus.Connected(
+            profile.id, profile.name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(), path = TunnelStatus.Path.V2FLY,
+        )
+        val revision = TunnelState.replaceIfCurrent(start, connected) ?: return
+        announce()
+        startInForeground(connected)
+        watchCandidate(lease, owner, underlying?.networkHandle, revision)
     }
 
-    private fun watchCandidate(lease: XrayProxyEngine.V2FlyLease, owner: V2FlyTunOwner, network: Long?) {
+    private fun watchCandidate(
+        lease: XrayProxyEngine.V2FlyLease,
+        owner: V2FlyTunOwner,
+        network: Long?,
+        revision: TunnelState.StatusSnapshot,
+    ) {
         ticker = scope.launch {
             val meter = TrafficMeter(averageMillis = 5_000)
-            while (isActive && processCandidateOwner === owner) {
+            while (isActive && processCandidateOwner === owner && TunnelState.snapshot() == revision) {
                 val stats = lease.stats()
                 if (stats == null || NetworkCheck.underlying(this@DPpassVpnService).network?.networkHandle != network) {
                     candidateLifecycle.withLock {
-                        if (processCandidateOwner === owner) {
+                        if (processCandidateOwner === owner && TunnelState.snapshot() == revision) {
                             // Retire the worker immediately; leave the TUN owned until
                             // explicit Stop. Never allow a changed network to silently
                             // keep a live session under the old status.
                             val stopped = lease.stop()
                             candidateFailure(
+                                revision,
                                 if (stopped) {
                                     "V2Fly: worker или физическая сеть изменились; остановите тест"
                                 } else {
@@ -1367,20 +1390,28 @@ class DPpassVpnService : VpnService() {
                     break
                 }
                 val traffic = meter.sample(stats, Clock.MONOTONIC.nowMillis())
-                TunnelState.traffic(traffic)
-                (TunnelState.status.value as? TunnelStatus.Connected)?.let { startInForeground(it, traffic) }
+                if (!TunnelState.personalTraffic(revision, traffic)) break
+                (revision.status as? TunnelStatus.Connected)?.let { startInForeground(it, traffic) }
                 delay(NotificationPace.TICK_MILLIS)
             }
         }
     }
 
-    private fun candidateFailure(message: String) {
-        val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, message)
-        AppGraph.core(this).log.diagnostic(reason)
-        val pending = processCandidateOwner != null
-        TunnelState.set(TunnelStatus.Failed(reason, trafficBlocked = pending))
+    private fun candidateFailureStatus(message: String): TunnelStatus.Failed {
+        val owner = processCandidateOwner
+        val detail = if (owner?.closeUncertain == true) getString(R.string.xray_tun_close_restart) else message
+        return TunnelStatus.Failed(
+            Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, detail),
+            xrayCleanupPending = owner != null,
+        )
+    }
+
+    private fun candidateFailure(expected: TunnelState.StatusSnapshot, message: String) {
+        val failure = candidateFailureStatus(message)
+        if (!TunnelState.setIfCurrent(expected, failure)) return
+        AppGraph.core(this).log.diagnostic(failure.reason)
         announce()
-        if (pending) startInForeground(TunnelState.status.value) else stopSelf()
+        if (failure.busy) startInForeground(failure) else stopSelf()
     }
 
     private fun stopCandidate(owner: V2FlyTunOwner?): Boolean {
@@ -3036,19 +3067,8 @@ class DPpassVpnService : VpnService() {
             TunnelState.set(TunnelStatus.Stopping)
         }
         if (packageName == "com.dpsmpx.dppass.v2fly") {
-            scope.launch {
-                ticker?.cancelAndJoin()
-                ticker = null
-                candidateLifecycle.withLock {
-                    if (stopCandidate(candidateOwner)) {
-                        TunnelState.set(TunnelStatus.Idle)
-                        announce()
-                        stopSelf()
-                    } else {
-                        candidateFailure("V2Fly: очистка после отзыва VPN не подтверждена")
-                    }
-                }
-            }
+            xrayTunnel.revoke()
+            stopCandidateCommand()
             return
         }
         // Пользователь отозвал разрешение или включил другой VPN.
@@ -3084,29 +3104,35 @@ class DPpassVpnService : VpnService() {
             return
         }
         if (packageName == "com.dpsmpx.dppass.v2fly") {
-            scope.cancel()
-            AppGraph.scope.launch {
-                try {
-                    candidateLifecycle.withLock {
-                        val owner = candidateOwner
-                        if (owner != null && processCandidateOwner === owner) {
-                            if (stopCandidate(owner)) {
-                                TunnelState.set(TunnelStatus.Idle)
-                                announce()
-                            } else {
-                                TunnelState.set(
-                                    TunnelStatus.Failed(
-                                        Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "V2Fly: повторите остановку"),
-                                        trafficBlocked = true,
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                } finally {
-                    AppGraph.storageRecovery.releaseTunnel()
+            xrayTunnel.revoke()
+            val previous = TunnelState.snapshot()
+            var expected = previous
+            if (previous.status.busy) {
+                TunnelState.replaceIfCurrent(previous, TunnelStatus.Stopping)?.let {
+                    expected = it
+                    announce()
                 }
             }
+            // Keep admission closed until the exact worker and TUN are retired,
+            // including a handle acquired in NonCancellable startup.
+            val pending = xrayCleanup.install(
+                cleanup = { candidateLifecycle.withLock { stopCandidate(candidateOwner) } },
+                release = AppGraph.storageRecovery::releaseTunnel,
+                finished = { cleaned ->
+                    val prior = previous.status as? TunnelStatus.Failed
+                    val next = when {
+                        !cleaned -> candidateFailureStatus("V2Fly: повторите остановку")
+                        prior != null && !prior.xrayCleanupPending -> prior
+                        else -> TunnelStatus.Idle
+                    }
+                    TunnelState.replaceIfCurrent(expected, next)?.let {
+                        expected = it
+                        announce()
+                    }
+                },
+            )
+            scope.cancel()
+            AppGraph.scope.launch { xrayCleanup.retry(pending) }
             super.onDestroy()
             return
         }
