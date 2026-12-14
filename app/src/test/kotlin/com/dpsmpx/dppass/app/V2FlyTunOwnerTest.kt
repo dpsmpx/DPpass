@@ -109,6 +109,32 @@ class V2FlyTunOwnerTest {
         assertTrue(owner.closeUncertain)
     }
 
+    @Test
+    fun linkageErrorClosingDescriptorKeepsLeaseAndPermit() = kotlinx.coroutines.runBlocking {
+        val gate = StorageRecoveryGate()
+        val slot = PersonalVpnClientCleanupSlot()
+        var closes = 0
+        var stops = 0
+        val owner = V2FlyTunOwner(
+            { stops++; true },
+            { error("must retain lease") },
+        )
+        owner.attach(handle {
+            closes++
+            throw UnsatisfiedLinkError("fixture")
+        })
+        assertTrue(gate.acquireTunnel())
+        val pending = slot.install({ owner.stop() }, gate::releaseTunnel) {}
+        repeat(3) {
+            assertFalse(slot.retry(pending))
+            assertFalse(gate.acquireArchiveImport(TunnelStatus.Idle))
+            assertFalse(gate.begin(TunnelStatus.Idle))
+        }
+        assertEquals(1, stops)
+        assertEquals(1, closes)
+        assertTrue(owner.closeUncertain)
+    }
+
     private fun handle(close: () -> Unit): TunnelHandle = object : TunnelHandle {
         override val fd: Int = 42
         override val spec: TunnelSpec get() = error("not used")

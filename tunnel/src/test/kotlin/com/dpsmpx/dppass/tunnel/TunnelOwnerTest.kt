@@ -83,6 +83,48 @@ class TunnelOwnerTest {
     }
 
     @Test
+    fun linkageErrorDuringCloseRetainsOwnerAndNeverRetries() {
+        val owner = TunnelOwner()
+        var closes = 0
+        owner.replace(object : TunnelHandle {
+            override val fd = 42
+            override val spec: TunnelSpec get() = error("не используется")
+            override fun protect(socketFd: Int) = true
+            override fun close() {
+                closes++
+                throw UnsatisfiedLinkError("fixture")
+            }
+        })
+        repeat(3) { assertFalse(owner.closeConfirmed()) }
+        assertTrue(owner.present)
+        assertTrue(owner.closeUncertain)
+        assertFailsWith<IllegalStateException> { owner.replace(null) }
+        assertEquals(1, closes)
+    }
+
+    @Test
+    fun linkageErrorDuringReplacementPreservesNewHandleForCleanup() {
+        val owner = TunnelOwner()
+        val calls = mutableListOf<Int>()
+        fun handle(number: Int, broken: Boolean) = object : TunnelHandle {
+            override val fd = number
+            override val spec: TunnelSpec get() = error("не используется")
+            override fun protect(socketFd: Int) = true
+            override fun close() {
+                calls += fd
+                if (broken) throw UnsatisfiedLinkError("fixture")
+            }
+        }
+        owner.replace(handle(1, true))
+        assertFalse(owner.replaceConfirmed(handle(2, false)))
+        assertTrue(owner.closeUncertain)
+        assertEquals(listOf(1), calls)
+        repeat(3) { assertFalse(owner.closeConfirmed()) }
+        assertEquals(listOf(1, 2), calls)
+        assertTrue(owner.present)
+    }
+
+    @Test
     fun replacementAndFinalCloseRetireEachHandleOnce() {
         val cases = File(System.getProperty("dppass.repoRoot"), "tests/data/network/tun-close.tsv")
         for (row in cases.readLines().drop(1)) {

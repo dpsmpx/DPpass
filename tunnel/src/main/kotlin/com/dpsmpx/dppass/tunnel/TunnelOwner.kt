@@ -45,6 +45,9 @@ class TunnelOwner {
         } catch (_: Exception) {
             // Номер мог перейти другому ресурсу. Повторять close нельзя.
             unconfirmed = unconfirmed + owned
+        } catch (_: LinkageError) {
+            // Ошибка JNI не подтверждает, что дескриптор остался открытым.
+            unconfirmed = unconfirmed + owned
         }
     }
 }

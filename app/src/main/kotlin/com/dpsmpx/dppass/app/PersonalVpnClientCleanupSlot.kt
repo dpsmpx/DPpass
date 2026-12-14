@@ -56,6 +56,9 @@ internal class PersonalVpnClientCleanupSlot {
                     expected.cleanup()
                 } catch (_: Exception) {
                     false
+                } catch (_: LinkageError) {
+                    // A missing native bridge does not prove retirement.
+                    false
                 }
             }
             try {
@@ -72,6 +75,9 @@ internal class PersonalVpnClientCleanupSlot {
             } catch (_: Exception) {
                 // Keep the exact ticket for a retry of publication/release.
                 // The release callback must fail before mutating its permit.
+                return@withLock false
+            } catch (_: LinkageError) {
+                // Preserve stage evidence and the exact permit on JNI failure.
                 return@withLock false
             }
             expected.cleaned

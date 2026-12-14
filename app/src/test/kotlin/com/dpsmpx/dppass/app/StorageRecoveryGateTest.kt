@@ -149,6 +149,20 @@ class StorageRecoveryGateTest {
         assertNotNull(gate.acquireRootHotspot(TunnelStatus.Idle)).close()
     }
 
+    @Test fun xrayCleanupPendingBlocksImportResetAndHotspotEvenWithoutTrafficBlock() {
+        val gate = StorageRecoveryGate()
+        val diagnostic = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test")
+        val pending = TunnelStatus.Failed(diagnostic, xrayCleanupPending = true)
+        assertTrue(pending.busy)
+        assertFalse(pending.trafficBlocked)
+        assertFalse(gate.acquireArchiveImport(pending))
+        assertFalse(gate.begin(pending))
+        assertNull(gate.acquireRootHotspot(pending))
+        assertTrue(gate.acquireArchiveImport(TunnelStatus.Idle))
+        gate.releaseArchiveImport()
+        assertTrue(gate.begin(TunnelStatus.Idle))
+    }
+
     @Test fun stoppingAndBlockedFailureCannotReset() {
         val gate = StorageRecoveryGate()
         val diagnostic = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test")

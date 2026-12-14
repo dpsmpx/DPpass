@@ -89,6 +89,100 @@ class PersonalVpnClientCleanupSlotTest {
     }
 
     @Test
+    fun cleanupLinkageErrorPublishesFailureAndRetainsPermit() = runBlocking {
+        val slot = PersonalVpnClientCleanupSlot()
+        val gate = StorageRecoveryGate()
+        val results = mutableListOf<Boolean>()
+        assertTrue(gate.acquireTunnel())
+        var attempts = 0
+        val ticket = slot.install(
+            {
+                if (++attempts == 1) throw UnsatisfiedLinkError("fixture")
+                true
+            },
+            release = gate::releaseTunnel,
+        ) { results.add(it) }
+        assertFalse(slot.retry(ticket))
+        assertSame(ticket, slot.pending())
+        assertFalse(gate.acquireArchiveImport(TunnelStatus.Idle))
+        assertFalse(gate.begin(TunnelStatus.Idle))
+        assertTrue(slot.retry(ticket))
+        assertEquals(listOf(false, true), results)
+        assertEquals(2, attempts)
+        assertNull(slot.pending())
+        assertTrue(gate.begin(TunnelStatus.Idle))
+    }
+
+    @Test
+    fun publicationLinkageErrorDoesNotRepeatConfirmedCleanup() = runBlocking {
+        val slot = PersonalVpnClientCleanupSlot()
+        val gate = StorageRecoveryGate()
+        assertTrue(gate.acquireTunnel())
+        var attempts = 0
+        var publications = 0
+        val ticket = slot.install(
+            { attempts++; true },
+            release = gate::releaseTunnel,
+        ) {
+            assertTrue(it)
+            if (++publications == 1) throw NoClassDefFoundError("fixture")
+        }
+        assertFalse(slot.retry(ticket))
+        assertSame(ticket, slot.pending())
+        assertFalse(gate.begin(TunnelStatus.Idle))
+        assertTrue(slot.retry(ticket))
+        assertEquals(1, attempts)
+        assertEquals(2, publications)
+        assertNull(slot.pending())
+        assertTrue(gate.begin(TunnelStatus.Idle))
+    }
+
+    @Test
+    fun releaseLinkageErrorRetriesOnlyReleaseStage() = runBlocking {
+        val slot = PersonalVpnClientCleanupSlot()
+        val gate = StorageRecoveryGate()
+        assertTrue(gate.acquireTunnel())
+        var attempts = 0
+        var publications = 0
+        var releases = 0
+        val ticket = slot.install(
+            { attempts++; true },
+            release = {
+                if (++releases == 1) throw UnsatisfiedLinkError("fixture")
+                gate.releaseTunnel()
+            },
+        ) { publications++ }
+        assertFalse(slot.retry(ticket))
+        assertSame(ticket, slot.pending())
+        assertFalse(gate.begin(TunnelStatus.Idle))
+        assertTrue(slot.retry(ticket))
+        assertEquals(1, attempts)
+        assertEquals(1, publications)
+        assertEquals(2, releases)
+        assertNull(slot.pending())
+        assertTrue(gate.begin(TunnelStatus.Idle))
+    }
+
+    @Test
+    fun failedCleanupPublicationLinkageErrorDoesNotPreventNativeRetry() = runBlocking {
+        val slot = PersonalVpnClientCleanupSlot()
+        var attempts = 0
+        var releases = 0
+        val ticket = slot.install(
+            { ++attempts == 2 },
+            release = { releases++ },
+        ) {
+            if (!it) throw UnsatisfiedLinkError("fixture")
+        }
+        assertFalse(slot.retry(ticket))
+        assertSame(ticket, slot.pending())
+        assertTrue(slot.retry(ticket))
+        assertEquals(2, attempts)
+        assertEquals(1, releases)
+        assertNull(slot.pending())
+    }
+
+    @Test
     fun duplicateInstallCannotReplacePendingOwner() {
         val slot = PersonalVpnClientCleanupSlot()
         val ticket = slot.install({ false }) {}
