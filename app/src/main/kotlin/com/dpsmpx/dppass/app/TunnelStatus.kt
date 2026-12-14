@@ -221,6 +221,7 @@ object TunnelState {
 
     internal data class StatusSnapshot(val status: TunnelStatus, val revision: Long)
     private var statusRevision = 0L
+    private var ipv6Revision = 0L
 
     @Synchronized
     internal fun snapshot(): StatusSnapshot = StatusSnapshot(flow.value, statusRevision)
@@ -299,6 +300,7 @@ object TunnelState {
     @Synchronized
     fun set(next: TunnelStatus) {
         statusRevision++
+        clearIpv6()
         if (flow.value !== next) localAutoFlow.value = null
         flow.value = next
         if (!next.busy) {
@@ -306,7 +308,6 @@ object TunnelState {
             shareFlow.value = emptyList()
             shareRefusedFlow.value = false
             offerFlow.value = null
-            ipv6Flow.value = null
             localProxyFlow.value = null
         }
     }
@@ -321,8 +322,33 @@ object TunnelState {
     /** Выпускает ли сервер сессии IPv6 (D-66); без туннеля, до пробы и после смены сервера — null. */
     val ipv6: StateFlow<Ipv6Note?> = ipv6Flow.asStateFlow()
 
-    fun ipv6(next: Ipv6Note?) {
-        ipv6Flow.value = next
+    /** A probe belongs to one connected revision and one evidence generation.
+     * Clearing evidence on a network change invalidates even a probe in flight. */
+    internal data class Ipv6ProbeStamp(val statusRevision: Long, val evidenceRevision: Long, val profileId: ProfileId)
+
+    @Synchronized
+    internal fun captureIpv6Probe(profileId: ProfileId): Ipv6ProbeStamp? {
+        val connected = flow.value as? TunnelStatus.Connected ?: return null
+        if (connected.profileId != profileId) return null
+        return Ipv6ProbeStamp(statusRevision, ipv6Revision, profileId)
+    }
+
+    @Synchronized
+    internal fun clearIpv6() {
+        ipv6Revision++
+        ipv6Flow.value = null
+    }
+
+    @Synchronized
+    internal fun publishIpv6(stamp: Ipv6ProbeStamp, note: Ipv6Note): Boolean {
+        val connected = flow.value as? TunnelStatus.Connected ?: return false
+        if (stamp.statusRevision != statusRevision || stamp.evidenceRevision != ipv6Revision ||
+            stamp.profileId != connected.profileId || note.profileId != connected.profileId
+        ) {
+            return false
+        }
+        ipv6Flow.value = note
+        return true
     }
 
     fun offer(next: ServerOffer?) {

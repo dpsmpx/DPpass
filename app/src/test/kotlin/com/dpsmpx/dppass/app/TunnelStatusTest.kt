@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.app
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
+import com.dpsmpx.dppass.engine.xray.Ipv6Egress
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -12,6 +13,105 @@ import kotlin.test.assertTrue
 
 /** Состояние туннеля для интерфейса (D-34). */
 class TunnelStatusTest {
+    private val ipv6Profile = ProfileId("ipv6-test")
+
+    private fun ipv6Connected() = TunnelStatus.Connected(ipv6Profile, "test", 0)
+
+    private fun ipv6Note(profile: ProfileId = ipv6Profile) = Ipv6Note(profile, Ipv6Egress.FORWARDED, 1)
+
+    @Test
+    fun ipv6CurrentConnectedRevisionAcceptsMatchingEvidence() {
+        try {
+            TunnelState.set(ipv6Connected())
+            val stamp = assertNotNull(TunnelState.captureIpv6Probe(ipv6Profile))
+            assertTrue(TunnelState.publishIpv6(stamp, ipv6Note()))
+            assertEquals(ipv6Note(), TunnelState.ipv6.value)
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun ipv6CannotCaptureWhenDisconnectedConnectingOrStopping() {
+        try {
+            for (status in listOf(TunnelStatus.Idle, TunnelStatus.Connecting(null), TunnelStatus.Stopping)) {
+                TunnelState.set(status)
+                assertNull(TunnelState.captureIpv6Probe(ipv6Profile))
+            }
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun ipv6RejectsDifferentProfileAtCaptureAndPublication() {
+        try {
+            TunnelState.set(ipv6Connected())
+            val other = ProfileId("other")
+            assertNull(TunnelState.captureIpv6Probe(other))
+            val stamp = assertNotNull(TunnelState.captureIpv6Probe(ipv6Profile))
+            assertFalse(TunnelState.publishIpv6(stamp, ipv6Note(other)))
+            assertNull(TunnelState.ipv6.value)
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun ipv6CannotReviveAfterStopOrFailure() {
+        try {
+            for (status in listOf(
+                TunnelStatus.Stopping,
+                TunnelStatus.Idle,
+                TunnelStatus.Failed(Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test"), trafficBlocked = true),
+            )) {
+                TunnelState.set(ipv6Connected())
+                val stamp = assertNotNull(TunnelState.captureIpv6Probe(ipv6Profile))
+                assertTrue(TunnelState.publishIpv6(stamp, ipv6Note()))
+                TunnelState.set(status)
+                assertNull(TunnelState.ipv6.value)
+                assertFalse(TunnelState.publishIpv6(stamp, ipv6Note()))
+            }
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun ipv6EqualReplacementInvalidatesOldEvidenceAndInFlightProbe() {
+        try {
+            TunnelState.set(ipv6Connected())
+            val old = assertNotNull(TunnelState.captureIpv6Probe(ipv6Profile))
+            assertTrue(TunnelState.publishIpv6(old, ipv6Note()))
+            TunnelState.set(ipv6Connected())
+            assertNull(TunnelState.ipv6.value)
+            val fresh = assertNotNull(TunnelState.captureIpv6Probe(ipv6Profile))
+            val note = ipv6Note().copy(atMillis = 2)
+            assertTrue(TunnelState.publishIpv6(fresh, note))
+            assertFalse(TunnelState.publishIpv6(old, ipv6Note()))
+            assertEquals(note, TunnelState.ipv6.value)
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
+    @Test
+    fun ipv6NetworkInvalidationRejectsLateProbeEvenWithoutTunnelChange() {
+        try {
+            TunnelState.set(ipv6Connected())
+            val old = assertNotNull(TunnelState.captureIpv6Probe(ipv6Profile))
+            assertTrue(TunnelState.publishIpv6(old, ipv6Note()))
+            TunnelState.clearIpv6()
+            assertNull(TunnelState.ipv6.value)
+            TunnelState.clearIpv6()
+            val fresh = assertNotNull(TunnelState.captureIpv6Probe(ipv6Profile))
+            assertFalse(TunnelState.publishIpv6(old, ipv6Note()))
+            assertTrue(TunnelState.publishIpv6(fresh, ipv6Note()))
+        } finally {
+            TunnelState.set(TunnelStatus.Idle)
+        }
+    }
+
     @Test
     fun retainedXrayDoesNotClaimTrafficBlockOrOverwriteReplacement() {
         val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, "test")

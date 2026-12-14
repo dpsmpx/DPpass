@@ -2253,7 +2253,7 @@ class DPpassVpnService : VpnService() {
         checkIpv6: Boolean,
     ) {
         supervisor?.cancel()
-        TunnelState.ipv6(null)
+        TunnelState.clearIpv6()
         supervisor = scope.launch {
             var applied = sessionRegime?.assessment
             val sup = core.supervisor(profileId, applied)
@@ -2304,7 +2304,10 @@ class DPpassVpnService : VpnService() {
                     observedNetwork = network
                     lastFailure = null
                     ipv6Tries = if (checkIpv6) IPV6_TRIES else 0
-                    TunnelState.ipv6(null)
+                    state.withLock {
+                        if (session !== owner) return@launch
+                        TunnelState.clearIpv6()
+                    }
                 }
                 val stalled = failed && result.errors.any { it.code == DiagCode.PAYLOAD_STALLED }
                 if (regime !== applied) {
@@ -2347,6 +2350,10 @@ class DPpassVpnService : VpnService() {
                 // Выпускает ли сервер IPv6 (D-66): после удачной пробы — сервер сейчас работает.
                 // Итог «не понять» — ещё попытка в следующий раз; замер начался — тоже.
                 if (!failed && ipv6Tries > 0) {
+                    val stamp = state.withLock {
+                        if (session !== owner) return@launch
+                        TunnelState.captureIpv6Probe(profileId)
+                    } ?: continue
                     if (probeEpoch.status(network, currentNetwork) != NetworkProbeEpoch.Status.CURRENT) continue
                     val check = withContext(Dispatchers.IO) { engine.probeIpv6() }
                     if (state.withLock { session !== owner }) return@launch
@@ -2360,7 +2367,15 @@ class DPpassVpnService : VpnService() {
                         // Время каждой пробы: сервер отказывает по IPv6 сразу или ждёт своего срока.
                         "elapsed_ms" to Safe(check.results.joinToString(",") { it.elapsedMillis.toString() }),
                     )
-                    if (check.egress != Ipv6Egress.UNKNOWN || ipv6Tries == 0) TunnelState.ipv6(Ipv6Note(profileId, check.egress, core.clock.nowMillis()))
+                    if (check.egress != Ipv6Egress.UNKNOWN || ipv6Tries == 0) {
+                        state.withLock {
+                            if (session !== owner) return@launch
+                            if (probeEpoch.status(network, currentNetwork) == NetworkProbeEpoch.Status.CURRENT) {
+                                TunnelState.publishIpv6(stamp, Ipv6Note(profileId, check.egress, core.clock.nowMillis()))
+                            }
+                            Unit
+                        }
+                    }
                 }
             }
         }
@@ -2476,7 +2491,7 @@ class DPpassVpnService : VpnService() {
                     sessionRegime = null
                     probeEpoch.changed()
                     session?.let { AppGraph.core(this@DPpassVpnService).serviceProbeController.networkChanged(it) }
-                    TunnelState.ipv6(null)
+                    TunnelState.clearIpv6()
                     ServerAutoModel.resetTransient()
                 }
                 if (networkChanged && strategySession) {
