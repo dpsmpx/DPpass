@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.app.NetworkComparison.Observation
 import com.dpsmpx.dppass.app.NetworkComparison.Result
+import com.dpsmpx.dppass.core.ProfileId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -55,6 +56,44 @@ class DeviceSelfTestTest {
             DeviceSelfTest.finishChecks(archive, { archive.cancel() }, { true }) { emptyList() }
         }
         Unit
+    }
+
+    @Test fun connectedTransferNeverImpliesAppOrPlayerCoverage() {
+        val status = TunnelStatus.Connected(ProfileId("test"), "VPN", 1L)
+        val transfer = Observation("xray_cloudflare", Result.PASS, "https_65536_bytes", 12)
+        val rows = DeviceSelfTest.completeCoverage(status, listOf(transfer), true)
+        assertEquals(8, rows.size)
+        assertEquals(transfer, rows.single { it.check == "xray_cloudflare" })
+        assertTrue(rows.filter { it.check != transfer.check }.all {
+            it.result == Result.SKIPPED && it.stage == "active_session_outbound_only"
+        })
+        assertEquals(rows.size, rows.map { it.check }.distinct().size)
+    }
+
+    @Test fun disconnectedCoveragePreservesActualFailuresAndOptionalPlayer() {
+        val failed = Observation("youtube_feed", Result.FAIL, "tls_timeout", 5000)
+        val rows = DeviceSelfTest.completeCoverage(TunnelStatus.Idle, listOf(failed), false)
+        assertEquals(failed, rows.single { it.check == failed.check })
+        assertEquals("no_active_session", rows.single { it.check == "xray_cloudflare" }.stage)
+        assertTrue(rows.filter { it.check.startsWith("youtube_web_") }.all {
+            it.result == Result.SKIPPED && it.stage == "playback_not_requested"
+        })
+    }
+
+    @Test fun routeChangeDoesNotInventSuccessfulCoverage() {
+        val changed = Observation("network", Result.SKIPPED, "route_changed")
+        val rows = DeviceSelfTest.completeCoverage(TunnelStatus.Idle, listOf(changed), true)
+        assertEquals(9, rows.size)
+        assertTrue(rows.all { it.result == Result.SKIPPED && it.stage == "route_changed" })
+    }
+
+    @Test fun incompletePlayerRetainsOriginalResultAndMarksMissingStages() {
+        val start = Observation("youtube_web_start", Result.INCONCLUSIVE, "player_start_unconfirmed")
+        val rows = DeviceSelfTest.completeCoverage(TunnelStatus.Idle, listOf(start), true)
+        assertEquals(start, rows.single { it.check == start.check })
+        assertTrue(rows.filter { it.check == "youtube_web_30s" || it.check == "youtube_web_seek" }.all {
+            it.result == Result.SKIPPED && it.stage == "player_stage_not_observed"
+        })
     }
 
     @Test fun syntheticInputsWorkWithoutUserData() = runBlocking {

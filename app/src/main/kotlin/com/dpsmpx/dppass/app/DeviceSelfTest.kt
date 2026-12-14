@@ -122,6 +122,39 @@ internal object DeviceSelfTest {
         return if (stable()) listOf(local) + network else listOf(local, Observation("network", Result.SKIPPED, "route_changed"))
     }
 
+    private val appChecks = listOf("google_search", "youtube_feed", "youtube_thumbnail", "youtube_comments")
+    private val playerChecks = listOf("youtube_web_start", "youtube_web_30s", "youtube_web_seek")
+
+    /** Report absent coverage without initiating traffic on an excluded app route. */
+    internal fun completeCoverage(
+        status: TunnelStatus,
+        observations: List<Observation>,
+        playbackRequested: Boolean,
+    ): List<Observation> {
+        val missing = mutableListOf<Observation>()
+        val global = observations.firstOrNull { it.check == "network" }
+        val present = observations.mapTo(mutableSetOf()) { it.check }
+        fun add(check: String, reason: String) {
+            if (present.add(check)) missing += Observation(check, Result.SKIPPED, reason)
+        }
+
+        val connected = status is TunnelStatus.Connected
+        val appReason = global?.stage ?: if (connected) "active_session_outbound_only" else "not_observed"
+        appChecks.forEach { add(it, appReason) }
+        val playerReason = when {
+            !playbackRequested -> "playback_not_requested"
+            global != null -> global.stage
+            connected -> "active_session_outbound_only"
+            else -> "player_stage_not_observed"
+        }
+        playerChecks.forEach { add(it, playerReason) }
+        add(
+            "xray_cloudflare",
+            global?.stage ?: if (connected) "transfer_not_observed" else "no_active_session",
+        )
+        return observations + missing
+    }
+
     suspend fun run(
         context: Context,
         graph: AppGraph.Graph,
@@ -207,14 +240,20 @@ internal object DeviceSelfTest {
             rows.any { it.check == "youtube_web_start" && it.result != Result.SKIPPED } -> "webview"
             else -> "skipped"
         }
+        val coverage = completeCoverage(initial.status, rows, playback != null)
         buildString {
             appendLine("DPpass self-test v2 | " + identity.version + " | " + variant + " | API " + Build.VERSION.SDK_INT)
             appendLine("apk_sha256=" + (identity.baseDigest ?: "unknown"))
             appendLine("tunnel=" + state(initial.status) + " -> " + state(current.status) + " changed=" + (initial.revision != current.revision))
             appendLine("network=" + (route?.type ?: "unknown") + " app_vpn=" + (route?.vpn ?: "unknown"))
             appendLine("scope=$scope playback=$player root_execution=not_tested")
-            rows.forEach { appendLine("${it.check} ${it.result} ${it.stage} ${it.elapsedMs}ms") }
-            append(Result.entries.joinToString(" ") { result -> "$result=" + rows.count { it.result == result } })
+            appendLine("app_route_evidence=" + when (route?.vpn) {
+                true -> "vpn_transport_observed"
+                false -> "vpn_transport_not_observed"
+                null -> "unknown"
+            })
+            coverage.forEach { appendLine("${it.check} ${it.result} ${it.stage} ${it.elapsedMs}ms") }
+            append(Result.entries.joinToString(" ") { result -> "$result=" + coverage.count { it.result == result } })
             append(" elapsed_ms=" + (Clock.MONOTONIC.nowMillis() - started))
         }
     }
