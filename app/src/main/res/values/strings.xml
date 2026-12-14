@@ -1494,6 +1494,7 @@
     <string name="personal_vpn_client_start_failed">Personal VPN client could not start or the saved pair changed</string>
     <string name="personal_vpn_client_network_lost">Personal VPN network or engine changed; stop the tunnel before retrying</string>
     <string name="personal_vpn_client_recovering">Restoring personal VPN</string>
+    <string name="xray_tun_close_restart">Android could not confirm VPN tunnel closure. Traffic may resume outside the VPN. Close apps that require VPN protection, force stop DPpass in Android settings, then reopen it.</string>
     <string name="xray_cleanup_retry">Xray shutdown could not be confirmed. Disconnect again before starting a new session.</string>
     <string name="xray_cleanup_restart">Xray shutdown could not be confirmed. Close apps that require VPN protection, force stop DPpass in Android settings, then reopen it. Traffic may resume outside the VPN.</string>
     <string name="personal_vpn_client_cleanup_failed">Personal VPN cleanup was not confirmed; retry disconnecting</string>

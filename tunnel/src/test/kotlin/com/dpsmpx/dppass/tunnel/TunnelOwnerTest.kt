@@ -81,4 +81,38 @@ class TunnelOwnerTest {
         assertFailsWith<IllegalStateException> { owner.replace(null) }
         assertEquals(1, closes)
     }
+
+    @Test
+    fun replacementAndFinalCloseRetireEachHandleOnce() {
+        val cases = File(System.getProperty("dppass.repoRoot"), "tests/data/network/tun-close.tsv")
+        for (row in cases.readLines().drop(1)) {
+            val (scenario, oldClose, next, confirmed) = row.split('\t')
+            val calls = mutableListOf<Int>()
+            fun handle(number: Int, result: String) = object : TunnelHandle {
+                override val fd = number
+                override val spec: TunnelSpec get() = error("не используется")
+                override fun protect(socketFd: Int) = true
+                override fun close() {
+                    calls.add(fd)
+                    check(result == "ok")
+                }
+            }
+
+            val owner = TunnelOwner()
+            owner.replace(handle(1, oldClose))
+            val replacement = if (next == "none") null else handle(2, next)
+            if (oldClose == "fail") {
+                assertFailsWith<IllegalStateException>(scenario) { owner.replace(replacement) }
+                assertTrue(owner.closeUncertain, scenario)
+                assertFailsWith<IllegalStateException>(scenario) { owner.replace(null) }
+            } else {
+                owner.replace(replacement)
+            }
+            assertEquals(listOf(1), calls, scenario)
+            repeat(2) { assertEquals(confirmed.toBooleanStrict(), owner.closeConfirmed(), scenario) }
+            assertEquals(if (replacement == null) listOf(1) else listOf(1, 2), calls, scenario)
+            assertEquals(!confirmed.toBooleanStrict(), owner.closeUncertain, scenario)
+            assertEquals(owner.closeUncertain, owner.present, scenario)
+        }
+    }
 }

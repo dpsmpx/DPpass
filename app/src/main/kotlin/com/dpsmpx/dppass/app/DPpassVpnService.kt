@@ -175,6 +175,7 @@ class DPpassVpnService : VpnService() {
     private var rootWatch: Job? = null
 
     private val tunnel = TunnelOwner()
+    private val xrayTunnel = XrayTunnelLifecycle(tunnel)
     private var ticker: Job? = null
 
     // Keep a short-session diagnostic baseline outside the 30-second ticker.
@@ -1393,6 +1394,7 @@ class DPpassVpnService : VpnService() {
 
     /** Фоновый или устаревший запрос не должен останавливать текущую сессию. */
     private fun admitStart(backend: Zapret2Backend, requestedRoot: String?): Boolean {
+        if (!xrayTunnel.canStart) return false
         val unavailable = when {
             !RootDpiPreflight.matchesStartRequest(backend, requestedRoot) -> R.string.local_backend_root_start_required
             backend.rooted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
@@ -1409,6 +1411,10 @@ class DPpassVpnService : VpnService() {
     /** Остановить прежнее и подключиться заново — если за этим запросом не ждёт ещё один. */
     private suspend fun restart(backend: Zapret2Backend) {
         lifecycle.withLock {
+            if (xrayTunnel.revoked) {
+                restarts.decrementAndGet()
+                return
+            }
             // Switching from VpnService to root must release the old TUN;
             // otherwise packets stay trapped in an inactive Android VPN.
             val cleaned = shutdown(keepTunnel = !backend.rooted)
@@ -1425,6 +1431,7 @@ class DPpassVpnService : VpnService() {
 
     private suspend fun start(backend: Zapret2Backend) {
         state.withLock {
+            if (!xrayTunnel.canStart) return
             if (connecting?.isActive == true || session != null || rootRuntime != null) {
                 DeviceLog.log.info("service_already_running")
                 return
@@ -1581,7 +1588,7 @@ class DPpassVpnService : VpnService() {
                 is Outcome.Success -> t.value
             }
         }
-        tunnel.replace(handle)
+        if (!acceptXrayTunnel(handle)) return
         if (tunSpec != null) {
             core.log.info("tunnel_up", "routes" to tunSpec.routes.size, "apps" to Safe(tunSpec.apps::class.simpleName ?: "?"))
         } else {
@@ -1916,7 +1923,7 @@ class DPpassVpnService : VpnService() {
             }
             is Outcome.Success -> t.value
         }
-        tunnel.replace(handle)
+        if (!acceptXrayTunnel(handle)) return
         if (desync != null) {
             core.log.info("zapret2_planner", "mode" to Safe("in_process"))
             // Go stores only user-selected destinations, not traffic logs;
@@ -2705,10 +2712,16 @@ class DPpassVpnService : VpnService() {
         }
     }
 
+    private fun acceptXrayTunnel(handle: TunnelHandle?): Boolean {
+        if (xrayTunnel.accept(handle)) return true
+        if (tunnel.closeUncertain) reportShutdownFailure()
+        return false
+    }
+
     /** Отказ запуска: причина — в журнал и на экран, сервис уходит. */
     private fun fail(reason: Diagnostic) {
         AppGraph.core(this).log.diagnostic(reason)
-        val blocked = tunnel.present
+        val blocked = xrayTunnel.trafficBlockedOnFailure
         TunnelState.set(TunnelStatus.Failed(reason, trafficBlocked = blocked))
         announce()
         if (blocked) startInForeground(TunnelState.status.value) else stopSelf()
@@ -2879,7 +2892,11 @@ class DPpassVpnService : VpnService() {
 
     private fun xrayFailureStatus(owned: EngineSession?): TunnelStatus.Failed {
         val restart = owned == null || (owned as? PersonalVpnCleanupEvidence)?.requiresProcessRestart == true
-        val message = if (restart) R.string.xray_cleanup_restart else R.string.xray_cleanup_retry
+        val message = when {
+            tunnel.closeUncertain -> R.string.xray_tun_close_restart
+            restart -> R.string.xray_cleanup_restart
+            else -> R.string.xray_cleanup_retry
+        }
         val reason = Diagnostic.error(DiagCode.BACKEND_NOT_AVAILABLE, getString(message))
         // Сохранённый fd сам по себе не подтверждает блокировку трафика.
         return TunnelStatus.Failed(reason, xrayCleanupPending = true)
@@ -2976,13 +2993,8 @@ class DPpassVpnService : VpnService() {
         }
         // establish мог завершиться после отмены: fd уже принадлежит владельцу.
         // Явная остановка закрывает его после завершения подключения; restart сохраняет блокировку.
-        if (!keepTunnel) {
-            if (PersonalVpnAndroidService.enabled(this)) {
-                if (!tunnel.closeConfirmed()) return false
-            } else {
-                tunnel.close()
-            }
-        }
+        if (personal && !tunnel.closeConfirmed()) return false
+        val tunnelCleaned = personal || xrayTunnel.finish(keepTunnel)
         // Опыт адаптивной модели — на диск, чтобы пережил остановку (D-44); счёт трафика — тоже (D-92).
         withContext(NonCancellable) {
             val core = AppGraph.graph(this@DPpassVpnService).core
@@ -2990,12 +3002,19 @@ class DPpassVpnService : VpnService() {
             core.usage.flush().diagnostics.forEach(core.log::diagnostic)
             core.analyzer.flush().diagnostics.forEach(core.log::diagnostic)
         }
-        ordinaryXray = false
+        if (!tunnelCleaned) return false
+        // Во время серии переподключений прежний TUN переживает остановку ядра.
+        ordinaryXray = ordinaryXray && tunnel.present
         return rootCleaned
     }
 
     override fun onRevoke() {
-        if (PersonalVpnAndroidService.enabled(this)) {
+        if (!recoveryPermit) {
+            stopSelf()
+            return
+        }
+        val personal = PersonalVpnAndroidService.enabled(this)
+        if (personal) {
             personalRevoked = true
             personalStopping = true
             personalClientTickets.clear()
@@ -3018,10 +3037,14 @@ class DPpassVpnService : VpnService() {
             return
         }
         // Пользователь отозвал разрешение или включил другой VPN.
+        if (!personal) {
+            xrayTunnel.revoke()
+            cancelRecovery()
+            TunnelState.set(TunnelStatus.Stopping)
+        }
         DeviceLog.log.info("service_revoked")
         scope.launch {
             lifecycle.withLock {
-                val personal = PersonalVpnAndroidService.enabled(this@DPpassVpnService)
                 val cleaned = if (personal) shutdownPersonalConfirmed() else shutdown()
                 if (cleaned) {
                     TunnelState.set(TunnelStatus.Idle)

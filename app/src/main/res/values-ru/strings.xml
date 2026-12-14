@@ -1523,6 +1523,7 @@
     <string name="personal_vpn_client_start_failed">Не удалось запустить клиент персонального VPN или сохранённая пара изменилась</string>
     <string name="personal_vpn_client_network_lost">Сеть или движок персонального VPN изменились; остановите туннель перед повтором</string>
     <string name="personal_vpn_client_recovering">Восстановление персонального VPN</string>
+    <string name="xray_tun_close_restart">Android не подтвердил закрытие туннеля VPN. Трафик может пойти вне VPN. Закройте приложения, которым нужна защита VPN, принудительно остановите DPpass в настройках Android и откройте снова.</string>
     <string name="xray_cleanup_retry">Остановка Xray не подтверждена. Повторите отключение перед новым запуском.</string>
     <string name="xray_cleanup_restart">Остановка Xray не подтверждена. Закройте приложения, которым нужна защита VPN, принудительно остановите DPpass в настройках Android и откройте снова. Трафик может пойти вне VPN.</string>
     <string name="personal_vpn_client_cleanup_failed">Очистка ресурсов персонального VPN не подтверждена; повторите отключение</string>

@@ -32,7 +32,11 @@ internal fun Context.tunnelNotification(status: TunnelStatus, traffic: Traffic?)
         is TunnelStatus.Failed -> when (status.personalCleanup) {
             PersonalCleanup.RETRY -> getString(R.string.personal_vpn_client_cleanup_failed)
             PersonalCleanup.RESTART_REQUIRED -> getString(R.string.personal_vpn_client_restart_required)
-            PersonalCleanup.NONE -> getString(if (status.trafficBlocked) R.string.vpn_blocked_note else R.string.status_failed)
+            PersonalCleanup.NONE -> when {
+                status.xrayCleanupPending -> status.reason.message
+                status.trafficBlocked -> getString(R.string.vpn_blocked_note)
+                else -> getString(R.string.status_failed)
+            }
         }
         TunnelStatus.Stopping -> getString(R.string.status_stopping)
         is TunnelStatus.Connecting -> status.profileName?.let { getString(R.string.notification_checking, it) }
@@ -79,6 +83,9 @@ internal fun Context.tunnelNotification(status: TunnelStatus, traffic: Traffic?)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setCategory(Notification.CATEGORY_SERVICE)
+    if (status is TunnelStatus.Failed && status.xrayCleanupPending) {
+        b.setStyle(Notification.BigTextStyle().bigText(text))
+    }
     if (status !is TunnelStatus.Failed || status.personalCleanup != PersonalCleanup.RESTART_REQUIRED) {
         val label = if (status is TunnelStatus.Failed && status.personalCleanup == PersonalCleanup.RETRY) {
             R.string.personal_vpn_client_retry_stop

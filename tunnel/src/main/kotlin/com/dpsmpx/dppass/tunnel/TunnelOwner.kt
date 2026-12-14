@@ -5,35 +5,46 @@ class TunnelOwner {
     @Volatile
     private var handle: TunnelHandle? = null
 
+    // D-206. Не более двух: прежний TUN и его последняя замена.
     @Volatile
-    private var uncertainClose = false
+    private var unconfirmed = emptyList<TunnelHandle>()
 
-    val present: Boolean get() = handle != null
-    val closeUncertain: Boolean get() = uncertainClose
+    val present: Boolean get() = handle != null || closeUncertain
+    val closeUncertain: Boolean get() = unconfirmed.isNotEmpty()
 
-    @Synchronized
     fun replace(next: TunnelHandle?) {
-        check(!uncertainClose) { "TUN closure not confirmed" }
-        val previous = handle
-        handle = next
-        if (previous !== next) previous?.close()
+        check(replaceConfirmed(next)) { "TUN closure not confirmed" }
     }
 
-    fun close() = replace(null)
+    /** Принять новый fd до закрытия старого. При отказе новый всё равно принадлежит нам. */
+    @Synchronized
+    fun replaceConfirmed(next: TunnelHandle?): Boolean {
+        check(!closeUncertain) { "TUN closure not confirmed" }
+        val previous = handle
+        if (previous === next) return true
+        handle = next
+        if (previous != null) retire(previous)
+        return !closeUncertain
+    }
 
-    /** Personal VPN: a throwing close is not proof of descriptor retirement.
-     * Do not retry an ambiguous fd close (the number could be reused). */
+    fun close() {
+        check(closeConfirmed()) { "TUN closure not confirmed" }
+    }
+
+    /** Закрыть принятую замену даже после ошибки со старым fd. Ошибка остаётся до конца процесса. */
     @Synchronized
     fun closeConfirmed(): Boolean {
-        if (uncertainClose) return false
-        val owned = handle ?: return true
+        handle?.let { retire(it) }
+        handle = null
+        return !closeUncertain
+    }
+
+    private fun retire(owned: TunnelHandle) {
         try {
             owned.close()
         } catch (_: Exception) {
-            uncertainClose = true
-            return false
+            // Номер мог перейти другому ресурсу. Повторять close нельзя.
+            unconfirmed = unconfirmed + owned
         }
-        handle = null
-        return true
     }
 }
