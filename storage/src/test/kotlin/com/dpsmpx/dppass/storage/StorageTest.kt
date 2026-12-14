@@ -365,6 +365,79 @@ class DataKeyTest {
     }
 
     @Test
+    fun acknowledgedButMissingEnvelopeCannotAuthorizeEncryptedWrite() {
+        var discard = true
+        val faulty = object : BlobStore by keys {
+            override fun write(key: String, bytes: ByteArray): Outcome<Unit> =
+                if (discard) Outcome.Success(Unit) else keys.write(key, bytes)
+        }
+        val p = provider(faulty)
+        val enc = EncryptingBlobStore(data, p)
+        assertEquals(DiagCode.STORAGE_DATA_KEY_UNAVAILABLE, enc.write("activation/state", byteArrayOf(9)).errors.single().code)
+        assertTrue(data.rawSnapshot().isEmpty())
+        assertNull(keys.read(WrappedKeyProvider.KEY).valueOrNull())
+        discard = false
+        assertTrue(enc.write("activation/state", byteArrayOf(9)).isSuccess)
+        assertContentEquals(byteArrayOf(9), EncryptingBlobStore(data, provider()).read("activation/state").valueOrNull())
+    }
+
+    @Test
+    fun corruptedEnvelopeReadbackCannotAuthorizeEncryptedWrite() {
+        val faulty = object : BlobStore by keys {
+            override fun write(key: String, bytes: ByteArray): Outcome<Unit> =
+                keys.write(key, bytes.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() })
+        }
+        val p = provider(faulty)
+        assertEquals(DiagCode.STORAGE_DATA_KEY_UNAVAILABLE, EncryptingBlobStore(data, p).write("activation/state", byteArrayOf(9)).errors.single().code)
+        assertTrue(data.rawSnapshot().isEmpty())
+        val damaged = keys.read(WrappedKeyProvider.KEY).valueOrNull()
+        assertEquals(DiagCode.STORAGE_DATA_KEY_LOST, p.key().errors.single().code)
+        assertContentEquals(damaged, keys.read(WrappedKeyProvider.KEY).valueOrNull())
+    }
+
+    @Test
+    fun transientEnvelopeReadbackFailureRetriesExistingKeyWithoutReplacement() {
+        var written = false
+        var inaccessible = true
+        val faulty = object : BlobStore by keys {
+            override fun write(key: String, bytes: ByteArray): Outcome<Unit> {
+                written = true
+                return keys.write(key, bytes)
+            }
+
+            override fun read(key: String): Outcome<ByteArray?> =
+                if (written && inaccessible) Outcome.failure(DiagCode.STORAGE_READ_FAILED, "test") else keys.read(key)
+        }
+        val p = provider(faulty)
+        val enc = EncryptingBlobStore(data, p)
+        val failure = enc.write("activation/state", byteArrayOf(9)).errors.single()
+        assertEquals(DiagCode.STORAGE_DATA_KEY_UNAVAILABLE, failure.code)
+        assertEquals(DiagCode.STORAGE_READ_FAILED, failure.causes.single().code)
+        assertTrue(data.rawSnapshot().isEmpty())
+        val original = keys.read(WrappedKeyProvider.KEY).valueOrNull()
+        inaccessible = false
+        assertTrue(enc.write("activation/state", byteArrayOf(9)).isSuccess)
+        assertContentEquals(original, keys.read(WrappedKeyProvider.KEY).valueOrNull())
+        assertContentEquals(byteArrayOf(9), EncryptingBlobStore(data, provider()).read("activation/state").valueOrNull())
+    }
+
+    @Test
+    fun invalidUnwrappedKeyIsErasedAndNeverCached() {
+        keys.write(WrappedKeyProvider.KEY, byteArrayOf(1))
+        val invalid = ByteArray(31) { 7 }
+        val malformed = object : KeyWrapper {
+            override fun exists() = true
+            override fun create() = error("unexpected create")
+            override fun wrap(plain: ByteArray) = error("unexpected wrap")
+            override fun unwrap(sealed: ByteArray) = invalid
+        }
+        val p = WrappedKeyProvider(keys, malformed, data)
+        assertEquals(DiagCode.STORAGE_DATA_KEY_LOST, p.key().errors.single().code)
+        assertTrue(invalid.all { it == 0.toByte() })
+        assertEquals(DiagCode.STORAGE_DATA_KEY_LOST, p.key().errors.single().code)
+    }
+
+    @Test
     fun failedFileResetRetainsReadableCiphertextAndRetryCreatesCompleteSnapshot() {
         val dir = Files.createTempDirectory("dppass-store-recovery").toFile()
         try {

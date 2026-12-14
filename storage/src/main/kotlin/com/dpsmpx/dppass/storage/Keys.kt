@@ -78,6 +78,10 @@ class WrappedKeyProvider private constructor(
 
     internal fun retire() = synchronized(this) {
         retired = true
+        invalidateCachedKey()
+    }
+
+    internal fun invalidateCachedKey() = synchronized(this) {
         cached?.fill(0)
         cached = null
     }
@@ -136,11 +140,16 @@ class WrappedKeyProvider private constructor(
         } catch (e: Exception) {
             return unavailable("ключ-обёртка не подготовлен после сброса", cause = e)
         }
+        // Platform preparation may take time. Do not remove a changed envelope.
+        verifyEnvelope(prefix, expected).let { if (it is Outcome.Failure) return it }
+        invalidateCachedKey()
         if (expected != null) {
             store.delete(KEY).let { if (it is Outcome.Failure) return it }
+            when (val remaining = store.read(KEY)) {
+                is Outcome.Failure -> return unavailable("удаление конверта не подтверждено", remaining.diagnostics)
+                is Outcome.Success -> if (remaining.value != null) return recoveryConflict()
+            }
         }
-        cached?.fill(0)
-        cached = null
         Outcome.Success(Unit)
     }
 
@@ -163,7 +172,9 @@ class WrappedKeyProvider private constructor(
         } catch (e: Exception) {
             return unavailable("ключ данных сейчас не развернуть", cause = e)
         }
-        return if (dek.size == KEY_BYTES) Outcome.Success(dek) else lost("развёрнутый ключ данных — ${dek.size} байт вместо $KEY_BYTES")
+        if (dek.size == KEY_BYTES) return Outcome.Success(dek)
+        dek.fill(0)
+        return lost("развёрнутый ключ данных — ${dek.size} байт вместо $KEY_BYTES")
     }
 
     private fun create(): Outcome<ByteArray> {
@@ -185,13 +196,22 @@ class WrappedKeyProvider private constructor(
             dek.fill(0)
             return unavailable("ключ данных не создан", cause = e)
         }
-        return when (val w = store.write(KEY, sealed)) {
-            is Outcome.Failure -> {
-                dek.fill(0)
-                unavailable("новый ключ данных не сохранён — не используется", w.diagnostics)
-            }
-            is Outcome.Success -> Outcome.Success(dek)
+        val written = store.write(KEY, sealed)
+        if (written is Outcome.Failure) {
+            dek.fill(0)
+            return unavailable("новый ключ данных не сохранён — не используется", written.diagnostics)
         }
+        // An acknowledged write is not evidence that the exact envelope is readable.
+        val persisted = store.read(KEY)
+        if (persisted is Outcome.Failure) {
+            dek.fill(0)
+            return unavailable("сохранение нового конверта не подтверждено", persisted.diagnostics)
+        }
+        if (persisted.valueOrNull()?.contentEquals(sealed) != true) {
+            dek.fill(0)
+            return unavailable("сохранение нового конверта не подтверждено")
+        }
+        return Outcome.Success(dek)
     }
 
     private fun unavailable(message: String, causes: List<Diagnostic> = emptyList(), cause: Throwable? = null): Outcome.Failure {

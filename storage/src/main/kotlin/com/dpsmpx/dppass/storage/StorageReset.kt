@@ -31,7 +31,7 @@ class StorageReset(
     private val retireProvider: Boolean = false,
 ) : StorageRecovery {
     override fun reset(): Outcome<String> = synchronized(keys) {
-        if (retireProvider) keys.retire()
+        if (retireProvider) keys.retire() else keys.invalidateCachedKey()
         val inventory = when (val k = data.keys("")) {
             is Outcome.Failure -> return k
             is Outcome.Success -> k.value
@@ -64,6 +64,7 @@ class StorageReset(
         keys.verifyEnvelope(prefix, sealed).let { if (it is Outcome.Failure) return it }
         for (key in active) {
             // Следующая запись могла измениться после общей сверки.
+            keys.verifyEnvelope(prefix, sealed).let { if (it is Outcome.Failure) return it }
             verifyPair(key, prefix).let { if (it is Outcome.Failure) return it }
             data.delete(key).let { if (it is Outcome.Failure) return it }
         }

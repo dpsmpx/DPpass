@@ -119,6 +119,22 @@ class StorageResetSnapshotTest {
     }
 
     @Test
+    fun damagedEnvelopeDuringCleanupStopsFurtherDeletion() {
+        val raw = object : BlobStore by data {
+            override fun delete(key: String): Outcome<Unit> {
+                val result = data.delete(key)
+                if (key == "activation/state") keys.write("lost/42/dek.wrapped", byteArrayOf(0))
+                return result
+            }
+        }
+        assertFalse(reset(raw).isSuccess)
+        assertNull(data.read("activation/state").valueOrNull())
+        assertContentEquals(records.getValue("policy/current"), data.read("policy/current").valueOrNull())
+        assertContentEquals(records.getValue("subscriptions/state"), data.read("subscriptions/state").valueOrNull())
+        assertContentEquals(envelope, keys.read(WrappedKeyProvider.KEY).valueOrNull())
+    }
+
+    @Test
     fun longestValidRecordCanBeArchivedWithoutRelaxingOrdinaryPaths() {
         val dir = Files.createTempDirectory("dppass-deep").toFile()
         try {
