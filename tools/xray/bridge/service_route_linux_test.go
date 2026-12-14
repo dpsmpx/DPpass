@@ -120,7 +120,22 @@ func TestServiceRouteRealLocalTLSAndBasePolicy(t *testing.T) {
 	}
 	if err := request("example.com"); err != nil { t.Fatal("leased TLS did not use candidate",err) }
 	if heads.Load()!=1 || !Running() || ServiceProbeToken()!=token { t.Fatal("session changed") }
-	if up,down,ok := Traffic(); !ok || up<=0 || down<=0 { t.Fatal("candidate traffic not counted") }
+	// На Linux статистика splice обновляется после возврата ReadFrom.
+	// Ответ TLS уже мог прийти клиенту. Ждём только счётчики этого же сеанса.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		up, down, ok := Traffic()
+		if !ok || ServiceProbeToken() != token || heads.Load() != 1 {
+			t.Fatal("candidate session changed while waiting for traffic")
+		}
+		if up > 0 && down > 0 {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("candidate traffic not counted: up=%d down=%d", up, down)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	if err := ClearServiceRoutes(token); err != nil { t.Fatal(err) }
 	if err := request("example.com"); err==nil || heads.Load()!=1 { t.Fatal("clear did not restore base") }
 	if err := SetServiceRoute(token,"example.com",0,time.Minute); err!=nil { t.Fatal(err) }
