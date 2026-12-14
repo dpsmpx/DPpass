@@ -8,11 +8,12 @@ import check_rc_ci as ci
 
 class RcTest(unittest.TestCase):
     def test_only_exact_candidate_version_on_its_branch(self):
-        gradle = 'versionCode = 177\nversionName = "0.9.2-rc.2"'
-        ci.verify_version("refs/heads/release/dppass-v0.9.2-rc2", gradle)
-        for ref, source in [(ci.REF, gradle.replace("177", "176")),
-                            (ci.REF, gradle.replace("-rc.2", "")),
-                            (ci.REF, gradle + "\nversionCode = 178"),
+        gradle = 'versionCode = 178\nversionName = "0.9.2-rc.3"'
+        ci.verify_version("refs/heads/release/dppass-v0.9.2-rc3", gradle)
+        for ref, source in [(ci.REF, gradle.replace("178", "177")),
+                            (ci.REF, gradle.replace("-rc.3", "")),
+                            (ci.REF, gradle + "\nversionCode = 179"),
+                            ("refs/heads/release/dppass-v0.9.2-rc2", gradle),
                             ("refs/heads/main", gradle)]:
             with self.assertRaises(ValueError):
                 ci.verify_version(ref, source)

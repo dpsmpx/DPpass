@@ -107,7 +107,7 @@ on:
       - release/dppass-v0.8.3-rc5
       - release/dppass-v0.8.3-rc6
       - release/dppass-v0.9.1
-      - release/dppass-v0.9.2-rc2
+      - release/dppass-v0.9.2-rc3
   workflow_dispatch:
     inputs:
       publication:
@@ -144,7 +144,7 @@ env:
 
 jobs:
   unified-android:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/release/dppass-v0.9.2-rc2') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/dppass-v0.9.0' || (github.ref == 'refs/heads/release/dppass-v0.9.1' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish stable 0.9.1]')) || (github.event_name == 'workflow_dispatch' && (inputs.publication == 'artifact' || inputs.publication == 'stable')))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/b1-json-subscriptions' && inputs.publication == 'artifact')
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/release/dppass-v0.9.2-rc3') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/dppass-v0.9.0' || (github.ref == 'refs/heads/release/dppass-v0.9.1' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish stable 0.9.1]')) || (github.event_name == 'workflow_dispatch' && (inputs.publication == 'artifact' || inputs.publication == 'stable')))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/b1-json-subscriptions' && inputs.publication == 'artifact')
     permissions:
       contents: read
       actions: read
@@ -162,8 +162,8 @@ jobs:
         with:
           go-version-file: tools/xray/go.mod
           cache-dependency-path: tools/xray/go.sum
-      - name: Require verified PR source for the 0.9.2 RC2 test artifact
-        if: github.ref == 'refs/heads/release/dppass-v0.9.2-rc2'
+      - name: Require verified PR source for the 0.9.2 RC3 test artifact
+        if: github.ref == 'refs/heads/release/dppass-v0.9.2-rc3'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/release/check_rc_ci.py
@@ -203,7 +203,7 @@ jobs:
       - name: Check release version and build inputs
         env:
           GH_TOKEN: ${{ github.token }}
-          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ github.ref != 'refs/heads/release/dppass-v0.9.2-rc2' && inputs.publication != 'stable' && !(github.event_name == 'push' && github.ref == 'refs/heads/release/dppass-v0.9.1') }}
+          DPPASS_ALLOW_EQUAL_UPGRADE: ${{ github.ref != 'refs/heads/release/dppass-v0.9.2-rc3' && inputs.publication != 'stable' && !(github.event_name == 'push' && github.ref == 'refs/heads/release/dppass-v0.9.1') }}
         run: |
           python3 tools/release/check_upgrade_code.py
           python3 -m unittest discover -s tools/release/tests -p 'test_*.py'
@@ -242,7 +242,7 @@ jobs:
           DPPASS_SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           DPPASS_SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [[ "$GITHUB_REF" == refs/heads/release/dppass-v0.9.2-rc2 ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/release/dppass-v0.9.2-rc3 ]]; then
             args=(--skip-build --abis arm64-v8a)
           else
             args=(--stable --skip-build --abis arm64-v8a)
@@ -258,7 +258,7 @@ jobs:
           grep -Fx "native-code: 'arm64-v8a'" "$RUNNER_TEMP/unified-badging.txt"
           "${sdk_build_tools}/aapt" dump xmltree "${apks[0]}" AndroidManifest.xml > "$RUNNER_TEMP/unified-manifest.txt"
           python3 tools/release/check_root_candidate_manifest.py "$RUNNER_TEMP/unified-manifest.txt" candidate
-          if [[ "$GITHUB_REF" == refs/heads/release/dppass-v0.9.2-rc2 ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/release/dppass-v0.9.2-rc3 ]]; then
             python3 tools/release/prepare_update_asset.py --apk "${apks[0]}" --badging "$RUNNER_TEMP/unified-badging.txt" --mode prerelease --out build/unified-update
           else
             python3 tools/release/prepare_update_asset.py --apk "${apks[0]}" --badging "$RUNNER_TEMP/unified-badging.txt" --mode stable --out build/unified-update
@@ -314,7 +314,7 @@ jobs:
           gh release view "$tag" --json url,isDraft,isPrerelease,assets
 
   alpine-android:
-    if: github.ref != 'refs/heads/release/dppass-v0.9.2-rc2' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/dppass-v0.9.0' && github.ref != 'refs/heads/release/dppass-v0.9.1' && github.ref != 'refs/heads/feat/b1-json-subscriptions' && inputs.publication != 'stable'
+    if: github.ref != 'refs/heads/release/dppass-v0.9.2-rc3' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/dppass-v0.9.0' && github.ref != 'refs/heads/release/dppass-v0.9.1' && github.ref != 'refs/heads/feat/b1-json-subscriptions' && inputs.publication != 'stable'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:

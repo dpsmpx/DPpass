@@ -8,7 +8,7 @@ from github_read import api as read_api
 
 REPO = "dpsmpx/DPpass"
 BRANCH = "integration/dppass-debt-release-20261208"
-REF = "refs/heads/release/dppass-v0.9.2-rc2"
+REF = "refs/heads/release/dppass-v0.9.2-rc3"
 FULL = ".github/workflows/zapret2-auto-regression.yml"
 REQUIRED = {FULL} | {f".github/workflows/{name}.yml" for name in (
     "android-portable-model", "byedpi-quality", "desktop-subscription", "device-resources",
@@ -51,9 +51,9 @@ def verify(sha, tree, fetch=api):
 
 def verify_version(ref, gradle):
     require(ref == REF, "unexpected signing branch")
-    require(re.findall(r'^\s*versionCode\s*=\s*(\d+)\s*$', gradle, re.M) == ["177"] and
-            re.findall(r'^\s*versionName\s*=\s*"([^"]+)"\s*$', gradle, re.M) == ["0.9.2-rc.2"],
-            "unexpected RC2 version")
+    require(re.findall(r'^\s*versionCode\s*=\s*(\d+)\s*$', gradle, re.M) == ["178"] and
+            re.findall(r'^\s*versionName\s*=\s*"([^"]+)"\s*$', gradle, re.M) == ["0.9.2-rc.3"],
+            "unexpected RC3 version")
 
 
 if __name__ == "__main__":
@@ -62,4 +62,4 @@ if __name__ == "__main__":
             os.environ["GITHUB_SHA"] == sha, "unexpected signing source")
     verify_version(os.environ["GITHUB_REF"], Path("app/build.gradle.kts").read_text(encoding="utf-8"))
     verify(sha, subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip())
-    print(f"Verified RC2 source and PR checks for {sha}")
+    print(f"Verified RC3 source and PR checks for {sha}")
