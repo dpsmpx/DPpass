@@ -10,9 +10,8 @@ import com.dpsmpx.dppass.storage.BlobStore
 import java.util.Base64
 
 /**
- * Write-ahead undo record for the two subscription activation writes.
- * Access under the existing subscription/activation mutation ownership.
- * Never overwrite either key when its bytes are not recognized.
+ * Журнал отката активации и книги подписок (D-205). Вызывается под замком
+ * активации. Если хотя бы одна запись неизвестна, ничего не затираем.
  */
 internal class SubscriptionCommitJournal(private val blobs: BlobStore) {
     private fun digest(bytes: ByteArray?): String = bytes?.let { Checksums.sha256(it) } ?: "-"
@@ -41,7 +40,15 @@ internal class SubscriptionCommitJournal(private val blobs: BlobStore) {
             "old_book" to Json.str(digest(oldBook.valueOrNull())),
             "new_book" to Json.str(digest(book)),
         )
-        return blobs.write(KEY, Json.write(doc, pretty = false).toByteArray(Charsets.UTF_8))
+        val bytes = Json.write(doc, pretty = false).encodeToByteArray()
+        val written = blobs.write(KEY, bytes)
+        if (written is Outcome.Failure) return written
+        return verifyJournal(bytes)
+    }
+
+    private fun verifyJournal(expected: ByteArray): Outcome<Unit> = when (val actual = blobs.read(KEY)) {
+        is Outcome.Failure -> actual
+        is Outcome.Success -> if (expected.contentEquals(actual.value)) Outcome.Success(Unit) else blocked()
     }
 
     fun finish(): Outcome<Unit> = blobs.delete(KEY)
@@ -51,7 +58,7 @@ internal class SubscriptionCommitJournal(private val blobs: BlobStore) {
         if (pending is Outcome.Failure) return pending
         val bytes = pending.valueOrNull() ?: return Outcome.Success(Unit)
         val doc = try {
-            Json.parse(String(bytes, Charsets.UTF_8)) as? JsonObject
+            Json.parse(bytes.decodeToString(throwOnInvalidSequence = true)) as? JsonObject
         } catch (_: Exception) { null } ?: return blocked()
         fun field(name: String): String? = (doc[name] as? JsonString)?.value
         if (field("format") != "subscription-undo-v1") return blocked()
@@ -79,15 +86,25 @@ internal class SubscriptionCommitJournal(private val blobs: BlobStore) {
         val undone = a == old && b == oldBook
         if (!committed && !undone) {
             if (a != next || b != oldBook) return blocked()
+            // Пока читали пару, журнал мог измениться. Чужой журнал не даёт права на откат.
+            verifyJournal(bytes).let { if (it is Outcome.Failure) return it }
             val restored = if (previous == null) {
                 blobs.delete(ActivationStore.KEY)
             } else {
                 blobs.write(ActivationStore.KEY, previous)
             }
             if (restored is Outcome.Failure) return restored
+            // До удаления журнала подтверждаем и возврат активации, и неизменность книги.
+            val reverted = blobs.read(ActivationStore.KEY)
+            if (reverted is Outcome.Failure) return reverted
+            if (!previous.contentEquals(reverted.valueOrNull())) return blocked()
+            val unchanged = blobs.read(SubscriptionBook.KEY)
+            if (unchanged is Outcome.Failure) return unchanged
+            if (digest(unchanged.valueOrNull()) != oldBook) return blocked()
         }
-        // The records are consistent now, even if marker cleanup fails.
-        // Leave the marker in place to block further writes until recovery.
+        val verified = verifyJournal(bytes)
+        if (verified is Outcome.Failure) return verified
+        // Пара уже согласована. Отказ удаления блокирует новые записи до восстановления.
         val cleanup = finish()
         return if (cleanup is Outcome.Success) {
             cleanup

@@ -1,6 +1,5 @@
 package com.dpsmpx.dppass.storage
 
-import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
@@ -148,28 +147,5 @@ class EncryptingBlobStore(
         const val HEADER = 1
         const val NONCE = 12
         const val TAG_BYTES = 16
-    }
-}
-
-/**
- * Карантин: неподдержанный или повреждённый документ сохраняется как
- * есть, с причиной, и **не заменяется** конфигурацией по умолчанию
- * (D-06). Пользователь может забрать исходник и разобраться.
- */
-class Quarantine(private val store: BlobStore, private val clock: Clock) {
-    fun keep(kind: String, bytes: ByteArray, reason: Diagnostic): Outcome<String> {
-        val key = "quarantine/$kind-${clock.nowMillis()}"
-        return when (val w = store.write("$key.data", bytes)) {
-            is Outcome.Failure -> w
-            is Outcome.Success -> when (val r = store.write("$key.reason", reason.render().toByteArray(Charsets.UTF_8))) {
-                is Outcome.Failure -> r
-                is Outcome.Success -> Outcome.Success(key)
-            }
-        }
-    }
-
-    fun list(): Outcome<List<String>> = when (val k = store.keys("quarantine/")) {
-        is Outcome.Failure -> k
-        is Outcome.Success -> Outcome.Success(k.value.filter { it.endsWith(".data") }.map { it.removeSuffix(".data") })
     }
 }
