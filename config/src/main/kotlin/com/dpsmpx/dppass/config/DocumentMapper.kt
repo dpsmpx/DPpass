@@ -12,6 +12,7 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.DiagnosticCollector
 import com.dpsmpx.dppass.routing.AppPolicy
 import com.dpsmpx.dppass.routing.Conditions
+import com.dpsmpx.dppass.routing.DnsEndpoint
 import com.dpsmpx.dppass.routing.DnsPolicy
 import com.dpsmpx.dppass.routing.DnsRoute
 import com.dpsmpx.dppass.routing.DnsRule
@@ -355,14 +356,7 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
         val transport: DnsTransport? = when (type) {
             0 -> r.string("address")?.let { hostPort(it, 53, "${r.path}.address") }?.let(DnsTransport::Udp)
             1 -> r.string("address")?.let { hostPort(it, 53, "${r.path}.address") }?.let(DnsTransport::Tcp)
-            2 -> r.string("url")?.let { u ->
-                if (u.startsWith("https://") && u.length <= 2048 && u.none { it.isWhitespace() }) {
-                    DnsTransport.Https(u)
-                } else {
-                    diags.error(DiagCode.DNS_SERVER_INVALID, "url DoH должен начинаться с https://", "${r.path}.url")
-                    null
-                }
-            }
+            2 -> r.string("url")?.let(DnsTransport::Https)
             3 -> {
                 val ep = r.string("address")?.let { hostPort(it, 853, "${r.path}.address") }
                 val sni = r.string("server_name", required = false)?.let { serverName(it, "${r.path}.server_name") }
@@ -377,21 +371,9 @@ internal class DocumentMapper(private val diags: DiagnosticCollector, private va
     }
 
     private fun hostPort(text: String, defaultPort: Int, path: String): Endpoint? {
-        val (hostText, portText) = when {
-            text.startsWith("[") -> {
-                val end = text.indexOf(']')
-                if (end < 0) null to null else text.substring(0, end + 1) to text.substring(end + 1).removePrefix(":").ifEmpty { null }
-            }
-            text.count { it == ':' } == 1 -> text.substringBefore(':') to text.substringAfter(':')
-            else -> text to null
-        }
-        val host = hostText?.let(Host::parse)
-        val port = if (portText == null) defaultPort else portText.toIntOrNull()
-        if (host == null || port == null || port !in 1..65535) {
-            diags.error(DiagCode.DNS_SERVER_INVALID, "адрес должен быть «хост[:порт]»", path)
-            return null
-        }
-        return Endpoint(host, port)
+        val endpoint = DnsEndpoint.parse(text, defaultPort)
+        if (endpoint == null) diags.error(DiagCode.DNS_SERVER_INVALID, "адрес должен быть «хост[:порт]»", path)
+        return endpoint
     }
 
     // ---- значения ----

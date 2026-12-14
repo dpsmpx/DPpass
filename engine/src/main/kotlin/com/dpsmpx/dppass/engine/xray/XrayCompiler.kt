@@ -41,6 +41,7 @@ import com.dpsmpx.dppass.routing.AppLowering
 import com.dpsmpx.dppass.routing.DnsPolicy
 import com.dpsmpx.dppass.routing.DnsRoute
 import com.dpsmpx.dppass.routing.DnsStrategy
+import com.dpsmpx.dppass.routing.DnsValidator
 import com.dpsmpx.dppass.routing.RouteAction
 import com.dpsmpx.dppass.routing.RoutingPolicy
 import com.dpsmpx.dppass.routing.SplitSites
@@ -118,6 +119,7 @@ class XrayCompiler(
 
     override fun compile(ir: ConfigIr, plan: CompilePlan): Outcome<CompiledConfig> {
         val problems = CapabilityChecker.check(ir, capabilities, plan).toMutableList()
+        problems += DnsValidator.validate(ir.dns).filter { it.isError }
         // Локальный прокси (D-95) — вместо VPN, а не рядом с ним: при TUN приложение вне
         // туннеля (D-38), узнав пароль, обошло бы через него выбор приложений.
         if (plan.local != null && plan.withTun) {
@@ -176,7 +178,7 @@ class XrayCompiler(
                 else -> it
             }
         }
-        val dns = build.routes.dns(ir.dns)
+        val dns = build.dns.compile(ir.dns)
         val routing = build.routes.routing(ir, plan.withTun, plan.share, plan.splitSites, blockAdult = blockAdult())
         if (problems.any { it.isError }) return Outcome.Failure(problems)
 
@@ -230,7 +232,8 @@ class XrayCompiler(
      * тоже `proxy`. Сервер DNS через туннель здесь не к кому вести — отказ.
      */
     override fun compileServerless(plan: ServerlessPlan): Outcome<CompiledConfig> {
-        val problems = mutableListOf<Diagnostic>()
+        val problems = DnsValidator.validate(plan.dns).filter { it.isError }.toMutableList()
+        if (problems.isNotEmpty()) return Outcome.Failure(problems)
         if (plan.systemTun != null && !plan.withTun) problems += systemTunWithoutTun()
         val build = Build(problems, geodata, dnsHijackAnyAddress)
         for ((i, server) in plan.dns.servers.withIndex()) {
@@ -247,7 +250,7 @@ class XrayCompiler(
             build.reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "invalid local ByeDPI plan", "$.serverless.byedpi")
         }
         val ir = ConfigIr(name = null, profiles = emptyList(), routing = RoutingPolicy(defaultAction = RouteAction.DIRECT), dns = plan.dns)
-        val dns = build.routes.dns(plan.dns)
+        val dns = build.dns.compile(plan.dns)
         val routing = build.routes.routing(
             ir, plan.withTun, splitSites = plan.splitSites, splitTag = XrayBackend.TAG_PROXY,
             blockAdult = blockAdult(),
@@ -414,6 +417,7 @@ class XrayCompiler(
         dnsHijackAnyAddress: Boolean,
     ) {
         val routes = XrayRouting(geodata, dnsHijackAnyAddress, ::reject)
+        val dns = XrayDns(routes, ::reject)
 
         fun reject(code: DiagCode, message: String, path: String) {
             problems += Diagnostic.error(code, "${XrayBackend.ID} ${XrayBackend.VERSION}: $message", path)

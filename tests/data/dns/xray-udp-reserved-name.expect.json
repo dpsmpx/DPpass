@@ -1,0 +1,12 @@
+{
+  "load": {
+    "outcome": "ok",
+    "codes": []
+  },
+  "xray": {
+    "outcome": "rejected",
+    "codes": [
+      "CAPABILITY_FEATURE_UNSUPPORTED"
+    ]
+  }
+}

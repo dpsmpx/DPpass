@@ -2,7 +2,6 @@ package com.dpsmpx.dppass.engine.xray
 
 import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.core.Cidr
-import com.dpsmpx.dppass.core.Host
 import com.dpsmpx.dppass.core.Json
 import com.dpsmpx.dppass.core.JsonObject
 import com.dpsmpx.dppass.core.JsonString
@@ -11,10 +10,8 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.routing.AppLowering
 import com.dpsmpx.dppass.routing.Conditions
-import com.dpsmpx.dppass.routing.DnsPolicy
 import com.dpsmpx.dppass.routing.DnsRoute
 import com.dpsmpx.dppass.routing.DnsServer
-import com.dpsmpx.dppass.routing.DnsStrategy
 import com.dpsmpx.dppass.routing.DnsTransport
 import com.dpsmpx.dppass.routing.DomainMatcher
 import com.dpsmpx.dppass.routing.DomainResolution
@@ -306,86 +303,7 @@ internal class XrayRouting(
         )
     }
 
-    // ---- DNS ----
-
-    /**
-     * Правила DNS IR — «первое сработавшее правило решает, других
-     * серверов имя не видит». В Xray так: на каждое правило — своя
-     * запись сервера с его именами, `finalQuery` (дальше не спрашивать)
-     * и `skipFallback` (не быть запасным для чужих имён), в порядке
-     * правил; сервер по умолчанию — единственный запасной
-     * (`app/dns/dns.go`, `sortClients`). Отказ сервера не уводит имя к
-     * другому серверу — в том числе мимо туннеля.
-     */
-    fun dns(policy: DnsPolicy): JsonObject {
-        val servers = mutableListOf<JsonValue>()
-        for ((i, rule) in policy.rules.withIndex()) {
-            checkGeo(rule.geoSites, emptyList(), "$.dns.rules[$i]")
-            val s = policy.server(rule.serverId) ?: continue
-            val names = rule.domains.map(::domainRule) + rule.geoSites.map { "geosite:$it" }
-            val base = dnsServer(s, "$.dns.servers[${policy.servers.indexOf(s)}]") ?: continue
-            servers += JsonObject(
-                base.fields + mapOf(
-                    "domains" to Json.strings(names),
-                    "skipFallback" to Json.bool(true),
-                    "finalQuery" to Json.bool(true),
-                ),
-            )
-        }
-        val default = policy.server(policy.defaultServerId)
-        if (default != null) {
-            dnsServer(default, "$.dns.servers[${policy.servers.indexOf(default)}]")?.let {
-                servers += JsonObject(it.fields + mapOf("finalQuery" to Json.bool(true)))
-            }
-        }
-        return Json.obj(
-            "tag" to Json.str(XrayBackend.TAG_DNS_DEFAULT),
-            "servers" to Json.arr(servers),
-            "queryStrategy" to Json.str(queryStrategy(policy.strategy)),
-            "disableFallbackIfMatch" to Json.bool(true),
-        )
-    }
-
-    /** Сервер в форме Xray: адрес, порт, тег (по нему — маршрут запросов). */
-    private fun dnsServer(s: DnsServer, path: String): JsonObject? {
-        val tunnel = s.route == DnsRoute.TUNNEL
-        val (address, port) = when (val t = s.transport) {
-            // Классический UDP Xray всегда шлёт через диспетчер; напрямую — правилом на direct,
-            // а адрес по имени пришлось бы резолвить тем же DNS — только IP.
-            is DnsTransport.Udp -> {
-                if (!tunnel && t.server.host !is Host.Ip) {
-                    reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "DNS-сервер UDP напрямую — только по IP-адресу", path)
-                    return null
-                }
-                t.server.host.toString() to t.server.port
-            }
-            is DnsTransport.Tcp -> "${if (tunnel) "tcp" else "tcp+local"}://${t.server}" to null
-            is DnsTransport.Https -> (if (tunnel) t.url else "https+local://" + t.url.removePrefix("https://")) to null
-            is DnsTransport.Tls -> {
-                reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "DNS-over-TLS в Xray нет", path)
-                return null
-            }
-            DnsTransport.System -> "localhost" to null
-        }
-        return Json.obj(
-            "address" to Json.str(address),
-            "port" to port?.let(Json::num),
-            "tag" to Json.str(XrayBackend.dnsTag(s.id)),
-        )
-    }
-
-    /**
-     * Стратегия адресов: приложения сами спрашивают A и AAAA, поэтому
-     * `prefer_*` отвечает на оба (`UseIP`), а предпочтение действует там,
-     * где адрес выбирает ядро (исходящий `direct`, `directOutbound`).
-     */
-    private fun queryStrategy(s: DnsStrategy): String = when (s) {
-        DnsStrategy.DUAL, DnsStrategy.PREFER_IPV4, DnsStrategy.PREFER_IPV6 -> "UseIP"
-        DnsStrategy.IPV4_ONLY -> "UseIPv4"
-        DnsStrategy.IPV6_ONLY -> "UseIPv6"
-    }
-
-    private fun domainRule(m: DomainMatcher): String = when (m) {
+    fun domainRule(m: DomainMatcher): String = when (m) {
         is DomainMatcher.Full -> "full:${m.name}"
         is DomainMatcher.Suffix -> "domain:${m.suffix}"
         is DomainMatcher.Keyword -> "keyword:${m.keyword}"
