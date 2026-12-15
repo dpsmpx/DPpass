@@ -267,12 +267,16 @@
 
     <string name="about_title">О программе</string>
     <string name="about_version">Версия %1$s</string>
-    <string name="about_not_release">Тестовая сборка для устройств автора — не выпуск</string>
+    <string name="about_copyright">© 2026 dpsmpx · Все права защищены</string>
+    <string name="about_description">DPpass — VPN- и прокси-клиент для Android и ПК. Управление подписками и своими серверами, маршрутизация и профили сервисов, локальные сетевые стратегии, диагностика соединений и зашифрованные резервные копии. Доступность функций зависит от платформы и сборки.</string>
+    <string name="about_repository">Репозиторий проекта</string>
+    <string name="about_license_matrix">Реестр лицензий и происхождения компонентов</string>
+    <string name="about_review_pending">Экспериментальный компонент. Ниже — доступные уведомления и сведения о сборке; полный аудит зависимостей и лицензий ещё не завершён. Это не допуск к выпуску.</string>
     <string name="about_engine">Ядро прокси</string>
     <string name="about_geodata">Геоданные</string>
     <string name="about_dbip">IP Geolocation by DB-IP</string>
     <string name="about_licenses">Лицензии компонентов</string>
-    <string name="about_licenses_note">Что внутри DPpass и под какими лицензиями</string>
+    <string name="about_licenses_note">Компоненты сборки, версии, тексты лицензий и уведомления</string>
     <string name="about_privacy">Приватность</string>
     <string name="about_privacy_text">В DPpass нет телеметрии, аналитики и отчётов о падениях, идентификаторы устройства он не читает. Подписке уходят только её адрес, собственный User-Agent DPpass и — если вы включите — случайный идентификатор устройства. Проверка сети — по нажатию и, если это не выключено в настройках, после смены сети, пока VPN включён, — обращается к ya.ru, speed.cloudflare.com и www.google.com и ничего о вас не передаёт. Журнал и отчёт остаются на телефоне.</string>
     <string name="about_notice_missing">В этой сборке нет %1$s.</string>

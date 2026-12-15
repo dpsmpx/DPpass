@@ -54,6 +54,7 @@ XRAY_SOURCE = "https://github.com/XTLS/Xray-core/tree/v{version}"
 MPL_SOURCE = {
     "github.com/xtls/reality": "https://github.com/XTLS/REALITY/tree/{revision}",
     "layeh.com/gopher-luar": "https://github.com/layeh/gopher-luar/tree/{version}",
+    "github.com/juju/ratelimit": "https://github.com/juju/ratelimit/tree/{version}",
 }
 # NOTICE библиотек Apache-2.0 (§4(d) лицензии): строки об авторских правах из
 # NOTICE проекта на теге той версии, что в каталоге (docs/PROVENANCE.md).

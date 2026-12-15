@@ -269,6 +269,15 @@ class DesktopWindow(
                 }
             },
         )
+        add(
+            JMenu("Справка").apply {
+                add(
+                    JMenuItem("О программе…").apply {
+                        addActionListener { AboutDialog.show(frame, graph.paths.install, graph.paths.windows, scope) }
+                    },
+                )
+            },
+        )
     }
 
     /**

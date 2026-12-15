@@ -268,12 +268,16 @@
 
     <string name="about_title">About</string>
     <string name="about_version">Version %1$s</string>
-    <string name="about_not_release">Test build for the author’s devices — not a release</string>
+    <string name="about_copyright">© 2026 dpsmpx · All rights reserved</string>
+    <string name="about_description">DPpass is a VPN and proxy client for Android and desktop. It manages subscriptions and personal servers, routing and service profiles, local network strategies, connection diagnostics and encrypted backups. Available features depend on the platform and build.</string>
+    <string name="about_repository">Project repository</string>
+    <string name="about_license_matrix">License and provenance register</string>
+    <string name="about_review_pending">Experimental component. Available notices and build identity are shown below; the complete dependency and license review is still pending. This is not a release approval.</string>
     <string name="about_engine">Proxy core</string>
     <string name="about_geodata">Geodata</string>
     <string name="about_dbip">IP Geolocation by DB-IP</string>
     <string name="about_licenses">Third-party licenses</string>
-    <string name="about_licenses_note">Components inside DPpass and their licenses</string>
+    <string name="about_licenses_note">Bundled components, versions, license texts and notices</string>
     <string name="about_privacy">Privacy</string>
     <string name="about_privacy_text">DPpass has no telemetry, analytics or crash reports and doesn’t read device identifiers. Subscriptions get only their link, DPpass’s own User-Agent and — if you turn it on — a random device ID. Network check — when you tap it and, unless turned off in settings, after the network changes while the VPN is on — contacts ya.ru, speed.cloudflare.com and www.google.com and sends nothing about you. The log and report stay on the phone.</string>
     <string name="about_notice_missing">%1$s is missing from this build.</string>

@@ -15,6 +15,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
+private const val REPOSITORY = "https://github.com/dpsmpx/DPpass"
+private const val LICENSE_MATRIX = "$REPOSITORY/blob/HEAD/docs/legal/THIRD_PARTY_MATRIX.md"
+
 /**
  * «О программе» (D-43): версия приложения и ядра, из чего собран набор
  * геоданных, атрибуция DB-IP (условие CC BY 4.0), что DPpass не собирает
@@ -43,7 +46,7 @@ class AboutScreen(host: Host) : SubScreen(host, R.string.about_title) {
                     Ui.matchWidth(),
                 )
                 addView(
-                    Ui.text(context, R.style.Text_DPpass_Caption, context.getString(R.string.about_not_release)).apply {
+                    Ui.text(context, R.style.Text_DPpass_Caption, context.getString(R.string.about_copyright)).apply {
                         gravity = Gravity.CENTER_HORIZONTAL
                     },
                     Ui.matchWidth(),
@@ -52,7 +55,20 @@ class AboutScreen(host: Host) : SubScreen(host, R.string.about_title) {
             Ui.matchWidth(),
         )
         addView(
+            Ui.card(context).apply {
+                addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.about_description)))
+            },
+            Ui.matchWidth(),
+        )
+        addView(
             Ui.listCard(context).apply {
+                addView(
+                    Ui.ListRow(context, R.drawable.ic_open, context.getString(R.string.about_repository))
+                        .subtitle(REPOSITORY)
+                        .onClick { open(REPOSITORY) },
+                    Ui.matchWidth(),
+                )
+                addView(Ui.divider(context))
                 addView(
                     Ui.ListRow(context, R.drawable.ic_shield, context.getString(R.string.about_engine)).subtitle("Xray-core ${XrayBackend.VERSION} · MPL-2.0"),
                     Ui.matchWidth(),
@@ -79,6 +95,12 @@ class AboutScreen(host: Host) : SubScreen(host, R.string.about_title) {
                         .subtitle(context.getString(R.string.about_licenses_note))
                         .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
                         .onClick { host.push(LicensesScreen(host)) },
+                    Ui.matchWidth(),
+                )
+                addView(Ui.divider(context))
+                addView(
+                    Ui.ListRow(context, R.drawable.ic_open, context.getString(R.string.about_license_matrix))
+                        .onClick { open(LICENSE_MATRIX) },
                     Ui.matchWidth(),
                 )
             },
@@ -123,22 +145,37 @@ class LicensesScreen(host: Host) : SubScreen(host, R.string.about_licenses) {
         loaded = true
         host.scope.launch {
             val parts = withContext(Dispatchers.IO) {
-                listOf("notices/NOTICES.txt", "geodata/NOTICE.txt").flatMap { name ->
-                    val text = try {
-                        context.assets.open(name).use { String(it.readBytes(), Charsets.UTF_8) }
+                val groups = AboutNoticeCatalog.installed { directory ->
+                    try {
+                        context.assets.list(directory).orEmpty().toList()
                     } catch (e: IOException) {
-                        context.getString(R.string.about_notice_missing, name)
+                        emptyList()
                     }
-                    // Частями по текстам лицензий: один огромный TextView раскладывается медленно.
-                    text.split(Regex("(?m)^(?=--- \\[)")).filter { it.isNotBlank() }
+                }
+                groups.map { group ->
+                    group to group.files.flatMap { file ->
+                        val name = "${group.directory}/$file"
+                        val text = try {
+                            context.assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        } catch (e: IOException) {
+                            context.getString(R.string.about_notice_missing, name)
+                        }
+                        AboutNoticeCatalog.split(text).ifEmpty { listOf(context.getString(R.string.about_notice_missing, name)) }
+                    }
                 }
             }
             body.removeAllViews()
-            for (p in parts) {
-                body.addView(
-                    Ui.card(context).apply { addView(Ui.text(context, R.style.Text_DPpass_Mono, p.trim()).apply { setTextIsSelectable(true) }) },
-                    Ui.matchWidth(),
-                )
+            for ((group, documents) in parts) {
+                body.addView(Ui.section(context, group.title))
+                if (group.reviewPending) {
+                    body.addView(Ui.text(context, R.style.Text_DPpass_Secondary, context.getString(R.string.about_review_pending)))
+                }
+                for (p in documents) {
+                    body.addView(
+                        Ui.card(context).apply { addView(Ui.text(context, R.style.Text_DPpass_Mono, p).apply { setTextIsSelectable(true) }) },
+                        Ui.matchWidth(),
+                    )
+                }
             }
         }
     }
