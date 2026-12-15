@@ -2,14 +2,21 @@
 // Plugin Portal alone occasionally returns incomplete Kotlin transitive POMs.
 pluginManagement {
     repositories {
-        // The Kotlin DSL marker is published in the Gradle Plugin Portal.
-        // Avoid unrelated cold-cache requests to Google and Maven Central
-        // for this exact group; transitive Kotlin artifacts keep both sources.
+        // Both the Kotlin DSL marker and its implementation are published
+        // in the Gradle Plugin Portal. Do not query unrelated repositories:
+        // an HTTP 429 on Central can prevent reaching the correct source.
+        // Kotlin/AGP transitive dependencies keep their normal repositories.
         google {
-            content { excludeGroup("org.gradle.kotlin.kotlin-dsl") }
+            content {
+                excludeGroup("org.gradle.kotlin.kotlin-dsl")
+                excludeModule("org.gradle.kotlin", "gradle-kotlin-dsl-plugins")
+            }
         }
         mavenCentral {
-            content { excludeGroup("org.gradle.kotlin.kotlin-dsl") }
+            content {
+                excludeGroup("org.gradle.kotlin.kotlin-dsl")
+                excludeModule("org.gradle.kotlin", "gradle-kotlin-dsl-plugins")
+            }
         }
         gradlePluginPortal()
     }

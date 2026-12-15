@@ -445,6 +445,30 @@ RU/EN каталог без ложных обещаний; лицензии до
 
 ## S5 — B2: перенос и сохранность подписок
 
+6973439: 7/10 workflow PASS; expiry reminders 49626694288,
+ByeDPI 49626694200 и full-hostcheck 49626694549 упали на HTTP 429
+при разрешении org.gradle.kotlin:gradle-kotlin-dsl-plugins:6.7.6
+из Maven Central. Go, portable Windows, отдельные Android-кандидаты
+в последнем workflow прошли. Full-hostcheck: четыре сбоя Gradle
+из 37 проверок, повтор ktlint не дошёл до форматирования.
+Версии, SHA-256, проверки зависимостей и тестов не изменены.
+В build-logic направлены marker и implementation Kotlin DSL
+в Gradle Plugin Portal; двум Android workflow добавлен seed кеша
+по существующему шаблону DPTS. Новый полный прогон обязателен.
+
+Первый пакет S5: SAF-чтение PortableArchiveDocument отличает
+EOF (-1) от недопустимых отрицательных результатов, проверяет
+фактический запрошенный размер до записи, отклоняет одиночные
+значения вне 0..255, сохраняет ограничение и fallback при нулевом
+чтении, очищает временный буфер. Добавлены две регрессионные
+функции и явный запуск PortableArchiveDocumentTest и
+AboutNoticeCatalogTest в DPTS workflow. Локально 33/33 изолированных
+случаев Kotlin/JVM, JDK 21, исходный файл Git blob
+05c6926adb54f835db4d15e975438830ea2cf698; использован только
+константный stub PortableArchiveCipher.MAX_ARCHIVE_BYTES с тем же
+значением, не полный Gradle/SAF-тест. Физическая приёмка остаётся
+открытой. DP не используется.
+
 - [ ] Проверить зашифрованные архивы поддерживаемых версий, выборочные
       export/import, пароль, повреждение, лимиты, отказ и конфликт данных.
 - [ ] Проверить экспорт/установку/импорт на реальном Android через SAF,

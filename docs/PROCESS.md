@@ -248,7 +248,16 @@ Maven Central через его зеркало у Google (только сбор�
 Первый повтор использует кеш без принудительного обновления метаданных;
 при повторном сбое разрешён один refresh на третьей попытке, последний
 повтор снова использует кеш. После HTTP 429 обновление метаданных
-запрещено на всех оставшихся попытках, паузы увеличиваются. HTTP 401/403
+запрещено на всех оставшихся попытках, паузы увеличиваются.
+Для `org.gradle.kotlin.kotlin-dsl` marker и
+`org.gradle.kotlin:gradle-kotlin-dsl-plugins` implementation
+исключены Google Maven и Central в pluginManagement build-logic:
+[плагин 6.7.6](https://plugins.gradle.org/plugin/org.gradle.kotlin.kotlin-dsl/6.7.6)
+публикуется в Gradle Plugin Portal. Транзитивные зависимости
+используют прежние репозитории; проверка SHA-256 не меняется.
+Expiry reminders и ByeDPI Kotlin при отсутствии собственного кеша
+восстанавливают доступный JVM/Android cache по шаблону DPTS.
+HTTP 401/403
 остаются терминальными. DPTS workspace использует отдельный ключ кеша
 Gradle для Android, чтобы успешный JVM-only job не занял его неполным
 набором артефактов. Если Android-кеш пуст, он может быть предварительно

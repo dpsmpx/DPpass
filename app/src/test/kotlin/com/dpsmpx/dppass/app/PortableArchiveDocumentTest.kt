@@ -21,6 +21,45 @@ class PortableArchiveDocumentTest {
     }
 
     @Test
+    fun importRejectsInvalidBulkReadCountsAfterValidPrefix() {
+        for (bad in listOf(-2, Int.MIN_VALUE, 8193, Int.MAX_VALUE)) {
+            val stream = object : InputStream() {
+                private var first = true
+
+                override fun read(): Int = error("must not fall back")
+
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    if (first) {
+                        first = false
+                        b[off] = 7
+                        return 1
+                    }
+                    return bad
+                }
+            }
+            assertNull(PortableArchiveDocument.read(stream, 20_000))
+        }
+    }
+
+    @Test
+    fun importRejectsInvalidSingleByteFallbackAfterValidPrefix() {
+        for (bad in listOf(-2, Int.MIN_VALUE, 256, Int.MAX_VALUE)) {
+            val stream = object : InputStream() {
+                private var first = true
+
+                override fun read(): Int {
+                    if (!first) return bad
+                    first = false
+                    return 7
+                }
+
+                override fun read(b: ByteArray, off: Int, len: Int): Int = 0
+            }
+            assertNull(PortableArchiveDocument.read(stream, 19))
+        }
+    }
+
+    @Test
     fun exportVerifiesBytesOnlyAfterOutputIsClosed() {
         val bytes = ByteArray(20_001) { it.toByte() }
         var closed = false

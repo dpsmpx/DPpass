@@ -23,7 +23,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - id: android-java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
@@ -33,5 +34,17 @@ jobs:
             **/*.gradle*
             **/gradle-wrapper.properties
             **/libs.versions.toml
+            gradle/verification-metadata.xml
             .github/workflows/byedpi-quality.yml
+      # Reuse pinned dependencies from a successful JVM/Android cache.
+      - name: Seed empty Android Gradle cache
+        if: steps.android-java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: setup-java-Linux-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            setup-java-Linux-x64-gradle-
       - run: bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest --tests com.dpsmpx.dppass.app.ByeDpiQualityTest

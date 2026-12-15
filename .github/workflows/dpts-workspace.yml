@@ -25,6 +25,10 @@ on:
       - 'app/src/robolectric/kotlin/com/dpsmpx/dppass/app/paths/DptsMediaFieldPathTest.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/ProtocolSupportScreen.kt'
       - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/AboutScreen.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/ui/AboutNoticeCatalog.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/ui/AboutNoticeCatalogTest.kt'
+      - 'app/src/main/kotlin/com/dpsmpx/dppass/app/PortableArchiveDocument.kt'
+      - 'app/src/test/kotlin/com/dpsmpx/dppass/app/PortableArchiveDocumentTest.kt'
       - 'engine/src/main/kotlin/com/dpsmpx/dppass/engine/ProtocolSupportCatalog.kt'
       - 'engine/src/test/kotlin/com/dpsmpx/dppass/engine/ProtocolSupportCatalogTest.kt'
       - 'app/src/main/res/values*/strings.xml'
@@ -88,6 +92,8 @@ jobs:
           bash tools/ci/gradle-resolution-retry.sh :app:testDebugUnitTest
           --tests 'com.dpsmpx.dppass.app.Dpts*Test'
           --tests com.dpsmpx.dppass.app.BoundedDocumentReadTest
+          --tests com.dpsmpx.dppass.app.PortableArchiveDocumentTest
+          --tests com.dpsmpx.dppass.app.ui.AboutNoticeCatalogTest
           --tests com.dpsmpx.dppass.app.ModelSnapshotFileTest
           --tests com.dpsmpx.dppass.app.PendingDocumentExportTest
           --tests com.dpsmpx.dppass.app.RootHotspotDiagnosticSlotTest
