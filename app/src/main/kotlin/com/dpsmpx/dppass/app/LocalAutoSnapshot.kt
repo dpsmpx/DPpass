@@ -44,16 +44,17 @@ internal data class LocalAutoSnapshot(
     val rows: List<LocalAutoMethod>,
 ) {
     fun since(baseline: LocalAutoSnapshot): LocalAutoSnapshot? {
-        if (executor != baseline.executor || generation < baseline.generation) return null
-        if (generation > baseline.generation) return this
+        if (executor != baseline.executor || generation < baseline.generation || baseline.generation < 0L) return null
         if (rows.size != baseline.rows.size) return null
+        val reset = generation > baseline.generation
         val difference = rows.zip(baseline.rows) { now, before ->
             if (now.transport != before.transport || now.method != before.method ||
-                now.delivered < before.delivered || now.timedOut < before.timedOut
+                now.delivered < 0L || now.timedOut < 0L || before.delivered < 0L || before.timedOut < 0L ||
+                (!reset && (now.delivered < before.delivered || now.timedOut < before.timedOut))
             ) {
                 return null
             }
-            now.copy(delivered = now.delivered - before.delivered, timedOut = now.timedOut - before.timedOut)
+            if (reset) now else now.copy(delivered = now.delivered - before.delivered, timedOut = now.timedOut - before.timedOut)
         }
         return copy(rows = difference)
     }
@@ -98,4 +99,34 @@ internal data class LocalAutoSnapshot(
 
         private fun String.decimal(): Long? = toLongOrNull()?.takeIf { it >= 0L && it.toString() == this }
     }
+}
+
+/** Session-owned counter baseline and high-water mark. A missing or stale
+ * observation is not a reset. Only a strictly newer generation may reset counts.
+ */
+internal class LocalAutoSessionEvidence(initial: LocalAutoSnapshot?) {
+    private var baseline = initial?.takeIf(::valid)
+    private var latest = baseline
+
+    fun observe(sample: LocalAutoSnapshot?): LocalAutoSnapshot? {
+        if (sample == null || !valid(sample)) return null
+        val previous = latest
+        if (previous == null) {
+            baseline = sample
+            latest = sample
+            return null
+        }
+        if (sample.since(previous) == null) return null
+        val origin = checkNotNull(baseline)
+        val evidence = sample.since(origin) ?: return null
+        if (sample.generation > previous.generation) {
+            baseline = LocalAutoSnapshot.empty(sample.executor, sample.generation)
+        }
+        latest = sample
+        return evidence
+    }
+
+    private fun valid(sample: LocalAutoSnapshot): Boolean =
+        sample.executor == LocalAutoExecutor.VPN && sample.generation > 0L &&
+            sample.since(LocalAutoSnapshot.empty(sample.executor, sample.generation)) != null
 }

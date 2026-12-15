@@ -2149,7 +2149,7 @@ class DPpassVpnService : VpnService() {
             var diagApplied = initialCounters?.applied ?: 0L
             var diagSkipped = initialCounters?.skipped ?: 0L
             var lastStages = initialStages
-            var autoBaseline = initialAuto
+            val autoEvidence = LocalAutoSessionEvidence(initialAuto)
             var ticks = 0L
             var automaticProbe: Job? = null
             while (isActive) {
@@ -2230,10 +2230,7 @@ class DPpassVpnService : VpnService() {
                 val interactive = power.isInteractive
                 val notify = pace.tick(interactive)
                 if (autoOwner != null && interactive && ticks % 2L == 0L) {
-                    val sample = localAutoSnapshot()
-                    val baseline = autoBaseline
-                    if (baseline == null) autoBaseline = sample
-                    val evidence = if (baseline == null) null else sample?.since(baseline)
+                    val evidence = autoEvidence.observe(localAutoSnapshot())
                     TunnelState.publishLocalAuto(autoOwner, evidence)
                 }
                 if (interactive) {

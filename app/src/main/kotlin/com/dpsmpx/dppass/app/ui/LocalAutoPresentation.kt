@@ -31,13 +31,14 @@ internal object LocalAutoPresentation {
             if (methods.isNotEmpty()) appendLine(context.getString(R.string.local_auto_catalogue_row, transport.name, methods.joinToString(", ")))
         }
         appendLine()
-        appendLine(observations(context, snapshot))
+        appendLine(observations(context, snapshot?.takeIf { it.executor == executor }))
         append(context.getString(R.string.local_auto_transport_note))
     }
 
     fun csv(executor: LocalAutoExecutor, snapshot: LocalAutoSnapshot?): String = buildString {
         append("format,executor,transport,method,observation,delivered,first_reply_timeout,training_eligible\r\n")
-        for (row in (snapshot ?: LocalAutoSnapshot.empty(executor)).rows) {
+        val current = snapshot?.takeIf { it.executor == executor } ?: LocalAutoSnapshot.empty(executor)
+        for (row in current.rows) {
             val status = if (row.observed) "observed" else "unobserved"
             append("dpts_auto1,${executor.backend.wire},${row.transport.name},${row.method},$status,")
             if (row.observed) append("${row.delivered},${row.timedOut}") else append(",")
