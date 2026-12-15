@@ -101,6 +101,20 @@ class HttpsSubscriptionFetcher(
                     if (code !in 200..299 && !refusal) {
                         return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "сервер подписки ответил HTTP $code")
                     }
+                    // Content-Length is framing, not subscription metadata.
+                    // A clean EOF alone does not prove that the declared snapshot arrived.
+                    val length = if (code in 200..299 && "content-length" in fields) {
+                        val declared = parseContentLength(fields.getValue("content-length"))
+                        if (declared == null || "transfer-encoding" in fields) {
+                            return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "неоднозначный размер ответа подписки")
+                        }
+                        if (declared > policy.maxBytes) {
+                            return Outcome.failure(DiagCode.SUBSCRIPTION_TOO_LARGE, "ответ больше ${policy.maxBytes} байт")
+                        }
+                        declared
+                    } else {
+                        null
+                    }
                     // У отказа с ошибочным кодом тела может не быть вовсе.
                     val stream: InputStream? = if (code in 200..299) c.inputStream else c.errorStream
                     val bytes = if (stream == null) {
@@ -108,6 +122,9 @@ class HttpsSubscriptionFetcher(
                     } else {
                         stream.use { readLimited(it, policy.maxBytes, budget::check) }
                             ?: return Outcome.failure(DiagCode.SUBSCRIPTION_TOO_LARGE, "ответ больше ${policy.maxBytes} байт — чтение прервано")
+                    }
+                    if (length != null && bytes.size.toLong() != length) {
+                        return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "размер тела подписки не совпадает с объявленным")
                     }
                     val fetchedAt = clock.nowMillis()
                     budget.check()
@@ -130,12 +147,22 @@ class HttpsSubscriptionFetcher(
             if (reference.rawFragment != null || reference.rawUserInfo != null) return null
             if (reference.isAbsolute && reference.rawAuthority == null) return null
             if (raw.startsWith("//") && reference.rawAuthority == null) return null
-            val url = if (from == null) URL(raw) else URL(from, raw)
+            val url = when {
+                from == null -> URL(raw)
+                raw.startsWith('?') -> URL(from.toExternalForm().substringBefore('?') + raw)
+                else -> URL(from, raw)
+            }
             val uri = url.toURI()
             if (url.protocol != "https" || uri.host == null || uri.rawUserInfo != null || uri.rawFragment != null) return null
             if (uri.rawAuthority.endsWith(':') || (uri.port != -1 && uri.port !in 1..65535)) return null
             url
         }.getOrNull()
+    }
+
+    private fun parseContentLength(values: List<String>): Long? {
+        val value = values.singleOrNull()?.trim(' ', '\t') ?: return null
+        if (value.isEmpty() || value.any { it !in '0'..'9' }) return null
+        return value.toLongOrNull()
     }
 
     private fun sameOrigin(first: URL, next: URL): Boolean =

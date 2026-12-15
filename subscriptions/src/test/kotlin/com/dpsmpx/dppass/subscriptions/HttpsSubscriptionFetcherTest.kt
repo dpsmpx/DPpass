@@ -337,6 +337,100 @@ class HttpsSubscriptionFetcherTest {
     }
 
     @Test
+    fun queryOnlyRedirectPreservesEncodedPathAndPort() {
+        val first = URL("https://sub.example.test:8443/a%20b/token?old=1")
+        for (query in listOf("?new=2", "?", "?token=a%2Bb")) {
+            val next = URL("https://sub.example.test:8443/a%20b/token$query")
+            val a = FakeConnection(first, 302, mapOf("Location" to query))
+            val b = FakeConnection(next, 200)
+            val (result, opened) = fetch(request(first.toString(), Secret("id")), a, b)
+            assertIs<Outcome.Success<*>>(result)
+            assertEquals(listOf(first.toExternalForm(), next.toExternalForm()), opened.map { it.toExternalForm() })
+            assertEquals("id", b.sent[SubscriptionRequest.DEVICE_ID_HEADER])
+        }
+    }
+
+    @Test
+    fun queryOnlyRedirectNeverReinterpretsPathAsAuthority() {
+        val first = URL("https://sub.example.test//other.example.test/token")
+        val next = URL("https://sub.example.test//other.example.test/token?new=2")
+        val a = FakeConnection(first, 302, mapOf("Location" to "?new=2"))
+        val b = FakeConnection(next, 200)
+        val (result, opened) = fetch(request(first.toString(), Secret("id")), a, b)
+        assertIs<Outcome.Success<*>>(result)
+        assertEquals(listOf(first.toExternalForm(), next.toExternalForm()), opened.map { it.toExternalForm() })
+        assertEquals("id", b.sent[SubscriptionRequest.DEVICE_ID_HEADER])
+    }
+
+    @Test
+    fun exactDeclaredLengthAcceptedIncludingZero() {
+        val url = URL("https://sub.example.test/token")
+        for (body in listOf("", "complete", "тест")) {
+            val bytes = body.toByteArray()
+            val (result, _) = fetch(
+                request(url.toString()),
+                FakeConnection(url, 200, mapOf("Content-Length" to bytes.size.toString())) { ByteArrayInputStream(bytes) },
+            )
+            assertIs<Outcome.Success<*>>(result)
+            assertTrue(bytes.contentEquals(result.valueOrNull()!!.bytes))
+        }
+    }
+
+    @Test
+    fun prematureEofOrExcessBodyCannotBecomeCandidate() {
+        val url = URL("https://sub.example.test/token")
+        for (declared in listOf("7", "9", "0")) {
+            val (result, _) = fetch(
+                request(url.toString()),
+                FakeConnection(url, 200, mapOf("Content-Length" to declared)) {
+                    ByteArrayInputStream("complete".toByteArray())
+                },
+            )
+            assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, result.errors.single().code)
+        }
+    }
+
+    @Test
+    fun malformedAndAmbiguousContentLengthsFailBeforeReading() {
+        val url = URL("https://sub.example.test/token")
+        val invalid = listOf("", "-1", "+1", "1, 1", "1 2", "9223372036854775808", "١", "1\r\n")
+        val headers = invalid.map { mapOf("Content-Length" to it) } + listOf(
+            mapOf("Content-Length" to "1", "content-length" to "2"),
+            mapOf("Content-Length" to "1", "content-length" to "1"),
+            mapOf("Content-Length" to "1", "Transfer-Encoding" to "chunked"),
+        )
+        for (header in headers) {
+            val (result, _) = fetch(
+                request(url.toString()),
+                FakeConnection(url, 200, header) { error("ambiguous response body must not be read") },
+            )
+            assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, result.errors.single().code)
+        }
+    }
+
+    @Test
+    fun declaredOversizeFailsBeforeReading() {
+        val url = URL("https://sub.example.test/token")
+        val (result, _) = fetch(
+            request(url.toString()),
+            FakeConnection(url, 200, mapOf("Content-Length" to "5")) { error("oversize response body must not be read") },
+            p = FetchPolicy(maxBytes = 4),
+        )
+        assertEquals(DiagCode.SUBSCRIPTION_TOO_LARGE, result.errors.single().code)
+    }
+
+    @Test
+    fun responseWithoutLengthStillUsesStreamingLimit() {
+        val url = URL("https://sub.example.test/token")
+        val (result, _) = fetch(
+            request(url.toString()),
+            FakeConnection(url, 200, mapOf("Transfer-Encoding" to "chunked")) { ByteArrayInputStream("complete".toByteArray()) },
+            p = FetchPolicy(maxBytes = 8),
+        )
+        assertEquals("complete", result.valueOrNull()!!.bytes.toString(Charsets.UTF_8))
+    }
+
+    @Test
     fun sendsExactlyTheRequestHeaders() {
         val url = URL("https://sub.example.com/token-1")
         val plain = FakeConnection(url, 200)
