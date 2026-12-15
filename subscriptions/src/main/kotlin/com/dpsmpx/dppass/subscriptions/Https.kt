@@ -10,8 +10,8 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.MalformedURLException
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.URL
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -46,12 +46,8 @@ class HttpsSubscriptionFetcher(
         job.ensureActive()
         val source = request.source as? SubscriptionSource.Url
             ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "у своих серверов адреса нет — загружать нечего")
-        var url = try {
-            URL(source.url.reveal())
-        } catch (e: MalformedURLException) {
-            return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "адрес подписки — не адрес")
-        }
-        if (url.protocol != "https") return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "подписка загружается только по https://")
+        var url = target(source.url.reveal())
+            ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "некорректный HTTPS-адрес подписки")
         val timeout = policy.timeoutMillis.coerceIn(1_000, 120_000).toInt()
         val initial = url
         val budget = Deadline(timeout.toLong(), job::ensureActive)
@@ -77,23 +73,23 @@ class HttpsSubscriptionFetcher(
                     }
                     val code = c.responseCode
                     budget.check()
+                    // HTTP field names are case-insensitive. Do not lose one
+                    // occurrence when the server varies the spelling.
+                    val fields = c.headerFields.orEmpty().entries
+                        .filter { it.key != null }
+                        .groupBy({ it.key.lowercase() }, { it.value })
+                        .mapValues { (_, values) -> values.flatten() }
                     if (code in REDIRECT_CODES) {
-                        val location = c.getHeaderField("Location")
-                            ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "переадресация HTTP $code без адреса")
-                        url = try {
-                            URL(url, location)
-                        } catch (e: MalformedURLException) {
-                            return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "переадресация HTTP $code на неверный адрес")
-                        }
-                        if (url.protocol != "https") {
-                            return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "переадресация не на https:// не выполняется")
-                        }
+                        val location = fields["location"]?.singleOrNull()
+                            ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "переадресация HTTP $code без однозначного адреса")
+                        url = target(location, url)
+                            ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "переадресация HTTP $code на неверный HTTPS-адрес")
                         return@repeat
                     }
-                    val headers = c.headerFields.orEmpty()
-                        .filterKeys { it != null }
-                        .map { (k, v) -> k.lowercase() to v.joinToString(", ") }
-                        .toMap()
+                    if (SINGLE_FIELDS.any { (fields[it]?.size ?: 0) > 1 }) {
+                        return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "неоднозначные управляющие заголовки подписки")
+                    }
+                    val headers = fields.mapValues { (_, values) -> values.joinToString(", ") }
                     budget.check()
                     // A subscription is a full snapshot, never a byte-range or delta.
                     // Even a syntactically valid subset must not replace the active revision.
@@ -124,6 +120,22 @@ class HttpsSubscriptionFetcher(
             }
             return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "больше $MAX_REDIRECTS переадресаций")
         } finally { budget.close() }
+    }
+
+    /** Validate before opening a socket. URL alone accepts ambiguous syntax. */
+    private fun target(raw: String, from: URL? = null): URL? {
+        if (raw.isEmpty() || raw.any { it.isWhitespace() || it.isISOControl() }) return null
+        return runCatching {
+            val reference = URI(raw)
+            if (reference.rawFragment != null || reference.rawUserInfo != null) return null
+            if (reference.isAbsolute && reference.rawAuthority == null) return null
+            if (raw.startsWith("//") && reference.rawAuthority == null) return null
+            val url = if (from == null) URL(raw) else URL(from, raw)
+            val uri = url.toURI()
+            if (url.protocol != "https" || uri.host == null || uri.rawUserInfo != null || uri.rawFragment != null) return null
+            if (uri.rawAuthority.endsWith(':') || (uri.port != -1 && uri.port !in 1..65535)) return null
+            url
+        }.getOrNull()
     }
 
     private fun sameOrigin(first: URL, next: URL): Boolean =
@@ -162,6 +174,7 @@ class HttpsSubscriptionFetcher(
     companion object {
         const val MAX_REDIRECTS: Int = 3
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+        private val SINGLE_FIELDS = setOf("routing", "x-hwid-not-supported", "x-hwid-max-devices-reached")
         private val deadlines = ScheduledThreadPoolExecutor(1) { work -> Thread(work, "dppass-subscription-deadline").apply { isDaemon = true } }
             .apply { removeOnCancelPolicy = true }
 
