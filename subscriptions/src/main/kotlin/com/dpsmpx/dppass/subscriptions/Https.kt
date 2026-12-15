@@ -100,8 +100,10 @@ class HttpsSubscriptionFetcher(
                         return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "неполный ответ подписки HTTP $code")
                     }
                     val refusal = code in 400..599 &&
-                        (SubscriptionResponseControls.flag(headers["x-hwid-not-supported"]) == true ||
-                            SubscriptionResponseControls.flag(headers["x-hwid-max-devices-reached"]) == true)
+                        (
+                            SubscriptionResponseControls.flag(headers["x-hwid-not-supported"]) == true ||
+                                SubscriptionResponseControls.flag(headers["x-hwid-max-devices-reached"]) == true
+                            )
                     if (code !in 200..299 && !refusal) {
                         return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "сервер подписки ответил HTTP $code")
                     }

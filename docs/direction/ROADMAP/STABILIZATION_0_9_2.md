@@ -399,6 +399,23 @@ Git blob 7f16b68fe1b27113bcfcf47faf4132f672012c91 без строки package).
 недоступен из-за DNS; полный локальный hostcheck не выполнен.
 Новая ревизия требует отдельной проверки CI.
 
+На 1a21475 девять из десяти workflow PR успешны; в
+[49594003362](https://github.com/dpsmpx/DPpass/actions/runs/49594003362)
+Go, portable Windows и V2Fly/Personal VPN candidates PASS.
+Full-hostcheck на merge tree b2bd6e4: одна ошибка project.build
+из 37 проверок, project.android-api и smoke.cli пропущены вследствие
+этого отказа. Из журнала job 152718890228 получен точный
+ktlintFormat patch (артефакт 16911115282): только перенос скобок
+выражения отказа HWID в Https.kt, без изменения токенов.
+Применён патч с проверкой Git blob bbb5d6fd → 9517946c
+и совпадения содержимого без пробельных символов. Проверки не
+ослаблены; повторный full-hostcheck обязателен. Локальный checkout
+не работает из-за DNS, Gradle локально не запускался.
+Ветка ci/dp-windows на 2b988eb является предком интеграционной
+ветки; штатные DP workflow и WSL script не менялись. Для отдельной
+приёмки точного SHA использовать fast-forward без force и без
+публикации релиза. Физические гейты остаются открытыми.
+
 
 
 - [ ] Сверить реализованные URI/JSON/YAML/CONF/Base64 и матрицу
