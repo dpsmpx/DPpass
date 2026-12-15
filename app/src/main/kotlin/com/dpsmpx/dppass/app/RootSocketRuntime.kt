@@ -19,6 +19,9 @@ internal class RootSocketRuntime(private val context: Context) :
 
     @Volatile var autoSnapshot: LocalAutoSnapshot? = null
         private set
+    // Keep acknowledged counts separately from the visible snapshot.
+    // A transient read failure must not discard deduplicated observations.
+    private var accumulatedAuto: LocalAutoSnapshot? = null
 
     val lifecycleMode: String get() = if (supervisor == null) "pidfd" else "supervised"
 
@@ -64,6 +67,7 @@ internal class RootSocketRuntime(private val context: Context) :
             networkEpoch?.close()
             networkEpoch = null
             learning = null
+            accumulatedAuto = null
             autoSnapshot = null
             stopOwnedSession()
         }
@@ -82,6 +86,8 @@ internal class RootSocketRuntime(private val context: Context) :
         if (healthy) {
             runCatching { learnFromRecentFlows() }
                 .onFailure { autoSnapshot = null }
+        } else {
+            autoSnapshot = null
         }
         healthy
     }
@@ -92,20 +98,25 @@ internal class RootSocketRuntime(private val context: Context) :
         val model = Zapret2NeuralModel.readVerified(context, modelKind)
         if (collector.updateModel(model)) {
             epoch.updateRanking(rank(model), modelChanged = true)
+            accumulatedAuto = null
             autoSnapshot = null
             return
         }
         // Восстановить файл даже без модели: это условие допуска
         // помощника, а не только вход в обучение.
         val current = epoch.trainingEpoch()
+        if (accumulatedAuto?.generation != current?.generation) accumulatedAuto = null
         if (autoSnapshot?.generation != current?.generation) autoSnapshot = null
         if (current == null) return
         val command = lifecycle.readEvidence(ipv6, supervised = supervisor != null)
         val read = RootCommandRunner.runComplete(listOf("su", "-c", command), timeoutMillis = 2_000L)
-        if (read.exitCode != 0) return
+        if (read.exitCode != 0 || networkEpoch !== epoch || epoch.trainingEpoch() != current) {
+            autoSnapshot = null
+            return
+        }
         collector.consume(current, read.stdout, JniXrayRuntime::trainRootSocketModel, report = { counts ->
             epoch.commitIfCurrent(current) {
-                autoSnapshot = (autoSnapshot ?: LocalAutoSnapshot.empty(LocalAutoExecutor.ROOT_SOCKET, current.generation))
+                accumulatedAuto = (accumulatedAuto ?: LocalAutoSnapshot.empty(LocalAutoExecutor.ROOT_SOCKET, current.generation))
                     .withRootObservations(counts)
                 for ((key, value) in counts) {
                     DeviceLog.log.info(
@@ -128,6 +139,7 @@ internal class RootSocketRuntime(private val context: Context) :
                 true
             }
         }
+        autoSnapshot = if (networkEpoch === epoch && epoch.trainingEpoch() == current) accumulatedAuto else null
     }
 
     private fun rank(model: ByteArray?): Int =

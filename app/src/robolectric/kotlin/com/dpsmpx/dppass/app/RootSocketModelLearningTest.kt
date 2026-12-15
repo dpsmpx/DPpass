@@ -196,6 +196,46 @@ class RootSocketModelLearningTest {
     }
 
     @Test
+    fun oversizedBatchDoesNotPublishOrConsumeEvidence() {
+        val learner = RootSocketModelLearning(byteArrayOf(1))
+        val data = line(4, entry(1, 1, "split", 20000))
+        assertFailsWith<IllegalArgumentException> {
+            learner.consume(
+                epoch, " ".repeat(2 * RootSocketModelLearning.MAX_SNAPSHOT_BYTES + 5),
+                { _, _, _ -> error("unexpected training") },
+                report = { error("unexpected publication") },
+            ) { _, _ -> error("unexpected commit") }
+        }
+        var reports = 0
+        learner.consume(
+            epoch, data, { _, _, _ -> byteArrayOf(2) },
+            report = { reports++; true },
+        ) { _, _ -> true }
+        assertEquals(1, reports)
+    }
+
+    @Test
+    fun malformedSecondFamilyCannotPublishFirstFamilyOrTrain() {
+        val learner = RootSocketModelLearning(byteArrayOf(1))
+        val first = line(4, entry(1, 1, "split", 20000))
+        val second = line(6, entry(1, 1, "pass", -1))
+        assertFailsWith<IllegalArgumentException> {
+            learner.consume(
+                epoch, first + second, { _, _, _ -> error("unexpected training") },
+                report = { error("unexpected publication") },
+            ) { _, _ -> error("unexpected commit") }
+        }
+        var trained = 0
+        var reported = 0
+        learner.consume(
+            epoch, first, { _, _, _ -> trained++; byteArrayOf(2) },
+            report = { reported++; true },
+        ) { _, _ -> true }
+        assertEquals(1, trained)
+        assertEquals(1, reported)
+    }
+
+    @Test
     fun exactRootSnapshotCommitLeavesVpnAndRegeneratedModelAlone() {
         val directory = Files.createTempDirectory("dppass-root-learning-test").toFile()
         try {

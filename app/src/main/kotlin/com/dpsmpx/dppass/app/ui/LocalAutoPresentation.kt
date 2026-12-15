@@ -8,7 +8,7 @@ import com.dpsmpx.dppass.app.LocalAutoTransport
 
 internal object LocalAutoPresentation {
     fun observations(context: Context, snapshot: LocalAutoSnapshot?): String {
-        val observed = snapshot?.rows.orEmpty().filter { it.observed }
+        val observed = snapshot?.takeIf { it.validFor(it.executor) }?.rows.orEmpty().filter { it.observed }
         if (observed.isEmpty()) return context.getString(R.string.local_auto_no_observations)
         return observed.joinToString("\n") { row ->
             context.getString(R.string.local_auto_observation_row, row.transport.name, row.method, row.delivered, row.timedOut)
@@ -31,13 +31,13 @@ internal object LocalAutoPresentation {
             if (methods.isNotEmpty()) appendLine(context.getString(R.string.local_auto_catalogue_row, transport.name, methods.joinToString(", ")))
         }
         appendLine()
-        appendLine(observations(context, snapshot?.takeIf { it.executor == executor }))
+        appendLine(observations(context, snapshot?.takeIf { it.validFor(executor) }))
         append(context.getString(R.string.local_auto_transport_note))
     }
 
     fun csv(executor: LocalAutoExecutor, snapshot: LocalAutoSnapshot?): String = buildString {
         append("format,executor,transport,method,observation,delivered,first_reply_timeout,training_eligible\r\n")
-        val current = snapshot?.takeIf { it.executor == executor } ?: LocalAutoSnapshot.empty(executor)
+        val current = snapshot?.takeIf { it.validFor(executor) } ?: LocalAutoSnapshot.empty(executor)
         for (row in current.rows) {
             val status = if (row.observed) "observed" else "unobserved"
             append("dpts_auto1,${executor.backend.wire},${row.transport.name},${row.method},$status,")

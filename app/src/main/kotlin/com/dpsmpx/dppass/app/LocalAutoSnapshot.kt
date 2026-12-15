@@ -59,17 +59,29 @@ internal data class LocalAutoSnapshot(
         return copy(rows = difference)
     }
 
-    fun withRootObservations(counts: Map<RootSocketObservationKey, RootSocketObservationCounts>): LocalAutoSnapshot = copy(
-        rows = rows.map { row ->
-            counts.entries.filter { (key, _) -> key.transport == row.transport.name && key.method == row.method }
-                .fold(row) { total, (_, value) ->
-                    total.copy(
-                        delivered = minOf(total.delivered, Long.MAX_VALUE - value.delivered) + value.delivered,
-                        timedOut = minOf(total.timedOut, Long.MAX_VALUE - value.firstReplyTimeouts) + value.firstReplyTimeouts,
-                    )
-                }
-        },
-    )
+    /** Only complete, canonical catalogues may be published as evidence. */
+    fun validFor(expected: LocalAutoExecutor): Boolean =
+        executor == expected && generation > 0L && since(empty(expected, generation)) != null
+
+    fun withRootObservations(counts: Map<RootSocketObservationKey, RootSocketObservationCounts>): LocalAutoSnapshot {
+        require(validFor(LocalAutoExecutor.ROOT_SOCKET))
+        for ((key, value) in counts) {
+            require(key.family == 4 || key.family == 6)
+            require(rows.any { it.transport.name == key.transport && it.method == key.method })
+            require(value.delivered >= 0 && value.firstReplyTimeouts >= 0)
+        }
+        return copy(
+            rows = rows.map { row ->
+                counts.entries.filter { (key, _) -> key.transport == row.transport.name && key.method == row.method }
+                    .fold(row) { total, (_, value) ->
+                        total.copy(
+                            delivered = minOf(total.delivered, Long.MAX_VALUE - value.delivered) + value.delivered,
+                            timedOut = minOf(total.timedOut, Long.MAX_VALUE - value.firstReplyTimeouts) + value.firstReplyTimeouts,
+                        )
+                    }
+            },
+        )
+    }
 
     companion object {
         fun empty(executor: LocalAutoExecutor, generation: Long = 0L): LocalAutoSnapshot = LocalAutoSnapshot(
@@ -81,6 +93,8 @@ internal data class LocalAutoSnapshot(
 
         fun decodeVpn(wire: ByteArray): LocalAutoSnapshot? {
             if (wire.size !in 1..4096 || wire.last() != '\n'.code.toByte()) return null
+            // The wire contract contains ASCII identifiers and decimal counters only.
+            if (wire.any { it.toInt() !in 0..127 }) return null
             val lines = wire.decodeToString().dropLast(1).split('\n')
             val catalogue = empty(LocalAutoExecutor.VPN)
             if (lines.size != catalogue.rows.size + 1) return null
@@ -126,7 +140,5 @@ internal class LocalAutoSessionEvidence(initial: LocalAutoSnapshot?) {
         return evidence
     }
 
-    private fun valid(sample: LocalAutoSnapshot): Boolean =
-        sample.executor == LocalAutoExecutor.VPN && sample.generation > 0L &&
-            sample.since(LocalAutoSnapshot.empty(sample.executor, sample.generation)) != null
+    private fun valid(sample: LocalAutoSnapshot): Boolean = sample.validFor(LocalAutoExecutor.VPN)
 }

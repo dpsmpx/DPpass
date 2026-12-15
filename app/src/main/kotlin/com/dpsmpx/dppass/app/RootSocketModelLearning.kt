@@ -30,6 +30,9 @@ internal class RootSocketModelLearning(initial: ByteArray?) {
         val expected = model
         if (expected == null && report == null) return
         if (evidence.isEmpty()) return
+        // At most two bounded snapshots, with family prefixes and newlines.
+        // Reject oversized input before splitting or allocating the JSON batch.
+        require(evidence.length <= 2 * (MAX_SNAPSHOT_BYTES + 2))
         require(evidence.endsWith('\n'))
         val lines = evidence.dropLast(1).split('\n', limit = 3)
         require(lines.size <= 2)
