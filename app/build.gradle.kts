@@ -373,6 +373,7 @@ androidComponents {
                 rootProject.layout.projectDirectory.file("tools/xray/go.sum"),
                 rootProject.layout.projectDirectory.file("tools/legal/notices.py"),
                 rootProject.layout.projectDirectory.file("tools/legal/notice_checks.py"),
+                rootProject.layout.projectDirectory.file("tools/legal/notice_sources.py"),
             )
             script.set(rootProject.layout.projectDirectory.file("tools/legal/notices.py"))
         }

@@ -44,13 +44,13 @@ PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(PROJ, "tools", "xray"))
 import goenv  # noqa: E402
 import notice_checks  # noqa: E402
+import notice_sources  # noqa: E402
 
 MATRIX = os.path.join(PROJ, "docs", "legal", "THIRD_PARTY_MATRIX.md")
 TOOL = os.path.join(PROJ, "tools", "xray")
 DEFAULT_OUT = os.path.join(PROJ, "build", "legal")
 SET_DIR = "notices"
 FILE = "NOTICES.txt"
-LICENSE_NAMES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "LICENCE", "COPYING", "LICENSE-APACHE")
 XRAY_SOURCE = "https://github.com/XTLS/Xray-core/tree/v{version}"
 MPL_SOURCE = {
     "github.com/xtls/reality": "https://github.com/XTLS/REALITY/tree/{revision}",
@@ -137,12 +137,10 @@ def module_dir(module, version, env):
 
 
 def license_text(directory):
-    for n in LICENSE_NAMES:
-        p = os.path.join(directory, n)
-        if os.path.isfile(p):
-            with open(p, encoding="utf-8", errors="replace") as f:
-                return f.read().strip() + "\n"
-    return None
+    try:
+        return notice_sources.bundle(directory)
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"✗ notices: {directory}: {e}") from e
 
 
 def only_jars(items, jars):
@@ -197,11 +195,12 @@ def build(out_dir, jars=None):
         if kind == "xray":
             # Версия модуля ядра — из §1.7 (псевдоверсия для тега).
             mod_version = next(v for k, n, v, _ in items if k == "go" and n == module)
-        t = license_text(module_dir(module, mod_version, env))
-        if t is None:
+        bundle = license_text(module_dir(module, mod_version, env))
+        if bundle is None:
             raise SystemExit(f"✗ notices: у {module}@{mod_version} нет файла лицензии в архиве модуля")
-        if "Apache License" in t and "Version 2.0" in t and apache is None:
-            apache = t
+        primary, t = bundle
+        if "Apache License" in primary and "Version 2.0" in primary and apache is None:
+            apache = primary
         if kind == "xray":
             continue
         source = MPL_SOURCE.get(module)
@@ -224,22 +223,25 @@ def build(out_dir, jars=None):
             head.append((name, version, license_, number(apache) if "Apache-2.0" in license_ else None, note))
         elif kind == "xray":
             mod_version = next(v for k, n, v, _ in items if k == "go" and n == "github.com/xtls/xray-core")
-            t = license_text(module_dir("github.com/xtls/xray-core", mod_version, env))
-            head.append((name, version, license_, number(t), "исходный код этой версии: " + XRAY_SOURCE.format(version=version)))
+            bundle = license_text(module_dir("github.com/xtls/xray-core", mod_version, env))
+            if bundle is None:
+                raise SystemExit("✗ notices: нет лицензии Xray")
+            head.append((name, version, license_, number(bundle[1]), "исходный код этой версии: " + XRAY_SOURCE.format(version=version)))
     # Среда выполнения Go статически входит в библиотеку ядра (матрица, §1.5): её лицензия — тоже.
     goroot = subprocess.run(["go", "env", "GOROOT"], cwd=TOOL, env=env, capture_output=True, text=True).stdout.strip()
     goversion = subprocess.run(["go", "env", "GOVERSION"], cwd=TOOL, env=env, capture_output=True, text=True).stdout.strip()
     runtime_text = license_text(goroot) if goroot else None
     if runtime_text is None:
         raise SystemExit("✗ notices: нет LICENSE в GOROOT — лицензию среды выполнения Go не взять")
-    head.append(("Go (среда выполнения)", goversion, "BSD-3-Clause", number(runtime_text), None))
+    head.append(("Go (среда выполнения)", goversion, "BSD-3-Clause", number(runtime_text[1]), None))
     data = [(name, version, license_) for kind, name, version, license_ in items if kind == "data"]
 
     lines = [
         "DPpass — уведомления о сторонних компонентах",
         "",
-        "Собрано из docs/legal/THIRD_PARTY_MATRIX.md (D-43): всё, что входит в это приложение,",
-        "с лицензией и текстом лицензии. Тексты — из архивов модулей тех версий, что в сборке.",
+        "Собрано из docs/legal/THIRD_PARTY_MATRIX.md (D-43): реестр компонентов и лицензий.",
+        "Тексты Go — корневые LICENSE, NOTICE, COPYING, COPYRIGHT и PATENTS закреплённых модулей.",
+        "Реестр консервативный; точный состав и вложенные лицензии требуют отдельной проверки.",
         "",
         "== Приложение и ядро ==",
         "",

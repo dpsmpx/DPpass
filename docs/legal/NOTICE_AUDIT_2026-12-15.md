@@ -32,3 +32,25 @@ Python 3.13.5, файлы `e4f5db1213b16f92d3315783b15fe31f3eb43db3` и
 Это структурный контроль, не автоматическая классификация лицензий
 и не правовое заключение. Реальные APK/desktop/rootfs новой ревизии
 не собраны локально. GitHub-hosted CI обязателен, DP не используется.
+
+
+## Продолжение аудита
+
+PR #211 на 8ac7c81: [Desktop](https://github.com/dpsmpx/DPpass/actions/runs/49619729090),
+[DPTS](https://github.com/dpsmpx/DPpass/actions/runs/49619729824),
+[Go/portable Windows](https://github.com/dpsmpx/DPpass/actions/runs/49619729276) — PASS.
+В последнем workflow full-hostcheck и v2fly-android-candidates были
+пропущены согласно фильтру целевой ветки; это не подтверждает сборку APK.
+
+Сборщик Go ранее брал только первый LICENSE. Теперь сохраняются также
+корневые NOTICE, COPYING, COPYRIGHT, PATENTS и варианты LICENSE в
+детерминированном порядке, включая Go runtime и Xray. Ограничены размер
+и тип файла; недопустимый UTF-8, NUL, пустой текст и симлинки отклоняются.
+Текст дополнительного уведомления одного модуля не используется как
+общая Apache-лицензия для Maven. Подкаталоги, исходники copyleft-компонентов
+и лицензии Alpine/V2Fly ещё не прошли полную проверку.
+
+Локально: 6/6 unittest Python 3.13.5 на временных каталогах;
+Git blobs b943845918bd76ecfe964b70e8dfbf9eb373d790 и
+db566f99ca9bca0799146c895bee01b254e4f6f0 соответствуют проверенным файлам.
+Новая ревизия требует полного CI; DP не используется.

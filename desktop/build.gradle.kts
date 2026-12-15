@@ -90,6 +90,7 @@ val notices = tasks.register<LegalNoticesTask>("legalNoticesDesktop") {
         xray.file("go.sum"),
         rootProject.layout.projectDirectory.file("tools/legal/notices.py"),
         rootProject.layout.projectDirectory.file("tools/legal/notice_checks.py"),
+        rootProject.layout.projectDirectory.file("tools/legal/notice_sources.py"),
     )
     script.set(rootProject.layout.projectDirectory.file("tools/legal/notices.py"))
     jars.from(configurations.runtimeClasspath)
