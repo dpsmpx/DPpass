@@ -10,6 +10,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.util.UUID
 
 internal data class RootSocketEpochSource(val file: File, val session: String) {
@@ -27,11 +28,13 @@ internal class RootSocketEpochFile(val source: RootSocketEpochSource) {
     private var generation = 0L
     private var pending = false
     private var passMask = 0
+    private var confirmedWire: String? = null
     var published: RootSocketTrainingEpoch? = null
         private set
 
     fun publish(category: String?, networkChanged: Boolean, passRanks: Int = 0) {
         require(passRanks in 0..63)
+        require(category == null || category == "OTHER" || category == "MOBILE" || category == "WIFI")
         val mask = when (category) {
             "OTHER" -> passRanks and 3
             "MOBILE" -> (passRanks shr 2) and 3
@@ -46,18 +49,27 @@ internal class RootSocketEpochFile(val source: RootSocketEpochSource) {
             passMask = mask
             pending = true
         }
-        // Удаление файла между callback-ами также разрывает эпоху.
-        // Старые потоки не должны снова получить право обучения после
-        // восстановления даже при неизменной категории сети.
-        if (published != null && !Files.isRegularFile(source.file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            generation++
+        // Изменение или удаление файла разрывает подтверждённую эпоху.
+        // Старые наблюдения не должны снова получить право публикации.
+        if (published != null && !matchesConfirmedWire()) {
+            if (!networkChanged) generation++
             published = null
+            confirmedWire = null
             pending = true
         }
         if (!pending) return
         try {
-            temporary.writeText("v2 ${source.session} $generation ${category ?: "NONE"} $passMask\n")
+            val wire = "v2 ${source.session} $generation ${category ?: "NONE"} $passMask\n"
+            temporary.writeText(wire)
             Files.move(temporary.toPath(), source.file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            confirmedWire = wire
+            if (!matchesConfirmedWire()) {
+                // Не возобновлять это поколение после неподтверждённой записи.
+                generation++
+                clear()
+                pending = true
+                return
+            }
             pending = false
             published = category?.let { RootSocketTrainingEpoch(source.session, generation, it) }
         } catch (_: IOException) {
@@ -69,8 +81,26 @@ internal class RootSocketEpochFile(val source: RootSocketEpochSource) {
         }
     }
 
+    private fun matchesConfirmedWire(): Boolean {
+        val expected = confirmedWire?.encodeToByteArray() ?: return false
+        val path = source.file.toPath()
+        return runCatching {
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return false
+            // The helper contract is at most 80 bytes. Read one extra byte
+            // to reject trailing data without allocating from file metadata.
+            Files.newByteChannel(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
+                val buffer = java.nio.ByteBuffer.allocate(expected.size + 1)
+                while (buffer.hasRemaining()) {
+                    if (channel.read(buffer) <= 0) break
+                }
+                buffer.position() == expected.size && buffer.array().copyOf(expected.size).contentEquals(expected)
+            }
+        }.getOrDefault(false)
+    }
+
     fun clear() {
         published = null
+        confirmedWire = null
         source.file.delete()
         temporary.delete()
     }

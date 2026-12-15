@@ -19,6 +19,7 @@ internal class RootSocketRuntime(private val context: Context) :
 
     @Volatile var autoSnapshot: LocalAutoSnapshot? = null
         private set
+
     // Keep acknowledged counts separately from the visible snapshot.
     // A transient read failure must not discard deduplicated observations.
     private var accumulatedAuto: LocalAutoSnapshot? = null
