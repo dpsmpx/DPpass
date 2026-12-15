@@ -464,21 +464,25 @@ NOTICES_ASSET = "assets/notices/NOTICES.txt"
 
 
 def check_notices(apk, problems):
-    """Уведомления о компонентах (D-43): каждый компонент APK из матрицы — с версией. Строка итога или None."""
+    """Validate matrix labels, license text references, and actual optional assets."""
     sys.path.insert(0, os.path.join(PROJ, "tools", "legal"))
-    import notices  # noqa: E402 — тот же разбор матрицы, что у сборщика уведомлений
+    import notices  # noqa: E402
+    import notice_checks  # noqa: E402
+    items = notices.components()
     with zipfile.ZipFile(apk) as z:
-        if NOTICES_ASSET not in z.namelist():
-            problems.append(f"нет {NOTICES_ASSET}: уведомлений о сторонних компонентах в APK нет (D-43; задача legalNotices<Вариант>)")
+        try:
+            info = z.getinfo(NOTICES_ASSET)
+            if not 0 < info.file_size <= notice_checks.MAX_NOTICE:
+                raise ValueError("empty or oversized")
+            text = z.read(info).decode("utf-8")
+        except (KeyError, ValueError, UnicodeError, OSError):
+            problems.append(f"нет или повреждён {NOTICES_ASSET}")
             return None
-        text = z.read(NOTICES_ASSET).decode("utf-8", errors="replace")
-    expected = [(name, version) for kind, name, version, _ in notices.components() if kind != "data"]
-    missing = [f"{n} {v}" for n, v in expected if f"* {n} {v} —" not in text]
-    for m in missing:
-        problems.append(f"{NOTICES_ASSET}: нет уведомления о {m} из матрицы лицензий (D-43)")
-    if "Go (среда выполнения)" not in text:
-        problems.append(f"{NOTICES_ASSET}: нет уведомления о среде выполнения Go (она в библиотеке ядра)")
-    return f"уведомления — {len(expected)} компонентов матрицы с текстами лицензий"
+        problems.extend(f"{NOTICES_ASSET}: {problem}"
+                        for problem in notice_checks.check_catalog(text, items, notices.expected_markers(items)))
+        problems.extend(notice_checks.check_assets(z))
+    return f"уведомления — {len(items)} строк матрицы, ссылки на тексты и дополнительные assets"
+
 
 
 def main():

@@ -16,7 +16,7 @@ internal object AboutNoticeCatalog {
         Group("zapret2", "Zapret2 · MIT", listOf("LICENSE.txt")),
         Group("byedpi", "ByeDPI · MIT", listOf("SOURCE.txt", "LICENSE.txt")),
         Group("localdpi", "ByeDPI native module · MIT", listOf("SOURCE.txt", "LICENSE.txt")),
-        Group("alpine", "Alpine / PRoot", listOf("NOTICE.txt", "GPL-2.0.txt"), reviewPending = true),
+        Group("alpine", "Alpine / PRoot", listOf("NOTICE.txt", "GPL-2.0.txt", "PACKAGES.txt"), reviewPending = true),
         Group("v2fly", "V2Fly · MIT (core)", listOf("manifest.json"), reviewPending = true),
         Group("personal-vpn", "Personal VPN / Xray", listOf("manifest.json"), reviewPending = true),
     )

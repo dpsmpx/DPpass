@@ -43,6 +43,7 @@ import sys
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(PROJ, "tools", "xray"))
 import goenv  # noqa: E402
+import notice_checks  # noqa: E402
 
 MATRIX = os.path.join(PROJ, "docs", "legal", "THIRD_PARTY_MATRIX.md")
 TOOL = os.path.join(PROJ, "tools", "xray")
@@ -157,6 +158,19 @@ def only_jars(items, jars):
     return [i for i in items if i[0] != "maven" or any(j.startswith(artifact(i[1]) + "-") for j in jars)]
 
 
+def expected_markers(items):
+    """Fixed attribution and source references required by the license register."""
+    markers = ["IP Geolocation by DB-IP", "CC BY 4.0"]
+    for kind, name, version, _ in items:
+        if kind == "maven" and name in MAVEN_NOTICES:
+            markers.extend(MAVEN_NOTICES[name][1])
+        elif kind == "xray":
+            markers.append(XRAY_SOURCE.format(version=version))
+        elif kind == "go" and name in MPL_SOURCE:
+            markers.append(MPL_SOURCE[name].format(version=version, revision=version.rsplit("-", 1)[-1]))
+    return markers
+
+
 def build(out_dir, jars=None):
     """[jars] — имена jar комплекта: библиотеки Maven — только из них (без него — все строки APK)."""
     if shutil.which("go") is None:
@@ -245,11 +259,15 @@ def build(out_dir, jars=None):
     ]
     for n, t in sorted(texts.values()):
         lines += [f"--- [{n}] ---", t]
+    rendered = "\n".join(lines)
+    problems = notice_checks.check_catalog(rendered, items, expected_markers(items))
+    if problems:
+        raise SystemExit("✗ notices: " + "; ".join(problems))
     target = os.path.join(out_dir, SET_DIR)
     os.makedirs(target, exist_ok=True)
     path = os.path.join(target, FILE)
     with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
+        f.write(rendered)
     print(f"✓ уведомления: {len(head) + len(entries)} компонентов, {len(data)} источника геоданных, {len(texts)} текстов лицензий — {os.path.relpath(path, PROJ)}")
 
 

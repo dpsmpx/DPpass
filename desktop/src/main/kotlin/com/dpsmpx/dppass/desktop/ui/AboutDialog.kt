@@ -27,7 +27,12 @@ internal object AboutDialog {
         scope.launch(Edt) {
             val text = withContext(Dispatchers.IO) {
                 val paths = listOf("NOTICES.txt", "geodata/NOTICE.txt") + if (windows) {
-                    listOf("runtime/bin/LICENSE.txt", "runtime/legal/java.base/LICENSE")
+                    val legal = File(install, "runtime/legal")
+                    val runtimeNotices = legal.walkTopDown()
+                        .filter { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) }
+                        .map { it.relativeTo(install).invariantSeparatorsPath }
+                        .sorted().toList()
+                    listOf("runtime/bin/LICENSE.txt") + runtimeNotices.ifEmpty { listOf("runtime/legal/java.base/LICENSE") }
                 } else {
                     emptyList()
                 }

@@ -372,6 +372,7 @@ androidComponents {
                 rootProject.layout.projectDirectory.file("tools/xray/go.mod"),
                 rootProject.layout.projectDirectory.file("tools/xray/go.sum"),
                 rootProject.layout.projectDirectory.file("tools/legal/notices.py"),
+                rootProject.layout.projectDirectory.file("tools/legal/notice_checks.py"),
             )
             script.set(rootProject.layout.projectDirectory.file("tools/legal/notices.py"))
         }
@@ -389,10 +390,11 @@ if (alpineEnabled) {
         val builder = rootProject.file("tools/alpine/build-proot.sh")
         val xrayToolDir = rootProject.file("tools/xray")
         val compat = rootProject.file("tools/alpine/proot-musl-compat.h")
+        val licenseInventory = rootProject.file("tools/legal/notice_checks.py")
         val ndk = androidComponents.sdkComponents.ndkDirectory
         val url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/alpine-minirootfs-3.24.3-aarch64.tar.gz"
         val pin = "4d3f80afaebd447c5591a63a73bde380a149fe8b2d85488cafabb2ff97551f50"
-        inputs.files(builder, compat, rootProject.file("tools/xray/go.mod"), rootProject.file("tools/xray/go.sum"))
+        inputs.files(builder, compat, licenseInventory, rootProject.file("tools/xray/go.mod"), rootProject.file("tools/xray/go.sum"))
         inputs.files(rootProject.fileTree("tools/xray/zapret2") { include("**/*.go"); exclude("**/*_test.go") })
         inputs.files(rootProject.fileTree("tools/xray/localdpi") { include("*.go"); exclude("*_test.go") })
         inputs.files(rootProject.fileTree("tools/xray/cmd/zapret2-alpine") { include("**/*.go") })
@@ -435,7 +437,12 @@ if (alpineEnabled) {
             File(out, "libproot-loader.so").writeBytes(l)
             val asset = File(assets.get().asFile, "alpine")
             asset.mkdirs()
-            File(asset, "rootfs.tgz").writeBytes(data)
+            val rootfs = File(asset, "rootfs.tgz")
+            rootfs.writeBytes(data)
+            val inventory = ProcessBuilder(
+                "python3", licenseInventory.absolutePath, rootfs.absolutePath, File(asset, "PACKAGES.txt").absolutePath,
+            ).inheritIO().start()
+            check(inventory.waitFor() == 0) { "Alpine package license inventory failed" }
             // One portable strategy planner in Alpine; Android's VpnService
             // remains the protected network socket/packet transport.
             val engineOut = File(temporaryDir, "zapret2-alpine")
