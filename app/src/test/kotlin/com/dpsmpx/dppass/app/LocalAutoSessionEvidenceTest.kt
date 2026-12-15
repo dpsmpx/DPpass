@@ -10,9 +10,11 @@ import kotlin.test.assertTrue
 class LocalAutoSessionEvidenceTest {
     private fun vpn(generation: Long, delivered: Long, timedOut: Long = 0L): LocalAutoSnapshot {
         val empty = LocalAutoSnapshot.empty(LocalAutoExecutor.VPN, generation)
-        return empty.copy(rows = empty.rows.mapIndexed { i, row ->
-            if (i == 0) row.copy(delivered = delivered, timedOut = timedOut) else row
-        })
+        return empty.copy(
+            rows = empty.rows.mapIndexed { i, row ->
+                if (i == 0) row.copy(delivered = delivered, timedOut = timedOut) else row
+            },
+        )
     }
 
     @Test

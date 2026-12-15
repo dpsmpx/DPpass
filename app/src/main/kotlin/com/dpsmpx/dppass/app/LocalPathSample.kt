@@ -18,10 +18,58 @@ internal data class LocalPathSample(val proxy: TrafficStats, val all: TrafficSta
         return LocalPathDelta(pu, pd, au - pu, ad - pd)
     }
 
-    private fun valid(): Boolean = proxy.uplinkBytes >= 0L && proxy.downlinkBytes >= 0L &&
-        all.uplinkBytes >= 0L && all.downlinkBytes >= 0L
+    internal fun valid(): Boolean = proxy.uplinkBytes >= 0L && proxy.downlinkBytes >= 0L &&
+        all.uplinkBytes >= proxy.uplinkBytes && all.downlinkBytes >= proxy.downlinkBytes
+
+    internal fun regressesFrom(before: LocalPathSample): Boolean =
+        proxy.uplinkBytes < before.proxy.uplinkBytes || proxy.downlinkBytes < before.proxy.downlinkBytes ||
+            all.uplinkBytes < before.all.uplinkBytes || all.downlinkBytes < before.all.downlinkBytes
 }
 internal data class LocalPathDelta(
     val proxyUp: Long, val proxyDown: Long,
     val otherUp: Long, val otherDown: Long,
 )
+
+/** Counter snapshots have no reset generation. Do not join intervals across
+ * a detected reset or an impossible partition. Missing reads do not advance
+ * the last accepted sample. The final snapshot is single-use.
+ */
+internal class LocalPathSessionEvidence(private val initial: LocalPathSample, private val startedMillis: Long) {
+    private var latest = initial
+    private var latestMillis = startedMillis
+    private var invalid = !initial.valid()
+    private var finished = false
+
+    data class Measurement(val delta: LocalPathDelta, val durationMillis: Long)
+
+    @Synchronized
+    fun window(sample: LocalPathSample?, nowMillis: Long): Measurement? {
+        if (finished || !accept(sample, nowMillis)) return null
+        val current = checkNotNull(sample)
+        val delta = checkNotNull(current.deltaFrom(latest))
+        val result = Measurement(delta, nowMillis - latestMillis)
+        latest = current
+        latestMillis = nowMillis
+        return result
+    }
+
+    @Synchronized
+    fun finish(sample: LocalPathSample?, nowMillis: Long): Measurement? {
+        if (finished) return null
+        finished = true
+        if (!accept(sample, nowMillis)) return null
+        val delta = checkNotNull(sample).deltaFrom(initial) ?: return null
+        return Measurement(delta, nowMillis - startedMillis)
+    }
+
+    private fun accept(sample: LocalPathSample?, nowMillis: Long): Boolean {
+        if (invalid || sample == null || !sample.valid() || nowMillis < latestMillis) return false
+        if (sample.regressesFrom(latest)) {
+            invalid = true
+            return false
+        }
+        // Separate native reads can race; never advance the baseline on an
+        // impossible interval, even when both individual samples are valid.
+        return sample.deltaFrom(latest) != null
+    }
+}

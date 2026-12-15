@@ -190,7 +190,7 @@ class DPpassVpnService : VpnService() {
     @Volatile private var zapret2FinalState: Zapret2FinalState? = null
     private data class LocalPathState(
         val session: EngineSession, val backend: String,
-        val startedMillis: Long, val baseline: LocalPathSample,
+        val evidence: LocalPathSessionEvidence,
     )
 
     @Volatile private var localPathState: LocalPathState? = null
@@ -2113,7 +2113,9 @@ class DPpassVpnService : VpnService() {
         // Establish the baseline after the startup dispatcher control. Keep
         // the actual session backend, not the mutable selection preference.
         localPathState = backendName?.let { name ->
-            localPathSample(session)?.let { LocalPathState(session, name, Clock.MONOTONIC.nowMillis(), it) }
+            localPathSample(session)?.takeIf { it.valid() }?.let {
+                LocalPathState(session, name, LocalPathSessionEvidence(it, Clock.MONOTONIC.nowMillis()))
+            }
         }
         val pathState = localPathState
         val initialCounters = if (diagnosticEnabled) AppGraph.graph(this).engine.desyncCounters() else null
@@ -2142,8 +2144,6 @@ class DPpassVpnService : VpnService() {
             val serviceSampler = ServiceFlowSampler(core.serviceProfiles)
             var diagUp = 0L
             var diagDown = 0L
-            var lastLocalPath = pathState?.baseline
-            var lastLocalAt = pathState?.startedMillis ?: 0L
             // Xray desync counters are process-wide; baselines must start at
             // this VPN session, unlike per-session traffic counters.
             var diagApplied = initialCounters?.applied ?: 0L
@@ -2192,12 +2192,9 @@ class DPpassVpnService : VpnService() {
                 // make "connected but feed stalls" measurable in device logs.
                 if (pathState != null && (ticks == 5L || ticks == 15L || ticks % 30L == 0L)) {
                     val sample = localPathSample(session)
-                    val before = lastLocalPath
-                    if (sample != null && before != null) {
-                        val now = Clock.MONOTONIC.nowMillis()
-                        logLocalPath("local_path_window", pathState.backend, before, sample, now - lastLocalAt)
-                        lastLocalPath = sample
-                        lastLocalAt = now
+                    val measurement = pathState.evidence.window(sample, Clock.MONOTONIC.nowMillis())
+                    if (localPathState === pathState) {
+                        logLocalPath("local_path_window", pathState.backend, measurement)
                     }
                 }
                 if (ticks % 30L == 0L && diagnosticEnabled) {
@@ -2843,14 +2840,8 @@ class DPpassVpnService : VpnService() {
         localPathState = null
         if (path != null) {
             val sample = localPathSample(path.session)
-            if (sample != null) {
-                logLocalPath(
-                    "local_path_final", path.backend, path.baseline, sample,
-                    Clock.MONOTONIC.nowMillis() - path.startedMillis,
-                )
-            } else {
-                DeviceLog.log.warning("local_path_final_unavailable", "backend" to Safe(path.backend))
-            }
+            val measurement = path.evidence.finish(sample, Clock.MONOTONIC.nowMillis())
+            logLocalPath("local_path_final", path.backend, measurement)
         }
         // Save before Xray stops, including fast reconnects under 30 seconds.
         if (zapret2FinalState != null) runCatching { persistStrategyLearning() }

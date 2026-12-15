@@ -42,18 +42,17 @@ internal fun localPathSample(session: EngineSession): LocalPathSample? = runCatc
 }.getOrNull()
 
 internal fun logLocalPath(
-    event: String, backend: String, before: LocalPathSample,
-    after: LocalPathSample, durationMillis: Long,
+    event: String, backend: String, measurement: LocalPathSessionEvidence.Measurement?,
 ) {
-    val d = after.deltaFrom(before)
-    if (d == null) {
-        DeviceLog.log.warning("local_path_counter_reset", "backend" to Safe(backend))
+    if (measurement == null) {
+        DeviceLog.log.warning("${event}_unavailable", "backend" to Safe(backend))
         return
     }
+    val d = measurement.delta
     DeviceLog.log.info(
         event, "backend" to Safe(backend),
         "scope" to Safe("terminal_outbounds_after_control"),
-        "duration_ms" to durationMillis.coerceAtLeast(0L),
+        "duration_ms" to measurement.durationMillis,
         "proxy_up" to d.proxyUp, "proxy_down" to d.proxyDown,
         "other_up" to d.otherUp, "other_down" to d.otherDown,
     )
