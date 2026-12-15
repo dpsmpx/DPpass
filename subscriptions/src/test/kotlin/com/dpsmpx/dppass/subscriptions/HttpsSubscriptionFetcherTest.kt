@@ -431,6 +431,41 @@ class HttpsSubscriptionFetcherTest {
     }
 
     @Test
+    fun ambiguousDeviceRefusalFlagNeverReadsBody() {
+        val url = URL("https://sub.example.test/token")
+        for (name in listOf("x-hwid-not-supported", "x-hwid-max-devices-reached")) {
+            for (value in listOf("true, false", "true, true", "1", "yes", "true\r", "\ntrue")) {
+                val (result, _) = fetch(
+                    request(url.toString()),
+                    FakeConnection(url, 200, mapOf(name to value)) { error("ambiguous response must not be read") },
+                )
+                assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, result.errors.single().code)
+            }
+        }
+    }
+
+    @Test
+    fun deviceRefusalOnErrorStatusAcceptsCaseAndHttpWhitespace() {
+        val url = URL("https://sub.example.test/token")
+        for (name in listOf("X-HWID-NOT-SUPPORTED", "X-HWID-MAX-DEVICES-REACHED")) {
+            val (result, _) = fetch(request(url.toString()), FakeConnection(url, 404, mapOf(name to " \tTRUE\t ")))
+            assertIs<Outcome.Success<*>>(result)
+        }
+    }
+
+    @Test
+    fun falseOrAbsentDeviceRefusalDoesNotMakeHttpErrorSuccessful() {
+        val url = URL("https://sub.example.test/token")
+        for (value in listOf("", "FALSE", " \tfalse\t ")) {
+            val (result, _) = fetch(
+                request(url.toString()),
+                FakeConnection(url, 404, mapOf("x-hwid-not-supported" to value)) { error("HTTP error must not be read") },
+            )
+            assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, result.errors.single().code)
+        }
+    }
+
+    @Test
     fun sendsExactlyTheRequestHeaders() {
         val url = URL("https://sub.example.com/token-1")
         val plain = FakeConnection(url, 200)

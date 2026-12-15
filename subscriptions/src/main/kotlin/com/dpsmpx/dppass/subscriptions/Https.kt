@@ -86,10 +86,13 @@ class HttpsSubscriptionFetcher(
                             ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "переадресация HTTP $code на неверный HTTPS-адрес")
                         return@repeat
                     }
-                    if (SINGLE_FIELDS.any { (fields[it]?.size ?: 0) > 1 }) {
+                    if (SubscriptionResponseControls.singletonFields.any { (fields[it]?.size ?: 0) > 1 }) {
                         return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "неоднозначные управляющие заголовки подписки")
                     }
                     val headers = fields.mapValues { (_, values) -> values.joinToString(", ") }
+                    if (SubscriptionResponseControls.ambiguous(headers)) {
+                        return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "неоднозначные управляющие заголовки подписки")
+                    }
                     budget.check()
                     // A subscription is a full snapshot, never a byte-range or delta.
                     // Even a syntactically valid subset must not replace the active revision.
@@ -97,7 +100,8 @@ class HttpsSubscriptionFetcher(
                         return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "неполный ответ подписки HTTP $code")
                     }
                     val refusal = code in 400..599 &&
-                        (headers["x-hwid-not-supported"] == "true" || headers["x-hwid-max-devices-reached"] == "true")
+                        (SubscriptionResponseControls.flag(headers["x-hwid-not-supported"]) == true ||
+                            SubscriptionResponseControls.flag(headers["x-hwid-max-devices-reached"]) == true)
                     if (code !in 200..299 && !refusal) {
                         return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "сервер подписки ответил HTTP $code")
                     }
@@ -201,7 +205,6 @@ class HttpsSubscriptionFetcher(
     companion object {
         const val MAX_REDIRECTS: Int = 3
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
-        private val SINGLE_FIELDS = setOf("routing", "x-hwid-not-supported", "x-hwid-max-devices-reached")
         private val deadlines = ScheduledThreadPoolExecutor(1) { work -> Thread(work, "dppass-subscription-deadline").apply { isDaemon = true } }
             .apply { removeOnCancelPolicy = true }
 

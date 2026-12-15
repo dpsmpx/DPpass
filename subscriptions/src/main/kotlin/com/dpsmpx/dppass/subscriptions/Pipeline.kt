@@ -292,6 +292,9 @@ class SubscriptionUpdater(
             )
             is Outcome.Success -> f.value
         }
+        if (SubscriptionResponseControls.ambiguous(payload.headers)) {
+            return fail(Diagnostic.error(DiagCode.SUBSCRIPTION_FETCH_FAILED, "неоднозначные управляющие заголовки подписки"))
+        }
         deviceRefusal(payload.headers, subscription)?.let { return fail(it) }
         if (payload.bytes.size > subscription.fetchPolicy.maxBytes) {
             return fail(Diagnostic.error(DiagCode.SUBSCRIPTION_TOO_LARGE, "больше ${subscription.fetchPolicy.maxBytes} байт"))
@@ -405,7 +408,7 @@ class SubscriptionUpdater(
      */
     private fun deviceRefusal(headers: Map<String, String>, subscription: Subscription): Diagnostic? {
         val lower = headers.mapKeys { it.key.lowercase() }
-        fun flag(name: String) = lower[name]?.trim()?.lowercase() == "true"
+        fun flag(name: String) = SubscriptionResponseControls.flag(lower[name]) == true
         val who = "поставщик подписки «${subscription.name}»"
         return when {
             flag("x-hwid-max-devices-reached") -> Diagnostic.error(

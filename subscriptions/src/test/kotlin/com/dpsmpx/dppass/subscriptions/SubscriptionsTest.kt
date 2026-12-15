@@ -716,6 +716,29 @@ class SubscriptionUpdaterTest {
     }
 
     @Test
+    fun ambiguousControlHeadersFromOtherFetcherPreserveRevision() = runBlocking {
+        val ready = assertIs<UpdateResult.Ready>(SubscriptionUpdater(fetcher(links), clock, "test").update(sub(), passAll)).candidate
+        val accepted = ready.subscription.recordSuccess(ready.revision, ready.metadata)
+        for (headers in listOf(
+            mapOf("routing" to "one", "Routing" to "two"),
+            mapOf("x-hwid-not-supported" to "true", "X-HWID-NOT-SUPPORTED" to "false"),
+            mapOf("x-hwid-max-devices-reached" to "true, false"),
+            mapOf("x-hwid-not-supported" to "yes"),
+        )) {
+            val fetch = SubscriptionFetcher { _, _ ->
+                Outcome.Success(FetchedPayload(links.toByteArray(), headers, clock.nowMillis()))
+            }
+            val result = SubscriptionUpdater(fetch, clock, "test")
+                .update(accepted, ProfileFilter { _, _ -> error("ambiguous response must not be filtered") })
+            val failed = assertIs<UpdateResult.Failed>(result)
+            assertEquals(accepted.lastSuccessful, failed.subscription.lastSuccessful)
+            assertEquals(accepted.metadata, failed.subscription.metadata)
+            assertEquals(accepted.revisionCounter, failed.subscription.revisionCounter)
+            assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, failed.subscription.lastFailed?.reason?.code)
+        }
+    }
+
+    @Test
     fun invalidMetadataAndDeviceRefusalDoNotCreateNewRevision() = runBlocking {
         var headers = mapOf("profile-title" to "Valid")
         val fetch = SubscriptionFetcher { _, _ ->
