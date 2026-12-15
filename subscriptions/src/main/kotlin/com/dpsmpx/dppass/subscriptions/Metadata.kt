@@ -110,19 +110,8 @@ object MetadataParser {
         val traffic = values["subscription-userinfo"]?.let { v ->
             parseUserInfo(v) ?: null.also { bad("subscription-userinfo", "неверный формат") }
         }
-        fun httpsUrl(key: String): String? = values[key]?.trim()?.let { u ->
-            val uri = if (u.length <= 512 && u.none { it.isWhitespace() || it.isISOControl() }) {
-                runCatching { URI(u) }.getOrNull()
-            } else {
-                null
-            }
-            if (uri != null && uri.scheme.equals("https", ignoreCase = true) && uri.host != null &&
-                uri.userInfo == null && uri.port in -1..65535
-            ) {
-                u
-            } else {
-                null.also { bad(key, "ожидалась ссылка https с корректным хостом без userinfo") }
-            }
+        fun httpsUrl(key: String): String? = values[key]?.let { raw ->
+            metadataHttpsUrl(raw) ?: null.also { bad(key, "ожидалась ссылка https с корректным хостом и портом без userinfo") }
         }
         val announce = text("announce")?.let {
             when {
@@ -162,5 +151,15 @@ object MetadataParser {
             if (m.put(k, n) != null) return null
         }
         return TrafficInfo(m["upload"], m["download"], m["total"], m["expire"]?.takeIf { it > 0 })
+    }
+}
+
+private fun metadataHttpsUrl(raw: String): String? {
+    val value = raw.trim(' ', '\t')
+    if (value.length > 512 || value.any { it.isWhitespace() || it.isISOControl() }) return null
+    val uri = runCatching { URI(value) }.getOrNull() ?: return null
+    return value.takeIf {
+        uri.scheme.equals("https", ignoreCase = true) && uri.host != null && uri.rawUserInfo == null &&
+            uri.rawAuthority?.endsWith(':') == false && (uri.port == -1 || uri.port in 1..65535)
     }
 }

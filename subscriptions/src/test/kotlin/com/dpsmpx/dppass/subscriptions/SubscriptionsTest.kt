@@ -21,6 +21,9 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Secret
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.lang.reflect.Modifier
 import java.util.Base64
@@ -541,6 +544,42 @@ class MetadataParserTest {
     }
 
     @Test
+    fun metadataUrlsRejectZeroOrMissingPortAndControlCharacters() {
+        for (invalid in listOf(
+            "https://example.test:0/help",
+            "https://example.test:/help",
+            "https://[2001:db8::1]:/help",
+            "https://[2001:db8::1]:0/help",
+            "https://example.test:+443/help",
+            "\nhttps://example.test/help",
+            "https://example.test/help\r",
+            "https://example.test/a\u0000b",
+        )) {
+            val result = MetadataParser.parse(
+                mapOf("support-url" to invalid, "profile-web-page-url" to invalid, "profile-title" to "Valid"),
+                emptyMap(),
+            )
+            assertNull(result.metadata.supportUrl)
+            assertNull(result.metadata.webPageUrl)
+            assertEquals("Valid", result.metadata.title)
+            assertEquals(2, result.notes.count { it.code == DiagCode.SUBSCRIPTION_METADATA_INVALID })
+            assertTrue(result.notes.none { invalid in it.message })
+        }
+    }
+
+    @Test
+    fun metadataUrlsPreserveValidIpv6PortQueryFragmentAndHttpWhitespace() {
+        val url = "https://[2001:db8::1]:65535/a%20b?q=x%2By#faq"
+        val result = MetadataParser.parse(
+            mapOf("support-url" to " \t$url\t ", "profile-web-page-url" to "HTTPS://example.test:1/help"),
+            emptyMap(),
+        )
+        assertEquals(url, result.metadata.supportUrl)
+        assertEquals("HTTPS://example.test:1/help", result.metadata.webPageUrl)
+        assertTrue(result.notes.none { it.code == DiagCode.SUBSCRIPTION_METADATA_INVALID })
+    }
+
+    @Test
     fun trafficMetadataRejectsDuplicateKeysIgnoringCase() {
         for (invalid in listOf("upload=1; upload=1", "total=100; TOTAL=200", "expire=0; expire=300")) {
             val result = MetadataParser.parse(
@@ -608,6 +647,28 @@ class SubscriptionUpdaterTest {
         )
         assertFailsWith<CancellationException> { updater.update(sub(), passAll) }
         assertNull(sub().lastFailed)
+    }
+
+    @Test
+    fun cancellationDuringBackendFilterNeverReturnsReadyOrFailed() = runBlocking {
+        for (returnUsable in listOf(true, false)) {
+            var returned = false
+            var entered = false
+            val child = launch {
+                val owner = currentCoroutineContext()[Job]!!
+                val filter = ProfileFilter { profiles, _ ->
+                    entered = true
+                    owner.cancel()
+                    FilterResult(if (returnUsable) profiles else emptyList(), emptyList())
+                }
+                SubscriptionUpdater(fetcher(links), clock, "test").update(sub(), filter)
+                returned = true
+            }
+            child.join()
+            assertTrue(entered)
+            assertTrue(child.isCancelled)
+            assertFalse(returned)
+        }
     }
 
     @Test

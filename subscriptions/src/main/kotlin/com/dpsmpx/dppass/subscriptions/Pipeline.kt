@@ -263,9 +263,15 @@ class SubscriptionUpdater(
     private val appVersion: String,
 ) {
     suspend fun update(subscription: Subscription, filter: ProfileFilter): UpdateResult {
+        val context = currentCoroutineContext()
+        context.ensureActive()
         val notes = mutableListOf<Diagnostic>()
-        fun fail(d: Diagnostic, checksum: String? = null): UpdateResult.Failed =
-            UpdateResult.Failed(subscription.recordFailure(FailedRevision(checksum, clock.nowMillis(), d)), notes + d)
+        fun fail(d: Diagnostic, checksum: String? = null): UpdateResult.Failed {
+            context.ensureActive()
+            val failure = FailedRevision(checksum, clock.nowMillis(), d)
+            context.ensureActive()
+            return UpdateResult.Failed(subscription.recordFailure(failure), notes + d)
+        }
 
         val request = SubscriptionRequest.of(subscription, appVersion)
         // A platform fetcher may throw instead of returning Outcome.Failure.
@@ -302,7 +308,9 @@ class SubscriptionUpdater(
             is Outcome.Failure -> return fail(d.errors.first().let { e -> e.copy(causes = e.causes + (d.diagnostics - e)) }, checksum)
             is Outcome.Success -> d.value.also { notes += d.diagnostics }
         }
+        context.ensureActive()
         val meta = MetadataParser.parse(payload.headers, decoded.directives)
+        context.ensureActive()
         notes += meta.notes
         if (unchanged) {
             // Header-only changes must not reactivate the tunnel. Re-read body
@@ -329,6 +337,7 @@ class SubscriptionUpdater(
         val seen = HashMap<ProfileId, ServerProfile>()
         val limit = ConfigLimits().maxProfiles
         for ((i, p) in decoded.profiles.withIndex()) {
+            context.ensureActive()
             val at = decoded.paths[i]
             val problems = ConfigValidator.validateProfile(p, at)
             val first = seen[p.id]
@@ -354,7 +363,9 @@ class SubscriptionUpdater(
                 }
             }
         }
+        context.ensureActive()
         val filtered = filter.filter(valid, validPaths)
+        context.ensureActive()
         notes += filtered.notes
         if (filtered.usable.isEmpty()) {
             return fail(Diagnostic.error(DiagCode.SUBSCRIPTION_NO_USABLE_SERVERS, "в подписке нет ни одного пригодного сервера"), checksum)
@@ -383,6 +394,7 @@ class SubscriptionUpdater(
             profile,
             offersPolicy = decoded.providerRouting != null || decoded.providerDns != null,
         )
+        context.ensureActive()
         return UpdateResult.Ready(candidate, notes)
     }
 
