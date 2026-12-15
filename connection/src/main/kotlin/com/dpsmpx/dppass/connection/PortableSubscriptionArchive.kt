@@ -21,7 +21,6 @@ import com.dpsmpx.dppass.subscriptions.Subscription
 import com.dpsmpx.dppass.subscriptions.SubscriptionCodec
 import com.dpsmpx.dppass.subscriptions.SubscriptionSource
 import com.dpsmpx.dppass.subscriptions.SubscriptionsState
-import java.net.URI
 
 /**
  * A successfully authenticated, validated preview, not a live subscription.
@@ -410,8 +409,6 @@ object PortableSubscriptionArchive {
             val url = (item["url"] as? JsonString)?.value
             if (url != null) {
                 require(SubscriptionService.isSubscriptionUrl(url))
-                val uri = URI(url)
-                require(uri.host != null && uri.userInfo == null && uri.fragment == null && uri.port in -1..65535)
             } else {
                 val body = (item["inline"] as JsonString).value
                 require(body.isNotBlank() && body.encodeToByteArray().size <= FetchPolicy().maxBytes)

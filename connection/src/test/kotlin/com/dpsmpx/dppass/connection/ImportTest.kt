@@ -59,6 +59,22 @@ class ImportClassifierTest {
     }
 
     @Test
+    fun rejectsHttpsAddressesThatCannotBeFetched() {
+        for (raw in listOf(
+            "https:///path", "https://example.test:0", "https://example.test:",
+            "https://example.test:65536", "https://user@example.test/token",
+            "https://example.test/token#fragment", "https://bad_host.test/token",
+        )) {
+            assertFalse(SubscriptionService.isSubscriptionUrl(raw))
+            val invalid = assertIs<ImportKind.Unrecognized>(ImportClassifier.classify(raw))
+            assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, invalid.reason?.code)
+        }
+        val valid = "https://[::1]:443/a%2Fb?q=%23"
+        assertTrue(SubscriptionService.isSubscriptionUrl(valid))
+        assertEquals(ImportKind.SubscriptionUrl(valid), ImportClassifier.classify(valid))
+    }
+
+    @Test
     fun manualJsonAndYamlUseSubscriptionPreview() {
         val server = """{"type":"trojan","server":"example.com","server_port":443,"password":"synthetic-password","tls":{"enabled":true}}"""
         val json = """{"outbounds":[$server,{"type":"vmess"}],"route":{}}"""
