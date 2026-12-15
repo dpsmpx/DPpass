@@ -1,9 +1,11 @@
 package com.dpsmpx.dppass.desktop
 
 import com.dpsmpx.dppass.storage.PortableArchiveCipher
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.channels.ReadableByteChannel
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -103,32 +105,66 @@ internal object PortableArchiveFile {
 
     fun writeNew(path: Path, encrypted: ByteArray): Boolean = writeVerified(path, encrypted) == WriteResult.VERIFIED
 
+    private fun writeEncrypted(channel: FileChannel, encrypted: ByteArray): Boolean {
+        val bytes = ByteBuffer.wrap(encrypted)
+        while (bytes.hasRemaining()) {
+            if (channel.write(bytes) <= 0) return false
+        }
+        channel.force(true)
+        return true
+    }
+
+    /** Fallback for filesystems without links. Never truncate or delete the target. */
+    private fun writeExclusive(target: Path, encrypted: ByteArray): WriteResult {
+        try {
+            FileChannel.open(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
+                if (!writeEncrypted(channel, encrypted)) return WriteResult.WRITE_UNCONFIRMED
+            }
+        } catch (_: Exception) {
+            return WriteResult.WRITE_UNCONFIRMED
+        }
+        return if (matchesFile(target, encrypted)) WriteResult.VERIFIED else WriteResult.READBACK_UNCONFIRMED
+    }
+
+    /** Publish only after verifying the temporary snapshot. Link or CREATE_NEW refuses concurrent names. */
+    internal fun publishNew(
+        temporary: Path,
+        target: Path,
+        encrypted: ByteArray,
+        createLink: (Path, Path) -> Unit = { link, existing -> Files.createLink(link, existing) },
+    ): WriteResult {
+        if (encrypted.size !in 1..PortableArchiveCipher.MAX_ARCHIVE_BYTES) return WriteResult.WRITE_UNCONFIRMED
+        try {
+            createLink(target, temporary)
+        } catch (_: FileAlreadyExistsException) {
+            return WriteResult.WRITE_UNCONFIRMED
+        } catch (_: UnsupportedOperationException) {
+            return writeExclusive(target, encrypted)
+        } catch (_: IOException) {
+            return writeExclusive(target, encrypted)
+        }
+        return if (matchesFile(target, encrypted)) WriteResult.VERIFIED else WriteResult.READBACK_UNCONFIRMED
+    }
+
     fun writeVerified(path: Path, encrypted: ByteArray): WriteResult {
         if (encrypted.size !in 1..PortableArchiveCipher.MAX_ARCHIVE_BYTES) return WriteResult.WRITE_UNCONFIRMED
         val target = path.toAbsolutePath().normalize()
         val parent = target.parent ?: return WriteResult.WRITE_UNCONFIRMED
-        var published = false
+        var result = WriteResult.WRITE_UNCONFIRMED
         return try {
             val temporary = Files.createTempFile(parent, ".dppsub-", ".tmp")
             try {
                 FileChannel.open(temporary, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
-                    val bytes = ByteBuffer.wrap(encrypted)
-                    while (bytes.hasRemaining()) {
-                        if (channel.write(bytes) <= 0) return WriteResult.WRITE_UNCONFIRMED
-                    }
-                    channel.force(true)
+                    if (!writeEncrypted(channel, encrypted)) return WriteResult.WRITE_UNCONFIRMED
                 }
                 if (!matchesFile(temporary, encrypted)) return WriteResult.WRITE_UNCONFIRMED
-                // No REPLACE_EXISTING or ATOMIC_MOVE (whose replacement
-                // semantics are provider-specific). Existing paths are refused.
-                Files.move(temporary, target)
-                published = true
-                if (matchesFile(target, encrypted)) WriteResult.VERIFIED else WriteResult.READBACK_UNCONFIRMED
+                result = publishNew(temporary, target, encrypted)
+                result
             } finally {
                 Files.deleteIfExists(temporary)
             }
         } catch (_: Exception) {
-            if (published) WriteResult.READBACK_UNCONFIRMED else WriteResult.WRITE_UNCONFIRMED
+            if (result == WriteResult.WRITE_UNCONFIRMED) result else WriteResult.READBACK_UNCONFIRMED
         }
     }
 }

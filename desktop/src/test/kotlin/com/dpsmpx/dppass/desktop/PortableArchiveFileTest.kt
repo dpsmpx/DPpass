@@ -2,10 +2,14 @@ package com.dpsmpx.dppass.desktop
 
 import com.dpsmpx.dppass.connection.PortablePreferences
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.ReadableByteChannel
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -109,6 +113,66 @@ class PortableArchiveFileTest {
             assertContentEquals(bytes, Files.readAllBytes(path))
             Files.list(dir).use { assertEquals(1L, it.count()) }
         } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun exclusiveFallbackNeverReplacesConcurrentName() {
+        val dir = Files.createTempDirectory("dppsub-fallback-test")
+        try {
+            val bytes = ByteArray(20_001) { it.toByte() }
+            val temporary = Files.write(dir.resolve("temporary"), bytes)
+            for (error in listOf(UnsupportedOperationException(), IOException())) {
+                val target = dir.resolve(error.javaClass.simpleName)
+                assertEquals(
+                    PortableArchiveFile.WriteResult.VERIFIED,
+                    PortableArchiveFile.publishNew(temporary, target, bytes) { _, _ -> throw error },
+                )
+                assertEquals(
+                    PortableArchiveFile.WriteResult.WRITE_UNCONFIRMED,
+                    PortableArchiveFile.publishNew(temporary, target, byteArrayOf(9)) { _, _ -> throw error },
+                )
+                assertContentEquals(bytes, Files.readAllBytes(target))
+            }
+            val late = dir.resolve("late")
+            val result = PortableArchiveFile.publishNew(temporary, late, bytes) { target, _ ->
+                Files.write(target, byteArrayOf(4))
+                throw IOException("link unavailable")
+            }
+            assertEquals(PortableArchiveFile.WriteResult.WRITE_UNCONFIRMED, result)
+            assertContentEquals(byteArrayOf(4), Files.readAllBytes(late))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun concurrentExportsHaveExactlyOneWinner() {
+        val dir = Files.createTempDirectory("dppsub-concurrent-test")
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            repeat(8) { round ->
+                val target = dir.resolve("backup-$round")
+                val ready = CountDownLatch(8)
+                val start = CountDownLatch(1)
+                val futures = (1..8).map { value ->
+                    pool.submit<Pair<Int, PortableArchiveFile.WriteResult>> {
+                        ready.countDown()
+                        check(start.await(10, TimeUnit.SECONDS))
+                        value to PortableArchiveFile.writeVerified(target, ByteArray(20_001) { value.toByte() })
+                    }
+                }
+                assertTrue(ready.await(10, TimeUnit.SECONDS))
+                start.countDown()
+                val results = futures.map { it.get(30, TimeUnit.SECONDS) }
+                val winner = results.single { it.second == PortableArchiveFile.WriteResult.VERIFIED }.first
+                assertEquals(7, results.count { it.second == PortableArchiveFile.WriteResult.WRITE_UNCONFIRMED })
+                assertContentEquals(ByteArray(20_001) { winner.toByte() }, Files.readAllBytes(target))
+            }
+            Files.list(dir).use { assertEquals(8L, it.count()) }
+        } finally {
+            pool.shutdownNow()
             dir.toFile().deleteRecursively()
         }
     }
