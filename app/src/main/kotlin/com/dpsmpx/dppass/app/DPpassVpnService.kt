@@ -1627,9 +1627,9 @@ class DPpassVpnService : VpnService() {
         }
         // Проба здоровья (D-32) блокирует поток — не дольше своего срока, меньше срока плана.
         val probeTimeout = (core.policy.healthTimeoutMillis - PROBE_MARGIN_MILLIS).toInt()
-        val checker = HealthChecker { _, profile ->
+        val checker = HealthChecker { owner, profile ->
             progress(TunnelStatus.Connecting(profile.name))
-            withContext(Dispatchers.IO) { graph.engine.probeHealth(ir.dns, probeTimeout) }
+            withContext(Dispatchers.IO) { graph.engine.probeHealth(owner, ir.dns, probeTimeout) }
         }
         // Автопереключение выключено (D-113): сервер, который сессия держит, не меняется сам — только он и пробуется.
         val strictId = if (relay == null) pinTarget(core) else null
@@ -2033,14 +2033,16 @@ class DPpassVpnService : VpnService() {
                 handle.toTunInput(), sites, settings,
                 desync = desync, forceQuicTcp = forceQuicTcp, catchAllHttps = catchAllHttps,
                 ipv4Only = ipv4Only,
-            ) { _, dns ->
+            ) { owner, dns ->
                 withContext(Dispatchers.IO) {
-                    val health = graph.engine.probeServerless(dns, probeTimeout)
+                    val health = graph.engine.probeServerless(owner, dns, probeTimeout)
                     if (health is Outcome.Success && desync != null) {
                         // One bounded, public Google control, using the virtual DNS
                         // route and regular dispatcher. No user URLs or IPs logged.
-                        runCatching { JniXrayRuntime.localRouteControl(6_000) }
+                        ensureActive()
+                        runCatching { graph.engine.localRouteControl(owner, 6_000) }
                             .onSuccess { r ->
+                                if (r == null) return@onSuccess
                                 core.log.info(
                                     "local_route_control",
                                     "scope" to Safe("dispatcher_not_android_tun"),
@@ -2307,7 +2309,8 @@ class DPpassVpnService : VpnService() {
                 }
                 val regime = sessionRegime?.takeIf { it.handle == network.handle }?.assessment
                 val started = Clock.MONOTONIC.nowMillis()
-                val result = withContext(Dispatchers.IO) { engine.probeHealth(ir.dns, probeTimeout) }
+                val result = withContext(Dispatchers.IO) { engine.probeHealth(owner, ir.dns, probeTimeout) }
+                currentCoroutineContext().ensureActive()
                 val elapsed = (Clock.MONOTONIC.nowMillis() - started).coerceAtLeast(1)
                 val failed = result is Outcome.Failure
                 if (state.withLock { session !== owner }) return@launch
@@ -2325,6 +2328,7 @@ class DPpassVpnService : VpnService() {
                     core.log.info("adaptive_probe_discarded", "profile" to Safe(profileId.value), "ok" to !failed, "elapsed_ms" to elapsed)
                     continue
                 }
+                if (regime !== sessionRegime?.takeIf { it.handle == network.handle }?.assessment) continue
                 if (observedNetwork != network) {
                     observedNetwork = network
                     lastFailure = null
@@ -2380,7 +2384,13 @@ class DPpassVpnService : VpnService() {
                         TunnelState.captureIpv6Probe(profileId)
                     } ?: continue
                     if (probeEpoch.status(network, currentNetwork) != NetworkProbeEpoch.Status.CURRENT) continue
-                    val check = withContext(Dispatchers.IO) { engine.probeIpv6() }
+                    val check = withContext(Dispatchers.IO) {
+                        engine.probeIpv6(owner) {
+                            isActive && session === owner && !NetworkCheck.probesQuiet() &&
+                                probeEpoch.status(network, currentNetwork) == NetworkProbeEpoch.Status.CURRENT
+                        }
+                    }
+                    currentCoroutineContext().ensureActive()
                     if (state.withLock { session !== owner }) return@launch
                     if (NetworkCheck.probesQuiet() || probeEpoch.status(network, currentNetwork) != NetworkProbeEpoch.Status.CURRENT) continue
                     ipv6Tries = if (check.egress == Ipv6Egress.UNKNOWN) ipv6Tries - 1 else 0

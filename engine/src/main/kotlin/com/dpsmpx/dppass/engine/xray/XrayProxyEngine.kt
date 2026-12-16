@@ -382,45 +382,45 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         XrayHealth.outcome(server, evidence)
     }
 
-    /**
-     * Проверка здоровья запущенной сессии (D-15, D-32): запрос DNS через
-     * сервер профиля к DNS-серверу [dns], идущему через туннель
-     * ([XrayHealth]). Блокирует поток не дольше [timeoutMillis].
-     */
-    fun probeHealth(dns: DnsPolicy, timeoutMillis: Int): Outcome<Unit> {
-        val rt = when (runtime) {
-            is Outcome.Failure -> return unavailable()
-            is Outcome.Success -> runtime.value
-        }
+    private fun ordinaryOwner(owner: EngineSession): Session? = synchronized(lock) {
+        current?.takeIf { it === owner && !it.personal && it.state() == EngineState.RUNNING }
+    }
+
+    // D-209. Stop может пройти во время обмена. Поколение внутри моста
+    // исключает подмену ядра между проверкой владельца и входом в JNI.
+    private fun ask(owner: EngineSession, target: String, timeoutMillis: Int): DnsProbeResult? {
+        val probe = ordinaryOwner(owner)?.dnsProbe ?: return null
+        val answer = probe.ask(target, timeoutMillis)
+        return answer.takeIf { ordinaryOwner(owner) != null && it.outcome != DnsProbeOutcome.NOT_RUNNING }
+    }
+
+    private fun unconfirmedDns() = Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "проба действующего сеанса не подтверждена")
+
+    /** Проверка здоровья через сервер профиля (D-32). */
+    fun probeHealth(owner: EngineSession, dns: DnsPolicy, timeoutMillis: Int): Outcome<Unit> {
+        if (ordinaryOwner(owner) == null) return unconfirmedDns()
         val (server, target) = XrayHealth.target(dns) ?: return XrayHealth.skipped()
-        return XrayHealth.outcome(server, rt.probeDns(target, timeoutMillis))
+        val answer = ask(owner, target, timeoutMillis) ?: return unconfirmedDns()
+        return XrayHealth.outcome(server, answer)
     }
 
-    /**
-     * Без сервера (D-73): отвечает ли сервер DNS напрямую — запрос через
-     * `proxy` (прямой выход с разбиением). Системный резолвер не пробуется:
-     * успех без пробы. Блокирует поток не дольше [timeoutMillis].
-     */
-    fun probeServerless(dns: DnsPolicy, timeoutMillis: Int): Outcome<Unit> {
-        val rt = when (runtime) {
-            is Outcome.Failure -> return unavailable()
-            is Outcome.Success -> runtime.value
-        }
+    /** Прямой DNS (D-73). Системный резолвер не пробуется. */
+    fun probeServerless(owner: EngineSession, dns: DnsPolicy, timeoutMillis: Int): Outcome<Unit> {
+        if (ordinaryOwner(owner) == null) return unconfirmedDns()
         val (server, target) = XrayHealth.serverlessTarget(dns) ?: return Outcome.Success(Unit)
-        return XrayHealth.outcome(server, rt.probeDns(target, timeoutMillis), via = XrayHealth.VIA_DIRECT)
+        val answer = ask(owner, target, timeoutMillis) ?: return unconfirmedDns()
+        return XrayHealth.outcome(server, answer, via = XrayHealth.VIA_DIRECT)
     }
 
-    /**
-     * Выпускает ли сервер запущенной сессии IPv6 (D-66, [XrayIpv6]): не больше
-     * трёх проб DNS по [XrayIpv6.TIMEOUT_MILLIS]. Блокирует поток.
-     */
-    fun probeIpv6(): Ipv6Check {
-        val rt = when (runtime) {
-            is Outcome.Failure -> return Ipv6Check(Ipv6Egress.UNKNOWN, emptyList())
-            is Outcome.Success -> runtime.value
+    /** Фиксированная проверка диспетчера Xray в режиме без сервера. */
+    fun localRouteControl(owner: EngineSession, timeoutMillis: Int): DnsProbeResult? =
+        ask(owner, "local-control://google", timeoutMillis)
+
+    /** Не более трёх запросов в одном сеансе и одной сети (D-66). */
+    fun probeIpv6(owner: EngineSession, active: () -> Boolean = { true }): Ipv6Check =
+        XrayIpv6.probe { target ->
+            if (!active()) null else ask(owner, target, XrayIpv6.TIMEOUT_MILLIS)?.takeIf { active() }
         }
-        return XrayIpv6.probe { target -> rt.probeDns(target, XrayIpv6.TIMEOUT_MILLIS) }
-    }
 
     /**
      * Замер через туннель запущенной сессии (D-61): пинг, jitter и скорость
@@ -522,6 +522,14 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         private val canStop: Boolean = true,
         initialState: EngineState = EngineState.RUNNING,
     ) : EngineSession, NewFlowFirewallSession, ServiceProbeEngineSession, ServiceRouteEngineSession, PersonalVpnCleanupEvidence {
+        val dnsProbe = try {
+            if (personal || !canStop) null else rt.captureDnsProbe()
+        } catch (_: Exception) {
+            null
+        } catch (_: LinkageError) {
+            null
+        }
+
         @Volatile
         override var requiresProcessRestart = !canStop
             private set

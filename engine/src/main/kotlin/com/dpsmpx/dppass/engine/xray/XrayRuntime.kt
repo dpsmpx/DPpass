@@ -19,6 +19,11 @@ import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.engine.Zapret2Stages
 import com.dpsmpx.dppass.engine.v2fly.V2FlyCandidateConfig
 
+/** Одна и та же версия запуска ядра для всей цепочки DNS (D-209). */
+fun interface SessionDnsProbe {
+    fun ask(target: String, timeoutMillis: Int): DnsProbeResult
+}
+
 /**
  * Нативная граница ядра Xray (D-25): то, что умеет мост `libdppassxray`
  * (`tools/xray/bridge`). Реализации — [JniXrayRuntime] и тестовые.
@@ -73,6 +78,9 @@ interface XrayRuntime {
      * [timeoutMillis].
      */
     fun probeDns(target: String, timeoutMillis: Int): DnsProbeResult
+
+    /** Без привязки к запуску нельзя подменять проверку общей пробой. */
+    fun captureDnsProbe(): SessionDnsProbe? = null
 
     /** Optional real service measurement; legacy backends return unavailable. */
     fun serviceProbeToken(): Long = 0
@@ -265,6 +273,10 @@ internal object XrayJni {
     @JvmStatic external fun nativeDisplayTraffic(): LongArray?
 
     @JvmStatic external fun nativeProbeDns(target: ByteArray, timeoutMillis: Int): ByteArray
+
+    @JvmStatic external fun nativeDnsGeneration(): Long
+
+    @JvmStatic external fun nativeSessionDns(generation: Long, target: ByteArray, timeoutMillis: Int): ByteArray
 
     @JvmStatic external fun nativeServiceProbeToken(): Long
 
@@ -535,6 +547,13 @@ class JniXrayRuntime private constructor() : XrayRuntime {
     override fun probeDns(target: String, timeoutMillis: Int): DnsProbeResult =
         XrayJni.decodeProbe(XrayJni.nativeProbeDns(target.encodeToByteArray(), timeoutMillis))
 
+    override fun captureDnsProbe(): SessionDnsProbe? {
+        val generation = XrayJni.nativeDnsGeneration().takeIf { it > 0 } ?: return null
+        return SessionDnsProbe { target, timeout ->
+            XrayJni.decodeProbe(XrayJni.nativeSessionDns(generation, target.encodeToByteArray(), timeout))
+        }
+    }
+
     override fun serviceProbeToken(): Long = try {
         XrayJni.nativeServiceProbeToken().coerceAtLeast(0)
     } catch (_: UnsatisfiedLinkError) {
@@ -587,10 +606,6 @@ class JniXrayRuntime private constructor() : XrayRuntime {
 
     companion object {
         const val LIBRARY: String = "dppassxray"
-
-        /** Fixed public DNS + HTTPS control via the production Xray dispatcher, not Android TUN fd. */
-        fun localRouteControl(timeoutMillis: Int): DnsProbeResult =
-            XrayJni.decodeProbe(XrayJni.nativeProbeDns("local-control://google".encodeToByteArray(), timeoutMillis))
 
         /** Separate dashboard counters; does not change provider usage accounting. */
         fun displayTraffic(): TrafficStats? = XrayJni.nativeDisplayTraffic()?.takeIf { it.size == 2 }?.let {

@@ -347,24 +347,43 @@ class XrayJniTest {
     // ---- проба здоровья (D-32) ----
 
     @Test
+    fun dnsProbeCannotFollowReplacement() {
+        assertNull(runtime.captureDnsProbe())
+        assertEquals(XrayResult.Ok, runtime.start(config(), NO_TUN, 0, null))
+        val old = assertNotNull(runtime.captureDnsProbe())
+        val invalid = "dns://127.0.0.1"
+        assertEquals(DnsProbeOutcome.CONTRACT, old.ask(invalid, 1000).outcome)
+        assertEquals(XrayResult.Ok, runtime.stop())
+        assertNull(runtime.captureDnsProbe())
+        assertEquals(XrayResult.Ok, runtime.start(config(), NO_TUN, 0, null))
+        assertEquals(DnsProbeOutcome.NOT_RUNNING, old.ask(invalid, 1000).outcome)
+        assertEquals(DnsProbeOutcome.CONTRACT, assertNotNull(runtime.captureDnsProbe()).ask(invalid, 1000).outcome)
+    }
+
+    @Test
     fun dnsProbeGoesThroughProxyAndProtector() {
         assertEquals(DnsProbeOutcome.NOT_RUNNING, runtime.probeDns("udp://127.0.0.1:53", 1000).outcome)
-        val dns = DatagramSocket(0, LOOPBACK)
-        val server = thread(isDaemon = true) {
-            val buf = ByteArray(512)
-            val p = DatagramPacket(buf, buf.size)
-            dns.receive(p)
-            buf[2] = (buf[2].toInt() or 0x80).toByte() // ответ: флаг QR, тот же id и вопрос
-            dns.send(DatagramPacket(buf, p.length, p.socketAddress))
-        }
         val seen = ConcurrentLinkedQueue<Int>()
         assertEquals(XrayResult.Ok, runtime.start(config(), NO_TUN, 0, SocketProtector { fd -> seen += fd; true }))
-        val r = runtime.probeDns("udp://127.0.0.1:${dns.localPort}", 3000)
-        assertEquals(DnsProbeOutcome.OK, r.outcome, "проба: $r ${r.text}")
-        assertTrue(r.receivedBytes > 0, "ответ пришёл через ядро: $r")
-        assertTrue(seen.isNotEmpty(), "сокет пробы прошёл мимо защитника")
-        server.join(1000)
-        dns.close()
+        val probe = assertNotNull(runtime.captureDnsProbe())
+        for (scoped in listOf(false, true)) {
+            seen.clear()
+            val dns = DatagramSocket(0, LOOPBACK)
+            val server = thread(isDaemon = true) {
+                val buf = ByteArray(512)
+                val p = DatagramPacket(buf, buf.size)
+                dns.receive(p)
+                buf[2] = (buf[2].toInt() or 0x80).toByte() // ответ: флаг QR, тот же id и вопрос
+                dns.send(DatagramPacket(buf, p.length, p.socketAddress))
+            }
+            val target = "udp://127.0.0.1:${dns.localPort}"
+            val r = if (scoped) probe.ask(target, 3000) else runtime.probeDns(target, 3000)
+            assertEquals(DnsProbeOutcome.OK, r.outcome, "проба: $r ${r.text}")
+            assertTrue(r.receivedBytes > 0, "ответ пришёл через ядро: $r")
+            assertTrue(seen.isNotEmpty(), "сокет пробы прошёл мимо защитника")
+            server.join(1000)
+            dns.close()
+        }
         assertEquals(DnsProbeOutcome.CONTRACT, runtime.probeDns("dns://127.0.0.1", 1000).outcome)
     }
 

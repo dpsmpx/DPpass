@@ -32,6 +32,7 @@ import com.dpsmpx.dppass.engine.TunInput
 import com.dpsmpx.dppass.engine.mock.MockBackendCompiler
 import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
 import com.dpsmpx.dppass.routing.Conditions
+import com.dpsmpx.dppass.routing.DnsRoute
 import com.dpsmpx.dppass.routing.DomainMatcher
 import com.dpsmpx.dppass.routing.RouteAction
 import com.dpsmpx.dppass.routing.RouteDecision
@@ -141,11 +142,18 @@ private class FakeRuntime : XrayRuntime {
         return traffic.takeIf { running && !trafficMissing }
     }
 
+    var duringProbe: (() -> Unit)? = null
+    var missingGeneration = false
+
+    override fun captureDnsProbe(): SessionDnsProbe? =
+        if (missingGeneration) null else SessionDnsProbe(::probeDns)
+
     val probes = mutableListOf<String>()
     var probeAnswer = DnsProbeResult(DnsProbeOutcome.OK, 40, 512, "")
 
     override fun probeDns(target: String, timeoutMillis: Int): DnsProbeResult {
         probes += target
+        duringProbe?.invoke()
         return if (running) probeAnswer else DnsProbeResult(DnsProbeOutcome.NOT_RUNNING, 0, 0, "ядро не запущено")
     }
 
@@ -772,12 +780,78 @@ class XrayProxyEngineTest {
     }
 
     @Test
+    fun ipv6ChainDropsPartialEvidenceAndStopsWhenOwnerOrNetworkChanges() = runBlocking {
+        val cases = File(System.getProperty("dppass.repoRoot"), "tests/data/network/dns-probe-owner.tsv").readLines().drop(1)
+        assertEquals(8, cases.size)
+        for (case in cases) {
+            val (event, after, requests, results) = case.split('\t')
+            val rt = FakeRuntime()
+            val engine = XrayProxyEngine(Outcome.Success(rt))
+            val first = engine.start(compiled, null).valueOrNull()!!
+            rt.probeAnswer = DnsProbeResult(DnsProbeOutcome.UNREACHABLE, 50, 0, "")
+            var active = event != "cancel" || after != "0"
+            rt.duringProbe = {
+                if (rt.probes.size == after.toInt()) {
+                    when (event) {
+                        "cancel" -> active = false
+                        "reconnect" -> runBlocking {
+                            first.stop()
+                            assertIs<Outcome.Success<EngineSession>>(engine.start(compiled, null))
+                        }
+                    }
+                }
+            }
+            val check = engine.probeIpv6(first) { active }
+            assertEquals(Ipv6Egress.UNKNOWN, check.egress, case)
+            assertEquals(requests.toInt(), rt.probes.size, case)
+            assertEquals(results.toInt(), check.results.size, case)
+        }
+    }
+
+    @Test
+    fun successfulDnsAnswerCannotCrossReconnectEvenForSameProfile() = runBlocking {
+        val rt = FakeRuntime()
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        val first = engine.start(compiled, null).valueOrNull()!!
+        lateinit var replacement: EngineSession
+        rt.duringProbe = {
+            rt.duringProbe = null
+            runBlocking {
+                first.stop()
+                replacement = engine.start(compiled, null).valueOrNull()!!
+            }
+        }
+        val direct = ir.dns.copy(servers = ir.dns.servers.map { it.copy(route = DnsRoute.DIRECT) })
+        assertIs<Outcome.Failure>(engine.probeHealth(first, ir.dns, 1000))
+        assertIs<Outcome.Failure>(engine.probeHealth(first, ir.dns, 1000))
+        assertIs<Outcome.Failure>(engine.probeServerless(first, direct, 1000))
+        assertNull(engine.localRouteControl(first, 1000))
+        assertEquals(1, rt.probes.size)
+        assertIs<Outcome.Success<Unit>>(engine.probeServerless(replacement, direct, 1000))
+        assertIs<Outcome.Success<Unit>>(engine.probeHealth(replacement, ir.dns, 1000))
+        assertEquals(3, rt.probes.size)
+        replacement.stop()
+    }
+
+    @Test
+    fun missingGenerationNeverFallsBackToGlobalProbe() = runBlocking {
+        val rt = FakeRuntime().apply { missingGeneration = true }
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        val owner = engine.start(compiled, null).valueOrNull()!!
+        rt.missingGeneration = false
+        assertIs<Outcome.Failure>(engine.probeHealth(owner, ir.dns, 1000))
+        assertTrue(engine.probeIpv6(owner).results.isEmpty())
+        assertTrue(rt.probes.isEmpty())
+        owner.stop()
+    }
+
+    @Test
     fun healthProbeGoesToTunnelDnsServerAndMapsOutcomes() = runBlocking {
         // D-32: проба — к DNS-серверу конфигурации через туннель; исход — код здоровья.
         val rt = FakeRuntime()
         val engine = XrayProxyEngine(Outcome.Success(rt))
-        assertIs<Outcome.Success<EngineSession>>(engine.start(compiled, null))
-        assertIs<Outcome.Success<Unit>>(engine.probeHealth(ir.dns, 1000))
+        val owner = assertIs<Outcome.Success<EngineSession>>(engine.start(compiled, null)).value
+        assertIs<Outcome.Success<Unit>>(engine.probeHealth(owner, ir.dns, 1000))
         assertEquals(listOf("https://dns.example.net/dns-query"), rt.probes)
 
         val cases = mapOf(
@@ -788,7 +862,7 @@ class XrayProxyEngineTest {
         )
         for ((outcome, code) in cases) {
             rt.probeAnswer = DnsProbeResult(outcome, 900, 10, "Post \"https://dns.example.net/abc123secret456\": EOF")
-            val r = assertIs<Outcome.Failure>(engine.probeHealth(ir.dns, 1000), "$outcome")
+            val r = assertIs<Outcome.Failure>(engine.probeHealth(owner, ir.dns, 1000), "$outcome")
             assertEquals(code, r.errors.single().code)
             val text = r.errors.single().renderWithCauses()
             assertFalse("abc123secret456" in text, "личный путь DoH попал в диагностику: $text")
@@ -800,18 +874,22 @@ class XrayProxyEngineTest {
         // D-66: оба ориентира IPv6 не ответили, IPv4 тут же ответил — сервер не выпускает IPv6.
         val rt = FakeRuntime()
         val engine = XrayProxyEngine(Outcome.Success(rt))
-        assertEquals(Ipv6Egress.UNKNOWN, engine.probeIpv6().egress, "ядро не запущено — не понять")
-        runBlocking { assertIs<Outcome.Success<EngineSession>>(engine.start(compiled, null)) }
+        val other = XrayProxyEngine(Outcome.Success(FakeRuntime()))
+        val foreign = runBlocking { other.start(compiled, null).valueOrNull()!! }
+        assertEquals(Ipv6Egress.UNKNOWN, engine.probeIpv6(foreign).egress, "ядро не запущено — не понять")
+        val owner = runBlocking { assertIs<Outcome.Success<EngineSession>>(engine.start(compiled, null)).value }
+        assertTrue(engine.probeIpv6(foreign).results.isEmpty())
+        assertTrue(rt.probes.isEmpty())
         rt.probes.clear()
-        assertEquals(Ipv6Egress.FORWARDED, engine.probeIpv6().egress)
+        assertEquals(Ipv6Egress.FORWARDED, engine.probeIpv6(owner).egress)
         assertEquals(listOf(XrayIpv6.TARGETS[0]), rt.probes)
 
         rt.probes.clear()
         rt.probeAnswer = DnsProbeResult(DnsProbeOutcome.UNREACHABLE, 5_000, 0, "")
-        assertEquals(Ipv6Egress.UNKNOWN, engine.probeIpv6().egress, "IPv4 тоже не ответил — сбой сервера, а не IPv6")
+        assertEquals(Ipv6Egress.UNKNOWN, engine.probeIpv6(owner).egress, "IPv4 тоже не ответил — сбой сервера, а не IPv6")
         assertEquals(XrayIpv6.TARGETS + XrayIpv6.CONTROL, rt.probes)
 
-        assertEquals(Ipv6Egress.UNKNOWN, XrayProxyEngine(Outcome.failure(DiagCode.BACKEND_NOT_AVAILABLE, "нет моста")).probeIpv6().egress)
+        assertEquals(Ipv6Egress.UNKNOWN, XrayProxyEngine(Outcome.failure(DiagCode.BACKEND_NOT_AVAILABLE, "нет моста")).probeIpv6(owner).egress)
     }
 
     @Test

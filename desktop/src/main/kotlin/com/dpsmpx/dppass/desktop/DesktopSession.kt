@@ -467,9 +467,9 @@ class DesktopSession(
             if (local != null) core.log.info("local_proxy_up", "port" to local.port)
             // Проба здоровья (D-32) блокирует поток — не дольше своего срока, меньше срока плана.
             val probeTimeout = (core.policy.healthTimeoutMillis - PROBE_MARGIN_MILLIS).toInt()
-            val checker = HealthChecker { _, profile ->
+            val checker = HealthChecker { owner, profile ->
                 if (!recovering) state.value = SessionStatus.Connecting(profile.name)
-                withContext(Dispatchers.IO) { graph.engine.probeHealth(ir.dns, probeTimeout) }
+                withContext(Dispatchers.IO) { graph.engine.probeHealth(owner, ir.dns, probeTimeout) }
             }
             // Белый список по свежей проверке в этой сети (D-64, D-79): порядок плана и опыт попыток — его.
             // Через устройство раздачи путь идёт по своей сети — режим оператора ни при чём (D-55).
@@ -643,8 +643,8 @@ class DesktopSession(
             currentCoroutineContext().ensureActive()
             core.log.info("split_sites", "n" to sites.size)
             val probeTimeout = (core.policy.healthTimeoutMillis - PROBE_MARGIN_MILLIS).toInt()
-            val result = core.connectServerless(handle.tunInput, sites, settings, handle.systemTun) { _, dns ->
-                withContext(Dispatchers.IO) { graph.engine.probeServerless(dns, probeTimeout) }
+            val result = core.connectServerless(handle.tunInput, sites, settings, handle.systemTun) { owner, dns ->
+                withContext(Dispatchers.IO) { graph.engine.probeServerless(owner, dns, probeTimeout) }
             }
             when (result) {
                 is Outcome.Failure -> {
@@ -693,7 +693,7 @@ class DesktopSession(
             graph.core,
             ctx.profileId,
             ctx.profile,
-            { graph.engine.probeHealth(ctx.ir.dns, ctx.probeTimeout) },
+            { graph.engine.probeHealth(owner, ctx.ir.dns, ctx.probeTimeout) },
             // Закреплённый сервер (D-115) — тот, о замене которого спрашивать.
             { pinTarget() ?: prefs.selectedServer },
             { prefs.autoSwitch },
@@ -870,8 +870,10 @@ class DesktopSession(
     /** Проба через работающее ядро (D-32); null — ядро сейчас не работает. */
     private suspend fun probeNow(): Outcome<Unit>? {
         val ctx = current ?: return null
-        if (session == null) return null
-        return withContext(Dispatchers.IO) { graph.engine.probeHealth(ctx.ir.dns, ctx.probeTimeout) }
+        val owner = session ?: return null
+        val result = withContext(Dispatchers.IO) { graph.engine.probeHealth(owner, ctx.ir.dns, ctx.probeTimeout) }
+        currentCoroutineContext().ensureActive()
+        return result.takeIf { current === ctx && session === owner }
     }
 
     /** Есть ли сеть ПК под туннелем (D-115): маршрут по умолчанию мимо него, как у [NetworkWatch]. */

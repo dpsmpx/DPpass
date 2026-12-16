@@ -582,6 +582,21 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeLocalAutoStatus(env *C.JNI
 //export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeProbeDns
 func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeProbeDns(env *C.JNIEnv, _ C.jclass, target C.jbyteArray, timeoutMillis C.jint) C.jbyteArray {
 	r := bridge.ProbeDNS(string(bytesOf(env, target)), time.Duration(timeoutMillis)*time.Millisecond)
+	return dnsProbeWire(env, r)
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeDnsGeneration
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeDnsGeneration(env *C.JNIEnv, _ C.jclass) C.jlong {
+	return C.jlong(bridge.DNSProbeGeneration())
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSessionDns
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeSessionDns(env *C.JNIEnv, _ C.jclass, generation C.jlong, target C.jbyteArray, timeoutMillis C.jint) C.jbyteArray {
+	r := bridge.ProbeDNSForGeneration(int64(generation), string(bytesOf(env, target)), time.Duration(timeoutMillis)*time.Millisecond)
+	return dnsProbeWire(env, r)
+}
+
+func dnsProbeWire(env *C.JNIEnv, r bridge.ProbeResult) C.jbyteArray {
 	out := []byte{byte(r.Outcome)}
 	out = binary.BigEndian.AppendUint32(out, uint32(min(r.Elapsed.Milliseconds(), 1<<31-1)))
 	out = binary.BigEndian.AppendUint32(out, uint32(min(r.Received, 1<<31-1)))
