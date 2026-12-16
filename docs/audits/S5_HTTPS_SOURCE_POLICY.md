@@ -1,5 +1,7 @@
 # S5 — единая проверка HTTPS-адресов подписок
 
+Дата: **16 декабря 2026**
+
 База 369654dab644c9bf3ce308ca82c8645993e268e2. План:
 docs/direction/ROADMAP/STABILIZATION_0_9_2.md, S4/S5.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Не выдавать подписанный тестовый APK, который Android отвергнет как downgrade.
 
-Сверяем versionCode исходников с последним публичным Android-релизом.
+Сверяем versionCode исходников со всеми распознанными публичными Android-релизами.
 В GitHub Actions проверка использует предоставленный токен только для чтения API.
 """
 import base64
@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GRADLE = "app/build.gradle.kts"
 TAG = re.compile(r"^v\d+\.\d+\.\d+(?:-(?:alpha|rc)\.\d+)?$")
 ALPINE_TAG = re.compile(r"^zapret2-alpine-[0-9a-f]{12}$")
+RELEASE_PAGE_LIMIT = 20
 
 
 def update_candidate(rel):
@@ -29,18 +30,36 @@ def update_candidate(rel):
 
 
 def version_code(source: str) -> int:
-    match = re.search(r"^\s*versionCode\s*=\s*(\d+)\s*$", source, re.M)
-    if not match:
-        raise ValueError("Не найден буквальный versionCode в app/build.gradle.kts")
-    return int(match.group(1))
+    matches = re.findall(r"^\s*versionCode\s*=\s*(\d+)\s*$", source, re.M)
+    if len(matches) != 1 or not 1 <= int(matches[0]) <= 2147483647:
+        raise ValueError("Нужен один допустимый буквальный versionCode в app/build.gradle.kts")
+    return int(matches[0])
+
+
+def published_releases(repo: str):
+    """Bound the REST scan, but fail closed rather than ignore older pages."""
+    seen = set()
+    for page in range(1, RELEASE_PAGE_LIMIT + 1):
+        releases = api(f"repos/{repo}/releases?per_page=100&page={page}")
+        if not isinstance(releases, list) or len(releases) > 100:
+            raise ValueError("Недопустимый список релизов")
+        for rel in releases:
+            identity = rel["id"]
+            if identity in seen:
+                raise ValueError("Повтор релиза при постраничном чтении")
+            seen.add(identity)
+            if update_candidate(rel):
+                yield rel
+        if len(releases) < 100:
+            return
+    raise ValueError("Не удалось проверить все страницы релизов")
 
 
 def latest_published_alpha(repo: str):
-    releases = api(f"repos/{repo}/releases?per_page=100")
-    published = [r for r in releases if update_candidate(r)]
+    published = list(published_releases(repo))
     if not published:
         raise ValueError("Нет опубликованных Android alpha-релизов для сверки versionCode")
-    # Сверяем несколько последних, а не только последний по времени.
+    # Сверяем все страницы, а не только последний по времени.
     versions = []
     for rel in published:
         tag = rel["tag_name"]

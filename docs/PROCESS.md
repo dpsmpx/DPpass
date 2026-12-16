@@ -255,14 +255,22 @@ Maven Central через его зеркало у Google (только сбор�
 [плагин 6.7.6](https://plugins.gradle.org/plugin/org.gradle.kotlin.kotlin-dsl/6.7.6)
 публикуется в Gradle Plugin Portal. Транзитивные зависимости
 по умолчанию используют прежние репозитории; проверка SHA-256 не меняется.
-Если журнал показывает HTTP 429 именно после GET/HEAD артефакта
-`org.jetbrains.kotlin` с Maven Central, оставшиеся попытки одной команды
-активируют проверенное D-50 Google-hosted зеркало Central только для
-этой группы. При ошибке проверки, компиляции, тестов или HTTP 401/403
-резервный маршрут не активируется. Прямой вызов Gradle по умолчанию
-не меняет репозитории. Android portable model, expiry reminders и
-subscription fetch пытаются использовать также доступный full-hostcheck
-seed cache, сохраняя изолированные ключи успешных проверок.
+GitHub-hosted CI (`RUNNER_ENVIRONMENT=github-hosted`) предпочитает
+разрешённое D-50 Google-hosted зеркало Maven Central для всех артефактов
+Central: узкая Kotlin-маршрутизация не охватывала транзитивный
+`org.jetbrains:annotations:13.0`, а некоторым cold runner Central/Portal
+возвращали отсутствие POM вместо 429. Используется `mavenCentral` с
+фиксированным URL зеркала; обычный Central остаётся резервом, Google
+Maven и Plugin Portal не подменяются. Marker/implementation Kotlin DSL
+исключены из обоих Central-репозиториев build-logic pluginManagement.
+Локальный и self-hosted Gradle по умолчанию сохраняют обычный Central;
+`DPPASS_CENTRAL_MIRROR=true/false` задаёт явный маршрут. При точном
+Central GET/HEAD 429 локальный retry без явного opt-out предпочитает
+зеркало на оставшихся попытках. Ошибки сверки, компиляции, тестов и
+HTTP 401/403 по-прежнему терминальны. Android portable model,
+expiry reminders, subscription fetch, DPTS, Desktop и storage recovery
+могут заполнить пустой кеш из доступного full-hostcheck seed cache;
+ключи успешных проверок изолированы, версии и SHA-256 неизменны.
 Expiry reminders и ByeDPI Kotlin при отсутствии собственного кеша
 восстанавливают доступный JVM/Android cache по шаблону DPTS.
 HTTP 401/403

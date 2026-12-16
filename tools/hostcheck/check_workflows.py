@@ -37,6 +37,7 @@ READ_ONLY = {
     "zapret2-auto-regression.yml": (
         "tools/device/test_verify_installed_candidate.py", "go test",
         "unittest discover -s tools/hostcheck", "tools/ci/test-gradle-resolution-retry.sh",
+        "unittest discover -s tools/release/tests",
         "actions/cache/restore@v4", "actions/cache/save@v4",
         "steps.full-check.outcome == 'failure'", "tools/hostcheck/run.sh --full",
         "app/PersonalVpn*.kt", "app/PersonalVpn*Test.kt", "app/DPpassVpnService.kt",
@@ -52,6 +53,7 @@ PUBLISHERS = {
     ),
     "alpine-android.yml": SIGNING_INPUTS + (
         ":app:testDebugUnitTest", "tools/release/check_upgrade_code.py",
+        "tools/release/check_rc_ci.py", "refs/heads/release/dppass-v0.9.2-rc4",
         "tools/release/sign_apks.py", "--pinned-fingerprint", "apksigner",
         "tools/release/prepare_update_asset.py", "tools/device/verify_installed_candidate.py",
         "inputs.publication == 'prerelease'", "--prerelease",

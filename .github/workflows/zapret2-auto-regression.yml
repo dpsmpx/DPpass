@@ -32,6 +32,8 @@ on:
       - 'tools/device/summarize_server_auto.py'
       - 'tools/device/test_summarize_server_auto.py'
       - 'tools/ci/*gradle-resolution-retry.sh'
+      - 'tools/release/check_rc_ci.py'
+      - 'tools/release/tests/**'
       - 'tools/dpverify.toml'
       - 'tools/hostcheck/check_build_telemetry.py'
       - 'tools/hostcheck/check_decisions.py'
@@ -84,6 +86,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tools/hostcheck -p 'test_*.py'
           bash tools/ci/test-gradle-resolution-retry.sh
+          python3 -m unittest discover -s tools/release/tests -p 'test_*.py'
       - uses: actions/setup-go@v5
         with:
           go-version-file: tools/xray/go.mod

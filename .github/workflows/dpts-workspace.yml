@@ -80,6 +80,7 @@ jobs:
             ~/.gradle/wrapper
           key: setup-java-Linux-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
           restore-keys: |
+            dppass-gradle-full-seed-v1-
             setup-java-Linux-x64-gradle-
       - name: Test DPTS compiler, evidence and public target validation
         run: >-

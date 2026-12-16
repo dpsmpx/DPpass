@@ -19,11 +19,12 @@ fi
 [[ " $* " == *" :test "* ]] || exit 99
 expected_mirror=false
 case "$MODE" in
-  kotlin429|persistentKotlin429|kotlin429ThenOther)
+  kotlin429|persistentKotlin429|kotlin429ThenOther|unrelatedCentral429|annotations429)
     if (( n > 1 )); then expected_mirror=true; fi
     ;;
+  hostedDefault|explicitTrue|hostedMissing) expected_mirror=true ;;
 esac
-[[ "${DPPASS_KOTLIN_CENTRAL_MIRROR:-}" == "$expected_mirror" ]] || exit 98
+[[ "${DPPASS_CENTRAL_MIRROR:-}" == "$expected_mirror" ]] || exit 98
 case "$MODE" in
   transient|missingAndroid)
     if (( n == 1 )); then
@@ -76,6 +77,25 @@ case "$MODE" in
       echo "> Could not resolve all files for configuration ':app:robolectricAndroid29'."
       echo "   > Could not download android-all-instrumented.jar"
       echo "Received status code 429 from server: Too Many Requests"
+      exit 7
+    fi
+    ;;
+  hostedMissing)
+    if (( n == 1 )); then
+      echo '> Could not resolve all artifacts for configuration classpath.'
+      echo 'Could not find org.jetbrains.kotlin:kotlin-stdlib:2.4.10.'
+      exit 7
+    fi
+    ;;
+  annotations429|nonCentral429|explicitFalse429)
+    if (( n == 1 )); then
+      echo '> Could not resolve all artifacts for configuration classpath.'
+      if [[ "$MODE" == nonCentral429 ]]; then
+        echo "> Could not GET 'https://plugins.gradle.org/m2/org/jetbrains/annotations/13.0/annotations-13.0.pom'."
+      else
+        echo "> Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0.pom'."
+      fi
+      echo 'Received status code 429 from server: Too Many Requests'
       exit 7
     fi
     ;;
@@ -149,7 +169,14 @@ export PATH="$tmp/bin:$PATH"
 check() {
   rm -f count delays
   local mode="$1" expected_status="$2" expected_attempts="$3" status=0
-  MODE="$mode" bash "$root/tools/ci/gradle-resolution-retry.sh" :test || status=$?
+  local runner="" override=""
+  case "$mode" in
+    hostedDefault|hostedMissing) runner=github-hosted ;;
+    selfHostedDefault) runner=self-hosted ;;
+    explicitTrue) override=true ;;
+    explicitFalse429) runner=github-hosted; override=false ;;
+  esac
+  MODE="$mode" RUNNER_ENVIRONMENT="$runner" DPPASS_CENTRAL_MIRROR="$override" bash "$root/tools/ci/gradle-resolution-retry.sh" :test || status=$?
   [[ "$status" == "$expected_status" && "$(cat count)" == "$expected_attempts" ]]
   if [[ "$mode" == mixed429 ]]; then
     [[ "$(cat delays)" == $'60\n120\n240' ]]
@@ -174,6 +201,13 @@ check kotlin429 0 2
 check persistentKotlin429 7 4
 check kotlin429ThenOther 0 3
 check unrelatedCentral429 0 2
+check annotations429 0 2
+check nonCentral429 0 2
+check hostedDefault 0 1
+check selfHostedDefault 0 1
+check explicitTrue 0 1
+check explicitFalse429 0 2
+check hostedMissing 0 2
 check kotlin403 7 1
 check kotlinVerification429 7 1
 check config401 7 1
