@@ -800,6 +800,38 @@ class PortableSubscriptionArchiveTest {
     }
 
     @Test
+    fun authenticatedArchiveRejectsUnfetchableSubscriptionUrls() {
+        val password = "synthetic archive password".toCharArray()
+        val valid = "https://sub.example.test/token"
+        try {
+            val source = core(1)
+            assertNotNull(source.subscriptions.add(valid, "test").valueOrNull())
+            val archive = assertNotNull(source.subscriptions.exportPortable(password, false, null).valueOrNull())
+            val plain = assertNotNull(PortableArchiveCipher.open(archive, password).valueOrNull())
+            try {
+                val text = plain.decodeToString()
+                assertTrue(valid in text)
+                for (bad in listOf("https://sub.example.test:0/token", "https://sub.example.test:/token")) {
+                    val modified = text.replace(valid, bad).encodeToByteArray()
+                    try {
+                        val sealed = assertNotNull(PortableArchiveCipher.seal(modified, password).valueOrNull())
+                        assertIs<Outcome.Failure>(PortableSubscriptionArchive.inspect(sealed, password))
+                    } finally {
+                        modified.fill(0)
+                    }
+                    val before = source.subscriptions.state().valueOrNull()
+                    assertIs<Outcome.Failure>(source.subscriptions.add(bad, "invalid"))
+                    assertEquals(before, source.subscriptions.state().valueOrNull())
+                }
+            } finally {
+                plain.fill(0)
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
     fun fullRestoreUsesOfflineActivationAndSurvivesProcessRestart() = runBlocking<Unit> {
         val password = "synthetic archive password".toCharArray()
         try {

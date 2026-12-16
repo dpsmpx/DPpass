@@ -147,6 +147,7 @@ class HttpsSubscriptionFetcher(
 
     /** Validate before opening a socket. URL alone accepts ambiguous syntax. */
     private fun target(raw: String, from: URL? = null): URL? {
+        if (from == null) return SubscriptionHttpsTarget.parse(raw)?.let { runCatching { it.toURL() }.getOrNull() }
         if (raw.isEmpty() || raw.any { it.isWhitespace() || it.isISOControl() }) return null
         return runCatching {
             val reference = URI(raw)
@@ -154,13 +155,10 @@ class HttpsSubscriptionFetcher(
             if (reference.isAbsolute && reference.rawAuthority == null) return null
             if (raw.startsWith("//") && reference.rawAuthority == null) return null
             val url = when {
-                from == null -> URL(raw)
                 raw.startsWith('?') -> URL(from.toExternalForm().substringBefore('?') + raw)
                 else -> URL(from, raw)
             }
-            val uri = url.toURI()
-            if (url.protocol != "https" || uri.host == null || uri.rawUserInfo != null || uri.rawFragment != null) return null
-            if (uri.rawAuthority.endsWith(':') || (uri.port != -1 && uri.port !in 1..65535)) return null
+            if (SubscriptionHttpsTarget.parse(url.toExternalForm()) == null) return null
             url
         }.getOrNull()
     }

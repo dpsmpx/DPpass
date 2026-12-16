@@ -20,6 +20,7 @@ import com.dpsmpx.dppass.subscriptions.SourceFetcher
 import com.dpsmpx.dppass.subscriptions.Subscription
 import com.dpsmpx.dppass.subscriptions.SubscriptionCodec
 import com.dpsmpx.dppass.subscriptions.SubscriptionFetcher
+import com.dpsmpx.dppass.subscriptions.SubscriptionHttpsTarget
 import com.dpsmpx.dppass.subscriptions.SubscriptionSource
 import com.dpsmpx.dppass.subscriptions.SubscriptionUpdater
 import com.dpsmpx.dppass.subscriptions.SubscriptionsState
@@ -750,11 +751,11 @@ class SubscriptionService(
         const val MAX_SUBSCRIPTIONS: Int = 64
 
         /** Что не так с адресом, который не [isSubscriptionUrl], — для отказа и для импорта. */
-        const val URL_RULE: String = "адрес подписки — только https:// без пробелов и управляющих символов, до $MAX_URL символов"
+        const val URL_RULE: String = "адрес подписки — https:// с корректным хостом и портом, без userinfo, фрагмента, пробелов и управляющих символов, до $MAX_URL символов"
 
         /** Без пробелов и управляющих символов: из адреса берётся имя подписки по умолчанию. */
         fun isSubscriptionUrl(text: String): Boolean =
-            text.startsWith("https://") && text.length in 9..MAX_URL && text.none { it.isWhitespace() || it.isISOControl() }
+            text.startsWith("https://") && text.length in 9..MAX_URL && SubscriptionHttpsTarget.parse(text) != null
 
         private fun hostOf(url: String): String =
             url.removePrefix("https://").substringBefore('/').substringBefore('?').substringAfterLast('@').take(MAX_NAME)

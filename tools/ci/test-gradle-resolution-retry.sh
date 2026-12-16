@@ -17,6 +17,13 @@ else
   [[ " $* " != *" --refresh-dependencies "* ]] || exit 99
 fi
 [[ " $* " == *" :test "* ]] || exit 99
+expected_mirror=false
+case "$MODE" in
+  kotlin429|persistentKotlin429|kotlin429ThenOther)
+    if (( n > 1 )); then expected_mirror=true; fi
+    ;;
+esac
+[[ "${DPPASS_KOTLIN_CENTRAL_MIRROR:-}" == "$expected_mirror" ]] || exit 98
 case "$MODE" in
   transient|missingAndroid)
     if (( n == 1 )); then
@@ -69,6 +76,28 @@ case "$MODE" in
       echo "> Could not resolve all files for configuration ':app:robolectricAndroid29'."
       echo "   > Could not download android-all-instrumented.jar"
       echo "Received status code 429 from server: Too Many Requests"
+      exit 7
+    fi
+    ;;
+  kotlin429|persistentKotlin429|kotlin429ThenOther|unrelatedCentral429|kotlin403|kotlinVerification429)
+    if (( n == 1 )) || [[ "$MODE" == persistentKotlin429 ]]; then
+      echo '> Could not resolve all artifacts for configuration classpath.'
+      echo "> Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-api/2.4.10/kotlin-gradle-plugin-api-2.4.10.pom'."
+      if [[ "$MODE" == unrelatedCentral429 ]]; then
+        echo 'Received status code 503 from server'
+        echo "> Could not GET 'https://repo.maven.apache.org/maven2/org/junit/junit-bom/6.1.3/junit-bom-6.1.3.pom'."
+        echo 'Received status code 429 from server: Too Many Requests'
+      elif [[ "$MODE" == kotlin403 ]]; then
+        echo 'Received status code 403 from server: Forbidden'
+      else
+        echo 'Received status code 429 from server: Too Many Requests'
+      fi
+      if [[ "$MODE" == kotlinVerification429 ]]; then
+        echo 'Dependency verification failed for configuration'
+      fi
+      exit 7
+    elif [[ "$MODE" == kotlin429ThenOther && "$n" == 2 ]]; then
+      echo 'could not resolve plugin artifact'
       exit 7
     fi
     ;;
@@ -141,6 +170,12 @@ check classpath429_with_test 9 1
 check config429 0 2
 check persistent429 7 4
 check mixed429 0 4
+check kotlin429 0 2
+check persistentKotlin429 7 4
+check kotlin429ThenOther 0 3
+check unrelatedCentral429 0 2
+check kotlin403 7 1
+check kotlinVerification429 7 1
 check config401 7 1
 check config403 7 1
 check mixed429403 7 2

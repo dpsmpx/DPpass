@@ -4,6 +4,13 @@
 pluginManagement {
     includeBuild("build-logic")
     repositories {
+        // Only a retry after Kotlin-specific Central HTTP 429 enables the
+        // same Google-hosted Central mirror approved for D-50. No new versions.
+        if (System.getenv("DPPASS_KOTLIN_CENTRAL_MIRROR") == "true") {
+            maven("https://maven-central.storage-download.googleapis.com/maven2/") {
+                content { includeGroup("org.jetbrains.kotlin") }
+            }
+        }
         google()
         mavenCentral()
         gradlePluginPortal()
@@ -13,6 +20,13 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // Only a retry after Kotlin-specific Central HTTP 429 enables the
+        // same Google-hosted Central mirror approved for D-50. No new versions.
+        if (System.getenv("DPPASS_KOTLIN_CENTRAL_MIRROR") == "true") {
+            maven("https://maven-central.storage-download.googleapis.com/maven2/") {
+                content { includeGroup("org.jetbrains.kotlin") }
+            }
+        }
         google()
         mavenCentral()
     }

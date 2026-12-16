@@ -254,7 +254,15 @@ Maven Central через его зеркало у Google (только сбор�
 исключены Google Maven и Central в pluginManagement build-logic:
 [плагин 6.7.6](https://plugins.gradle.org/plugin/org.gradle.kotlin.kotlin-dsl/6.7.6)
 публикуется в Gradle Plugin Portal. Транзитивные зависимости
-используют прежние репозитории; проверка SHA-256 не меняется.
+по умолчанию используют прежние репозитории; проверка SHA-256 не меняется.
+Если журнал показывает HTTP 429 именно после GET/HEAD артефакта
+`org.jetbrains.kotlin` с Maven Central, оставшиеся попытки одной команды
+активируют проверенное D-50 Google-hosted зеркало Central только для
+этой группы. При ошибке проверки, компиляции, тестов или HTTP 401/403
+резервный маршрут не активируется. Прямой вызов Gradle по умолчанию
+не меняет репозитории. Android portable model, expiry reminders и
+subscription fetch пытаются использовать также доступный full-hostcheck
+seed cache, сохраняя изолированные ключи успешных проверок.
 Expiry reminders и ByeDPI Kotlin при отсутствии собственного кеша
 восстанавливают доступный JVM/Android cache по шаблону DPTS.
 HTTP 401/403

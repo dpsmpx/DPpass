@@ -25,6 +25,9 @@ on:
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Import.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ImportTest.kt'
       - 'desktop/src/test/kotlin/com/dpsmpx/dppass/desktop/SubscriptionAutoUpdateTest.kt'
+      - 'build-logic/settings.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'tools/ci/gradle-resolution-retry.sh'
       - '.github/workflows/subscription-fetch.yml'
 permissions:
   contents: read
@@ -45,6 +48,7 @@ jobs:
             **/*.gradle*
             **/gradle-wrapper.properties
             **/libs.versions.toml
+            gradle/verification-metadata.xml
             .github/workflows/subscription-fetch.yml
       - name: Seed empty subscription Gradle cache from available JVM cache
         if: steps.fetch-java.outputs.cache-hit != 'true'
@@ -55,6 +59,7 @@ jobs:
             ~/.gradle/wrapper
           key: setup-java-Linux-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
           restore-keys: |
+            dppass-gradle-full-seed-v1-
             setup-java-Linux-x64-gradle-
       - name: Verify IR and Xray compiler
         run: bash tools/ci/gradle-resolution-retry.sh :routing:test :config:test :engine:test

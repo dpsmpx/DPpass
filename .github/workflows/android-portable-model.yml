@@ -13,6 +13,9 @@ on:
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/ModelJsonPreflightTest.kt'
       - 'app/src/robolectric/kotlin/com/dpsmpx/dppass/app/ExecutorModelStorageTest.kt'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Portable*.kt'
+      - 'build-logic/settings.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'tools/ci/gradle-resolution-retry.sh'
       - '.github/workflows/android-portable-model.yml'
   workflow_dispatch:
 permissions:
@@ -26,7 +29,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - id: portable-java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
@@ -36,7 +40,19 @@ jobs:
             **/*.gradle*
             **/gradle-wrapper.properties
             **/libs.versions.toml
+            gradle/verification-metadata.xml
             .github/workflows/android-portable-model.yml
+      - name: Seed empty portable model Gradle cache
+        if: steps.portable-java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: setup-java-Linux-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            dppass-gradle-full-seed-v1-
+            setup-java-Linux-x64-gradle-
       - uses: actions/setup-go@v5
         with:
           go-version-file: tools/xray/go.mod

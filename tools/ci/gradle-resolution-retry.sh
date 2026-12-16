@@ -4,6 +4,7 @@ set -euo pipefail
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 rate_limited=false
+kotlin_mirror=false
 for attempt in 1 2 3 4; do
   refresh=()
   # Preserve previously resolved artifacts/metadata on the first retry.
@@ -11,7 +12,7 @@ for attempt in 1 2 3 4; do
   # can amplify repository outages and turn cached artifacts into new failures.
   if (( attempt == 3 )) && [[ "$rate_limited" == false ]]; then refresh=(--refresh-dependencies); fi
   set +e
-  ./gradlew --no-daemon --console=plain "${refresh[@]}" "$@" 2>&1 | tee "$log"
+  DPPASS_KOTLIN_CENTRAL_MIRROR="$kotlin_mirror" ./gradlew --no-daemon --console=plain "${refresh[@]}" "$@" 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
   set -e
   if (( status == 0 )); then exit 0; fi
@@ -47,6 +48,22 @@ for attempt in 1 2 3 4; do
   fi
   if grep -Eq 'Received status code 429 from server' "$log"; then
     rate_limited=true
+    # Change only Kotlin's Central route, and only on a precisely observed
+    # Kotlin artifact throttling response. Keep it until this invocation ends.
+    if [[ "$kotlin_mirror" == false ]] && awk '
+      /Could not (GET|HEAD).*https:\/\/repo\.maven\.apache\.org\/maven2\/org\/jetbrains\/kotlin\// {
+        if (/Received status code 429 from server/) found=1
+        pending=1; next
+      }
+      pending {
+        if (/Received status code 429 from server/) found=1
+        pending=0
+      }
+      END { exit !found }
+    ' "$log"; then
+      kotlin_mirror=true
+      echo "::warning::Maven Central throttled Kotlin artifacts; next attempt uses the approved Google-hosted Central mirror for Kotlin only"
+    fi
   fi
   # Once throttled, keep the cache and longer backoff for the entire invocation.
   if [[ "$rate_limited" == true ]]; then
