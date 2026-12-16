@@ -28,25 +28,16 @@ class ActivationStore(private val blobs: BlobStore, private val quarantine: Quar
     fun save(s: ActivationState): Outcome<Unit> {
         val ready = journal.requireClear()
         if (ready is Outcome.Failure) return ready
-        return saveRelated(encode(s))
+        return blobs.write(KEY, encode(s))
     }
 
     /** В журнал и в хранилище идут одни и те же байты, без повторного обхода конфигураций. */
-    internal fun prepareRelated(s: ActivationState, bookBytes: ByteArray): Outcome<ByteArray> {
-        val bytes = encode(s)
-        return when (val prepared = journal.prepare(bytes, bookBytes)) {
-            is Outcome.Failure -> prepared
-            is Outcome.Success -> Outcome.Success(bytes)
-        }
-    }
-
-    internal fun saveRelated(bytes: ByteArray): Outcome<Unit> = blobs.write(KEY, bytes)
-
-    internal fun isPersisted(bytes: ByteArray): Boolean = bytes.contentEquals(blobs.read(KEY).valueOrNull())
-
-    internal fun recoverRelated(): Outcome<Unit> = journal.recover()
-
-    internal fun finishRelated(): Outcome<Unit> = journal.finish()
+    internal fun commitRelated(
+        state: ActivationState,
+        book: ByteArray,
+        writeBook: () -> Outcome<Unit>,
+        strict: Boolean,
+    ): Outcome<SubscriptionUndo.PairState> = journal.commit(encode(state), book, writeBook, strict)
 
     private fun encode(s: ActivationState): ByteArray {
         val doc = Json.obj(

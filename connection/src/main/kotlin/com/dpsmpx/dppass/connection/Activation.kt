@@ -9,6 +9,7 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Logger
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.diagnostics.map
 import com.dpsmpx.dppass.engine.BackendBinding
 import com.dpsmpx.dppass.engine.BackendCompiler
 import com.dpsmpx.dppass.engine.CompilePlan
@@ -61,7 +62,12 @@ sealed interface ActivationResult {
     val record: ActivationRecord
     val diagnostics: List<Diagnostic>
 
-    data class Activated(override val record: ActivationRecord, override val diagnostics: List<Diagnostic>) : ActivationResult
+    data class Activated(
+        override val record: ActivationRecord,
+        override val diagnostics: List<Diagnostic>,
+        /** D-205. При отказе отката подтверждена новая активация со старой книгой. */
+        val subscriptionPending: Boolean = false,
+    ) : ActivationResult
 
     /** Отвергнуто; действующая конфигурация не тронута. */
     data class Rejected(override val record: ActivationRecord, override val diagnostics: List<Diagnostic>) : ActivationResult
@@ -295,7 +301,10 @@ class ActivationService(
             // Не удалось сохранить — значит, не активировано: состояние в памяти не меняется.
             return ActivationResult.Rejected(record.copy(status = ActivationStatus.REJECTED, failedStep = ActivationStep.COMMIT), saved.diagnostics)
         }
-        return ActivationResult.Activated(record, restoreNotes + notes + saved.diagnostics)
+        return ActivationResult.Activated(
+            record, restoreNotes + notes + saved.diagnostics,
+            subscriptionPending = saved.valueOrNull() == SubscriptionUndo.PairState.ACTIVATION_ONLY,
+        )
     }
 
     /**
@@ -336,68 +345,28 @@ class ActivationService(
 
     /**
      * Под замком активации сохраняем журнал и обе записи. При отказе записи
-     * книги возвращаем прежнее состояние, включая цель отката. Если откат
-     * не подтверждён, публиковать можно только проверенную активацию (D-205).
+     * книги сверяем обе записи до отката. Публикация одной подтверждённой
+     * активации допустима только при обычном обновлении (D-205, D-212).
      */
     private fun commitWithRelated(
         next: ActivationState,
         related: (() -> Outcome<Unit>)?,
         bookBytes: ByteArray?,
         strict: Boolean = false,
-    ): Outcome<Unit> {
-        if (related == null) return commit(next)
+    ): Outcome<SubscriptionUndo.PairState> {
+        if (related == null) return commit(next).map { SubscriptionUndo.PairState.NEW }
         if (bookBytes == null) return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "нет снимка связанной записи")
-        val encoded = when (val prepared = store.prepareRelated(next, bookBytes)) {
-            is Outcome.Failure -> return prepared
-            is Outcome.Success -> prepared.value
-        }
-        val written = store.saveRelated(encoded)
-        if (written is Outcome.Failure) {
-            val recovery = store.recoverRelated()
-            if (recovery is Outcome.Failure) {
-                unreadable = recovery.diagnostics
+        val result = store.commitRelated(next, bookBytes, related, strict)
+        when (result) {
+            is Outcome.Success -> state = next
+            is Outcome.Failure -> {
+                // Проверка могла прерваться после обеих записей. Следующее
+                // восстановление должно прочитать журнал даже в этом процессе.
+                unreadable = result.diagnostics
                 restored = false
-                return Outcome.Failure(written.diagnostics + recovery.diagnostics)
-            }
-            return written
-        }
-        val saved = try {
-            related()
-        } catch (_: Exception) {
-            Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "связанная запись не сохранена")
-        }
-        if (saved is Outcome.Success) {
-            state = next
-            val cleaned = store.finishRelated()
-            return if (cleaned is Outcome.Success) {
-                saved
-            } else {
-                Outcome.Success(
-                    Unit,
-                    saved.diagnostics + Diagnostic.warning(
-                        DiagCode.STORAGE_WRITE_FAILED, "записи сохранены; журнал требует восстановления при перезапуске",
-                    ).copy(causes = cleaned.diagnostics),
-                )
             }
         }
-        val restored = store.recoverRelated()
-        if (restored is Outcome.Success) return saved
-        // Откат мог пройти, а повторное чтение книги — нет. При импорте частичный успех запрещён.
-        if (strict || !store.isPersisted(encoded)) {
-            unreadable = restored.diagnostics
-            this.restored = false
-            return Outcome.Failure(saved.diagnostics + restored.diagnostics)
-        }
-        // На диске осталась именно новая активация. Пользователь должен узнать о смене конфигурации.
-        state = next
-        return Outcome.Success(
-            Unit,
-            listOf(
-                Diagnostic.warning(
-                    DiagCode.STORAGE_WRITE_FAILED, "конфигурация сохранена, но связанная запись и восстановление прежней конфигурации не удались",
-                ).copy(causes = saved.diagnostics + restored.diagnostics),
-            ),
-        )
+        return result
     }
 
     private fun trim(h: List<ActivationRecord>): List<ActivationRecord> = h.takeLast(historyLimit)

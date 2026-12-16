@@ -338,7 +338,10 @@ class SubscriptionService(
             val activated = core.activation.restorePortable(
                 ir, PortableSubscriptionArchive.restoredSource(id), preview.selectedProfile, bytes,
             ) { book.saveRelated(bytes) }
-            if (activated is Outcome.Failure) return@withLock activated
+            if (activated is Outcome.Failure) {
+                cached = null
+                return@withLock activated
+            }
             cached = next
             Outcome.Success(
                 PortableRestoreResult(next.items.size, ir.profiles.size, preview.selectedProfile),
@@ -564,8 +567,6 @@ class SubscriptionService(
         SkippedEntries.of(update, clock.nowMillis())?.let { skipped[id] = it }
         val before = core.activation.state.activeConfig
         val notes = mutableListOf<Diagnostic>()
-        var accepted: Subscription? = null
-        var relatedFailure: Outcome.Failure? = null
         val (next, activation) = when (update) {
             is UpdateResult.Ready -> {
                 val c = update.candidate
@@ -594,28 +595,29 @@ class SubscriptionService(
                     .copy(lastCheckedMillis = clock.nowMillis(), providerPolicyOffered = c.offersPolicy)
                 val candidateBook = st.copy(items = st.items.map { if (it.id == id) candidate else it }, activeId = id)
                 val candidateBytes = book.encode(candidateBook)
-                val (s, a) = core.activateSubscription(base, layered, expectedActivation, relatedBookBytes = candidateBytes, relatedCommit = {
-                    val written = try {
-                        book.saveRelated(candidateBytes)
-                    } catch (_: Exception) {
-                        Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "книга подписок не сохранена")
-                    }
-                    when (written) {
-                        is Outcome.Success -> {
-                            cached = candidateBook
-                            accepted = candidate
-                            Outcome.Success(Unit, written.diagnostics)
-                        }
-                        is Outcome.Failure -> {
-                            relatedFailure = written
-                            written
-                        }
-                    }
-                })
+                val (s, a) = try {
+                    core.activateSubscription(
+                        base, layered, expectedActivation, relatedBookBytes = candidateBytes,
+                        relatedCommit = { book.saveRelated(candidateBytes) },
+                    )
+                } finally {
+                    candidateBytes.fill(0)
+                }
                 when (a) {
-                    is ActivationResult.Activated -> accepted ?: sub
-                    // Ревизия не применена — и профиль её не принят (D-08).
-                    is ActivationResult.Rejected -> s.copy(providerProfile = sub.providerProfile, previousProviderProfile = sub.previousProviderProfile)
+                    is ActivationResult.Activated -> if (a.subscriptionPending) {
+                        sub
+                    } else {
+                        cached = candidateBook
+                        candidate
+                    }
+                    is ActivationResult.Rejected -> {
+                        if (a.record.failedStep == ActivationStep.COMMIT) {
+                            // Не записываем историю отказа поверх неподтверждённой пары.
+                            cached = null
+                            return Outcome.Failure(a.diagnostics)
+                        }
+                        s.copy(providerProfile = sub.providerProfile, previousProviderProfile = sub.previousProviderProfile)
+                    }
                 } to a
             }
             is UpdateResult.Unchanged -> update.subscription.copy(lastCheckedMillis = clock.nowMillis()) to null
@@ -629,7 +631,6 @@ class SubscriptionService(
             activation.diagnostics.filter { it.code == DiagCode.STORAGE_WRITE_FAILED }.forEach(core.log::diagnostic)
             return Outcome.Success(SubscriptionRun(next, update, activation, before, core.activation.state.activeConfig, notes))
         }
-        relatedFailure?.let { return it }
         // Неудача не стирает прошлую удачную ревизию (D-08): у переданной копии её могло не быть.
         val restored = if (next.lastSuccessful == null) next.copy(lastSuccessful = sub.lastSuccessful) else next
         // Привязка (D-98) — только с активированной ревизией.

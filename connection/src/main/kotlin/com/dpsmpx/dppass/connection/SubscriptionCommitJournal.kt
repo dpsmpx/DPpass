@@ -1,20 +1,17 @@
 package com.dpsmpx.dppass.connection
 
-import com.dpsmpx.dppass.core.Checksums
-import com.dpsmpx.dppass.core.Json
-import com.dpsmpx.dppass.core.JsonObject
-import com.dpsmpx.dppass.core.JsonString
+import com.dpsmpx.dppass.connection.SubscriptionUndo.PairState
 import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.diagnostics.map
 import com.dpsmpx.dppass.storage.BlobStore
-import java.util.Base64
 
 /**
- * Журнал отката активации и книги подписок (D-205). Вызывается под замком
- * активации. Если хотя бы одна запись неизвестна, ничего не затираем.
+ * Журнал отката активации и книги подписок (D-205, D-212). Под замком
+ * активации сверяем именно подготовленный журнал, включая путь без перезапуска.
  */
 internal class SubscriptionCommitJournal(private val blobs: BlobStore) {
-    private fun digest(bytes: ByteArray?): String = bytes?.let { Checksums.sha256(it) } ?: "-"
     private fun blocked(): Outcome.Failure = Outcome.failure(
         DiagCode.STORAGE_WRITE_FAILED, "незавершённая запись подписки; требуется восстановление хранилища",
     )
@@ -24,98 +21,141 @@ internal class SubscriptionCommitJournal(private val blobs: BlobStore) {
         is Outcome.Success -> if (r.value == null) Outcome.Success(Unit) else blocked()
     }
 
-    fun prepare(activation: ByteArray, book: ByteArray): Outcome<Unit> {
+    fun prepare(activation: ByteArray, book: ByteArray): Outcome<SubscriptionUndo> {
         val clear = requireClear()
         if (clear is Outcome.Failure) return clear
         val old = blobs.read(ActivationStore.KEY)
         if (old is Outcome.Failure) return old
         val oldBook = blobs.read(SubscriptionBook.KEY)
         if (oldBook is Outcome.Failure) return oldBook
-        val previous = old.valueOrNull()
-        val doc = Json.obj(
-            "format" to Json.str("subscription-undo-v1"),
-            "previous" to Json.str(previous?.let { Base64.getEncoder().encodeToString(it) } ?: "-"),
-            "old_activation" to Json.str(digest(previous)),
-            "new_activation" to Json.str(digest(activation)),
-            "old_book" to Json.str(digest(oldBook.valueOrNull())),
-            "new_book" to Json.str(digest(book)),
-        )
-        val bytes = Json.write(doc, pretty = false).encodeToByteArray()
-        val written = blobs.write(KEY, bytes)
+        val undo = SubscriptionUndo.create(old.valueOrNull(), activation, oldBook.valueOrNull(), book)
+        val written = blobs.write(KEY, undo.bytes)
         if (written is Outcome.Failure) return written
-        return verifyJournal(bytes)
+        return verifyJournal(undo).map { undo }
     }
 
-    private fun verifyJournal(expected: ByteArray): Outcome<Unit> = when (val actual = blobs.read(KEY)) {
+    private fun verifyJournal(undo: SubscriptionUndo): Outcome<Unit> = when (val actual = blobs.read(KEY)) {
         is Outcome.Failure -> actual
-        is Outcome.Success -> if (expected.contentEquals(actual.value)) Outcome.Success(Unit) else blocked()
+        is Outcome.Success -> if (undo.bytes.contentEquals(actual.value)) Outcome.Success(Unit) else blocked()
     }
 
-    fun finish(): Outcome<Unit> = blobs.delete(KEY)
+    /** Проверяем журнал последним, до любого следующего изменения. */
+    private fun inspect(undo: SubscriptionUndo): Outcome<PairState> {
+        val activation = blobs.read(ActivationStore.KEY)
+        if (activation is Outcome.Failure) return activation
+        val book = blobs.read(SubscriptionBook.KEY)
+        if (book is Outcome.Failure) return book
+        val pair = undo.classify(activation.valueOrNull(), book.valueOrNull())
+        if (pair == PairState.UNKNOWN) return blocked()
+        return verifyJournal(undo).map { pair }
+    }
+
+    fun commit(
+        activation: ByteArray,
+        book: ByteArray,
+        writeBook: () -> Outcome<Unit>,
+        strict: Boolean,
+    ): Outcome<PairState> {
+        val undo = when (val prepared = prepare(activation, book)) {
+            is Outcome.Failure -> return prepared
+            is Outcome.Success -> prepared.value
+        }
+        val written = blobs.write(ActivationStore.KEY, activation)
+        val first = when (val verified = inspect(undo)) {
+            is Outcome.Failure -> return Outcome.Failure(written.diagnostics + verified.diagnostics)
+            is Outcome.Success -> verified.value
+        }
+        // Совпадающая книга уже подтверждает новую пару. Старую пару не трогаем.
+        val attempted = written is Outcome.Success && first == PairState.ACTIVATION_ONLY
+        val saved = if (attempted) {
+            try {
+                writeBook()
+            } catch (_: Exception) {
+                Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "книга подписок не сохранена")
+            }
+        } else {
+            written
+        }
+        val pair = if (attempted) {
+            when (val verified = inspect(undo)) {
+                is Outcome.Failure -> return Outcome.Failure(saved.diagnostics + verified.diagnostics)
+                is Outcome.Success -> verified.value
+            }
+        } else {
+            first
+        }
+        val result = when (val resolved = reconcile(undo, pair, allowPartial = attempted && !strict)) {
+            is Outcome.Failure -> return Outcome.Failure(saved.diagnostics + resolved.diagnostics)
+            is Outcome.Success -> resolved
+        }
+        if (result.value == PairState.OLD) {
+            val errors = if (saved is Outcome.Failure) saved else Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "обновление подписки не сохранилось")
+            return Outcome.Failure(errors.diagnostics + result.diagnostics)
+        }
+        val notes = if (saved is Outcome.Failure) {
+            val message = if (result.value == PairState.NEW) {
+                "записи подтверждены после сообщения об ошибке"
+            } else {
+                "осталась прежняя книга подписок"
+            }
+            listOf(
+                Diagnostic.warning(DiagCode.STORAGE_WRITE_FAILED, message)
+                    .copy(causes = saved.diagnostics),
+            )
+        } else {
+            saved.diagnostics
+        }
+        return Outcome.Success(result.value, notes + result.diagnostics)
+    }
 
     fun recover(): Outcome<Unit> {
         val pending = blobs.read(KEY)
         if (pending is Outcome.Failure) return pending
         val bytes = pending.valueOrNull() ?: return Outcome.Success(Unit)
-        val doc = try {
-            Json.parse(bytes.decodeToString(throwOnInvalidSequence = true)) as? JsonObject
-        } catch (_: Exception) { null } ?: return blocked()
-        fun field(name: String): String? = (doc[name] as? JsonString)?.value
-        if (field("format") != "subscription-undo-v1") return blocked()
-        val encoded = field("previous") ?: return blocked()
-        val previous = try {
-            if (encoded == "-") null else Base64.getDecoder().decode(encoded)
-        } catch (_: IllegalArgumentException) { return blocked() }
-        val old = field("old_activation") ?: return blocked()
-        val next = field("new_activation") ?: return blocked()
-        val oldBook = field("old_book") ?: return blocked()
-        val newBook = field("new_book") ?: return blocked()
-        val hash = Regex("[0-9a-f]{64}")
-        if (digest(previous) != old || !hash.matches(next) || !hash.matches(newBook) ||
-            (oldBook != "-" && !hash.matches(oldBook))
-        ) {
-            return blocked()
+        val undo = SubscriptionUndo.decode(bytes) ?: return blocked()
+        return when (val pair = inspect(undo)) {
+            is Outcome.Failure -> pair
+            is Outcome.Success -> when (val result = reconcile(undo, pair.value, allowPartial = false)) {
+                is Outcome.Failure -> result
+                is Outcome.Success -> Outcome.Success(Unit, result.diagnostics)
+            }
         }
-        val activation = blobs.read(ActivationStore.KEY)
-        if (activation is Outcome.Failure) return activation
-        val book = blobs.read(SubscriptionBook.KEY)
-        if (book is Outcome.Failure) return book
-        val a = digest(activation.valueOrNull())
-        val b = digest(book.valueOrNull())
-        val committed = a == next && b == newBook
-        val undone = a == old && b == oldBook
-        if (!committed && !undone) {
-            if (a != next || b != oldBook) return blocked()
-            // Пока читали пару, журнал мог измениться. Чужой журнал не даёт права на откат.
-            verifyJournal(bytes).let { if (it is Outcome.Failure) return it }
-            val restored = if (previous == null) {
+    }
+
+    private fun reconcile(undo: SubscriptionUndo, pair: PairState, allowPartial: Boolean): Outcome<PairState> {
+        if (pair == PairState.UNKNOWN) return blocked()
+        if (pair == PairState.ACTIVATION_ONLY) {
+            val restored = if (undo.previous == null) {
                 blobs.delete(ActivationStore.KEY)
             } else {
-                blobs.write(ActivationStore.KEY, previous)
+                blobs.write(ActivationStore.KEY, undo.previous)
             }
-            if (restored is Outcome.Failure) return restored
-            // До удаления журнала подтверждаем и возврат активации, и неизменность книги.
-            val reverted = blobs.read(ActivationStore.KEY)
-            if (reverted is Outcome.Failure) return reverted
-            if (!previous.contentEquals(reverted.valueOrNull())) return blocked()
-            val unchanged = blobs.read(SubscriptionBook.KEY)
-            if (unchanged is Outcome.Failure) return unchanged
-            if (digest(unchanged.valueOrNull()) != oldBook) return blocked()
+            val verified = inspect(undo)
+            if (verified is Outcome.Failure) return Outcome.Failure(restored.diagnostics + verified.diagnostics)
+            if (verified.valueOrNull() != PairState.OLD) {
+                if (allowPartial && verified.valueOrNull() == PairState.ACTIVATION_ONLY) {
+                    return Outcome.Success(
+                        PairState.ACTIVATION_ONLY,
+                        listOf(
+                            Diagnostic.warning(DiagCode.STORAGE_WRITE_FAILED, "сохранена только активация; откат требует восстановления")
+                                .copy(causes = restored.diagnostics),
+                        ),
+                    )
+                }
+                return if (restored is Outcome.Failure) restored else blocked()
+            }
         }
-        val verified = verifyJournal(bytes)
-        if (verified is Outcome.Failure) return verified
-        // Пара уже согласована. Отказ удаления блокирует новые записи до восстановления.
-        val cleanup = finish()
+        val deleted = blobs.delete(KEY)
+        val cleanup = if (deleted is Outcome.Failure) deleted else requireClear()
+        val resolved = if (pair == PairState.NEW) pair else PairState.OLD
         return if (cleanup is Outcome.Success) {
-            cleanup
+            Outcome.Success(resolved)
         } else {
             Outcome.Success(
-                Unit,
+                resolved,
                 listOf(
-                    com.dpsmpx.dppass.diagnostics.Diagnostic.warning(
-                        DiagCode.STORAGE_WRITE_FAILED,
-                        "записи согласованы, но журнал не удалён",
-                    ).copy(causes = cleanup.diagnostics),
+                    Diagnostic.warning(DiagCode.STORAGE_WRITE_FAILED, "записи согласованы, но удаление журнала не подтверждено")
+                        .copy(causes = cleanup.diagnostics),
                 ),
             )
         }
