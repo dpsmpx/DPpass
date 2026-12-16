@@ -91,9 +91,20 @@ class EncryptingBlobStore(
     private val keys: KeyProvider,
     private val random: SecureRandom = SecureRandom(),
 ) : BlobStore {
-    private fun denied(): Outcome.Failure? = (keys as? WrappedKeyProvider)?.accessDenied()
+    private val wrapped = keys as? WrappedKeyProvider
+    private val lock = wrapped?.lock ?: keys
 
-    override fun read(key: String): Outcome<ByteArray?> = synchronized(keys) {
+    private fun denied(): Outcome.Failure? = wrapped?.accessDenied()
+
+    // SecretKeySpec копирует вход. Только WrappedKeyProvider гарантирует
+    // отдельную копию для каждого вызова, чужой буфер не очищаем.
+    private fun cipherKey(dataKey: ByteArray): SecretKeySpec = try {
+        SecretKeySpec(dataKey, "AES")
+    } finally {
+        if (wrapped != null) dataKey.fill(0)
+    }
+
+    override fun read(key: String): Outcome<ByteArray?> = synchronized(lock) {
         denied()?.let { return it }
         val raw = when (val r = inner.read(key)) {
             is Outcome.Failure -> return r
@@ -108,7 +119,7 @@ class EncryptingBlobStore(
         }
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(dataKey, "AES"), GCMParameterSpec(TAG_BYTES * 8, raw, HEADER, NONCE))
+            cipher.init(Cipher.DECRYPT_MODE, cipherKey(dataKey), GCMParameterSpec(TAG_BYTES * 8, raw, HEADER, NONCE))
             cipher.updateAAD(key.toByteArray(Charsets.UTF_8))
             Outcome.Success(cipher.doFinal(raw, HEADER + NONCE, raw.size - HEADER - NONCE))
         } catch (e: AEADBadTagException) {
@@ -118,7 +129,7 @@ class EncryptingBlobStore(
         }
     }
 
-    override fun write(key: String, bytes: ByteArray): Outcome<Unit> = synchronized(keys) {
+    override fun write(key: String, bytes: ByteArray): Outcome<Unit> = synchronized(lock) {
         denied()?.let { return it }
         StorageKeys.check(key)?.let { return Outcome.failure(it) }
         val dataKey = when (val k = keys.key()) {
@@ -128,7 +139,7 @@ class EncryptingBlobStore(
         val nonce = ByteArray(NONCE).also(random::nextBytes)
         val sealed = try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(dataKey, "AES"), GCMParameterSpec(TAG_BYTES * 8, nonce))
+            cipher.init(Cipher.ENCRYPT_MODE, cipherKey(dataKey), GCMParameterSpec(TAG_BYTES * 8, nonce))
             cipher.updateAAD(key.toByteArray(Charsets.UTF_8))
             cipher.doFinal(bytes)
         } catch (e: java.security.GeneralSecurityException) {
@@ -137,9 +148,18 @@ class EncryptingBlobStore(
         return inner.write(key, byteArrayOf(VERSION) + nonce + sealed)
     }
 
-    override fun delete(key: String): Outcome<Unit> = synchronized(keys) { denied() ?: inner.delete(key) }
+    override fun delete(key: String): Outcome<Unit> = synchronized(lock) {
+        denied()?.let { return it }
+        StorageKeys.check(key)?.let { return Outcome.failure(it) }
+        when (val allowed = wrapped?.mayDelete()) {
+            is Outcome.Failure -> return allowed
+            is Outcome.Success -> if (!allowed.value) return Outcome.Success(Unit)
+            null -> Unit
+        }
+        inner.delete(key)
+    }
 
-    override fun keys(prefix: String): Outcome<List<String>> = synchronized(keys) { denied() ?: inner.keys(prefix) }
+    override fun keys(prefix: String): Outcome<List<String>> = synchronized(lock) { denied() ?: inner.keys(prefix) }
 
     private companion object {
         const val TRANSFORMATION = "AES/GCM/NoPadding"

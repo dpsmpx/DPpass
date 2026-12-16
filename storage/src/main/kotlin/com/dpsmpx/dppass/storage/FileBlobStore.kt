@@ -25,7 +25,12 @@ class FileBlobStore(private val root: File) : BlobStore {
     // Windows may refuse atomic replacement while another writer or reader
     // has the destination open. Coordinate independent instances in this
     // process without retaining unbounded per-path locks.
-    private val rootLock = ROOT_LOCKS[(rootPath.hashCode() and Int.MAX_VALUE) % ROOT_LOCKS.size]
+    private val slot = (rootPath.hashCode() and Int.MAX_VALUE) % ROOT_LOCKS.size
+    private val rootLock = ROOT_LOCKS[slot]
+
+    // D-211. Замок всей операции с конвертом берётся до файловых замков.
+    // Два объекта для одного каталога не должны выпускать разные ключи.
+    internal val envelopeLock = ENVELOPE_LOCKS[slot]
 
     private fun attributes(path: Path): BasicFileAttributes? = try {
         Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
@@ -164,5 +169,6 @@ class FileBlobStore(private val root: File) : BlobStore {
 
     private companion object {
         val ROOT_LOCKS = Array(64) { Any() }
+        val ENVELOPE_LOCKS = Array(ROOT_LOCKS.size) { Any() }
     }
 }

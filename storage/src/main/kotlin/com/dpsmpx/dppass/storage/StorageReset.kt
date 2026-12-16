@@ -30,7 +30,7 @@ class StorageReset(
     /** На Android прежний граф закрывается даже при частичном сбросе. */
     private val retireProvider: Boolean = false,
 ) : StorageRecovery {
-    override fun reset(): Outcome<String> = synchronized(keys) {
+    override fun reset(): Outcome<String> = synchronized(keys.lock) {
         if (retireProvider) keys.retire() else keys.invalidateCachedKey()
         val inventory = when (val k = data.keys("")) {
             is Outcome.Failure -> return k
@@ -73,7 +73,7 @@ class StorageReset(
             is Outcome.Success -> k.value
         }
         if (remaining.any { !isArchived(it) }) return recoveryConflict()
-        return when (val r = keys.finishReset(prefix, sealed)) {
+        return when (val r = keys.finishReset(prefix, sealed, data)) {
             is Outcome.Failure -> r
             is Outcome.Success -> Outcome.Success(prefix)
         }
