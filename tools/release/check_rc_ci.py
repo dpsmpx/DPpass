@@ -8,7 +8,7 @@ from github_read import api as read_api
 
 REPO = "dpsmpx/DPpass"
 BRANCH = "integration/dppass-debt-release-20261208"
-REF = "refs/heads/release/dppass-v0.9.2-rc4"
+REF = "refs/heads/release/dppass-v0.9.2-rc5"
 FULL = ".github/workflows/zapret2-auto-regression.yml"
 REQUIRED = {FULL} | {f".github/workflows/{name}.yml" for name in (
     "android-portable-model", "byedpi-quality", "desktop-subscription", "device-resources",
@@ -58,15 +58,37 @@ def verify(sha, tree, fetch=api):
 
 def verify_version(ref, gradle):
     require(ref == REF, "unexpected signing branch")
-    require(re.findall(r'^\s*versionCode\s*=\s*(\d+)\s*$', gradle, re.M) == ["179"] and
-            re.findall(r'^\s*versionName\s*=\s*"([^"]+)"\s*$', gradle, re.M) == ["0.9.2-rc.4"],
-            "unexpected RC4 version")
+    require(re.findall(r'^\s*versionCode\s*=\s*(\d+)\s*$', gradle, re.M) == ["180"] and
+            re.findall(r'^\s*versionName\s*=\s*"([^"]+)"\s*$', gradle, re.M) == ["0.9.2-rc.5"],
+            "unexpected RC5 version")
+
+
+def clean_checkout(expected, root=Path(".")):
+    """Reject source drift without printing paths or local file contents."""
+    require(re.fullmatch(r"[a-f0-9]{40}", expected), "invalid source SHA")
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+    require(git("rev-parse", "HEAD") == expected, "checkout moved")
+    require(not git("status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"),
+            "dirty release checkout")
+    return git("rev-parse", "HEAD^{tree}")
+
+
+def verify_bundle_version(data):
+    require(data == b"180\n0.9.2-rc.5\n", "unexpected RC5 bundle version")
 
 
 if __name__ == "__main__":
-    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    require(os.environ["GITHUB_REPOSITORY"] == REPO and os.environ["GITHUB_EVENT_NAME"] == "push" and
-            os.environ["GITHUB_SHA"] == sha, "unexpected signing source")
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bundle", type=Path)
+    args = parser.parse_args()
+    sha = os.environ["GITHUB_SHA"]
+    require(os.environ["GITHUB_REPOSITORY"] == REPO and os.environ["GITHUB_EVENT_NAME"] == "push",
+            "unexpected signing source")
+    tree = clean_checkout(sha)
     verify_version(os.environ["GITHUB_REF"], Path("app/build.gradle.kts").read_text(encoding="utf-8"))
-    verify(sha, subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip())
-    print(f"Verified RC4 source and PR checks for {sha}")
+    if args.bundle:
+        verify_bundle_version((args.bundle / "UPDATE_VERSION.txt").read_bytes())
+    verify(sha, tree)
+    print(f"Verified RC5 clean source and PR checks for {sha}, tree {tree}")

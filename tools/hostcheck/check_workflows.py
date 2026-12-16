@@ -53,7 +53,7 @@ PUBLISHERS = {
     ),
     "alpine-android.yml": SIGNING_INPUTS + (
         ":app:testDebugUnitTest", "tools/release/check_upgrade_code.py",
-        "tools/release/check_rc_ci.py", "refs/heads/release/dppass-v0.9.2-rc4",
+        "tools/release/check_rc_ci.py", "refs/heads/release/dppass-v0.9.2-rc5",
         "tools/release/sign_apks.py", "--pinned-fingerprint", "apksigner",
         "tools/release/prepare_update_asset.py", "tools/device/verify_installed_candidate.py",
         "inputs.publication == 'prerelease'", "--prerelease",
@@ -84,6 +84,19 @@ def main():
             or any(item in text for item in SIGNING_INPUTS)
         ):
             raise SystemExit(f"D-122: {name} must remain a read-only test workflow")
+    unified = (WORKFLOWS / "alpine-android.yml").read_text(encoding="utf-8").split(
+        "  unified-android:\n", 1)[1].split("  publish-unified-android:\n", 1)[0]
+    if "sed -i" in unified and "gradle-wrapper.properties" in unified:
+        raise SystemExit("D-122: unified signing must preserve the tracked Gradle wrapper")
+    cursor = 0
+    for marker in ("run: python3 tools/release/check_rc_ci.py", ":app:assembleRelease",
+                   "run: python3 tools/release/check_rc_ci.py", "python3 tools/release/sign_apks.py",
+                   "tools/device/verify_installed_candidate.py --bundle",
+                   "check_rc_ci.py --bundle build/unified-update", "uses: actions/upload-artifact@"):
+        pos = unified.find(marker, cursor)
+        if pos < 0:
+            raise SystemExit(f"D-122: missing or misordered RC signing step: {marker}")
+        cursor = pos + len(marker)
     local_ci = (WORKFLOWS / "dp-windows-ci.yml").read_text(encoding="utf-8")
     if re.search(r"^\s*(pull_request(?:_target)?|workflow_run|issue_comment):", local_ci, re.MULTILINE):
         raise SystemExit("DP: personal runner must not execute PR or comment-triggered workflows")
