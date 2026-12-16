@@ -751,7 +751,8 @@ class SubscriptionService(
         const val MAX_SUBSCRIPTIONS: Int = 64
 
         /** Что не так с адресом, который не [isSubscriptionUrl], — для отказа и для импорта. */
-        const val URL_RULE: String = "адрес подписки — https:// с корректным хостом и портом, без userinfo, фрагмента, пробелов и управляющих символов, до $MAX_URL символов"
+        const val URL_RULE: String =
+            "адрес подписки — https:// с корректным хостом и портом, без userinfo, фрагмента, пробелов и управляющих символов, до $MAX_URL символов"
 
         /** Без пробелов и управляющих символов: из адреса берётся имя подписки по умолчанию. */
         fun isSubscriptionUrl(text: String): Boolean =
