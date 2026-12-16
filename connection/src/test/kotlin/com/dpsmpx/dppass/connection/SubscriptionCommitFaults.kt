@@ -5,16 +5,19 @@ import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.storage.BlobStore
 import com.dpsmpx.dppass.storage.InMemoryBlobStore
 
-/** D-212. Внедряем сбой только при совместной записи, после начального наполнения. */
+/** D-212, D-213. Внедряем сбой после начального наполнения. */
 internal class SubscriptionCommitFaults(val raw: InMemoryBlobStore = InMemoryBlobStore()) : BlobStore by raw {
     var fault = ""
+    var policyWrites = 0
     var bookWrites = 0
     var bookWritten = false
     val replacement = "replacement".encodeToByteArray()
 
     override fun write(key: String, bytes: ByteArray): Outcome<Unit> {
+        if (key == PolicyStore.KEY) policyWrites++
         if (fault.isEmpty()) return raw.write(key, bytes)
         if (key == ActivationStore.KEY) {
+            if (fault == "block_compensation" && bookWrites > 0) return failure()
             when (fault) {
                 "drop_activation" -> return Outcome.Success(Unit)
                 "fail_after_activation" -> {
@@ -27,7 +30,8 @@ internal class SubscriptionCommitFaults(val raw: InMemoryBlobStore = InMemoryBlo
         }
         if (key == SubscriptionBook.KEY) {
             bookWrites++
-            if (fault == "blocked_rollback") return failure()
+            if (fault == "interrupt_book") throw AssertionError("прервано перед записью книги")
+            if (fault == "blocked_rollback" || fault == "block_compensation") return failure()
             if (fault == "drop_book") return Outcome.Success(Unit)
             bookWritten = true
             if (fault == "replace_after_book") raw.write(SubscriptionCommitJournal.KEY, replacement)
@@ -40,7 +44,7 @@ internal class SubscriptionCommitFaults(val raw: InMemoryBlobStore = InMemoryBlo
     }
 
     override fun read(key: String): Outcome<ByteArray?> =
-        if (fault == "readback" && bookWritten && key == SubscriptionBook.KEY) {
+        if ((fault == "policy_read" && key == PolicyStore.KEY) || (fault == "readback" && bookWritten && key == SubscriptionBook.KEY)) {
             Outcome.failure(DiagCode.STORAGE_READ_FAILED, "test")
         } else {
             raw.read(key)

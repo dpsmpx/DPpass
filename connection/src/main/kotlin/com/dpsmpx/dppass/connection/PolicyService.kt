@@ -90,9 +90,9 @@ class PolicyService(private val store: PolicyStore, private val core: DPpassCore
      * Основа для подписки: своя маршрутизация из документа, если она
      * действует, иначе — политика со списками поставщика [provider] (D-94).
      */
-    fun baseFor(state: ActivationState, provider: SiteLists = core.activeProviderLists()): ConfigIr {
+    fun baseFor(state: ActivationState, provider: SiteLists = core.activeProviderLists(), policy: UserPolicy? = null): ConfigIr {
         val config = state.activeConfig
-        return if (config != null && state.active?.source == OWN_DOCUMENT) config else PolicyBuilder.ir(currentOrDefault(), provider)
+        return if (config != null && state.active?.source == OWN_DOCUMENT) config else PolicyBuilder.ir(policy ?: currentOrDefault(), provider)
     }
 
     companion object {

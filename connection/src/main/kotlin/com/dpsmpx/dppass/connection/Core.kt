@@ -235,6 +235,7 @@ class DPpassCore(
         expectedState: ActivationState? = null,
         relatedCommit: (() -> Outcome<Unit>)? = null,
         relatedBookBytes: ByteArray? = null,
+        allowPartial: Boolean = false,
     ): Pair<Subscription, ActivationResult> {
         val ir = base.copy(
             profiles = candidate.profiles,
@@ -244,6 +245,7 @@ class DPpassCore(
         val r = activation.activate(
             ir, "subscription:${candidate.subscription.id}#${candidate.revision.number}", candidate.revision.checksum,
             expectedState = expectedState, relatedCommit = relatedCommit, relatedBookBytes = relatedBookBytes,
+            allowPartial = allowPartial,
         )
         logActivation(r)
         val sub = when (r) {

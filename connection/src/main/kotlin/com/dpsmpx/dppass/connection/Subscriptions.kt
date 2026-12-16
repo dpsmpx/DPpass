@@ -10,15 +10,12 @@ import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.diagnostics.map
-import com.dpsmpx.dppass.storage.BlobStore
-import com.dpsmpx.dppass.storage.Quarantine
 import com.dpsmpx.dppass.subscriptions.DeviceId
 import com.dpsmpx.dppass.subscriptions.FetchPolicy
 import com.dpsmpx.dppass.subscriptions.InlineSubscriptionFetcher
 import com.dpsmpx.dppass.subscriptions.RoutingBinding
 import com.dpsmpx.dppass.subscriptions.SourceFetcher
 import com.dpsmpx.dppass.subscriptions.Subscription
-import com.dpsmpx.dppass.subscriptions.SubscriptionCodec
 import com.dpsmpx.dppass.subscriptions.SubscriptionFetcher
 import com.dpsmpx.dppass.subscriptions.SubscriptionHttpsTarget
 import com.dpsmpx.dppass.subscriptions.SubscriptionSource
@@ -31,70 +28,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
-
-/**
- * Хранение подписок одной записью `subscriptions/state` (D-36):
- * атомарно (от [BlobStore]), в зашифрованном хранилище на устройстве
- * (D-19). Не прочиталось — исходник уходит в карантин, а не затирается.
- */
-class SubscriptionBook(private val blobs: BlobStore, private val quarantine: Quarantine) {
-    fun load(): Outcome<SubscriptionsState> {
-        // A cold reader must not cache either side of an interrupted commit.
-        // Activation restore owns recovery; book readers never undo a live write.
-        val ready = SubscriptionCommitJournal(blobs).requireClear()
-        if (ready is Outcome.Failure) return ready
-        val bytes = when (val r = blobs.read(KEY)) {
-            is Outcome.Failure -> return r
-            is Outcome.Success -> r.value ?: return Outcome.Success(SubscriptionsState.EMPTY)
-        }
-        return when (val parsed = SubscriptionCodec.read(String(bytes, Charsets.UTF_8))) {
-            is Outcome.Success -> parsed
-            is Outcome.Failure -> when (val kept = quarantine.keep("subscriptions", bytes, parsed.errors.first())) {
-                is Outcome.Failure -> Outcome.Failure(
-                    listOf(
-                        Diagnostic.error(DiagCode.STORAGE_CORRUPTED, "подписки не прочитаны и не сохранены в карантин")
-                            .copy(causes = parsed.diagnostics + kept.diagnostics),
-                    ),
-                )
-                is Outcome.Success -> Outcome.Success(
-                    SubscriptionsState.EMPTY,
-                    listOf(
-                        Diagnostic.warning(DiagCode.STORAGE_CORRUPTED, "подписки не прочитаны; исходник сохранён в карантин, начато с пустого")
-                            .copy(causes = parsed.diagnostics),
-                    ),
-                )
-            }
-        }
-    }
-
-    /** Import never quarantines or overwrites an unreadable book. */
-    internal fun loadForPortable(): Outcome<SubscriptionsState> {
-        val clear = SubscriptionCommitJournal(blobs).requireClear()
-        if (clear is Outcome.Failure) return clear
-        val read = blobs.read(KEY)
-        if (read is Outcome.Failure) return read
-        val bytes = read.valueOrNull() ?: return Outcome.Success(SubscriptionsState.EMPTY)
-        return try {
-            SubscriptionCodec.read(bytes.decodeToString(throwOnInvalidSequence = true))
-        } catch (_: Exception) {
-            Outcome.failure(DiagCode.STORAGE_CORRUPTED, "книга подписок не прошла проверку импорта")
-        }
-    }
-
-    fun save(state: SubscriptionsState): Outcome<Unit> {
-        val ready = SubscriptionCommitJournal(blobs).requireClear()
-        if (ready is Outcome.Failure) return ready
-        return saveRelated(encode(state))
-    }
-
-    internal fun encode(state: SubscriptionsState): ByteArray = SubscriptionCodec.write(state).toByteArray(Charsets.UTF_8)
-
-    internal fun saveRelated(bytes: ByteArray): Outcome<Unit> = blobs.write(KEY, bytes)
-
-    companion object {
-        const val KEY: String = "subscriptions/state"
-    }
-}
 
 /**
  * Записи последнего разобранного ответа поставщика, которые не стали
@@ -181,8 +114,11 @@ class SubscriptionService(
     }
 
     private fun commit(next: SubscriptionsState): Outcome<SubscriptionsState> = when (val w = book.save(next)) {
-        is Outcome.Failure -> w
-        is Outcome.Success -> Outcome.Success(next.also { cached = it })
+        is Outcome.Failure -> {
+            cached = null
+            w
+        }
+        is Outcome.Success -> Outcome.Success(next.also { cached = it }, w.diagnostics)
     }
 
     /**
@@ -541,7 +477,7 @@ class SubscriptionService(
             if (expectedActivation != null && core.activation.state !== expectedActivation) {
                 return@withLock Outcome.failure(
                     DiagCode.SUBSCRIPTION_FETCH_FAILED,
-                    "активная конфигурация изменилась во время фонового обновления; результат не применён",
+                    "активная конфигурация изменилась во время загрузки; результат не применён",
                 )
             }
             if (update is UpdateResult.Unchanged && !acceptedRevisionActive(latest, sub, core.activation.state)) {
@@ -582,9 +518,13 @@ class SubscriptionService(
                 // Маршрутизация и DNS — своего документа, если он действует, иначе — политики
                 // (D-38) со списками поставщика этой подписки, если они включены (D-94).
                 val lists = core.providerListsOf(withProfile)
-                val base = core.userPolicy.baseFor(core.activation.state, lists)
+                // При явной привязке нельзя подменять недоступные настройки пользователя значениями по умолчанию.
+                val policy = when (val current = core.userPolicy.current()) {
+                    is Outcome.Failure -> if (binding != null) return current else UserPolicy.DEFAULT
+                    is Outcome.Success -> current.value
+                }
+                val base = core.userPolicy.baseFor(core.activation.state, lists, policy)
                 // Привязанные маршрутизация и DNS поставщика (D-98) — со своими настройками поверх.
-                val policy = core.userPolicy.currentOrDefault()
                 ProviderPolicy.notTaken(c.providerRouting, policy)?.let(notes::add)
                 val layered = c.copy(
                     subscription = withProfile,
@@ -598,6 +538,7 @@ class SubscriptionService(
                 val (s, a) = try {
                     core.activateSubscription(
                         base, layered, expectedActivation, relatedBookBytes = candidateBytes,
+                        allowPartial = candidate.binding == sub.binding,
                         relatedCommit = { book.saveRelated(candidateBytes) },
                     )
                 } finally {
@@ -637,6 +578,7 @@ class SubscriptionService(
         val kept = if (binding != null) restored.copy(binding = sub.binding) else restored
         val saved = commit(st.copy(items = st.items.map { if (it.id == id) kept else it }))
         if (saved is Outcome.Failure) return saved
+        notes += saved.diagnostics
         notes.forEach(core.log::diagnostic)
         return Outcome.Success(SubscriptionRun(kept, update, activation, before, core.activation.state.activeConfig, notes))
     }
@@ -649,59 +591,60 @@ class SubscriptionService(
      * смены, согласие не записывается.
      */
     suspend fun setUseProviderLists(id: SubscriptionId, use: Boolean): Outcome<ActivationResult?> =
-        mutations.withLock { setUseProviderListsLocked(id, use) }
+        mutations.withLock {
+            when (val change = consent(id) { it.copy(useProviderLists = use) }) {
+                is Outcome.Failure -> change
+                is Outcome.Success -> applyConsent(change.value)
+            }
+        }
 
-    private suspend fun setUseProviderListsLocked(id: SubscriptionId, use: Boolean): Outcome<ActivationResult?> {
-        val st = when (val s = state()) {
+    private suspend fun consent(id: SubscriptionId, edit: (Subscription) -> Subscription): Outcome<ProviderConsent> {
+        // При холодном запуске сначала разбираем журнал. Иначе применённую
+        // подписку можно ошибочно принять за неактивную и записать только книгу.
+        val restored = core.activation.restoreAwaitingActivation()
+        if (restored.any { it.isError }) return Outcome.Failure(restored)
+        val current = when (val s = state()) {
             is Outcome.Failure -> return s
             is Outcome.Success -> s.value
         }
-        val sub = st.find(id) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "нет подписки $id")
-        if (sub.useProviderLists == use) return Outcome.Success(null)
-        val next = sub.copy(useProviderLists = use)
-        val result = if (core.appliedSubscription()?.id == id) {
-            when (val r = core.userPolicy.change(core.userPolicy.currentOrDefault(), core.providerListsOf(next))) {
-                is Outcome.Failure -> return r
-                is Outcome.Success -> r.value.also { if (it is ActivationResult.Rejected) return r }
-            }
-        } else {
-            null
+        val sub = current.find(id) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "нет подписки $id")
+        return Outcome.Success(ProviderConsent(current, core.activation.state, sub, edit(sub)))
+    }
+
+    private suspend fun applyConsent(change: ProviderConsent): Outcome<ActivationResult?> {
+        if (change.previous == change.next) return Outcome.Success(null)
+        val updated = change.updatedBook()
+        if (!change.applied) return commit(updated).map { null }
+        val result = change.reapply(core, book, updated)
+        when {
+            result is Outcome.Failure -> cached = null
+            result.valueOrNull() is ActivationResult.Activated -> cached = updated
         }
-        return commit(st.copy(items = st.items.map { if (it.id == id) next else it })).map { result }
+        return result
     }
 
     /**
-     * Маршрутизация и DNS поставщика у подписки [id] — привязать или
-     * отвязать (D-98). Привязывает пользователь в окне согласия (оно — в
-     * оболочке): что заменят и что останется своим. Подписка не применена —
-     * привязка записывается и действует, когда её применят. Применена —
-     * сразу: включение загружает подписку заново (тело могло не измениться,
-     * а прежняя ревизия применена без маршрутизации поставщика), выключение
-     * — смена политики. Отказ загрузки или активации — привязка прежняя.
+     * У применённой подписки включение привязки требует свежего документа
+     * (D-98). Загрузка вне замка, проверка обоих снимков под замком (D-213).
+     * Отвязка возвращает свою политику без сети.
      */
     suspend fun setProviderPolicy(id: SubscriptionId, use: Boolean, fetcher: SubscriptionFetcher, appVersion: String): Outcome<ActivationResult?> {
-        val st = when (val s = state()) {
-            is Outcome.Failure -> return s
-            is Outcome.Success -> s.value
-        }
-        val sub = st.find(id) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "нет подписки $id")
         val want = if (use) RoutingBinding.PROVIDER_ROUTING else RoutingBinding.USER_ROUTING
-        if (sub.binding == want) return Outcome.Success(null)
-        fun bind(b: RoutingBinding) = edit { s -> s.copy(items = s.items.map { if (it.id == id) it.copy(binding = b) else it }) }
-        if (core.appliedSubscription()?.id != id) return bind(want).map { null }
-        if (use) {
-            val run = when (val r = refresh(id, fetcher, appVersion, force = true, binding = want)) {
+        val change = mutations.withLock {
+            val plan = when (val r = consent(id) { it.copy(binding = want) }) {
                 is Outcome.Failure -> return r
                 is Outcome.Success -> r.value
             }
-            (run.update as? UpdateResult.Failed)?.let { f -> return Outcome.Failure(f.diagnostics.filter { it.isError }) }
-            return Outcome.Success(run.activation)
+            if (!use || !plan.applied || plan.previous == plan.next) return applyConsent(plan)
+            plan
         }
-        // Сначала привязка: сбой между шагами оставит политику пользователя, а не правила поставщика без привязки.
-        bind(want).let { if (it is Outcome.Failure) return it }
-        val r = core.userPolicy.change(core.userPolicy.currentOrDefault(), core.providerListsOf(sub), bound = null)
-        if (r is Outcome.Failure || (r as? Outcome.Success)?.value is ActivationResult.Rejected) bind(sub.binding)
-        return r
+        val result = refreshSnapshot(change.book, id, fetcher, appVersion, force = true, binding = want, expectedActivation = change.active)
+        val run = when (result) {
+            is Outcome.Failure -> return result
+            is Outcome.Success -> result.value
+        }
+        (run.update as? UpdateResult.Failed)?.let { f -> return Outcome.Failure(f.diagnostics.filter { it.isError }) }
+        return Outcome.Success(run.activation)
     }
 
     /**

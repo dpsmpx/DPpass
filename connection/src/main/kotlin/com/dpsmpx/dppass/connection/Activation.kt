@@ -161,25 +161,15 @@ class ActivationService(
         expectedState: ActivationState? = null,
         relatedCommit: (() -> Outcome<Unit>)? = null,
         relatedBookBytes: ByteArray? = null,
+        allowPartial: Boolean = false,
     ): ActivationResult {
         val started = timing.now()
         val result = mutations.withLock {
             timing.record(ActivationTiming.Phase.WAIT_LOCK, started)
-            if (expectedState != null && state !== expectedState) {
-                // A background refresh must not replace a newer activation.
-                val reason = Diagnostic.error(
-                    DiagCode.ACTIVATION_REJECTED,
-                    "активная конфигурация изменилась во время фонового обновления; результат не применён",
-                )
-                return@withLock ActivationResult.Rejected(
-                    ActivationRecord(
-                        state.nextRevision, clock.nowMillis(), source, sourceChecksum, null,
-                        profileId?.value, ActivationStatus.REJECTED, ActivationStep.COMMIT, reason.message,
-                    ),
-                    listOf(reason),
-                )
-            }
-            activateLocked(ir, source, sourceChecksum, profileId, withTun, preCheck, relatedCommit, relatedBookBytes)
+            activateLocked(
+                ir, source, sourceChecksum, profileId, withTun, preCheck, relatedCommit, relatedBookBytes,
+                allowPartial = allowPartial, expectedState = expectedState,
+            )
         }
         timing.record(
             ActivationTiming.Phase.TOTAL, started,
@@ -232,8 +222,21 @@ class ActivationService(
         relatedCommit: (() -> Outcome<Unit>)? = null,
         relatedBookBytes: ByteArray? = null,
         portableRestore: Boolean = false,
+        allowPartial: Boolean = false,
+        expectedState: ActivationState? = null,
     ): ActivationResult {
         val pid = profileId ?: ir.profiles.firstOrNull()?.id
+        fun stale(notes: List<Diagnostic>): ActivationResult.Rejected {
+            val reason = Diagnostic.error(DiagCode.ACTIVATION_REJECTED, "активная конфигурация изменилась во время обновления; результат не применён")
+            return ActivationResult.Rejected(
+                ActivationRecord(
+                    state.nextRevision, clock.nowMillis(), source, sourceChecksum, null,
+                    profileId?.value, ActivationStatus.REJECTED, ActivationStep.COMMIT, reason.message,
+                ),
+                notes + reason,
+            )
+        }
+        if (expectedState != null && state !== expectedState) return stale(emptyList())
         val readable = timing.measure(ActivationTiming.Phase.READ_STATE) { ensureReadable() }
         if (readable is Outcome.Failure) {
             val record = ActivationRecord(
@@ -242,6 +245,8 @@ class ActivationService(
             )
             return ActivationResult.Rejected(record, listOf(unreadableRejection("не активировано", readable.diagnostics)))
         }
+        // D-213. Восстановление журнала может изменить состояние даже под замком.
+        if (expectedState != null && state !== expectedState) return stale(readable.diagnostics)
         val restoreNotes = readable.diagnostics
         val revision = state.nextRevision
         fun reject(step: ActivationStep, diags: List<Diagnostic>, compiled: String? = null): ActivationResult.Rejected {
@@ -296,7 +301,7 @@ class ActivationService(
             history = trim(state.history + listOfNotNull(superseded) + record),
             nextRevision = revision + 1,
         )
-        val saved = timing.measure(ActivationTiming.Phase.COMMIT) { commitWithRelated(next, relatedCommit, relatedBookBytes, portableRestore) }
+        val saved = timing.measure(ActivationTiming.Phase.COMMIT) { commitWithRelated(next, relatedCommit, relatedBookBytes, strict = !allowPartial) }
         if (saved is Outcome.Failure) {
             // Не удалось сохранить — значит, не активировано: состояние в памяти не меняется.
             return ActivationResult.Rejected(record.copy(status = ActivationStatus.REJECTED, failedStep = ActivationStep.COMMIT), saved.diagnostics)
@@ -352,7 +357,7 @@ class ActivationService(
         next: ActivationState,
         related: (() -> Outcome<Unit>)?,
         bookBytes: ByteArray?,
-        strict: Boolean = false,
+        strict: Boolean,
     ): Outcome<SubscriptionUndo.PairState> {
         if (related == null) return commit(next).map { SubscriptionUndo.PairState.NEW }
         if (bookBytes == null) return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "нет снимка связанной записи")
