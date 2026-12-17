@@ -60,6 +60,8 @@ data class ShareSettings(val enabled: Boolean, val port: Int, val user: Secret, 
 
         internal fun key(random: SecureRandom): String = Base64.getEncoder().encodeToString(ByteArray(32).also(random::nextBytes))
 
+        internal fun isWord(value: String): Boolean = value.all { it in ALPHABET }
+
         internal fun word(random: SecureRandom, n: Int): String = String(CharArray(n) { ALPHABET[random.nextInt(ALPHABET.length)] })
 
         /** Новые случайные порт, логин и пароль (D-51); раздача — выключена, сопряжённых нет. */

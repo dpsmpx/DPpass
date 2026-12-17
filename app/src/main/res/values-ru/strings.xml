@@ -767,7 +767,7 @@
     <string name="local_proxy_regenerate">Сменить порт и пароль</string>
     <string name="local_proxy_regenerate_note">В приложениях, где указаны прежние, нужно указать новые</string>
     <string name="local_proxy_regenerate_confirm">Новые порт и пароль? Приложения, где указан прокси, перестанут идти через DPpass, пока вы не укажете новые.</string>
-    <string name="local_proxy_not_saved">Не сохранено</string>
+    <string name="local_proxy_not_saved">Не удалось подтвердить настройки прокси. Проверьте их перед переподключением.</string>
     <string name="local_proxy_off">Выключено: подключение через VPN</string>
     <string name="local_proxy_row_on">Включено · прокси 127.0.0.1:%1$d</string>
     <string name="local_proxy_row_connected">Подключено · укажите прокси в приложениях: 127.0.0.1:%1$d</string>

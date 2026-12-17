@@ -389,6 +389,7 @@ class MainActivity : Activity(), Host {
             when (val r = withContext(Dispatchers.IO) { core.localProxy.setEnabled(true) }) {
                 is Outcome.Failure -> problem(getString(R.string.local_proxy_not_saved), r.errors.first())
                 is Outcome.Success -> {
+                    r.diagnostics.forEach(core.log::diagnostic)
                     core.log.info("local_proxy_switched", "enabled" to true, "from" to Safe("offer"))
                     toast(getString(R.string.local_proxy_offer_done, r.value.port))
                     DPpassVpnService.start(this@MainActivity)

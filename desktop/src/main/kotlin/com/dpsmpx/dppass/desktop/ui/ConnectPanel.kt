@@ -148,8 +148,9 @@ class ConnectPanel(
     /** «Подключиться без VPN» (D-95): нажатие — согласие; режим включается и сразу подключает. */
     private fun connectWithoutVpn() {
         when (val r = graph.core.localProxy.setEnabled(true)) {
-            is Outcome.Failure -> reason.show("Не сохранено: ${r.errors.first().message}")
+            is Outcome.Failure -> reason.show("Настройки прокси не подтверждены. ${r.errors.first().message}")
             is Outcome.Success -> {
+                r.diagnostics.forEach(graph.core.log::diagnostic)
                 graph.core.log.info("local_proxy_switched", "enabled" to true, "from" to Safe("offer"))
                 session.connect(prefs.selectedServer)
                 render(last)

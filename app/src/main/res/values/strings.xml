@@ -738,7 +738,7 @@
     <string name="local_proxy_regenerate">Change port and password</string>
     <string name="local_proxy_regenerate_note">Apps where the old ones are set will need the new ones</string>
     <string name="local_proxy_regenerate_confirm">New port and password? Apps where the proxy is set will stop going through DPpass until you set the new ones.</string>
-    <string name="local_proxy_not_saved">Not saved</string>
+    <string name="local_proxy_not_saved">Could not confirm proxy settings. Check the settings before reconnecting.</string>
     <string name="local_proxy_off">Off: connection through VPN</string>
     <string name="local_proxy_row_on">On · proxy 127.0.0.1:%1$d</string>
     <string name="local_proxy_row_connected">Connected · set the proxy in apps: 127.0.0.1:%1$d</string>
