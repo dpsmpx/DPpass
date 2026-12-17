@@ -292,12 +292,19 @@ class ActivationService(
             )
             val top = Diagnostic.error(DiagCode.ACTIVATION_REJECTED, "конфигурация не активирована на шаге $step; действующая сохранена")
                 .copy(causes = diags.filter { it.isError })
-            if (!portableRestore) {
-                timing.measure(ActivationTiming.Phase.REJECTION_HISTORY) {
-                    commit(state.copy(history = trim(state.history + record), nextRevision = revision + 1))
-                }
+            val notes = listOf(top) + restoreNotes + diags.filter { !it.isError }
+            if (portableRestore) return ActivationResult.Rejected(record, notes)
+            val history = timing.measure(ActivationTiming.Phase.REJECTION_HISTORY) {
+                commit(state.copy(history = trim(state.history + record), nextRevision = revision + 1))
             }
-            return ActivationResult.Rejected(record, listOf(top) + restoreNotes + diags.filter { !it.isError })
+            val saved = when (history) {
+                is Outcome.Success -> history.diagnostics
+                is Outcome.Failure -> listOf(
+                    Diagnostic.warning(DiagCode.STORAGE_WRITE_FAILED, "запись отказа в историю не подтверждена")
+                        .copy(causes = history.diagnostics),
+                )
+            }
+            return ActivationResult.Rejected(record, notes + saved)
         }
 
         if (pid == null) return reject(ActivationStep.CAPABILITY, listOf(Diagnostic.error(DiagCode.PROFILES_EMPTY, "нет ни одного профиля")))
@@ -380,7 +387,8 @@ class ActivationService(
             is Outcome.Failure -> s
             is Outcome.Success -> Outcome.Success(
                 restored,
-                listOf(Diagnostic.warning(DiagCode.ROLLED_BACK_TO_LAST_KNOWN_GOOD, "возврат к ревизии ${prev.revision}: ${reason.code}")),
+                listOf(Diagnostic.warning(DiagCode.ROLLED_BACK_TO_LAST_KNOWN_GOOD, "возврат к ревизии ${prev.revision}: ${reason.code}")) +
+                    readable.diagnostics + s.diagnostics,
             )
         }
     }
@@ -399,24 +407,22 @@ class ActivationService(
     ): Outcome<ActivationUndo.PairState> {
         if (related == null) return commit(next).map { ActivationUndo.PairState.NEW }
         if (relatedBytes == null) return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "нет снимка связанной записи")
-        val result = store.commitRelated(next, relatedBytes, related, target, strict)
+        return publish(next, store.commitRelated(next, relatedBytes, related, target, strict))
+    }
+
+    private fun trim(h: List<ActivationRecord>): List<ActivationRecord> = h.takeLast(historyLimit)
+
+    private fun commit(next: ActivationState): Outcome<Unit> = publish(next, store.save(next))
+
+    /** D-212, D-216. Проверка могла прерваться после записи. До следующего изменения перечитываем хранилище. */
+    private fun <T> publish(next: ActivationState, result: Outcome<T>): Outcome<T> {
         when (result) {
             is Outcome.Success -> state = next
             is Outcome.Failure -> {
-                // Проверка могла прерваться после обеих записей. Следующее
-                // восстановление должно прочитать журнал даже в этом процессе.
                 unreadable = result.diagnostics
                 restored = false
             }
         }
         return result
-    }
-
-    private fun trim(h: List<ActivationRecord>): List<ActivationRecord> = h.takeLast(historyLimit)
-
-    private fun commit(next: ActivationState): Outcome<Unit> {
-        val r = store.save(next)
-        if (r is Outcome.Success) state = next
-        return r
     }
 }

@@ -5,7 +5,7 @@ import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.storage.BlobStore
 
-/** D-213, D-214. Одиночную запись проверяем чтением до обновления кеша. */
+/** D-213, D-214, D-216. Одиночную запись проверяем чтением до обновления кеша. */
 internal fun BlobStore.writeVerified(key: String, bytes: ByteArray): Outcome<Unit> {
     val written = write(key, bytes)
     val actual = read(key)
