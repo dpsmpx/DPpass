@@ -66,7 +66,9 @@ data class RelayDevice(
 }
 
 /** Что пользователь ввёл или принёс ссылкой; [address] пустой — шлюз сети. */
-data class RelayDraft(val name: String, val address: String, val port: Int, val user: String, val password: String)
+data class RelayDraft(val name: String, val address: String, val port: Int, val user: String, val password: String) {
+    override fun toString(): String = "RelayDraft(…)"
+}
 
 /**
  * Ссылка на вход раздачи (D-55): `dppass-relay://ключ-сервера:ключ-клиента@адрес:порт#имя` —
@@ -74,6 +76,8 @@ data class RelayDraft(val name: String, val address: String, val port: Int, val 
  * (по нему видно, что ссылка про сеть раздачи), имя — необязательно.
  */
 data class RelayLink(val address: IpAddress, val port: Int, val user: String, val password: String, val name: String?) {
+    override fun toString(): String = "RelayLink(…)"
+
     /** Черновик устройства: адрес — шлюз сети (подсеть раздачи меняется), имя — из ссылки или [fallbackName]. */
     fun draft(fallbackName: String): RelayDraft = RelayDraft(name?.takeIf { it.isNotBlank() } ?: fallbackName, "", port, user, password)
 

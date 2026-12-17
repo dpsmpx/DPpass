@@ -237,7 +237,7 @@
     <string name="share_regenerate_confirm">Сменить ключи и порт? Устройства со старыми настройками нужно будет сопрячь заново.</string>
     <string name="share_limits">Важно знать</string>
     <string name="share_limits_text">• На обоих устройствах нужен DPpass с новым защищённым форматом. Старые настройки SOCKS5 нужно заменить повторным сопряжением.\n• Доступ к порту ещё не подтверждает личность устройства. Ключи проверяются защищённым соединением.\n• Маршрутизация — как у раздающего устройства; правила приложений к гостям не относятся.\n• Выключайте раздачу, когда она не нужна.</string>
-    <string name="share_not_saved">Настройки раздачи не сохранены</string>
+    <string name="share_not_saved">Не удалось подтвердить настройки раздачи</string>
     <string name="share_copied">Скопировано</string>
     <string name="settings_theme">Тема</string>
     <string name="theme_system">Системная</string>

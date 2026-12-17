@@ -238,7 +238,7 @@
     <string name="share_regenerate_confirm">Replace keys and port? Pair devices with the old settings again.</string>
     <string name="share_limits">Good to know</string>
     <string name="share_limits_text">• Both devices need DPpass with the new protected format. Replace old SOCKS5 settings by pairing again.\n• An available port does not identify a device; the encrypted connection verifies keys.\n• Routing follows the sharing device; application rules do not apply to guests.\n• Turn sharing off when not needed.</string>
-    <string name="share_not_saved">Sharing settings not saved</string>
+    <string name="share_not_saved">Could not verify sharing settings</string>
     <string name="share_copied">Copied</string>
     <string name="settings_theme">Theme</string>
     <string name="theme_system">System</string>

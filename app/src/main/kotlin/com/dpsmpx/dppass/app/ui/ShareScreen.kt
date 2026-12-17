@@ -21,7 +21,6 @@ import com.dpsmpx.dppass.connection.ShareSettings
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
-import com.dpsmpx.dppass.diagnostics.map
 import com.dpsmpx.dppass.engine.ShareSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,8 +34,7 @@ import java.util.Date
 /**
  * «Раздача» (D-51): пустить через туннель другие свои устройства — по
  * Wi-Fi (точка доступа), USB или Bluetooth. Телефон открывает на адресах
- * раздачи прокси SOCKS5/HTTP с логином и паролем; что указать на другом
- * устройстве — здесь. Логин и пароль видны только на этом экране: вся
+ * раздачи вход SS2022 (D-110). Ключи видны только на этом экране. Вся
  * активность под `FLAG_SECURE` (T9), в буфер они уходят с пометкой
  * «чувствительное».
  *
@@ -228,7 +226,8 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
      */
     private fun startPairing() {
         val core = host.graph?.core ?: return
-        if (pairing?.isActive == true) return
+        if (busy || pairing?.isActive == true) return
+        val expected = settings?.takeIf { it.enabled } ?: return
         val endpoints = TetherInterfaces.find(context)
         if (endpoints.isEmpty()) {
             host.toast(context.getString(R.string.share_pair_no_tether))
@@ -261,25 +260,22 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
                             SecureRandom(),
                             { code -> withContext(MainThread) { PairingDialog.ask(context, code) } },
                         ) {
-                            val now = core.share.current().valueOrNull()
-                            val name = context.getString(R.string.share_paired_default, (now?.paired?.size ?: 0) + 1)
-                            core.share.pair(name, core.clock.nowMillis()).map { d ->
-                                Pairing.Offer(now?.port ?: 0, now?.user?.reveal().orEmpty(), d.password.reveal(), label)
-                            }
+                            val name = context.getString(R.string.share_paired_default, expected.paired.size + 1)
+                            core.share.issueOffer(expected, name, core.clock.nowMillis(), label)
                         }
                     }
                 }
             } catch (e: IOException) {
                 Outcome.failure(Diagnostic.fromThrowable(DiagCode.PAIRING_BROKEN, "соединение сопряжения прервано", e))
             }
+            // Обрыв отправки возможен уже после сохранения гостя. Показываем его для отзыва.
+            load()
+            r.diagnostics.forEach(core.log::diagnostic)
             when (r) {
-                is Outcome.Failure -> {
-                    r.errors.forEach(core.log::diagnostic)
-                    host.problem(context.getString(R.string.share_pair), r.errors.first())
-                }
+                is Outcome.Failure -> host.problem(context.getString(R.string.share_pair), r.errors.first())
                 is Outcome.Success -> {
                     core.log.info("share_paired")
-                    settings = core.share.current().valueOrNull() ?: settings
+                    failure = failure ?: r.diagnostics.firstOrNull()
                     host.toast(context.getString(R.string.share_pair_done))
                     // Новый вход — во вход ядра: только новым запуском (D-51).
                     host.reconnectIfBusy()
@@ -317,13 +313,9 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
     private suspend fun load() {
         val core = host.graph?.core ?: return
         // Первое чтение — из зашифрованного хранилища (D-19): не на главном потоке.
-        when (val r = withContext(Dispatchers.IO) { core.share.current() }) {
-            is Outcome.Failure -> failure = r.errors.first()
-            is Outcome.Success -> {
-                settings = r.value
-                failure = r.diagnostics.firstOrNull()
-            }
-        }
+        val r = withContext(Dispatchers.IO) { core.share.current() }
+        settings = r.valueOrNull()
+        failure = r.errors.firstOrNull() ?: r.diagnostics.firstOrNull()
     }
 
     /**
@@ -344,8 +336,8 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
     }
 
     /**
-     * Смена настроек раздачи: сохранить; не сохранилось — причина, прежнее
-     * остаётся. Итог — в журнале ([event], без логина и пароля, D-11).
+     * После ошибки проверки читаем фактическое состояние. Не оставляем на
+     * экране старые ключи. Итог — в журнале ([event], без ключей, D-11).
      */
     private fun change(event: String, vararg fields: Pair<String, Any?>, f: (ShareService) -> Outcome<ShareSettings>) {
         val core = host.graph?.core ?: return
@@ -353,7 +345,13 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
         busy = true
         host.scope.launch {
             val r = try {
-                withContext(Dispatchers.IO) { f(core.share) }
+                val result = withContext(Dispatchers.IO) { f(core.share) }
+                if (result is Outcome.Failure) {
+                    val previous = settings
+                    load()
+                    if (settings != previous) host.reconnectIfBusy()
+                }
+                result
             } finally {
                 busy = false
             }
@@ -364,7 +362,8 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
                 }
                 is Outcome.Success -> {
                     settings = r.value
-                    failure = null
+                    failure = r.diagnostics.firstOrNull()
+                    r.diagnostics.forEach(core.log::diagnostic)
                     core.log.info(event, *fields)
                     host.reconnectIfBusy()
                 }
@@ -374,7 +373,7 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
     }
 
     /**
-     * «Поделиться входом» (D-55): ссылка `socks5://` для DPpass на другом
+     * «Поделиться входом» (D-55): ссылка `dppass-relay://` для DPpass на другом
      * телефоне — он добавит этот телефон в устройства раздачи. В ссылке —
      * логин и пароль: уходит только в приложение, которое выбрал пользователь.
      */

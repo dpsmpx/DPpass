@@ -690,6 +690,15 @@ class XrayCompilerTest {
     }
 
     @Test
+    fun shareRequiresDistinctDecodedServerAndClientKeys() {
+        val hotspot = ShareSpec.Endpoint(IpAddress.parse("192.168.43.1")!!, 24)
+        val share = ShareSpec(listOf(hotspot), 41234, Secret(shareKey(1)), Secret(shareKey(2)))
+        assertFailsWith<IllegalArgumentException> { share.copy(password = share.user) }
+        val guest = ShareSpec.Account(Secret("guest"), Secret(shareKey(2).trimEnd('=')))
+        assertFailsWith<IllegalArgumentException> { share.copy(guests = listOf(guest)) }
+    }
+
+    @Test
     fun shareInboundsListenOnlyOnTetherAddressesWithAuth() {
         val gi = ir(routing = """{"rules": [{"id": "net", "action": "direct", "domain": ["net.example.com"]}]}""")
         val hotspot = ShareSpec.Endpoint(IpAddress.parse("192.168.43.1")!!, 24)
