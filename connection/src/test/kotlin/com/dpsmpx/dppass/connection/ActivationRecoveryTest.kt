@@ -97,10 +97,10 @@ class ActivationRecoveryTest {
         )
         assertIs<ActivationResult.Rejected>(result)
         assertEquals(before, service.state)
-        assertNotNull(blobs.read(SubscriptionCommitJournal.KEY).valueOrNull())
+        assertNotNull(blobs.read(ActivationCommitJournal.KEY).valueOrNull())
         assertTrue(service.restore().none { it.isError })
         assertEquals(before, service.state)
-        assertNull(blobs.read(SubscriptionCommitJournal.KEY).valueOrNull())
+        assertNull(blobs.read(ActivationCommitJournal.KEY).valueOrNull())
     }
 
     @Test

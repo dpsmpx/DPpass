@@ -25,7 +25,7 @@ internal class SubscriptionCommitFaults(val raw: InMemoryBlobStore = InMemoryBlo
                     raw.write(key, bytes)
                     return failure()
                 }
-                "replace_before_book" -> raw.write(SubscriptionCommitJournal.KEY, replacement)
+                "replace_before_book" -> raw.write(ActivationCommitJournal.KEY, replacement)
             }
         }
         if (key == SubscriptionBook.KEY) {
@@ -34,7 +34,7 @@ internal class SubscriptionCommitFaults(val raw: InMemoryBlobStore = InMemoryBlo
             if (fault == "blocked_rollback" || fault == "block_compensation") return failure()
             if (fault == "drop_book") return Outcome.Success(Unit)
             bookWritten = true
-            if (fault == "replace_after_book") raw.write(SubscriptionCommitJournal.KEY, replacement)
+            if (fault == "replace_after_book") raw.write(ActivationCommitJournal.KEY, replacement)
             if (fault == "fail_after_book") {
                 raw.write(key, bytes)
                 return failure()
@@ -52,7 +52,7 @@ internal class SubscriptionCommitFaults(val raw: InMemoryBlobStore = InMemoryBlo
 
     override fun delete(key: String): Outcome<Unit> = when {
         fault == "blocked_rollback" && key == ActivationStore.KEY -> failure()
-        fault == "drop_cleanup" && key == SubscriptionCommitJournal.KEY -> Outcome.Success(Unit)
+        fault == "drop_cleanup" && key == ActivationCommitJournal.KEY -> Outcome.Success(Unit)
         else -> raw.delete(key)
     }
 

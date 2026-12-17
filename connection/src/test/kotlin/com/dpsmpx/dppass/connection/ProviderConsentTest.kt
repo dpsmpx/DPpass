@@ -39,7 +39,7 @@ class ProviderConsentTest {
     private fun restart() = open().also {
         store.fault = ""
         assertTrue(it.restore().none { note -> note.isError })
-        assertNull(store.read(SubscriptionCommitJournal.KEY).valueOrNull())
+        assertNull(store.read(ActivationCommitJournal.KEY).valueOrNull())
     }
 
     @Test
@@ -63,7 +63,7 @@ class ProviderConsentTest {
         val before = core.activation.state
         store.fault = "interrupt_book"
         assertFailsWith<AssertionError> { core.subscriptions.setProviderPolicy(id, false, fetcher, "test") }
-        assertNotNull(store.read(SubscriptionCommitJournal.KEY).valueOrNull())
+        assertNotNull(store.read(ActivationCommitJournal.KEY).valueOrNull())
         val reopened = restart()
         assertEquals(before, reopened.activation.state)
         assertEquals("p-doh", reopened.activation.state.activeConfig!!.dns.defaultServerId)
@@ -81,7 +81,7 @@ class ProviderConsentTest {
         store.fault = "block_compensation"
         assertIs<Outcome.Failure>(core.subscriptions.setProviderPolicy(id, true, fetcher, "test"))
         assertEquals(before, core.activation.state)
-        assertNotNull(store.read(SubscriptionCommitJournal.KEY).valueOrNull())
+        assertNotNull(store.read(ActivationCommitJournal.KEY).valueOrNull())
         assertIs<Outcome.Failure>(core.subscriptions.state())
         val after = restart()
         assertEquals(before, after.activation.state)

@@ -17,7 +17,7 @@ class SubscriptionBook(private val blobs: BlobStore, private val quarantine: Qua
     fun load(): Outcome<SubscriptionsState> {
         // A cold reader must not cache either side of an interrupted commit.
         // Activation restore owns recovery; book readers never undo a live write.
-        val ready = SubscriptionCommitJournal(blobs).requireClear()
+        val ready = ActivationCommitJournal(blobs).requireClear()
         if (ready is Outcome.Failure) return ready
         val bytes = when (val r = blobs.read(KEY)) {
             is Outcome.Failure -> return r
@@ -45,7 +45,7 @@ class SubscriptionBook(private val blobs: BlobStore, private val quarantine: Qua
 
     /** Import never quarantines or overwrites an unreadable book. */
     internal fun loadForPortable(): Outcome<SubscriptionsState> {
-        val clear = SubscriptionCommitJournal(blobs).requireClear()
+        val clear = ActivationCommitJournal(blobs).requireClear()
         if (clear is Outcome.Failure) return clear
         val read = blobs.read(KEY)
         if (read is Outcome.Failure) return read
@@ -58,27 +58,14 @@ class SubscriptionBook(private val blobs: BlobStore, private val quarantine: Qua
     }
 
     fun save(state: SubscriptionsState): Outcome<Unit> {
-        val ready = SubscriptionCommitJournal(blobs).requireClear()
+        val ready = ActivationCommitJournal(blobs).requireClear()
         if (ready is Outcome.Failure) return ready
         val bytes = encode(state)
         return try {
-            saveVerified(bytes)
+            blobs.writeVerified(KEY, bytes)
         } finally {
             bytes.fill(0)
         }
-    }
-
-    /** D-213. При самостоятельной записи согласия проверяем саму книгу до обновления кеша. */
-    private fun saveVerified(bytes: ByteArray): Outcome<Unit> {
-        val written = blobs.write(KEY, bytes)
-        val actual = blobs.read(KEY)
-        if (actual is Outcome.Failure) return Outcome.Failure(written.diagnostics + actual.diagnostics)
-        if (!bytes.contentEquals(actual.valueOrNull())) {
-            return if (written is Outcome.Failure) written else Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "запись книги подписок не подтверждена")
-        }
-        if (written is Outcome.Success) return written
-        val note = Diagnostic.warning(DiagCode.STORAGE_WRITE_FAILED, "книга подписок подтверждена после сообщения об ошибке")
-        return Outcome.Success(Unit, listOf(note.copy(causes = written.diagnostics)))
     }
 
     internal fun encode(state: SubscriptionsState): ByteArray = SubscriptionCodec.write(state).toByteArray(Charsets.UTF_8)

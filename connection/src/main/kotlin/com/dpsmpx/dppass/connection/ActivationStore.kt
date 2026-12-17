@@ -23,7 +23,7 @@ import java.nio.charset.CharacterCodingException
  * на Android хранилище шифрованное (D-19).
  */
 class ActivationStore(private val blobs: BlobStore, private val quarantine: Quarantine) {
-    private val journal = SubscriptionCommitJournal(blobs)
+    private val journal = ActivationCommitJournal(blobs)
 
     fun save(s: ActivationState): Outcome<Unit> {
         val ready = journal.requireClear()
@@ -34,10 +34,11 @@ class ActivationStore(private val blobs: BlobStore, private val quarantine: Quar
     /** В журнал и в хранилище идут одни и те же байты, без повторного обхода конфигураций. */
     internal fun commitRelated(
         state: ActivationState,
-        book: ByteArray,
-        writeBook: () -> Outcome<Unit>,
+        related: ByteArray,
+        writeRelated: () -> Outcome<Unit>,
+        target: ActivationUndo.Target,
         strict: Boolean,
-    ): Outcome<SubscriptionUndo.PairState> = journal.commit(encode(state), book, writeBook, strict)
+    ): Outcome<ActivationUndo.PairState> = journal.commit(encode(state), related, writeRelated, strict, target)
 
     private fun encode(s: ActivationState): ByteArray {
         val doc = Json.obj(

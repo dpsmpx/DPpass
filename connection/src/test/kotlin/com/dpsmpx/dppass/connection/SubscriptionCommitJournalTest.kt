@@ -20,9 +20,9 @@ class SubscriptionCommitJournalTest {
     private fun interrupt(previous: ByteArray? = old): ByteArray {
         if (previous != null) blobs.write(ActivationStore.KEY, previous)
         blobs.write(SubscriptionBook.KEY, book)
-        assertTrue(SubscriptionCommitJournal(blobs).prepare(next, newBook).isSuccess)
+        assertTrue(ActivationCommitJournal(blobs).prepare(next, newBook).isSuccess)
         blobs.write(ActivationStore.KEY, next)
-        return blobs.read(SubscriptionCommitJournal.KEY).valueOrNull()!!
+        return blobs.read(ActivationCommitJournal.KEY).valueOrNull()!!
     }
 
     @Test
@@ -30,7 +30,7 @@ class SubscriptionCommitJournalTest {
         val faulty = object : BlobStore by blobs {
             override fun write(key: String, bytes: ByteArray) = blobs.write(key, bytes.copyOf(5))
         }
-        assertFalse(SubscriptionCommitJournal(faulty).prepare(next, newBook).isSuccess)
+        assertFalse(ActivationCommitJournal(faulty).prepare(next, newBook).isSuccess)
         assertNull(blobs.read(ActivationStore.KEY).valueOrNull())
         assertNull(blobs.read(SubscriptionBook.KEY).valueOrNull())
     }
@@ -43,11 +43,11 @@ class SubscriptionCommitJournalTest {
                 override fun write(key: String, bytes: ByteArray) = Outcome.Success(Unit)
                 override fun delete(key: String) = if (key == ActivationStore.KEY) Outcome.Success(Unit) else blobs.delete(key)
             }
-            assertFalse(SubscriptionCommitJournal(faulty).recover().isSuccess)
-            assertContentEquals(marker, blobs.read(SubscriptionCommitJournal.KEY).valueOrNull())
-            assertTrue(SubscriptionCommitJournal(blobs).recover().isSuccess)
+            assertFalse(ActivationCommitJournal(faulty).recover().isSuccess)
+            assertContentEquals(marker, blobs.read(ActivationCommitJournal.KEY).valueOrNull())
+            assertTrue(ActivationCommitJournal(blobs).recover().isSuccess)
             assertContentEquals(previous, blobs.read(ActivationStore.KEY).valueOrNull())
-            assertNull(blobs.read(SubscriptionCommitJournal.KEY).valueOrNull())
+            assertNull(blobs.read(ActivationCommitJournal.KEY).valueOrNull())
             blobs.delete(ActivationStore.KEY)
         }
     }
@@ -64,11 +64,11 @@ class SubscriptionCommitJournalTest {
                     blobs.read(key)
                 }
         }
-        assertFalse(SubscriptionCommitJournal(faulty).recover().isSuccess)
-        assertContentEquals(marker, blobs.read(SubscriptionCommitJournal.KEY).valueOrNull())
-        assertTrue(SubscriptionCommitJournal(blobs).recover().isSuccess)
+        assertFalse(ActivationCommitJournal(faulty).recover().isSuccess)
+        assertContentEquals(marker, blobs.read(ActivationCommitJournal.KEY).valueOrNull())
+        assertTrue(ActivationCommitJournal(blobs).recover().isSuccess)
         assertContentEquals(old, blobs.read(ActivationStore.KEY).valueOrNull())
-        assertNull(blobs.read(SubscriptionCommitJournal.KEY).valueOrNull())
+        assertNull(blobs.read(ActivationCommitJournal.KEY).valueOrNull())
     }
 
     @Test
@@ -77,13 +77,13 @@ class SubscriptionCommitJournalTest {
         val replacement = byteArrayOf(9)
         val faulty = object : BlobStore by blobs {
             override fun read(key: String): Outcome<ByteArray?> {
-                if (key == SubscriptionBook.KEY) blobs.write(SubscriptionCommitJournal.KEY, replacement)
+                if (key == SubscriptionBook.KEY) blobs.write(ActivationCommitJournal.KEY, replacement)
                 return blobs.read(key)
             }
         }
-        assertFalse(SubscriptionCommitJournal(faulty).recover().isSuccess)
+        assertFalse(ActivationCommitJournal(faulty).recover().isSuccess)
         assertContentEquals(next, blobs.read(ActivationStore.KEY).valueOrNull())
-        assertContentEquals(replacement, blobs.read(SubscriptionCommitJournal.KEY).valueOrNull())
+        assertContentEquals(replacement, blobs.read(ActivationCommitJournal.KEY).valueOrNull())
     }
 
     @Test
@@ -96,9 +96,9 @@ class SubscriptionCommitJournalTest {
                 return blobs.write(key, bytes)
             }
         }
-        assertFalse(SubscriptionCommitJournal(faulty).recover().isSuccess)
-        assertContentEquals(marker, blobs.read(SubscriptionCommitJournal.KEY).valueOrNull())
+        assertFalse(ActivationCommitJournal(faulty).recover().isSuccess)
+        assertContentEquals(marker, blobs.read(ActivationCommitJournal.KEY).valueOrNull())
         assertContentEquals(unknown, blobs.read(SubscriptionBook.KEY).valueOrNull())
-        assertFalse(SubscriptionCommitJournal(blobs).recover().isSuccess)
+        assertFalse(ActivationCommitJournal(blobs).recover().isSuccess)
     }
 }

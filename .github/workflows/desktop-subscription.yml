@@ -63,6 +63,8 @@ jobs:
           --tests com.dpsmpx.dppass.connection.SubscriptionCommitTest
           --tests com.dpsmpx.dppass.connection.SubscriptionCommitJournalTest
           --tests com.dpsmpx.dppass.connection.ProviderConsentTest
+          --tests com.dpsmpx.dppass.connection.PolicyCommitTest
+          --tests com.dpsmpx.dppass.connection.PolicyServiceTest
           --tests com.dpsmpx.dppass.connection.ProviderListsTest
           --tests com.dpsmpx.dppass.connection.ProviderPolicyTest
           --tests com.dpsmpx.dppass.connection.ServiceProfileEditorTest

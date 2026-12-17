@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.connection
 import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.diagnostics.withDiagnostics
 import com.dpsmpx.dppass.routing.SiteList
 import com.dpsmpx.dppass.routing.SiteListKind
 import com.dpsmpx.dppass.routing.SiteLists
@@ -16,6 +17,7 @@ class PolicyService(private val store: PolicyStore, private val core: DPpassCore
     @Volatile
     private var cached: UserPolicy? = null
 
+    @Synchronized
     fun current(): Outcome<UserPolicy> = cached?.let { Outcome.Success(it) } ?: store.load().also { r ->
         if (r is Outcome.Success) cached = r.value
     }
@@ -24,35 +26,57 @@ class PolicyService(private val store: PolicyStore, private val core: DPpassCore
     fun currentOrDefault(): UserPolicy = current().valueOrNull() ?: UserPolicy.DEFAULT
 
     /**
-     * Новая политика. Если есть активная конфигурация — её серверы
-     * активируются с новой маршрутизацией и DNS; отказ активации — отказ
-     * смены, прежняя политика и конфигурация остаются. Действуют
-     * маршрутизация и DNS поставщика ([bound], D-98) — меняется только
-     * слой своих настроек поверх них, остальное политики ждёт отвязки.
+     * D-214. Слои поставщика вычисляются после восстановления активации,
+     * пока согласие и привязка не могут измениться. При D-98 свои настройки
+     * применяются поверх действующей политики поставщика до отвязки.
      */
+    suspend fun change(next: UserPolicy): Outcome<ActivationResult?> = edit { Outcome.Success(next) }
+
     suspend fun change(
         next: UserPolicy,
         provider: SiteLists = core.activeProviderLists(),
         bound: ProviderPolicyState? = core.providerPolicyInEffect(),
-    ): Outcome<ActivationResult?> {
+    ): Outcome<ActivationResult?> = edit({ config, policy -> layer(config, policy, provider, bound) }) { Outcome.Success(next) }
+
+    private fun layer(config: ConfigIr, next: UserPolicy, provider: SiteLists, bound: ProviderPolicyState?): ConfigIr =
+        if (bound != null) ProviderPolicy.relayer(config, next, provider) else PolicyBuilder.apply(config, next, provider)
+
+    private suspend fun edit(
+        build: (ConfigIr, UserPolicy) -> ConfigIr = { config, policy ->
+            layer(config, policy, core.activeProviderLists(), core.providerPolicyInEffect())
+        },
+        update: (UserPolicy) -> Outcome<UserPolicy>,
+    ): Outcome<ActivationResult?> = core.subscriptions.withStableBook {
+        val restored = core.activation.restoreAwaitingActivation()
+        if (restored.any { it.isError }) return@withStableBook Outcome.Failure(restored)
+        // Вычисляем правки списков под тем же замком. Отказ чтения не даёт
+        // права начинать с настроек по умолчанию и затирать остальные поля.
+        val current = when (val read = current()) {
+            is Outcome.Failure -> return@withStableBook read
+            is Outcome.Success -> read
+        }
+        val next = when (val changed = update(current.value)) {
+            is Outcome.Failure -> return@withStableBook changed
+            is Outcome.Success -> changed.value
+        }
         val problems = PolicyBuilder.validate(next)
-        if (problems.any { it.isError }) return Outcome.Failure(problems)
-        val active = core.activation.state
-        val config = active.activeConfig
-        val record = active.active
-        val result = if (config != null && record != null && config.profiles.isNotEmpty()) {
-            val ir = if (bound != null) ProviderPolicy.relayer(config, next, provider) else PolicyBuilder.apply(config, next, provider)
-            val r = core.activation.activate(ir, record.source, record.sourceChecksum)
-            core.logActivation(r)
-            if (r is ActivationResult.Rejected) return Outcome.Success(r)
-            r
-        } else {
-            null
+        if (problems.any { it.isError }) return@withStableBook Outcome.Failure(problems)
+        val result = core.activation.changePolicy(next, store) { config ->
+            if (core.activation.state.active?.source?.startsWith("subscription:") == true) {
+                val read = core.subscriptions.state()
+                if (read is Outcome.Failure) return@changePolicy read
+            }
+            Outcome.Success(build(config, next))
         }
-        return when (val w = store.save(next)) {
-            is Outcome.Failure -> w
-            is Outcome.Success -> Outcome.Success(result.also { cached = next })
+        val activation = result.valueOrNull()
+        synchronized(this) {
+            when {
+                result is Outcome.Failure -> cached = null
+                activation !is ActivationResult.Rejected -> cached = next
+            }
         }
+        if (activation != null) core.logActivation(activation)
+        result.withDiagnostics(restored + current.diagnostics)
     }
 
     /**
@@ -61,8 +85,8 @@ class PolicyService(private val store: PolicyStore, private val core: DPpassCore
      * geosite/geoip, которого нет в наборе ядра (D-27), — отказ до смены
      * политики, с номером строки.
      */
-    suspend fun setSiteLists(texts: Map<SiteListKind, String>): Outcome<ActivationResult?> {
-        var lists = currentOrDefault().lists
+    suspend fun setSiteLists(texts: Map<SiteListKind, String>): Outcome<ActivationResult?> = edit { policy ->
+        var lists = policy.lists
         val problems = mutableListOf<Diagnostic>()
         for ((kind, text) in texts) {
             when (val r = SiteList.parse(text, "${PolicyBuilder.LISTS_PATH}.${kind.wire}")) {
@@ -70,21 +94,21 @@ class PolicyService(private val store: PolicyStore, private val core: DPpassCore
                 is Outcome.Success -> lists = lists.with(kind, r.value)
             }
         }
-        if (problems.isNotEmpty()) return Outcome.Failure(problems)
-        return changeLists(lists)
+        if (problems.isNotEmpty()) return@edit Outcome.Failure(problems)
+        changeLists(policy, lists)
     }
 
     /** Добавить списки импорта (профиль Happ, D-93) к своим: та же запись из другого своего списка переезжает. */
-    suspend fun addSiteLists(add: SiteLists): Outcome<ActivationResult?> = changeLists(currentOrDefault().lists.merge(add))
+    suspend fun addSiteLists(add: SiteLists): Outcome<ActivationResult?> = edit { changeLists(it, it.lists.merge(add)) }
 
-    private suspend fun changeLists(lists: SiteLists): Outcome<ActivationResult?> {
+    private fun changeLists(policy: UserPolicy, lists: SiteLists): Outcome<UserPolicy> {
         val problems = lists.validate(PolicyBuilder.LISTS_PATH) + core.checkSiteLists(lists)
         if (problems.any { it.isError }) return Outcome.Failure(problems.filter { it.isError })
-        return change(currentOrDefault().copy(lists = lists))
+        return Outcome.Success(policy.copy(lists = lists))
     }
 
     /** Свои списки включить или выключить (D-94): списки хранятся, меняется только, действуют ли они. */
-    suspend fun setListsEnabled(enabled: Boolean): Outcome<ActivationResult?> = change(currentOrDefault().copy(listsEnabled = enabled))
+    suspend fun setListsEnabled(enabled: Boolean): Outcome<ActivationResult?> = edit { Outcome.Success(it.copy(listsEnabled = enabled)) }
 
     /**
      * Основа для подписки: своя маршрутизация из документа, если она

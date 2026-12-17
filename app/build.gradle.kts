@@ -522,6 +522,10 @@ if (robolectric) {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    // Прогон без программ жизненного цикла не должен подменять проверку с ними.
+    for (name in listOf("DPPASS_ROOT_SOCKET_TEST_PIDFD", "DPPASS_ROOT_SOCKET_TEST_HELPER")) {
+        inputs.files(providers.environmentVariable(name)).withPropertyName(name).optional()
+    }
     // Тест, который JUnit не смог запустить, — ошибка прогона (как в модулях ядра).
     systemProperty("junit.platform.discovery.issue.severity.critical", "WARNING")
     if (robolectric) {

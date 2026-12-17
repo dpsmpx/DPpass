@@ -34,7 +34,7 @@ class SubscriptionCommitTest {
         var failJournalDelete = false
 
         override fun delete(key: String): Outcome<Unit> =
-            if (key == SubscriptionCommitJournal.KEY && failJournalDelete) {
+            if (key == ActivationCommitJournal.KEY && failJournalDelete) {
                 Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "test journal cleanup")
             } else {
                 delegate.delete(key)
@@ -144,7 +144,7 @@ class SubscriptionCommitTest {
         restarted.restore()
         assertEquals(prior, restarted.activation.state)
         assertEquals(book, restarted.subscriptions.state().valueOrNull())
-        assertNull(store.read(SubscriptionCommitJournal.KEY).valueOrNull())
+        assertNull(store.read(ActivationCommitJournal.KEY).valueOrNull())
     }
 
     @Test
@@ -159,7 +159,7 @@ class SubscriptionCommitTest {
         restarted.restore()
         assertEquals(id, restarted.appliedSubscription()?.id)
         assertEquals(2, restarted.activation.state.activeConfig!!.profiles.size)
-        assertNull(store.read(SubscriptionCommitJournal.KEY).valueOrNull())
+        assertNull(store.read(ActivationCommitJournal.KEY).valueOrNull())
     }
 
     @Test
@@ -240,7 +240,7 @@ class SubscriptionCommitTest {
             assertTrue(restart.restore().none { it.isError }, fault)
             assertEquals(core.activation.state, restart.activation.state, fault)
             assertEquals(core.subscriptions.state().valueOrNull(), restart.subscriptions.state().valueOrNull(), fault)
-            assertNull(store.read(SubscriptionCommitJournal.KEY).valueOrNull())
+            assertNull(store.read(ActivationCommitJournal.KEY).valueOrNull())
             assertTrue(restart.subscriptions.rename(id, "after").isSuccess)
         }
     }
@@ -254,11 +254,11 @@ class SubscriptionCommitTest {
             store.fault = stage
             assertIs<Outcome.Failure>(core.subscriptions.refresh(id, Fetcher(LINKS), "test"), stage)
             assertEquals(if (stage == "replace_before_book") 0 else 1, store.bookWrites)
-            assertContentEquals(store.replacement, store.read(SubscriptionCommitJournal.KEY).valueOrNull())
+            assertContentEquals(store.replacement, store.read(ActivationCommitJournal.KEY).valueOrNull())
             assertEquals(ActivationState.EMPTY, core.activation.state)
             assertFalse(core.subscriptions.rename(id, "blocked").isSuccess)
             assertTrue(coreWith(store).restore().any { it.isError })
-            assertContentEquals(store.replacement, store.read(SubscriptionCommitJournal.KEY).valueOrNull())
+            assertContentEquals(store.replacement, store.read(ActivationCommitJournal.KEY).valueOrNull())
         }
     }
 
@@ -270,13 +270,13 @@ class SubscriptionCommitTest {
         store.fault = "readback"
         assertIs<Outcome.Failure>(core.subscriptions.refresh(id, Fetcher(LINKS), "test"))
         assertEquals(ActivationState.EMPTY, core.activation.state)
-        assertTrue(store.read(SubscriptionCommitJournal.KEY).valueOrNull() != null)
+        assertTrue(store.read(ActivationCommitJournal.KEY).valueOrNull() != null)
         assertIs<Outcome.Failure>(core.subscriptions.state())
         store.fault = ""
         assertTrue(core.restore().none { it.isError })
         assertEquals(id, core.subscriptions.state().valueOrNull()!!.activeId)
         assertEquals(2, core.activation.state.activeConfig!!.profiles.size)
-        assertNull(store.read(SubscriptionCommitJournal.KEY).valueOrNull())
+        assertNull(store.read(ActivationCommitJournal.KEY).valueOrNull())
     }
 
     @Test
@@ -297,14 +297,14 @@ class SubscriptionCommitTest {
         val mode = PortableRegistrationMode.NEW_REGISTRATION
         assertIs<Outcome.Failure>(fresh.subscriptions.restorePortableWithConfig(preview, mode))
         assertEquals(ActivationState.EMPTY, fresh.activation.state)
-        assertTrue(store.read(SubscriptionCommitJournal.KEY).valueOrNull() != null)
+        assertTrue(store.read(ActivationCommitJournal.KEY).valueOrNull() != null)
         assertTrue(store.read(ActivationStore.KEY).valueOrNull() != null)
         assertNull(store.read(SubscriptionBook.KEY).valueOrNull())
         store.fault = ""
         val restart = coreWith(store)
         assertTrue(restart.restore().none { it.isError })
         assertEquals(ActivationState.EMPTY, restart.activation.state)
-        assertNull(store.read(SubscriptionCommitJournal.KEY).valueOrNull())
+        assertNull(store.read(ActivationCommitJournal.KEY).valueOrNull())
         assertTrue(restart.subscriptions.restorePortableWithConfig(preview, mode).isSuccess)
         assertEquals(id, restart.subscriptions.state().valueOrNull()!!.activeId)
     }

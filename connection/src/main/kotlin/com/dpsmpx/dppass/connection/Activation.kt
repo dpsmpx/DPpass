@@ -203,12 +203,46 @@ class ActivationService(
         when (
             val result = activateLocked(
                 ir, source, ActivationStore.checksumOf(ir), profileId,
-                relatedCommit = relatedCommit, relatedBookBytes = bookBytes,
+                relatedCommit = relatedCommit, relatedBytes = bookBytes,
                 portableRestore = true,
             )
         ) {
             is ActivationResult.Activated -> Outcome.Success(result.record, result.diagnostics)
             is ActivationResult.Rejected -> Outcome.Failure(result.diagnostics)
+        }
+    }
+
+    /** D-214. Под тем же замком решаем, нужна ли активация вместе с настройками. */
+    internal suspend fun changePolicy(
+        next: UserPolicy,
+        settings: PolicyStore,
+        build: (ConfigIr) -> Outcome<ConfigIr>,
+    ): Outcome<ActivationResult?> = mutations.withLock {
+        val readable = ensureReadable()
+        if (readable is Outcome.Failure) return@withLock readable
+        val config = state.activeConfig
+        val record = state.active
+        if (config == null || record == null || config.profiles.isEmpty()) {
+            return@withLock settings.save(next).map { null }
+        }
+        val ir = when (val built = build(config)) {
+            is Outcome.Failure -> return@withLock built
+            is Outcome.Success -> built.value
+        }
+        val bytes = settings.encode(next)
+        val result = try {
+            activateLocked(
+                ir, record.source, record.sourceChecksum,
+                relatedCommit = { settings.saveRelated(bytes) }, relatedBytes = bytes,
+                target = ActivationUndo.Target.POLICY,
+            )
+        } finally {
+            bytes.fill(0)
+        }
+        if (result is ActivationResult.Rejected && result.record.failedStep == ActivationStep.COMMIT) {
+            Outcome.Failure(result.diagnostics)
+        } else {
+            Outcome.Success(result, readable.diagnostics)
         }
     }
 
@@ -220,7 +254,8 @@ class ActivationService(
         withTun: Boolean = true,
         preCheck: PreActivationCheck? = null,
         relatedCommit: (() -> Outcome<Unit>)? = null,
-        relatedBookBytes: ByteArray? = null,
+        relatedBytes: ByteArray? = null,
+        target: ActivationUndo.Target = ActivationUndo.Target.BOOK,
         portableRestore: Boolean = false,
         allowPartial: Boolean = false,
         expectedState: ActivationState? = null,
@@ -301,14 +336,16 @@ class ActivationService(
             history = trim(state.history + listOfNotNull(superseded) + record),
             nextRevision = revision + 1,
         )
-        val saved = timing.measure(ActivationTiming.Phase.COMMIT) { commitWithRelated(next, relatedCommit, relatedBookBytes, strict = !allowPartial) }
+        val saved = timing.measure(ActivationTiming.Phase.COMMIT) {
+            commitWithRelated(next, relatedCommit, relatedBytes, target, strict = !allowPartial)
+        }
         if (saved is Outcome.Failure) {
             // Не удалось сохранить — значит, не активировано: состояние в памяти не меняется.
             return ActivationResult.Rejected(record.copy(status = ActivationStatus.REJECTED, failedStep = ActivationStep.COMMIT), saved.diagnostics)
         }
         return ActivationResult.Activated(
             record, restoreNotes + notes + saved.diagnostics,
-            subscriptionPending = saved.valueOrNull() == SubscriptionUndo.PairState.ACTIVATION_ONLY,
+            subscriptionPending = saved.valueOrNull() == ActivationUndo.PairState.ACTIVATION_ONLY,
         )
     }
 
@@ -350,18 +387,19 @@ class ActivationService(
 
     /**
      * Под замком активации сохраняем журнал и обе записи. При отказе записи
-     * книги сверяем обе записи до отката. Публикация одной подтверждённой
+     * второй записи сверяем пару до отката. Публикация одной подтверждённой
      * активации допустима только при обычном обновлении (D-205, D-212).
      */
     private fun commitWithRelated(
         next: ActivationState,
         related: (() -> Outcome<Unit>)?,
-        bookBytes: ByteArray?,
+        relatedBytes: ByteArray?,
+        target: ActivationUndo.Target,
         strict: Boolean,
-    ): Outcome<SubscriptionUndo.PairState> {
-        if (related == null) return commit(next).map { SubscriptionUndo.PairState.NEW }
-        if (bookBytes == null) return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "нет снимка связанной записи")
-        val result = store.commitRelated(next, bookBytes, related, strict)
+    ): Outcome<ActivationUndo.PairState> {
+        if (related == null) return commit(next).map { ActivationUndo.PairState.NEW }
+        if (relatedBytes == null) return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "нет снимка связанной записи")
+        val result = store.commitRelated(next, relatedBytes, related, target, strict)
         when (result) {
             is Outcome.Success -> state = next
             is Outcome.Failure -> {

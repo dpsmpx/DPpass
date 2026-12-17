@@ -102,6 +102,9 @@ class SubscriptionService(
     private val mutations = Mutex()
     private val backgroundRefresh = Mutex()
 
+    /** D-214. Сначала фиксируем книгу для расчёта слоёв, затем берём замок активации. */
+    internal suspend fun <T> withStableBook(block: suspend () -> T): T = mutations.withLock { block() }
+
     /** Пропущенные записи последнего разбора каждой подписки — в памяти процесса ([SkippedEntries]). */
     private val skipped = java.util.concurrent.ConcurrentHashMap<SubscriptionId, SkippedEntries>()
 

@@ -26,7 +26,11 @@ import com.dpsmpx.dppass.storage.Quarantine
  * исходник уходит в карантин, а не затирается.
  */
 class PolicyStore(private val blobs: BlobStore, private val quarantine: Quarantine) {
+    private val journal = ActivationCommitJournal(blobs)
+
     fun load(): Outcome<UserPolicy> {
+        val clear = journal.requireClear()
+        if (clear is Outcome.Failure) return clear
         val bytes = when (val r = blobs.read(KEY)) {
             is Outcome.Failure -> return r
             is Outcome.Success -> r.value ?: return Outcome.Success(UserPolicy.DEFAULT)
@@ -51,7 +55,20 @@ class PolicyStore(private val blobs: BlobStore, private val quarantine: Quaranti
         }
     }
 
-    fun save(p: UserPolicy): Outcome<Unit> = blobs.write(KEY, PolicyCodec.write(p).toByteArray(Charsets.UTF_8))
+    fun save(p: UserPolicy): Outcome<Unit> {
+        val clear = journal.requireClear()
+        if (clear is Outcome.Failure) return clear
+        val bytes = encode(p)
+        return try {
+            blobs.writeVerified(KEY, bytes)
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    internal fun encode(p: UserPolicy): ByteArray = PolicyCodec.write(p).encodeToByteArray()
+
+    internal fun saveRelated(bytes: ByteArray): Outcome<Unit> = blobs.write(KEY, bytes)
 
     companion object {
         const val KEY: String = "settings/policy"
