@@ -457,7 +457,11 @@ jobs:
           "$sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;30.0.16248370"
       - name: Run full hostcheck in a clean checkout
         id: full-check
-        run: xvfb-run --auto-servernum tools/hostcheck/run.sh --full
+        shell: bash
+        run: |
+          # Keep APK packaging and parallel lint within the full job's memory budget.
+          export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.jvmargs='-Xmx4g -Dfile.encoding=UTF-8' -Dorg.gradle.workers.max=2"
+          xvfb-run --auto-servernum tools/hostcheck/run.sh --full
       - name: Preserve partial dependency cache after failed full hostcheck
         if: ${{ failure() && !cancelled() && steps.full-check.outcome == 'failure' && steps.full-java.outputs.cache-hit != 'true' && steps.full-seed.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
