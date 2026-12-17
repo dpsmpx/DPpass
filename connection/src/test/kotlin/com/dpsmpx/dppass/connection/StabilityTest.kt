@@ -129,6 +129,46 @@ class SessionSupervisorTest {
     }
 
     @Test
+    fun failuresFromRestoredHistoryCannotConfirmFirstProbeOfNewSession() {
+        val store = StabilityBook(InMemoryBlobStore())
+        val old = StabilityModel()
+        repeat(5) { old.observe(id, MOBILE_NORMAL, fail(it.toLong())) }
+        assertTrue(store.save(old).isSuccess)
+        val restored = assertNotNull(store.load().valueOrNull())
+        val watcher = SessionSupervisor(restored, id, MOBILE_NORMAL)
+        assertEquals(SessionSupervisor.Decision.HOLD, watcher.onObservation(fail(15_000)))
+        assertEquals(6L, restored.stats(id, MOBILE_NORMAL).observations)
+        assertTrue((2L..6L).any { watcher.onObservation(fail(it * 15_000)) == SessionSupervisor.Decision.RECONNECT })
+    }
+
+    @Test
+    fun freshEvidenceIsRequiredEvenWhenBothRegimesAreUnknown() {
+        val model = StabilityModel()
+        val unknown = NetworkContext.of(null)
+        val watcher = SessionSupervisor(model, id, unknown)
+        repeat(8) {
+            watcher.changeContext(null)
+            assertEquals(SessionSupervisor.Decision.HOLD, watcher.onObservation(fail(it * 15_000L)))
+        }
+        assertEquals(8L, model.stats(id, unknown).observations)
+        assertTrue((8..12).any { watcher.onObservation(fail(it * 15_000L)) == SessionSupervisor.Decision.RECONNECT })
+    }
+
+    @Test
+    fun changesKeepTheHoldPeriodAndHourlyLimit() {
+        val watcher = SessionSupervisor(StabilityModel(), id, MOBILE_NORMAL, maxSwitchesPerHour = 2, minHoldMillis = 20_000)
+        fun series(start: Long): Boolean {
+            watcher.changeContext(null)
+            return (0L..5L).any { watcher.onObservation(fail(start + it * 1_000)) == SessionSupervisor.Decision.RECONNECT }
+        }
+        assertTrue(series(0))
+        assertFalse(series(6_000))
+        assertTrue(series(30_000))
+        assertFalse(series(60_000))
+        assertTrue(series(3_610_000))
+    }
+
+    @Test
     fun switchesAreRateLimitedPerHour() {
         val model = StabilityModel()
         val sup = SessionSupervisor(model, id, MOBILE_NORMAL, maxSwitchesPerHour = 2, minHoldMillis = 0)

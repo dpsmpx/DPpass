@@ -25,6 +25,19 @@ class NetworkProbeEpochTest {
     }
 
     @Test
+    fun aChangeDuringInitialReadCannotStartEvenOnTheSameHandle() {
+        val epoch = NetworkProbeEpoch()
+        assertNull(
+            epoch.begin {
+                epoch.changed()
+                101L
+            },
+        )
+        val next = assertNotNull(epoch.begin { 101L })
+        assertEquals(NetworkProbeEpoch.Status.CURRENT, epoch.status(next) { 101L })
+    }
+
+    @Test
     fun aChangeDuringTheFinalNetworkReadDiscardsTheProbe() {
         val epoch = NetworkProbeEpoch()
         val probe = assertNotNull(epoch.begin { 101L })

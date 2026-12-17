@@ -135,6 +135,7 @@ class SessionWatch(
             profile,
             now,
         )
+        if (!supervisor.inBadStreak) lastFailure = null
         if (failed) {
             val reason = result.errors.first()
             lastFailure = reason
@@ -151,10 +152,15 @@ class SessionWatch(
         }
         if (++samples % PERSIST_EVERY_SAMPLES == 0 || decision == SessionSupervisor.Decision.RECONNECT) core.persistStability()
         if (decision != SessionSupervisor.Decision.RECONNECT || !current()) return null
+        // D-215. Запись модели и чтение настроек могут пережить смену маршрута.
+        val selected = preferred()
+        val automatic = autoSwitch()
+        val ignored = declined()
+        if (!networkUp() || regime() !== beforeRegime || networkGeneration() != generation || quiet() || !current()) return null
         core.log.warning("adaptive_reconnect", "profile" to Safe(profileId.value))
         // Деградация подтверждена скачком задержки, без проваленной пробы — общая причина.
         val reason = lastFailure ?: Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "пробы через сервер раз за разом отвечают с перебоями")
-        return core.degraded(profileId, reason, preferred(), autoSwitch(), declined(), applied)
+        return core.degraded(profileId, reason, selected, automatic, ignored, applied)
     }
 
     /**

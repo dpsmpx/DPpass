@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.desktop
 
 import com.dpsmpx.dppass.connection.DPpassCore
 import com.dpsmpx.dppass.connection.Degradation
+import com.dpsmpx.dppass.connection.StabilityBook
 import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
@@ -9,6 +10,7 @@ import com.dpsmpx.dppass.diagnostics.LogHistory
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.mock.MockBackendCompiler
 import com.dpsmpx.dppass.engine.mock.MockProxyEngine
+import com.dpsmpx.dppass.storage.BlobStore
 import com.dpsmpx.dppass.storage.InMemoryBlobStore
 import com.dpsmpx.dppass.subscriptions.FetchPolicy
 import com.dpsmpx.dppass.subscriptions.FetchedPayload
@@ -18,6 +20,7 @@ import com.dpsmpx.dppass.tunnel.PlatformTraits
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -30,7 +33,15 @@ import kotlin.test.assertTrue
 /** Наблюдатель сеанса на ПК (D-78): череда сбоев — решение ядра (D-44, D-58), одиночные — нет (T14). */
 class SessionWatchTest {
     private val clock = ManualClock(1_000_000)
-    private val core = DPpassCore(MockBackendCompiler(), MockProxyEngine(), InMemoryBlobStore(), clock, "com.dpsmpx.dppass", PlatformTraits(true))
+    private val storage = InMemoryBlobStore()
+    private var onPersist: () -> Unit = {}
+    private val store = object : BlobStore by storage {
+        override fun write(key: String, bytes: ByteArray): Outcome<Unit> {
+            if (key == StabilityBook.KEY) onPersist()
+            return storage.write(key, bytes)
+        }
+    }
+    private val core = DPpassCore(MockBackendCompiler(), MockProxyEngine(), store, clock, "com.dpsmpx.dppass", PlatformTraits(true))
     private var preferred: ProfileId? = null
     private var autoSwitch = false
     private val declined = mutableSetOf<ProfileId>()
@@ -107,6 +118,42 @@ class SessionWatchTest {
     fun healthyServerIsKept() {
         val (w, _) = watch { false }
         assertNull(until(w, 60))
+    }
+
+    @Test
+    fun failuresSeparatedByHandoffsNeverConfirmDegradation() {
+        val fixture = File(System.getProperty("dppass.repoRoot"), "tests/data/network/session-probe-streak.tsv")
+        val scenarios = fixture.readLines().drop(1)
+        assertEquals(4, scenarios.size)
+        for (row in scenarios) {
+            val (name, generations) = row.split('\t')
+            val (w, _) = watch { true }
+            for (g in generations.split(',')) {
+                generation = g.toLong()
+                assertNull(until(w, 1), name)
+            }
+            assertNull(core.health.of(first).lastFailure, name)
+        }
+        assertIs<Degradation.Reconnect>(until(watch { true }.first, 6))
+    }
+
+    @Test
+    fun networkSwapDuringModelSavePreventsServerSwitch() {
+        preferred = first
+        autoSwitch = true
+        var persisted = 0
+        onPersist = {
+            persisted++
+            generation++
+        }
+        val (w, _) = watch { true }
+        while (persisted == 0 && monotonic < 2_000) assertNull(until(w, 1))
+        assertEquals(1, persisted)
+        assertNull(core.health.of(first).lastFailure)
+        assertTrue((core.logSink as LogHistory).snapshot().none { it.event == "adaptive_reconnect" })
+        onPersist = {}
+        assertNull(until(w, 1))
+        assertIs<Degradation.Switch>(until(w, 6))
     }
 
     @Test

@@ -34,8 +34,6 @@ import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.connection.ServiceExecutor
 import com.dpsmpx.dppass.connection.ServiceFlowSampler
 import com.dpsmpx.dppass.connection.ServiceProbeScope
-import com.dpsmpx.dppass.connection.SessionSupervisor
-import com.dpsmpx.dppass.connection.StabilityObservation
 import com.dpsmpx.dppass.connection.UsageMeter
 import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.connection.Zapret2Hostlist
@@ -56,7 +54,6 @@ import com.dpsmpx.dppass.engine.ServerlessPlan
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.Zapret2Stages
-import com.dpsmpx.dppass.engine.xray.Ipv6Egress
 import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
 import com.dpsmpx.dppass.engine.xray.XrayProxyEngine
 import com.dpsmpx.dppass.engine.xray.XrayResult
@@ -2235,7 +2232,7 @@ class DPpassVpnService : VpnService() {
         runCatching { LocalAutoSnapshot.decodeVpn(JniXrayRuntime.snapshotLocalAuto()) }.getOrNull()
 
     /**
-     * Наблюдатель сессии (D-44): раз в [SUPERVISION_INTERVAL_MILLIS] проба
+     * Наблюдатель сессии (D-44): раз в 15 с проба
      * здоровья (D-32), наблюдение в адаптивную модель и, при подтверждённой
      * деградации (гистерезис, не один сбой — T14), переподключение. Модель
      * периодически сохраняется, чтобы опыт пережил перезапуск процесса.
@@ -2262,136 +2259,17 @@ class DPpassVpnService : VpnService() {
         supervisor?.cancel()
         TunnelState.clearIpv6()
         supervisor = scope.launch {
-            var applied = sessionRegime?.assessment
-            val sup = core.supervisor(profileId, applied)
-            val profile = ir.profiles.firstOrNull { it.id == profileId }
+            val window = ServiceProbeWindow(
+                probeEpoch,
+                network = { relayHandle ?: NetworkCheck.underlying(this@DPpassVpnService).network?.networkHandle },
+                assessment = { handle -> sessionRegime?.takeIf { it.handle == handle }?.assessment },
+                ownsSession = { isActive && session === owner && !xrayTunnel.revoked },
+                quiet = NetworkCheck::probesQuiet,
+            )
             val probeTimeout = (core.policy.healthTimeoutMillis - PROBE_MARGIN_MILLIS).toInt()
-            var samples = 0
-            var lastFailure: Diagnostic? = null
-            var ipv6Tries = if (checkIpv6) IPV6_TRIES else 0
-            var observedNetwork: NetworkProbeEpoch.Snapshot? = null
-            val currentNetwork = { relayHandle ?: NetworkCheck.underlying(this@DPpassVpnService).network?.networkHandle }
-            while (isActive) {
-                delay(SUPERVISION_INTERVAL_MILLIS)
-                // Наша ли ещё сессия: остановка или переподключение могли её сменить.
-                if (state.withLock { session !== owner }) return@launch
-                // Идёт свой замер (D-60, D-61) или он только что кончился: проба мерила бы его, а не сервер.
-                if (NetworkCheck.probesQuiet()) {
-                    core.log.info("adaptive_probe_skipped", "profile" to Safe(profileId.value), "reason" to Safe("measurement"))
-                    continue
-                }
-                // Сети нет (D-113): проба мерила бы её отсутствие, а не сервер. Туннель держим, сервер не трогаем;
-                // сеть вернётся — колбэк сети запустит восстановление.
-                val network = probeEpoch.begin(currentNetwork)
-                if (network == null) {
-                    core.log.info("adaptive_probe_skipped", "profile" to Safe(profileId.value), "reason" to Safe("network_down"))
-                    continue
-                }
-                val regime = sessionRegime?.takeIf { it.handle == network.handle }?.assessment
-                val started = Clock.MONOTONIC.nowMillis()
-                val result = withContext(Dispatchers.IO) { engine.probeHealth(owner, ir.dns, probeTimeout) }
-                currentCoroutineContext().ensureActive()
-                val elapsed = (Clock.MONOTONIC.nowMillis() - started).coerceAtLeast(1)
-                val failed = result is Outcome.Failure
-                if (state.withLock { session !== owner }) return@launch
-                // Исход пробы сохраняется только в том поколении сети, где она началась.
-                val networkStatus = probeEpoch.status(network, currentNetwork)
-                if (networkStatus != NetworkProbeEpoch.Status.CURRENT) {
-                    core.log.info(
-                        "adaptive_probe_discarded", "profile" to Safe(profileId.value), "ok" to !failed,
-                        "reason" to Safe(if (networkStatus == NetworkProbeEpoch.Status.NETWORK_DOWN) "network_down" else "network_changed"),
-                    )
-                    continue
-                }
-                // Замер начался, пока шла проба: её исход — не про сервер, в модель не идёт (T14).
-                if (NetworkCheck.probesQuiet()) {
-                    core.log.info("adaptive_probe_discarded", "profile" to Safe(profileId.value), "ok" to !failed, "elapsed_ms" to elapsed)
-                    continue
-                }
-                if (regime !== sessionRegime?.takeIf { it.handle == network.handle }?.assessment) continue
-                if (observedNetwork != network) {
-                    observedNetwork = network
-                    lastFailure = null
-                    ipv6Tries = if (checkIpv6) IPV6_TRIES else 0
-                    state.withLock {
-                        if (session !== owner) return@launch
-                        TunnelState.clearIpv6()
-                    }
-                }
-                val stalled = failed && result.errors.any { it.code == DiagCode.PAYLOAD_STALLED }
-                if (regime !== applied) {
-                    sup.changeContext(regime)
-                    applied = regime
-                }
-                val decision = sup.onObservation(
-                    StabilityObservation(success = !failed, rttMillis = elapsed, stalled = stalled, timestampMillis = core.clock.nowMillis()),
-                    profile,
-                    regime,
-                )
-                if (failed) {
-                    val reason = result.errors.first()
-                    lastFailure = reason
-                    // Причина (D-22): «ни байта», «соединение есть, ответа нет» и отказ TLS — разные беды, по одному времени их не различить.
-                    core.log.warning(
-                        "adaptive_probe_failed",
-                        *listOfNotNull(
-                            "profile" to Safe(profileId.value),
-                            "elapsed_ms" to elapsed,
-                            "code" to Safe(reason.code.name),
-                            "reason" to reason.message,
-                            reason.causes.firstNotNullOfOrNull { it.error?.message }?.let { "error" to it },
-                        ).toTypedArray(),
-                    )
-                }
-                if (++samples % PERSIST_EVERY_SAMPLES == 0 || decision == SessionSupervisor.Decision.RECONNECT) {
-                    withContext(NonCancellable) { core.persistStability() }
-                }
-                if (decision == SessionSupervisor.Decision.RECONNECT) {
-                    currentCoroutineContext().ensureActive()
-                    if (probeEpoch.status(network, currentNetwork) != NetworkProbeEpoch.Status.CURRENT) continue
-                    core.log.warning("adaptive_reconnect", "profile" to Safe(profileId.value))
-                    // Деградация подтверждена и скачком задержки, без проваленной пробы — общая причина.
-                    val reason = lastFailure ?: Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "пробы через сервер раз за разом отвечают с перебоями")
-                    onDegraded(core, profileId, reason, regime)
-                    reconnect(this@DPpassVpnService)
-                    return@launch
-                }
-                // Выпускает ли сервер IPv6 (D-66): после удачной пробы — сервер сейчас работает.
-                // Итог «не понять» — ещё попытка в следующий раз; замер начался — тоже.
-                if (!failed && ipv6Tries > 0) {
-                    val stamp = state.withLock {
-                        if (session !== owner) return@launch
-                        TunnelState.captureIpv6Probe(profileId)
-                    } ?: continue
-                    if (probeEpoch.status(network, currentNetwork) != NetworkProbeEpoch.Status.CURRENT) continue
-                    val check = withContext(Dispatchers.IO) {
-                        engine.probeIpv6(owner) {
-                            isActive && session === owner && !NetworkCheck.probesQuiet() &&
-                                probeEpoch.status(network, currentNetwork) == NetworkProbeEpoch.Status.CURRENT
-                        }
-                    }
-                    currentCoroutineContext().ensureActive()
-                    if (state.withLock { session !== owner }) return@launch
-                    if (NetworkCheck.probesQuiet() || probeEpoch.status(network, currentNetwork) != NetworkProbeEpoch.Status.CURRENT) continue
-                    ipv6Tries = if (check.egress == Ipv6Egress.UNKNOWN) ipv6Tries - 1 else 0
-                    core.log.info(
-                        "ipv6_egress",
-                        "profile" to Safe(profileId.value),
-                        "result" to check.egress,
-                        "outcomes" to Safe(check.outcomes.joinToString(",") { it.name }),
-                        // Время каждой пробы: сервер отказывает по IPv6 сразу или ждёт своего срока.
-                        "elapsed_ms" to Safe(check.results.joinToString(",") { it.elapsedMillis.toString() }),
-                    )
-                    if (check.egress != Ipv6Egress.UNKNOWN || ipv6Tries == 0) {
-                        state.withLock {
-                            if (session !== owner) return@launch
-                            if (probeEpoch.status(network, currentNetwork) == NetworkProbeEpoch.Status.CURRENT) {
-                                TunnelState.publishIpv6(stamp, Ipv6Note(profileId, check.egress, core.clock.nowMillis()))
-                            }
-                            Unit
-                        }
-                    }
-                }
+            ServiceSessionWatch(core, engine, ir, profileId, owner, probeTimeout, checkIpv6, state, window).run { reason, regime ->
+                onDegraded(core, profileId, reason, regime)
+                reconnect(this@DPpassVpnService)
             }
         }
     }
@@ -3261,18 +3139,11 @@ class DPpassVpnService : VpnService() {
         private const val NOTIFICATION_ID = 1
         private const val PROBE_MARGIN_MILLIS = 2_000L
 
-        /** Наблюдатель сессии (D-44): период пробы здоровья и как часто сохранять модель. */
-        private const val SUPERVISION_INTERVAL_MILLIS = 15_000L
-        private const val PERSIST_EVERY_SAMPLES = 8
-
         /** Опрос анализатора для журнала уникальных (D-106): раз в 10 тиков, то есть в 10 с. */
         private const val ANALYZER_EVERY_TICKS = 10L
 
         /** Проверка новой сети (D-67) ждёт проверку по кнопке, начатую раньше: как часто смотреть, кончилась ли. */
         private const val BUSY_POLL_MILLIS = 1_000L
-
-        /** Проб IPv6 за сессию (D-66), если итог «не понять»: потом строка «проверить не удалось». */
-        private const val IPV6_TRIES = 3
 
         /** Раздача (D-51): как часто проверять интерфейсы раздачи (docs/PERFORMANCE_BUDGET.md). */
         private const val SHARE_POLL_MILLIS = 5_000L

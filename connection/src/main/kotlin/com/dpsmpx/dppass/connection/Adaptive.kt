@@ -116,6 +116,10 @@ data class StabilityStats(
         return (W_RELIABILITY * reliabilityLcb + W_JITTER * jitter + W_RTT * rtt + W_STALL * stall).coerceIn(0.0, 1.0)
     }
 
+    /** Порог D-44 одинаков для анализа агрегата и подтверждения сбоя внутри сеанса. */
+    internal fun shouldRecover(): Boolean = hasObservation && badStreak >= StabilityModel.SWITCH_STREAK &&
+        (stabilityScore() < StabilityModel.RECOVERY_SCORE || regimeShift)
+
     /** Свернуть новое наблюдение: сперва затухание до [sample].timestampMillis. */
     fun fold(sample: StabilityObservation): StabilityStats {
         val decayed = decayTo(sample.timestampMillis)
@@ -310,13 +314,7 @@ class StabilityModel internal constructor(
      * гистерезисом, а не одиночный сбой (T14). Смена режима ускоряет вывод.
      */
     @Synchronized
-    fun shouldRecover(profileId: ProfileId, context: NetworkContext): Boolean {
-        val s = stats(profileId, context)
-        if (!s.hasObservation) return false
-        // Череда плохих наблюдений (гистерезис, не один сбой — T14) И либо низкая
-        // оценка, либо подтверждённая смена режима (отказы резко участились).
-        return s.badStreak >= SWITCH_STREAK && (s.stabilityScore() < RECOVERY_SCORE || s.regimeShift)
-    }
+    fun shouldRecover(profileId: ProfileId, context: NetworkContext): Boolean = stats(profileId, context).shouldRecover()
 
     @Synchronized
     fun size(): Int = records.size
@@ -398,58 +396,6 @@ class StabilityModel internal constructor(
         const val RECOVERY_SCORE = 0.45
         const val ADVISOR_PRIOR_N = 4.0
         const val SEP = "|"
-    }
-}
-
-/**
- * Наблюдатель сессии (D-44): по потоку наблюдений решает «держать или
- * переподключиться». Чистая логика без Android — проверяется на хосте;
- * Android-слой (`DPpassVpnService`) снимает пробу D-32 и передаёт исход.
- *
- * Переключение — с гистерезисом модели и не чаще предела в час: смена
- * сервера сама нагрузка и сигнал фильтру (L7). Один экземпляр на сессию.
- *
- * Контекст опыта — режим сети сессии (D-64); сеть сменилась посреди сессии —
- * режим берётся заново ([changeContext], D-67), и дальше наблюдения идут в
- * контекст нового.
- */
-class SessionSupervisor(
-    private val model: StabilityModel,
-    private val profileId: ProfileId,
-    private var context: NetworkContext,
-    private val maxSwitchesPerHour: Int = 4,
-    private val minHoldMillis: Long = 20_000,
-) {
-    private val switches = ArrayDeque<Long>()
-    private var lastSwitchMillis = Long.MIN_VALUE
-
-    enum class Decision { HOLD, RECONNECT }
-
-    /**
-     * Режим сети сессии взят заново (D-67): следующие наблюдения — в контекст
-     * [assessment] (null — режим неизвестен). Предел переключений — прежний:
-     * он о сессии, а не о сети.
-     */
-    fun changeContext(assessment: NetworkAssessment?) {
-        context = NetworkContext.of(assessment)
-    }
-
-    /** Свернуть наблюдение и решить. [profile]/[assessment] — для обобщения. */
-    fun onObservation(sample: StabilityObservation, profile: ServerProfile? = null, assessment: NetworkAssessment? = null): Decision {
-        model.observe(profileId, context, sample, profile, assessment)
-        val now = sample.timestampMillis
-        while (switches.isNotEmpty() && now - switches.first() >= HOUR_MILLIS) switches.removeFirst()
-        if (!model.shouldRecover(profileId, context)) return Decision.HOLD
-        // Без переполнения на начальном Long.MIN_VALUE: пока не переключались — пауза не действует.
-        if (lastSwitchMillis != Long.MIN_VALUE && now - lastSwitchMillis < minHoldMillis) return Decision.HOLD
-        if (switches.size >= maxSwitchesPerHour) return Decision.HOLD
-        switches.addLast(now)
-        lastSwitchMillis = now
-        return Decision.RECONNECT
-    }
-
-    private companion object {
-        const val HOUR_MILLIS = 60L * 60 * 1000
     }
 }
 
