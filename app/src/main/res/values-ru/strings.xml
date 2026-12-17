@@ -454,7 +454,9 @@
     <string name="relays_delete">Удалить</string>
     <string name="relays_delete_confirm">Убрать «%1$s» из доверенных устройств?</string>
     <string name="relays_link_text">Добавить раздачу туннеля другого телефона (порт %1$d)? Адрес берётся из сети, через которую этот телефон к нему подключён.</string>
-    <string name="relays_summary">Устройство раздачи · SOCKS5</string>
+    <string name="relays_unavailable">Выбранное устройство недоступно</string>
+    <string name="relays_delete_selected">Выбор маршрута будет снят. Если подключение активно, DPpass переподключится без этого устройства.</string>
+    <string name="relays_summary">Устройство раздачи · SS2022</string>
     <string name="servers_via_relay">Подключение — через «%1$s». Выберите сервер, чтобы снова подключаться к серверам.</string>
     <string name="share_link">Поделиться входом</string>
     <string name="share_link_note">Секретная ссылка с ключами защищённой раздачи</string>

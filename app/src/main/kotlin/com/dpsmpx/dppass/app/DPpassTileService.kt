@@ -108,7 +108,7 @@ class DPpassTileService : TileService() {
                 if (core.activation.state.activeConfig == null) core.restore()
                 val prefs = AppPrefs(this@DPpassTileService)
                 // Устройство раздачи (D-55) — подключаться есть к чему и без подписки.
-                val relay = prefs.selectedRelay?.let(core.relays::find) != null
+                val relay = prefs.selectedRelay != null
                 // Без сервера (D-73) — туннель для сайтов списка, когда серверов нет.
                 backend != Zapret2Backend.OFF ||
                     core.activation.state.activeConfig?.profiles?.isNotEmpty() == true || relay ||

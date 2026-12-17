@@ -437,7 +437,9 @@
     <string name="relays_delete">Remove</string>
     <string name="relays_delete_confirm">Remove “%1$s” from trusted devices?</string>
     <string name="relays_link_text">Add another phone’s tunnel sharing (port %1$d)? Its address is taken from the network this phone uses to reach it.</string>
-    <string name="relays_summary">Sharing device · SOCKS5</string>
+    <string name="relays_unavailable">Selected device unavailable</string>
+    <string name="relays_delete_selected">This will also clear the selected route. If connected, DPpass will reconnect without this device.</string>
+    <string name="relays_summary">Sharing device · SS2022</string>
     <string name="servers_via_relay">Connecting through “%1$s”. Pick a server to use servers again.</string>
     <string name="share_link">Share sign-in</string>
     <string name="share_link_note">Secret link containing protected sharing keys</string>

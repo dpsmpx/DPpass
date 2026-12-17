@@ -221,7 +221,7 @@ class ConnectPanel(
     }
 
     /** Выбранное устройство раздачи (D-85): подключение пойдёт только через него. */
-    private fun relayName(): String? = prefs.selectedRelay?.let(graph.core.relays::find)?.name
+    private fun relayName(): String? = prefs.selectedRelay?.let { graph.core.relays.find(it)?.name ?: "выбранное устройство недоступно" }
 
     private fun selectedName(): String? {
         val id = prefs.selectedServer ?: return null

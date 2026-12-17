@@ -1537,7 +1537,14 @@ class DPpassVpnService : VpnService() {
             }
         }
         // Устройство раздачи (D-55): выбрано — подключение только через него, по сети, где оно ответило.
-        val relay = AppPrefs(this).selectedRelay?.let(core.relays::find)
+        val prefs = AppPrefs(this)
+        val relay = when (val selected = withContext(Dispatchers.IO) { core.relays.resolve(prefs.selectedRelay) }) {
+            is Outcome.Failure -> {
+                fail(selected.errors.first())
+                return
+            }
+            is Outcome.Success -> selected.value
+        }
         viaRelay = relay != null
         val target = relay?.let { d ->
             when (val t = withContext(Dispatchers.IO) { RelayNetworks.locate(this@DPpassVpnService, d) }) {
@@ -1556,8 +1563,8 @@ class DPpassVpnService : VpnService() {
             }
             is Outcome.Success -> l.value.also { l.diagnostics.forEach(core.log::diagnostic) }
         }
+        core.relays.selectionProblem(prefs.selectedRelay, relay)?.let { return fail(it) }
         // Без сервера (D-73): серверов нет, устройство раздачи не выбрано, а сайтам списка нужен туннель.
-        val prefs = AppPrefs(this)
         val sites = prefs.splitSites()
         val serverless = prefs.serverless
         if (core.serverlessReady(sites, serverless, relaySelected = relay != null)) {
@@ -1625,6 +1632,7 @@ class DPpassVpnService : VpnService() {
         val shareSettings = core.share.current().also { r -> r.diagnostics.forEach(core.log::diagnostic) }.valueOrNull()
         val share = if (shareSettings?.enabled == true) shareSettings.spec(tetherForConnect()) else null
         val job = currentCoroutineContext().job
+        core.relays.selectionProblem(prefs.selectedRelay, relay)?.let { return fail(it) }
         val serverAutoMode = prefs.serverAutoMode
         val serverLearningToken = if (autoProviderSelection && serverAutoHandle != null) {
             ServerAutoModel.beginLearning()

@@ -282,12 +282,13 @@ class ConnectScreen(host: Host) : Screen(host) {
         val core = graph?.core
         val ir = core?.activation?.state?.activeConfig
         // Выбрано устройство раздачи (D-55) — подключаться есть к чему и без подписки.
-        val relay = host.prefs.selectedRelay?.let { id -> core?.relays?.find(id) }
-        val hasServers = relay != null || (ir != null && ir.profiles.isNotEmpty())
+        val selectedRelay = host.prefs.selectedRelay
+        val relay = selectedRelay?.let { id -> core?.relays?.find(id) }
+        val hasServers = selectedRelay != null || (ir != null && ir.profiles.isNotEmpty())
         // Без сервера (D-73): серверов нет, но сайтам списка туннель нужен — кнопка доступна.
         val sites = host.prefs.splitSites()
         val serverless = host.prefs.serverless
-        val serverlessReady = core?.serverlessReady(sites, serverless, relaySelected = relay != null) == true
+        val serverlessReady = core?.serverlessReady(sites, serverless, relaySelected = selectedRelay != null) == true
         val localMode = host.prefs.zapret2Backend != Zapret2Backend.OFF
         // This changes the actual activation backend, not a decorative label.
         // Keep the provider profile and credentials intact when choosing
@@ -417,16 +418,20 @@ class ConnectScreen(host: Host) : Screen(host) {
 
         val chosen = ir?.let { c -> ServerList.effectiveSelection(c.profiles, host.prefs.selectedServer)?.let { id -> c.profiles.first { it.id == id } } }
         val connected = (status as? TunnelStatus.Connected)?.let { c -> ir?.profiles?.firstOrNull { it.id == c.profileId } }
-        val shown = if (relay != null) null else connected ?: chosen
-        serverName.text = relay?.name ?: shown?.name?.let(Avatar::stripFlag) ?: context.getString(R.string.server_auto)
-        serverHint.text = if (relay != null) {
+        val shown = if (selectedRelay != null) null else connected ?: chosen
+        serverName.text = if (selectedRelay != null) {
+            relay?.name ?: context.getString(R.string.relays_unavailable)
+        } else {
+            shown?.name?.let(Avatar::stripFlag) ?: context.getString(R.string.server_auto)
+        }
+        serverHint.text = if (selectedRelay != null) {
             context.getString(R.string.relays_summary)
         } else {
             shown?.let(ServerList::summary) ?: context.getString(R.string.server_auto_hint)
         }
         (relay?.name ?: shown?.name)?.let { serverAvatar.text = Avatar.of(it) }
         serverAvatar.visibility = if (relay != null || shown != null) View.VISIBLE else View.GONE
-        autoAvatar.visibility = if (relay == null && shown == null) View.VISIBLE else View.GONE
+        autoAvatar.visibility = if (selectedRelay == null && shown == null) View.VISIBLE else View.GONE
         serverLatency.removeAllViews()
         shown?.let { p -> Ui.latencyChip(context, LatencyLabel.of(core?.latency?.of(p.id)))?.let(serverLatency::addView) }
         serverCard.visibility = if (hasServers && !localMode) View.VISIBLE else View.GONE

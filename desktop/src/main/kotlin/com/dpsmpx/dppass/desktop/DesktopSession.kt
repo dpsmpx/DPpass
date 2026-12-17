@@ -390,7 +390,10 @@ class DesktopSession(
         if (!recovering) state.value = SessionStatus.Connecting(null)
         // Устройство раздачи (D-55, D-85): выбрано — подключение только через него, по адресу, где оно ответило.
         // Восстановление (D-115) через устройство не идёт: у него путь свой.
-        val relay = if (recovering) null else prefs.selectedRelay?.let(core.relays::find)
+        val relay = when (val selected = core.relays.resolve(prefs.selectedRelay, recovering)) {
+            is Outcome.Failure -> return refuse(recovering, selected.errors.first())
+            is Outcome.Success -> selected.value
+        }
         val target = relay?.let { d ->
             val relays = graph.relayNetworks ?: return refuse(
                 recovering,
@@ -409,6 +412,7 @@ class DesktopSession(
             is Outcome.Failure -> return refuse(recovering, l.errors.first())
             is Outcome.Success -> l.value.also { l.diagnostics.forEach(core.log::diagnostic) }
         }
+        core.relays.selectionProblem(prefs.selectedRelay, relay)?.let { return refuse(recovering, it) }
         // Восстановление — только тем же путём, что и сеанс: TUN стоит — через него, без VPN — без него.
         if (recovering && (local == null) != (tunnel != null)) {
             val why = "режим подключения сменился — нужно переподключение, а не восстановление"
@@ -476,6 +480,7 @@ class DesktopSession(
             val regime = if (relay == null) graph.networkCheck.regime() else null
             regime?.let { core.log.info("network_regime", "class" to it.restriction) }
             val failingUnderRegime = regime?.let(core::failingUnder).orEmpty()
+            core.relays.selectionProblem(prefs.selectedRelay, relay)?.let { return@withPendingTunnel it }
             val report = if (relay != null && target != null) {
                 core.connectVia(relay, target.address, checker, handle?.tunInput, share, local, handle?.systemTun) { delay(it) }
             } else {

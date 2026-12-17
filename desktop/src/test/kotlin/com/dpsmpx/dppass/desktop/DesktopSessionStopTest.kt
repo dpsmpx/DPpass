@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.desktop
 import com.dpsmpx.dppass.connection.DPpassCore
 import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.core.ManualClock
+import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.MemoryLogSink
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.SocketProtector
@@ -101,7 +102,16 @@ class DesktopSessionStopTest {
         assertEquals(1, tun.closes)
     }
 
-    private fun scenario(check: suspend (DesktopSession, Runtime, Tunnel) -> Unit) = runBlocking {
+    @Test
+    fun missingSelectedDeviceCannotStartServerlessTunnel() = scenario(selectedRelay = "0123456789ab") { session, runtime, tun ->
+        session.connect(null)
+        val result = session.status.first { it is SessionStatus.Connected || it is SessionStatus.Failed }
+        assertEquals(DiagCode.RELAY_NOT_FOUND, assertIs<SessionStatus.Failed>(result).reason.code)
+        assertEquals(0, runtime.starts)
+        assertEquals(0, tun.closes)
+    }
+
+    private fun scenario(selectedRelay: String? = null, check: suspend (DesktopSession, Runtime, Tunnel) -> Unit) = runBlocking {
         withTimeout(10000) {
             val dir = createTempDirectory().toFile()
             val runtime = Runtime()
@@ -117,6 +127,7 @@ class DesktopSessionStopTest {
                 null, null, emptyList(),
             )
             val prefs = DesktopPrefs(File(dir, "settings.properties"))
+            prefs.selectedRelay = selectedRelay
             prefs.serverless = ServerlessSettings(ServerlessSettings.Rest.SPLIT, ServerlessSettings.Dns.SYSTEM)
             val session = DesktopSession(graph, this, prefs, network = { NetworkType.NONE })
             try {

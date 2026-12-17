@@ -106,15 +106,16 @@ class RelaysPanel(
     fun render() {
         devices.removeAll()
         networks.removeAll()
+        val selected = prefs.selectedRelay
         val list = when (val l = graph.core.relays.list()) {
             is Outcome.Failure -> {
                 devices.add(Widgets.caption(l.errors.first().message), cell(0, 0, 3))
+                if (selected != null) devices.add(Widgets.button("Не через устройство") { choose(null) }, cell(0, 1))
                 refreshLayout()
                 return
             }
             is Outcome.Success -> l.value
         }
-        val selected = prefs.selectedRelay?.takeIf { id -> list.any { it.id == id } }
         val group = ButtonGroup()
         fun radio(text: String, on: Boolean, id: String?) = JRadioButton(text, on).apply {
             isOpaque = false
@@ -123,7 +124,8 @@ class RelaysPanel(
             addActionListener { choose(id) }
         }
         devices.add(radio("Не через устройство", selected == null, null), cell(0, 0))
-        devices.add(Widgets.caption("Серверы подписки, как обычно"), cell(1, 0, 2))
+        val missing = selected != null && list.none { it.id == selected }
+        devices.add(Widgets.caption(if (missing) "Выбранное устройство недоступно" else "Серверы подписки, как обычно"), cell(1, 0, 2))
         for ((i, d) in list.withIndex()) {
             val row = i + 1
             val note = found[d.id]?.medium?.let { "Рядом: ${medium(it)}" } ?: if (checking) "Ищу…" else "Не найдено в сетях ПК"
@@ -283,11 +285,13 @@ class RelaysPanel(
     }
 
     private fun delete(d: RelayDevice) {
-        val answer = JOptionPane.showConfirmDialog(this, "Убрать «${d.name}» из доверенных устройств?", "Удалить", JOptionPane.OK_CANCEL_OPTION)
+        val selected = prefs.selectedRelay == d.id
+        val warning = if (selected) "\nВыбор маршрута будет снят. При активном соединении DPpass переподключится без этого устройства." else ""
+        val answer = JOptionPane.showConfirmDialog(this, "Убрать «${d.name}» из доверенных устройств?$warning", "Удалить", JOptionPane.OK_CANCEL_OPTION)
         if (answer != JOptionPane.OK_OPTION) return
         when (val r = graph.core.relays.remove(d.id)) {
             is Outcome.Failure -> problem.show(Widgets.describe(r.errors.first()))
-            is Outcome.Success -> if (prefs.selectedRelay == d.id) choose(null) else render()
+            is Outcome.Success -> if (selected && prefs.selectedRelay == d.id) choose(null) else render()
         }
     }
 

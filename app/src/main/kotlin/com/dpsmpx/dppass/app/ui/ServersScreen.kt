@@ -117,9 +117,12 @@ class ServersScreen(host: Host) : Screen(host) {
         val servers = context.resources.getQuantityString(R.plurals.servers_count, profiles.size, profiles.size)
         count.text = if (busy) context.getString(R.string.latency_progress, servers, measured, total) else servers
         // Выбрано устройство раздачи (D-55): выбор сервера здесь вернёт подключение к серверам.
-        val relay = host.prefs.selectedRelay?.let { id -> core?.relays?.find(id) }
-        relayNote.text = relay?.let { context.getString(R.string.servers_via_relay, it.name) }.orEmpty()
-        relayNote.visibility = if (relay != null) View.VISIBLE else View.GONE
+        val selectedRelay = host.prefs.selectedRelay
+        relayNote.text = selectedRelay?.let { id ->
+            core?.relays?.find(id)?.let { context.getString(R.string.servers_via_relay, it.name) }
+                ?: context.getString(R.string.relays_unavailable)
+        }.orEmpty()
+        relayNote.visibility = if (selectedRelay != null) View.VISIBLE else View.GONE
         scopeNote.visibility = if (profiles.isEmpty()) View.GONE else View.VISIBLE
         if (core == null || profiles.isEmpty()) return
         val connected = (status as? TunnelStatus.Connected)?.profileId

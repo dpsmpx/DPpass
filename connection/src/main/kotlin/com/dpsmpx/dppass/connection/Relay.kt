@@ -1,6 +1,5 @@
 package com.dpsmpx.dppass.connection
 
-import com.dpsmpx.dppass.config.ConfigValidator
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.SecuritySpec
 import com.dpsmpx.dppass.config.ServerProfile
@@ -8,7 +7,6 @@ import com.dpsmpx.dppass.config.ShadowsocksKeys
 import com.dpsmpx.dppass.config.ShadowsocksMethod
 import com.dpsmpx.dppass.config.TransportSpec
 import com.dpsmpx.dppass.core.Cidr
-import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.Endpoint
 import com.dpsmpx.dppass.core.Host
 import com.dpsmpx.dppass.core.IpAddress
@@ -20,15 +18,10 @@ import com.dpsmpx.dppass.core.JsonParseException
 import com.dpsmpx.dppass.core.JsonString
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
-import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Secret
-import com.dpsmpx.dppass.diagnostics.map
-import com.dpsmpx.dppass.storage.BlobStore
-import com.dpsmpx.dppass.storage.Quarantine
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.security.SecureRandom
 
 /**
  * Устройство раздачи (D-55): другой телефон с DPpass, который раздаёт свой
@@ -51,6 +44,8 @@ data class RelayDevice(
     val addedAtMillis: Long,
 ) {
     val profileId: ProfileId get() = ProfileId("$PROFILE_PREFIX$id")
+
+    internal fun matchesServer(canonical: String): Boolean = ShadowsocksKeys.canonical(user.reveal()) == canonical
 
     /** Профиль для ядра: устройство по найденному адресу [at]. */
     fun profile(at: IpAddress): ServerProfile =
@@ -105,8 +100,8 @@ data class RelayLink(val address: IpAddress, val port: Int, val user: String, va
                 ?: return Outcome.failure(DiagCode.VALUE_UNKNOWN, "ссылка защищённой раздачи — dppass-relay://ключ-сервера:ключ-клиента@адрес:порт")
             val user = dec(m.groupValues[1]) ?: return Outcome.failure(DiagCode.VALUE_UNKNOWN, "ключ сервера в ссылке не раскодирован")
             val password = dec(m.groupValues[2]) ?: return Outcome.failure(DiagCode.VALUE_UNKNOWN, "ключ клиента в ссылке не раскодирован")
-            if (!ShadowsocksKeys.valid(user) || !ShadowsocksKeys.valid(password)) {
-                return Outcome.failure(DiagCode.PASSWORD_FORMAT_INVALID, "ключи защищённой раздачи — base64, по 32 байта")
+            if (!validRelayKeys(user, password)) {
+                return Outcome.failure(DiagCode.PASSWORD_FORMAT_INVALID, "нужны два разных ключа защищённой раздачи по 32 байта в Base64")
             }
             val address = IpAddress.parseV4(m.groupValues[3])
             if (address == null || !Cidr.isPrivateV4(address)) {
@@ -167,12 +162,13 @@ object RelayCodec {
         if ((root["format"] as? JsonString)?.value != FORMAT || (root["format_version"] as? JsonNumber)?.toIntOrNull() != VERSION) {
             return Outcome.failure(DiagCode.FORMAT_VERSION_UNSUPPORTED, "старый или неизвестный формат: обновите оба устройства и выполните сопряжение заново")
         }
-        root.fields.keys.firstOrNull { it !in ROOT_KEYS }?.let { return bad("неизвестное поле «$it»") }
+        if (root.fields.keys.any { it !in ROOT_KEYS }) return bad("неизвестное поле")
         val items = (root["devices"] as? JsonArray)?.items ?: return bad("devices")
+        if (items.size > RelayService.MAX_DEVICES) return bad("слишком много устройств")
         val out = ArrayList<RelayDevice>()
         for ((i, item) in items.withIndex()) {
             val o = item as? JsonObject ?: return bad("devices[$i]")
-            o.fields.keys.firstOrNull { it !in DEVICE_KEYS }?.let { return bad("devices[$i]: неизвестное поле «$it»") }
+            if (o.fields.keys.any { it !in DEVICE_KEYS }) return bad("devices[$i]: неизвестное поле")
             val id = (o["id"] as? JsonString)?.value?.takeIf { ID.matches(it) } ?: return bad("devices[$i].id")
             val name = (o["name"] as? JsonString)?.value?.takeIf { RelayService.nameProblem(it) == null } ?: return bad("devices[$i].name")
             val address = when (val a = o["address"]) {
@@ -181,8 +177,9 @@ object RelayCodec {
                 else -> return bad("devices[$i].address")
             }
             val port = (o["port"] as? JsonNumber)?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return bad("devices[$i].port")
-            val user = (o["server_key"] as? JsonString)?.value?.takeIf { ShadowsocksKeys.valid(it) } ?: return bad("devices[$i].user")
-            val password = (o["client_key"] as? JsonString)?.value?.takeIf { ShadowsocksKeys.valid(it) } ?: return bad("devices[$i].password")
+            val user = (o["server_key"] as? JsonString)?.value ?: return bad("devices[$i].user")
+            val password = (o["client_key"] as? JsonString)?.value ?: return bad("devices[$i].password")
+            if (!validRelayKeys(user, password)) return bad("devices[$i]: некорректная пара ключей")
             val added = (o["added_at"] as? JsonNumber)?.toLongOrNull() ?: return bad("devices[$i].added_at")
             out += RelayDevice(id, name, address, port, Secret(user), Secret(password), added)
         }
@@ -195,163 +192,6 @@ object RelayCodec {
     internal val ID = Regex("""[0-9a-f]{12}""")
 }
 
-/** Хранение списка одной записью (атомарно — от [BlobStore]). */
-class RelayStore(private val blobs: BlobStore, private val quarantine: Quarantine) {
-    /** Записи нет — пустой список. Не читается — в карантин, список пуст, причина — предупреждением. */
-    fun load(): Outcome<List<RelayDevice>> {
-        val bytes = when (val r = blobs.read(KEY)) {
-            is Outcome.Failure -> return r
-            is Outcome.Success -> r.value ?: return Outcome.Success(emptyList())
-        }
-        return when (val parsed = RelayCodec.read(String(bytes, Charsets.UTF_8))) {
-            is Outcome.Success -> parsed
-            is Outcome.Failure -> when (val kept = quarantine.keep("relays", bytes, parsed.errors.first())) {
-                is Outcome.Failure -> Outcome.Failure(
-                    listOf(
-                        Diagnostic.error(DiagCode.STORAGE_CORRUPTED, "устройства раздачи не прочитаны и не сохранены в карантин")
-                            .copy(causes = parsed.diagnostics + kept.diagnostics),
-                    ),
-                )
-                is Outcome.Success -> when (val w = save(emptyList())) {
-                    is Outcome.Failure -> w
-                    is Outcome.Success -> Outcome.Success(
-                        emptyList(),
-                        listOf(
-                            Diagnostic.warning(
-                                DiagCode.STORAGE_CORRUPTED,
-                                "список устройств раздачи не прочитан; исходник в карантине, выполните сопряжение заново",
-                            )
-                                .copy(causes = parsed.diagnostics),
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
-    fun save(devices: List<RelayDevice>): Outcome<Unit> = blobs.write(KEY, RelayCodec.write(devices).toByteArray(Charsets.UTF_8))
-
-    companion object {
-        const val KEY: String = "settings/relays"
-    }
-}
-
-/**
- * Доверенные устройства раздачи (D-55): список, добавление вручную или по
- * ссылке, переименование, удаление. Каждая смена сохраняется сразу; что не
- * сохранилось, того нет. Устройство добавляет только пользователь: ни
- * документ, ни подписка его не несут (D-11).
- */
-class RelayService(private val store: RelayStore, private val clock: Clock, private val random: SecureRandom = SecureRandom()) {
-    @Volatile
-    private var cached: List<RelayDevice>? = null
-
-    fun list(): Outcome<List<RelayDevice>> = cached?.let { Outcome.Success(it) } ?: store.load().also { r ->
-        if (r is Outcome.Success) cached = r.value
-    }
-
-    fun find(id: String): RelayDevice? = list().valueOrNull()?.firstOrNull { it.id == id }
-
-    /** Проверить черновик и добавить; тот же адрес, порт и логин — обновить пароль и имя, а не плодить копию. */
-    fun add(draft: RelayDraft): Outcome<RelayDevice> {
-        val problems = validate(draft)
-        if (problems.isNotEmpty()) return Outcome.Failure(problems)
-        val address = draft.address.trim().takeIf { it.isNotEmpty() }?.let(IpAddress::parseV4)
-        val now = when (val l = list()) {
-            is Outcome.Failure -> return l
-            is Outcome.Success -> l.value
-        }
-        val same = now.firstOrNull { it.address == address && it.port == draft.port && it.user.reveal() == draft.user }
-        if (same == null && now.size >= MAX_DEVICES) {
-            return Outcome.failure(DiagCode.LIMIT_EXCEEDED, "устройств раздачи не больше $MAX_DEVICES — удалите ненужное")
-        }
-        val device = RelayDevice(
-            same?.id ?: newId(now),
-            draft.name.trim(),
-            address,
-            draft.port,
-            Secret(draft.user),
-            Secret(draft.password),
-            same?.addedAtMillis ?: clock.nowMillis(),
-        )
-        return save(if (same == null) now + device else now.map { if (it.id == same.id) device else it }).map { device }
-    }
-
-    fun rename(id: String, name: String): Outcome<RelayDevice> {
-        nameProblem(name)?.let { return Outcome.failure(DiagCode.NAME_INVALID, it) }
-        val now = when (val l = list()) {
-            is Outcome.Failure -> return l
-            is Outcome.Success -> l.value
-        }
-        val device = now.firstOrNull { it.id == id }?.copy(name = name.trim()) ?: return Outcome.failure(DiagCode.PROFILE_NOT_FOUND, "устройства раздачи нет")
-        return save(now.map { if (it.id == id) device else it }).map { device }
-    }
-
-    fun remove(id: String): Outcome<Unit> {
-        val now = when (val l = list()) {
-            is Outcome.Failure -> return l
-            is Outcome.Success -> l.value
-        }
-        return save(now.filterNot { it.id == id })
-    }
-
-    private fun save(next: List<RelayDevice>): Outcome<Unit> = store.save(next).also { if (it is Outcome.Success) cached = next }
-
-    private fun newId(taken: List<RelayDevice>): String {
-        while (true) {
-            val bytes = ByteArray(ID_BYTES).also(random::nextBytes)
-            val id = bytes.joinToString("") { "%02x".format(it) }
-            if (taken.none { it.id == id }) return id
-        }
-    }
-
-    companion object {
-        const val MAX_DEVICES: Int = 16
-        const val MAX_NAME: Int = 64
-
-        /** Логин и пароль SOCKS5 — не длиннее 255 байт (RFC 1929). */
-        const val MAX_CREDENTIAL_BYTES: Int = 255
-        private const val ID_BYTES = 6
-
-        /** Адрес-заглушка для проверки черновика без адреса: протокол проверяется тем же [ConfigValidator]. */
-        private val PLACEHOLDER = IpAddress.parseV4("192.168.0.1")!!
-
-        fun nameProblem(name: String): String? = when {
-            name.isBlank() -> "имя не задано"
-            name.trim().length > MAX_NAME -> "имя длиннее $MAX_NAME символов"
-            !com.dpsmpx.dppass.core.DisplayName.safe(name) -> "в имени управляющий символ"
-            else -> null
-        }
-
-        /** Причины, по которым черновик не станет устройством; пусто — годен. Значений из черновика в причинах нет (T3). */
-        fun validate(draft: RelayDraft): List<Diagnostic> {
-            val out = ArrayList<Diagnostic>()
-            nameProblem(draft.name)?.let { out += Diagnostic.error(DiagCode.NAME_INVALID, it, "name") }
-            val text = draft.address.trim()
-            val address = if (text.isEmpty()) {
-                PLACEHOLDER
-            } else {
-                IpAddress.parseV4(text)?.takeIf(Cidr::isPrivateV4).also {
-                    if (it == null) {
-                        out += Diagnostic.error(
-                            DiagCode.RELAY_ADDRESS_NOT_LOCAL,
-                            "адрес — частный IPv4 своей сети (192.168.x.x, 10.x.x.x, 172.16–31.x.x) или пусто — шлюз сети",
-                            "address",
-                        )
-                    }
-                } ?: PLACEHOLDER
-            }
-            if (draft.port !in 1..65535) {
-                out += Diagnostic.error(DiagCode.PORT_INVALID, "порт — от 1 до 65535", "port")
-                return out
-            }
-            for ((value, field) in listOf(draft.user to "user", draft.password to "password")) {
-                if (!ShadowsocksKeys.valid(value)) out += Diagnostic.error(DiagCode.PASSWORD_FORMAT_INVALID, "ключ защищённой раздачи — 32 байта base64", field)
-            }
-            if (out.isNotEmpty()) return out
-            val profile = RelayDevice("000000000000", "check", address, draft.port, Secret(draft.user), Secret(draft.password), 0).profile(address)
-            out += ConfigValidator.validateProfile(profile, "relay").map { d -> d.copy(path = d.path?.substringAfterLast('.')) }
-            return out.distinctBy { it.code to it.path }
-        }
-    }
-}
+/** D-220. Ключи разных ролей не должны совпадать даже при разном написании Base64. */
+internal fun validRelayKeys(server: String, client: String): Boolean =
+    ShadowsocksKeys.valid(server) && ShadowsocksKeys.valid(client) && ShadowsocksKeys.canonical(server) != ShadowsocksKeys.canonical(client)

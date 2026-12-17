@@ -473,6 +473,11 @@ class DPpassCore(
         systemTun: SystemTun? = null,
         pause: suspend (Long) -> Unit,
     ): ConnectionReport {
+        val target = relays.checkTarget(device, at)
+        if (target is Outcome.Failure) {
+            val reason = target.errors.first()
+            return ConnectionReport.Failed(reason, emptyList(), ConnectionPlan(emptyList(), emptyList(), reason.code, reason.message))
+        }
         val ir = relayConfig(device, at)
         val plan = CandidatePlanner.plan(
             ir, compiler.capabilities, null, health, health.lastGood(), clock.nowMillis(), policy, device.profileId, latency::millis, stability,
