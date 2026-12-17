@@ -221,7 +221,7 @@ class DPpassVpnService : VpnService() {
     private var viaRelay = false
 
     /** Восстановление после пропажи сети или отказа (D-113): ждёт сеть, переподключает тем же сервером. */
-    @Volatile
+    private val recoveryLock = Any()
     private var recovery: Job? = null
 
     /** Серверы, о которых пользователь ответил «Остаться» (D-58): до остановки туннеля, то есть этого сервиса. */
@@ -1773,7 +1773,7 @@ class DPpassVpnService : VpnService() {
             is ConnectionReport.Failed -> {
                 fail(report.reason)
                 // TUN остаётся (D-111) — VPN не отключаем: ждём сеть и пробуем снова тем же сервером (D-113).
-                if (tunnel.present && relay == null) startRecovery(core, report.reason)
+                if (tunnel.present && relay == null) startRecovery(core, settleOnStart = false)
             }
             null -> {
                 fail(Diagnostic.error(DiagCode.PROFILES_EMPTY, "нет активной конфигурации — подключаться не к чему"))
@@ -2450,7 +2450,7 @@ class DPpassVpnService : VpnService() {
         return prefs.selectedServer?.takeIf { it in present } ?: pinned?.takeIf { it in present }
     }
 
-    private fun cancelRecovery() {
+    private fun cancelRecovery() = synchronized(recoveryLock) {
         recovery?.cancel()
         recovery = null
     }
@@ -2459,7 +2459,7 @@ class DPpassVpnService : VpnService() {
     private fun onNetworkRestored() {
         val core = AppGraph.core(this)
         core.log.info("network_restored")
-        startRecovery(core, null)
+        startRecovery(core, settleOnStart = true)
     }
 
     /**
@@ -2470,76 +2470,27 @@ class DPpassVpnService : VpnService() {
      * сервер, решение за пользователем. VPN не отключается: TUN остаётся (D-111).
      * Пока сеть пропала, попытки не делаются и отказов в журнал здоровья не пишут.
      */
-    private fun startRecovery(core: DPpassCore, first: Diagnostic?) {
-        if (recovery?.isActive == true) return
+    private fun startRecovery(core: DPpassCore, settleOnStart: Boolean) = synchronized(recoveryLock) {
+        if (recovery?.isActive == true) return@synchronized
         recovery = scope.launch {
-            var failure = first
-            var failedAttempts = 0
-            // Сеть вернулась при поднятом туннеле — переподключаемся сразу; после отказа — по паузе.
-            var settle = first == null
-            var waiting = false
-            val current = { NetworkCheck.underlying(this@DPpassVpnService).network?.networkHandle }
-            while (isActive) {
-                val network = probeEpoch.begin(current)
-                if (network == null) {
-                    if (!waiting) core.log.info("recovery_waiting_network")
-                    waiting = true
-                    settle = true
-                    delay(Recovery.NETWORK_POLL_MILLIS)
-                    continue
-                }
-                waiting = false
-                if (!Recovery.waitForAttempt(probeEpoch, network, current, settle, failedAttempts)) {
-                    settle = true
-                    continue
-                }
-                fun sameNetwork() = probeEpoch.status(network, current) == NetworkProbeEpoch.Status.CURRENT
-                if (comparisonOwner != null || viaRelay || xrayTunnel.revoked) return@launch
+            ServiceRecovery(
+                probeEpoch,
+                { NetworkCheck.underlying(this@DPpassVpnService).network?.networkHandle },
+                restarts,
+                { TunnelState.status.value },
+                core.log,
+                clear = { ServerSwitch.clear(this@DPpassVpnService) },
+                offer = { offerChange(core, it) },
+            ) { isLast ->
                 val backend = AppPrefs(this@DPpassVpnService).zapret2Backend
-                if (backend.rooted) return@launch
-                val attempted = restarts.recover(::sameNetwork) { isLast ->
-                    core.log.info("recovery_attempt", "n" to failedAttempts + 1)
-                    restart(backend, isLast)
-                }
-                if (!attempted) {
-                    if (sameNetwork()) return@launch
-                    settle = true
-                    continue
-                }
-                settle = false
-                while (isActive && TunnelState.status.value is TunnelStatus.Connecting) delay(Recovery.STATUS_POLL_MILLIS)
                 currentCoroutineContext().ensureActive()
-                val status = TunnelState.status.value
-                val outcome = Recovery.afterAttempt(
-                    connected = status is TunnelStatus.Connected,
-                    blockedFailure = status is TunnelStatus.Failed && status.trafficBlocked,
-                    networkUp = sameNetwork(),
-                )
-                when (outcome) {
-                    Recovery.AttemptResult.RESTORED -> {
-                        core.log.info("recovery_done", "attempts" to failedAttempts + 1)
-                        ServerSwitch.clear(this@DPpassVpnService)
-                        return@launch
-                    }
-                    // Успех ядра при уже пропавшей сети ещё не означает восстановление (D-113).
-                    Recovery.AttemptResult.WAIT_FOR_NETWORK -> {
-                        settle = true
-                        continue
-                    }
-                    // Остановлено или сервис ушёл (нет TUN) — восстанавливать нечего.
-                    Recovery.AttemptResult.STOP -> return@launch
-                    Recovery.AttemptResult.RETRY -> {
-                        failure = (status as TunnelStatus.Failed).reason
-                        // Потеря сети во время обработки отказа — не ошибка сервера.
-                        if (!sameNetwork()) {
-                            settle = true
-                            continue
-                        }
-                        failedAttempts++
-                        if (failedAttempts == Recovery.NOTIFY_AFTER) offerChange(core, failure)
-                    }
+                if (comparisonOwner != null || viaRelay || !xrayTunnel.canStart || backend.rooted || !isLast()) {
+                    false
+                } else {
+                    restart(backend, isLast)
+                    true
                 }
-            }
+            }.run(settleOnStart)
         }
     }
 

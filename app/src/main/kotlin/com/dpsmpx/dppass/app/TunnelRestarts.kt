@@ -46,6 +46,9 @@ internal class TunnelRestarts(private val lifecycle: Mutex) {
         lifecycle.withLock {
             currentCoroutineContext().ensureActive()
             if (commands.get() != 0 || !ready()) return@withLock false
+            // Чтение системного маршрута в ready может пережить Stop или новую команду.
+            currentCoroutineContext().ensureActive()
+            if (commands.get() != 0) return@withLock false
             restart { commands.get() == 0 }
             true
         }

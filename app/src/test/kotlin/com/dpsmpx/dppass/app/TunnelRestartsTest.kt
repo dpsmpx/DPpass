@@ -3,7 +3,9 @@ package com.dpsmpx.dppass.app
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlin.test.Test
@@ -39,6 +41,19 @@ class TunnelRestartsTest {
         same = false
         lock.unlock()
         assertFalse(recovery.await())
+    }
+
+    @Test
+    fun cancellationDuringNetworkReadPreventsRestart() = runBlocking {
+        val requests = TunnelRestarts(Mutex())
+        var started = false
+        launch {
+            requests.recover({
+                cancel()
+                true
+            }) { started = true }
+        }.join()
+        assertFalse(started)
     }
 
     @Test

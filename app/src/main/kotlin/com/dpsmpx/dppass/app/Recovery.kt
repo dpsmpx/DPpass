@@ -1,7 +1,9 @@
 package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.network.NetworkProbeEpoch
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
 /**
  * Расписание восстановления соединения (D-113): пропала сеть или выбранный
@@ -33,10 +35,21 @@ internal object Recovery {
         current: () -> Long?,
         settle: Boolean,
         failed: Int,
+        pollMillis: Long = Long.MAX_VALUE,
         pause: suspend (Long) -> Unit = { delay(it) },
     ): Boolean {
-        pause(if (settle) SETTLE_MILLIS else delayMillis(failed))
-        return epoch.status(network, current) == NetworkProbeEpoch.Status.CURRENT
+        require(pollMillis > 0)
+        var remaining = if (settle) SETTLE_MILLIS else delayMillis(failed)
+        while (remaining > 0) {
+            val step = minOf(remaining, pollMillis)
+            pause(step)
+            currentCoroutineContext().ensureActive()
+            val status = epoch.status(network, current)
+            currentCoroutineContext().ensureActive()
+            if (status != NetworkProbeEpoch.Status.CURRENT) return false
+            remaining -= step
+        }
+        return true
     }
 
     /** Пауза после возвращения сети: Wi-Fi и мобильная сеть «мигают», переподключаться на первой секунде рано. */
