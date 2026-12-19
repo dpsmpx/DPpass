@@ -47,6 +47,7 @@ android_screens() {
   for sdk in 36 26 29; do
     "${GRADLE[@]}" -Pdppass.robolectric -Pdppass.robolectric.sdk="$sdk" \
       -Pdppass.xray.lib=build/xray/host/libdppassxray.so :app:testDebugUnitTest || return 1
+    "$PY" tools/hostcheck/check_service_paths.py app/build/test-results/testDebugUnitTest || return 1
     if [[ "$(uname -s)" == Linux ]]; then
       bash tools/hostcheck/root_lifecycle.sh verify app/build/test-results/testDebugUnitTest || return 1
     fi

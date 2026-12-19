@@ -14,7 +14,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
@@ -62,11 +61,14 @@ class ConnectionsPathTest {
             act.waitFor(a, c.getString(R.string.local_proxy_offer))
             act.tap(a, c.getString(R.string.local_proxy_offer))
             act.d.waitUntil("режим без VPN включён") { g.core.localProxy.enabled() }
-            val intent = act.d.main { shadowOf(RuntimeEnvironment.getApplication()).nextStartedService }
-            expect(intent?.component?.className == DPpassVpnService::class.java.name) { "сервис не запущен: $intent" }
-            val service = act.d.main { Robolectric.buildService(DPpassVpnService::class.java, intent).create().startCommand(0, 1) }
-            act.d.waitUntil("попытка закончилась", 60_000) { TunnelState.status.value is TunnelStatus.Failed }
-            act.d.main { service.destroy() }
+            val intent = act.awaitTunnelStart()
+            val service = act.d.main { Robolectric.buildService(DPpassVpnService::class.java, intent).create() }
+            try {
+                act.d.main { service.startCommand(0, 1) }
+                act.d.waitUntil("попытка закончилась", 60_000) { TunnelState.status.value is TunnelStatus.Failed }
+            } finally {
+                act.d.main { service.destroy() }
+            }
 
             // Таблица: проба DPpass — своё соединение, через сервер, закончилось.
             act.waitFor(a, c.getString(R.string.conn_entry_on))

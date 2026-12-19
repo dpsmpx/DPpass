@@ -13,7 +13,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
@@ -52,9 +51,7 @@ class LocalProxyPathTest {
             }
             act.tap(a, c.getString(R.string.local_proxy_offer))
             act.d.waitUntil("режим без VPN включён") { core.localProxy.enabled() }
-            val app = RuntimeEnvironment.getApplication()
-            val intent = act.d.main { shadowOf(app).nextStartedService }
-            expect(intent?.component?.className == DPpassVpnService::class.java.name) { "сервис не запущен: $intent" }
+            val intent = act.awaitTunnelStart()
             val asked = act.d.main { shadowOf(a).nextStartedActivityForResult }
             expect(asked == null) { "без VPN снова спросили согласие на VPN: ${asked?.intent} код ${asked?.requestCode}" }
 
