@@ -1,14 +1,17 @@
 """Allow only an RC test build from the exact integration PR tested by Actions."""
+import json
 import os
 import re
 import subprocess
 from pathlib import Path
 
+from android_candidate import load, require, verify_sources
 from github_read import api as read_api
 
 REPO = "dpsmpx/DPpass"
 BRANCH = "integration/dppass-debt-release-20261208"
-REF = "refs/heads/release/dppass-v0.9.2-rc5"
+CANDIDATE = load()
+REF = CANDIDATE.ref
 FULL = ".github/workflows/zapret2-auto-regression.yml"
 REQUIRED = {FULL} | {f".github/workflows/{name}.yml" for name in (
     "android-portable-model", "byedpi-quality", "desktop-subscription", "device-resources",
@@ -19,11 +22,6 @@ JOBS = {"full-hostcheck", "go-regression", "portable-windows", "v2fly-android-ca
 
 def api(path):
     return read_api(f"repos/{REPO}/{path}")
-
-
-def require(condition, reason):
-    if not condition:
-        raise ValueError(reason)
 
 
 def verify(sha, tree, fetch=api):
@@ -58,9 +56,7 @@ def verify(sha, tree, fetch=api):
 
 def verify_version(ref, gradle):
     require(ref == REF, "unexpected signing branch")
-    require(re.findall(r'^\s*versionCode\s*=\s*(\d+)\s*$', gradle, re.M) == ["180"] and
-            re.findall(r'^\s*versionName\s*=\s*"([^"]+)"\s*$', gradle, re.M) == ["0.9.2-rc.5"],
-            "unexpected RC5 version")
+    CANDIDATE.verify_gradle(gradle)
 
 
 def clean_checkout(expected, root=Path(".")):
@@ -75,7 +71,7 @@ def clean_checkout(expected, root=Path(".")):
 
 
 def verify_bundle_version(data):
-    require(data == b"180\n0.9.2-rc.5\n", "unexpected RC5 bundle version")
+    require(data == f"{CANDIDATE.code}\n{CANDIDATE.version}\n".encode(), "unexpected RC bundle version")
 
 
 if __name__ == "__main__":
@@ -88,7 +84,11 @@ if __name__ == "__main__":
             "unexpected signing source")
     tree = clean_checkout(sha)
     verify_version(os.environ["GITHUB_REF"], Path("app/build.gradle.kts").read_text(encoding="utf-8"))
+    require(verify_sources() == CANDIDATE, "candidate changed")
+    CANDIDATE.verify_creation(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")), sha)
+    CANDIDATE.verify_previous(api)
     if args.bundle:
         verify_bundle_version((args.bundle / "UPDATE_VERSION.txt").read_bytes())
     verify(sha, tree)
-    print(f"Verified RC5 clean source and PR checks for {sha}, tree {tree}")
+    CANDIDATE.verify_head(api, sha)
+    print(f"Verified {CANDIDATE.version} clean source and PR checks for {sha}, tree {tree}")

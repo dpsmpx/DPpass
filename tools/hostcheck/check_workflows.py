@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Проверка согласованных GitHub Actions и границы публикации (D-118, D-122)."""
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,7 +54,7 @@ PUBLISHERS = {
     ),
     "alpine-android.yml": SIGNING_INPUTS + (
         ":app:testDebugUnitTest", "tools/release/check_upgrade_code.py",
-        "tools/release/check_rc_ci.py", "refs/heads/release/dppass-v0.9.2-rc5",
+        "tools/release/check_rc_ci.py", "refs/heads/release/dppass-v0.9.2-rc",
         "tools/release/sign_apks.py", "--pinned-fingerprint", "apksigner",
         "tools/release/prepare_update_asset.py", "tools/device/verify_installed_candidate.py",
         "inputs.publication == 'prerelease'", "--prerelease",
@@ -88,6 +89,9 @@ def main():
         "  unified-android:\n", 1)[1].split("  publish-unified-android:\n", 1)[0]
     if "sed -i" in unified and "gradle-wrapper.properties" in unified:
         raise SystemExit("D-122: unified signing must preserve the tracked Gradle wrapper")
+    sys.path.insert(0, str(ROOT / "tools/release"))
+    from android_candidate import verify_sources
+    verify_sources()
     cursor = 0
     for marker in ("run: python3 tools/release/check_rc_ci.py", ":app:assembleRelease",
                    "run: python3 tools/release/check_rc_ci.py", "python3 tools/release/sign_apks.py",

@@ -8,12 +8,14 @@ import check_rc_ci as ci
 
 class RcTest(unittest.TestCase):
     def test_only_exact_candidate_version_on_its_branch(self):
-        gradle = 'versionCode = 180\nversionName = "0.9.2-rc.5"'
-        ci.verify_version("refs/heads/release/dppass-v0.9.2-rc5", gradle)
-        for ref, source in [(ci.REF, gradle.replace("180", "179")),
-                            (ci.REF, gradle.replace("-rc.5", "")),
+        candidate = ci.CANDIDATE
+        gradle = f'versionCode = {candidate.code}\nversionName = "{candidate.version}"'
+        ci.verify_version(candidate.ref, gradle)
+        for ref, source in [(ci.REF, gradle.replace(str(candidate.code), str(candidate.code - 1))),
+                            (ci.REF, gradle.replace(candidate.version, "0.9.2")),
                             (ci.REF, gradle + "\nversionCode = 181"),
-                            ("refs/heads/release/dppass-v0.9.2-rc4", gradle),
+                            (ci.REF, gradle + "\nversionName = other"),
+                            ("refs/heads/release/dppass-v0.9.2-rc5", gradle),
                             ("refs/heads/main", gradle)]:
             with self.assertRaises(ValueError):
                 ci.verify_version(ref, source)
@@ -150,8 +152,10 @@ class CleanCheckoutTest(unittest.TestCase):
                 ci.clean_checkout(value, self.root)
 
     def test_bundle_exact_version(self):
-        ci.verify_bundle_version(b"180\n0.9.2-rc.5\n")
-        for value in (b"179\n0.9.2-rc.5\n", b"180\n0.9.2-rc.4\n", b"180\n0.9.2\n",
-                      b"180\n0.9.2-rc.5\nextra\n", b""):
+        candidate = ci.CANDIDATE
+        valid = f"{candidate.code}\n{candidate.version}\n".encode()
+        ci.verify_bundle_version(valid)
+        for value in (b"180\n0.9.2-rc.5\n", b"181\n0.9.2-rc.4\n", b"181\n0.9.2\n",
+                      valid + b"extra\n", valid.rstrip(), b""):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 ci.verify_bundle_version(value)

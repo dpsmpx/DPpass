@@ -33,6 +33,7 @@ on:
       - 'tools/device/test_summarize_server_auto.py'
       - 'tools/ci/*gradle-resolution-retry.sh'
       - 'tools/release/check_rc_ci.py'
+      - 'tools/release/android_candidate.*'
       - 'tools/release/tests/**'
       - 'tools/dpverify.toml'
       - 'tools/hostcheck/check_build_telemetry.py'
