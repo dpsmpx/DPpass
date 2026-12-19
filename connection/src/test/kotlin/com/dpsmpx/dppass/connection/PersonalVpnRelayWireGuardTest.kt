@@ -100,21 +100,34 @@ class PersonalVpnRelayWireGuardTest {
                         ss.connect(loop, sp)
                         adapter(cs, p.clientCapability, clientTransport).use { ca ->
                             adapter(ss, p.serverCapability, serverTransport).use { sa ->
-                                child.outputStream.bufferedWriter().use {
-                                    it.write("${cs.localPort} ${ss.localPort}\n")
-                                    it.flush()
-                                }
-                                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(40)
+                                val payload = reader.submit(
+                                    Callable {
+                                        val lines = mutableListOf<String>()
+                                        while (true) {
+                                            val line = assertNotNull(output.readLine(), "missing PAYLOAD_OK")
+                                            if (line == "PAYLOAD_OK") break
+                                            lines.add(line)
+                                        }
+                                        lines
+                                    },
+                                )
                                 var forwarded = 0
-                                while (child.isAlive && System.nanoTime() < deadline) {
-                                    for (result in listOf(ca.upload(), sa.download(), sa.upload(), ca.download())) {
-                                        assertTrue(result in setOf(Result.FORWARDED, Result.IDLE, Result.DROPPED))
-                                        if (result == Result.FORWARDED) forwarded++
+                                child.outputStream.bufferedWriter().use { control ->
+                                    control.write("${cs.localPort} ${ss.localPort}\n")
+                                    control.flush()
+                                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(40)
+                                    while (!payload.isDone && child.isAlive && System.nanoTime() < deadline) {
+                                        for ((index, result) in listOf(ca.upload(), sa.download(), sa.upload(), ca.download()).withIndex()) {
+                                            assertTrue(result in setOf(Result.FORWARDED, Result.IDLE, Result.DROPPED), "relay step $index: $result")
+                                            if (result == Result.FORWARDED) forwarded++
+                                        }
                                     }
+                                    assertTrue(payload.isDone && child.isAlive, "missing relay payload acknowledgement")
+                                    control.write("STOP\n")
                                 }
                                 assertTrue(child.waitFor(1, TimeUnit.SECONDS), "native relay fixture timed out")
                                 assertEquals(0, child.exitValue())
-                                assertTrue(output.readLines().contains("PAYLOAD_OK"))
+                                payload.get(1, TimeUnit.SECONDS)
                                 assertTrue(forwarded >= 4, "relay did not carry both directions")
                                 if (tls != null) assertTrue(tls.acceptedRequests.get() >= forwarded + 2)
                                 assertTrue(relay.revoke(p.pair))

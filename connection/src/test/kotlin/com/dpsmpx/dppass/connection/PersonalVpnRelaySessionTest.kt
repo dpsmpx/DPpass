@@ -427,4 +427,90 @@ class PersonalVpnRelaySessionTest {
             }
         }
     }
+
+    @Test
+    fun lostGenerationBetweenBatchDeliveriesStopsRemainingPackets() = interruptBatch(false)
+
+    @Test
+    fun cancelledWorkerBetweenBatchDeliveriesStopsRemainingPackets() = interruptBatch(true)
+
+    private fun interruptBatch(cancel: Boolean) {
+        val current = AtomicBoolean(true)
+        val socket = object : DatagramSocket(InetSocketAddress(loop, 0)) {
+            var sends = 0
+            override fun send(packet: DatagramPacket) {
+                super.send(packet)
+                sends++
+                current.set(false)
+            }
+        }
+        socket.use {
+            udp().use { peer ->
+                connect(peer, socket)
+                val transport = object : PersonalVpnRelaySession.Transport {
+                    override val batching = true
+                    override fun attach() = true
+                    override fun exchange(kind: Kind, payload: ByteArray): PersonalVpnRelayFrames.Frame {
+                        assertEquals(Kind.BATCH, kind)
+                        val reply = PersonalVpnRelayBatch.Reply(0, 0, List(4) { ByteArray(64) })
+                        return frame(Kind.BATCH_RESULT, PersonalVpnRelayBatch.reply(reply))
+                    }
+                }
+                val session = assertNotNull(
+                    PersonalVpnRelaySession.startAttached(socket, transport, { cancel || current.get() }) {
+                        if (cancel && !current.get()) throw CancellationException()
+                    },
+                )
+                if (cancel) {
+                    assertFailsWith<CancellationException> { session.step() }
+                } else {
+                    assertEquals(1, session.step().receivedPackets)
+                }
+                assertEquals(State.STALE, session.state)
+                assertEquals(1, socket.sends)
+                assertTrue(socket.isClosed)
+                current.set(true)
+                assertEquals(State.STALE, session.step().state)
+                assertEquals(Cleanup.ALREADY_CLOSED, session.stop())
+            }
+        }
+    }
+
+    @Test
+    fun nativeTransportErrorClosesSessionAndIsRethrown() {
+        udp().use { peer ->
+            udp().use { socket ->
+                connect(peer, socket)
+                val transport = Fake { _, _ -> throw UnsatisfiedLinkError() }
+                val session = assertNotNull(PersonalVpnRelaySession.start(socket, transport) { true })
+                assertFailsWith<UnsatisfiedLinkError> { session.step() }
+                assertEquals(State.FAILED, session.state)
+                assertTrue(socket.isClosed)
+                assertEquals(Cleanup.ALREADY_CLOSED, session.stop())
+                assertEquals(listOf(Kind.RECEIVE), transport.operations)
+            }
+        }
+    }
+
+    @Test
+    fun nativeOwnershipErrorRetiresSessionWithoutReportingTransportFailure() {
+        udp().use { peer ->
+            udp().use { socket ->
+                connect(peer, socket)
+                var broken = false
+                val transport = Fake { _, _ -> broken = true; frame(Kind.DATAGRAM, ByteArray(64)) }
+                val session = assertNotNull(
+                    PersonalVpnRelaySession.start(socket, transport) {
+                        if (broken) throw UnsatisfiedLinkError()
+                        true
+                    },
+                )
+                assertFailsWith<UnsatisfiedLinkError> { session.step() }
+                assertEquals(State.STALE, session.state)
+                assertTrue(socket.isClosed)
+                broken = false
+                assertFalse(session.runtimeCurrent())
+            }
+        }
+    }
 }

@@ -24,34 +24,33 @@ class PersonalVpnRelayPortHandoff private constructor(
     private var taken = false
     private var closed = false
 
+    private inline fun <T> guarded(action: () -> T): T = try {
+        action()
+    } catch (failure: LinkageError) {
+        close()
+        throw failure
+    } catch (failure: RuntimeException) {
+        close()
+        throw failure
+    }
+
     // Observation of lost ownership is irreversible for this reservation.
     // The caller must create a new handoff for a new network generation.
-    private fun admitted(): Boolean {
-        if (closed) return false
-        return try {
-            if (!current()) close()
-            !closed
-        } catch (failure: RuntimeException) {
-            close()
-            throw failure
-        }
+    private fun admitted(): Boolean = guarded {
+        if (!closed && !current()) close()
+        !closed
     }
 
-    @Synchronized override fun protect(socketFd: Int): Boolean {
+    @Synchronized override fun protect(socketFd: Int): Boolean = guarded {
         if (!admitted()) return false
-        return try {
-            val protected = protection.protect(socketFd)
-            admitted() && protected
-        } catch (failure: RuntimeException) {
-            close()
-            throw failure
-        }
+        val protected = protection.protect(socketFd)
+        admitted() && protected
     }
 
-    @Synchronized override fun relaySocketBound(sourcePort: Int): Boolean {
+    @Synchronized override fun relaySocketBound(sourcePort: Int): Boolean = guarded {
         if (closed || bound || sourcePort !in 1024..65535 || sourcePort == relayPort) return false
         if (!admitted() || bound) return false
-        return try {
+        try {
             socket.connect(InetSocketAddress(LOOP, sourcePort))
             if (!socket.isConnected || !admitted() || socket.isClosed) {
                 close()
@@ -63,9 +62,6 @@ class PersonalVpnRelayPortHandoff private constructor(
         } catch (_: SocketException) {
             close()
             false
-        } catch (failure: RuntimeException) {
-            close()
-            throw failure
         }
     }
 

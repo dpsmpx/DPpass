@@ -457,4 +457,32 @@ class PersonalVpnRelayRuntimeOwnerTest {
             assertEquals(0, transport.detaches.get())
         }
     }
+
+    @Test
+    fun failedNativeCallbackReleasesReservedPortAndRetiresAttempt() = runBlocking {
+        for (duringProtection in listOf(false, true)) {
+            var broken = false
+            val transport = CleanupTransport { error("stale exchange") }
+            val protection = SocketProtector { throw UnsatisfiedLinkError() }
+            val owner = assertNotNull(
+                PersonalVpnRelayRuntimeOwner.create(transport, protection) {
+                    if (broken && !duringProtection) throw UnsatisfiedLinkError()
+                    true
+                },
+            )
+            owner.use {
+                broken = true
+                assertFailsWith<UnsatisfiedLinkError> { owner.protect(7) }
+                broken = false
+                assertFalse(owner.current())
+                assertFalse(owner.claimRuntime())
+                val loop = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+                DatagramSocket(InetSocketAddress(loop, owner.relayPort)).use {
+                    assertEquals(owner.relayPort, it.localPort)
+                }
+                assertEquals(PersonalVpnRelaySession.Cleanup.UNCONFIRMED, owner.pump())
+                assertEquals(0, transport.detaches.get())
+            }
+        }
+    }
 }

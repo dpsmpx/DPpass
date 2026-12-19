@@ -213,23 +213,35 @@ class RelayTlsServerTest {
                             client.use {
                                 val server = assertNotNull(PersonalVpnServerRelay.open(sp, transport(pair.serverCapability)) { true })
                                 server.use {
-                                    child.outputStream.bufferedWriter().use {
-                                        it.write("${client.localPort} ${server.localPort}\n")
-                                        it.flush()
-                                    }
-                                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(40)
+                                    val payload = reader.submit(
+                                        Callable {
+                                            val lines = mutableListOf<String>()
+                                            while (true) {
+                                                val line = assertNotNull(output.readLine(), "missing PAYLOAD_OK")
+                                                if (line == "PAYLOAD_OK") break
+                                                lines.add(line)
+                                            }
+                                            lines
+                                        },
+                                    )
                                     var forwarded = 0
-                                    while (child.isAlive && System.nanoTime() < deadline) {
-                                        for (session in listOf(client, server)) {
-                                            val step = session.step()
-                                            forwarded += step.sentPackets + step.receivedPackets
-                                            if (child.isAlive) assertEquals(PersonalVpnRelaySession.State.ACTIVE, step.state)
+                                    child.outputStream.bufferedWriter().use { control ->
+                                        control.write("${client.localPort} ${server.localPort}\n")
+                                        control.flush()
+                                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(40)
+                                        while (!payload.isDone && child.isAlive && System.nanoTime() < deadline) {
+                                            for (session in listOf(client, server)) {
+                                                val step = session.step()
+                                                forwarded += step.sentPackets + step.receivedPackets
+                                                assertEquals(PersonalVpnRelaySession.State.ACTIVE, step.state)
+                                            }
                                         }
+                                        assertTrue(payload.isDone && child.isAlive, "missing relay payload acknowledgement")
+                                        control.write("STOP\n")
                                     }
                                     assertTrue(child.waitFor(1, TimeUnit.SECONDS), "CLI native relay fixture timed out")
                                     assertEquals(0, child.exitValue())
-                                    val lines = output.readLines()
-                                    assertTrue(lines.contains("PAYLOAD_OK"))
+                                    val lines = payload.get(1, TimeUnit.SECONDS)
                                     assertTrue(forwarded >= 4)
                                     val metrics = assertNotNull(
                                         lines.singleOrNull {

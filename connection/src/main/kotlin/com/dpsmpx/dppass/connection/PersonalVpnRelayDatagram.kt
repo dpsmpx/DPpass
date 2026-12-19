@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class PersonalVpnRelayDatagram private constructor(
     private val socket: DatagramSocket,
+    private val canDeliver: () -> Boolean,
     private val exchange: (Kind, ByteArray) -> PersonalVpnRelayFrames.Frame?,
 ) : AutoCloseable {
     enum class Result { FORWARDED, IDLE, DROPPED, FAILED, CLOSED }
@@ -139,6 +140,11 @@ class PersonalVpnRelayDatagram private constructor(
         if (closed.get()) return Result.CLOSED
         if (payload.size !in PersonalVpnRelay.MIN_DATAGRAM_BYTES..PersonalVpnRelay.MAX_DATAGRAM_BYTES) return failed()
         return try {
+            // A batch can outlive its network generation between two sends.
+            if (!canDeliver() || closed.get()) {
+                close()
+                return Result.CLOSED
+            }
             socket.send(DatagramPacket(payload, payload.size, socket.remoteSocketAddress))
             Result.FORWARDED
         } catch (_: IOException) {
@@ -182,12 +188,13 @@ class PersonalVpnRelayDatagram private constructor(
          * exact same explicitly selected address; no learned endpoint.
          */
         internal fun createLocal(
-            socket: DatagramSocket, address: InetAddress,
+            socket: DatagramSocket, address: InetAddress?,
             exchange: (Kind, ByteArray) -> PersonalVpnRelayFrames.Frame?,
+            canDeliver: () -> Boolean = { true },
         ): PersonalVpnRelayDatagram? {
             val remote = socket.remoteSocketAddress as? InetSocketAddress ?: return null
             if (socket.isClosed || !socket.isBound || !socket.isConnected ||
-                socket.localAddress != address || remote.address != address ||
+                socket.localAddress != (address ?: loopback) || remote.address != socket.localAddress ||
                 remote.port !in 1..65535 || socket.localPort !in 1..65535 ||
                 remote.port == socket.localPort
             ) {
@@ -195,7 +202,7 @@ class PersonalVpnRelayDatagram private constructor(
             }
             return try {
                 socket.soTimeout = READ_TIMEOUT_MS
-                PersonalVpnRelayDatagram(socket, exchange)
+                PersonalVpnRelayDatagram(socket, canDeliver, exchange)
             } catch (_: IOException) {
                 null
             }

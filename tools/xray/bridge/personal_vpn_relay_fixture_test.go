@@ -154,4 +154,10 @@ func TestPersonalVpnRelayExternalFixture(t *testing.T) {
     if wireGuardFixtureHandshake(t, s, peer).IsZero() { t.Fatal("no authenticated WireGuard handshake") }
     fmt.Printf("RELAY_METRICS tcp_connect_echo_ms=%d udp_echo_ms=%d dns_ms=%d\n", tcpElapsed.Milliseconds(), udpElapsed.Milliseconds(), time.Since(dnsStarted).Milliseconds())
     fmt.Println("PAYLOAD_OK")
+    // Keep the UDP endpoints alive until the JVM stops pumping datagrams.
+    // The parent and go test both enforce independent deadlines.
+    var ack string
+    if _, err := fmt.Fscan(os.Stdin, &ack); err != nil || ack != "STOP" {
+        t.Fatal("missing relay stop acknowledgement")
+    }
 }

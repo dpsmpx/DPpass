@@ -30,20 +30,25 @@ class PersonalVpnRelayRuntimeOwner private constructor(
     @Volatile private var session: PersonalVpnRelaySession? = null
     override val relayPort: Int get() = handoff.relayPort
 
-    internal fun current(): Boolean {
+    // The handoff can already have transferred its socket to the session.
+    // A throwing native callback must retire both possible owners.
+    private inline fun guarded(action: () -> Boolean): Boolean = try {
+        action()
+    } catch (failure: LinkageError) {
+        close()
+        throw failure
+    } catch (failure: RuntimeException) {
+        close()
+        throw failure
+    }
+
+    internal fun current(): Boolean = guarded {
         if (retired.get() || stopRequested.get()) return false
-        return try {
-            if (!physicalCurrent()) {
-                // A native/health query may see the loss before the pump
-                // starts. Retire the exact reservation immediately.
-                close()
-                false
-            } else {
-                !retired.get() && !stopRequested.get()
-            }
-        } catch (failure: RuntimeException) {
+        if (!physicalCurrent()) {
             close()
-            throw failure
+            false
+        } else {
+            !retired.get() && !stopRequested.get()
         }
     }
     internal fun claimRuntime(): Boolean = current() && claimed.compareAndSet(false, true) && current()
@@ -51,9 +56,9 @@ class PersonalVpnRelayRuntimeOwner private constructor(
 
     /** Local transport liveness only; never a WireGuard authentication proof. */
     fun isReady(): Boolean = ready()
-    override fun protect(socketFd: Int): Boolean = current() && handoff.protect(socketFd) && current()
+    override fun protect(socketFd: Int): Boolean = guarded { current() && handoff.protect(socketFd) && current() }
     override fun relaySocketBound(sourcePort: Int): Boolean =
-        current() && claimed.get() && handoff.relaySocketBound(sourcePort) && current()
+        guarded { current() && claimed.get() && handoff.relaySocketBound(sourcePort) && current() }
 
     /** Single pump, caller-owned scope. Network loss or cancellation retires
      * the local socket; no stale-network DETACH. Explicit requestStop allows

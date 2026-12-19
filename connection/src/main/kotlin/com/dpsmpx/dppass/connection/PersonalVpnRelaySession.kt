@@ -51,6 +51,9 @@ class PersonalVpnRelaySession private constructor(
         if (state != State.ACTIVE) return false
         try {
             if (!live()) invalidate()
+        } catch (failure: LinkageError) {
+            invalidate()
+            throw failure
         } catch (failure: RuntimeException) {
             invalidate()
             throw failure
@@ -84,6 +87,9 @@ class PersonalVpnRelaySession private constructor(
      */
     fun step(): Step = try {
         stepOwned()
+    } catch (failure: LinkageError) {
+        if (invalid.get()) invalidate() else failSession()
+        throw failure
     } catch (failure: RuntimeException) {
         if (failure is CancellationException || invalid.get()) invalidate() else failSession()
         throw failure
@@ -170,6 +176,9 @@ class PersonalVpnRelaySession private constructor(
                 try {
                     if (!current()) invalid.set(true)
                     return !invalid.get()
+                } catch (failure: LinkageError) {
+                    invalid.set(true)
+                    throw failure
                 } catch (failure: RuntimeException) {
                     invalid.set(true)
                     throw failure
@@ -195,13 +204,12 @@ class PersonalVpnRelaySession private constructor(
                     reply.takeIf { stillOwned }
                 }
             }
-            val adapter = (
-                if (localAddress == null) {
-                    PersonalVpnRelayDatagram.create(socket, exchange)
-                } else {
-                    PersonalVpnRelayDatagram.createLocal(socket, localAddress, exchange)
-                }
-                ) ?: return null
+            val adapter = PersonalVpnRelayDatagram.createLocal(socket, localAddress, exchange) {
+                workerCheck()
+                val owned = live()
+                workerCheck()
+                owned
+            } ?: return null
             var retained = false
             try {
                 if (!live() || (attach && !transport.attach()) || !live()) return null
