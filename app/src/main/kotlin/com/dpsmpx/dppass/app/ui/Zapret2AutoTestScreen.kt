@@ -486,17 +486,16 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 // The monotonic window includes all JNI overhead, not just
                 // the configured per-probe socket timeout.
                 val startedAt = SystemClock.elapsedRealtime()
-                val budget = suite.budgetMs + 5000L
                 for (case in suite.cases) {
                     ensureActive()
                     requireDiagnosticSession()
-                    if (SystemClock.elapsedRealtime() - startedAt >= budget - 5000L) {
+                    if (!suite.mayStartProbe(SystemClock.elapsedRealtime() - startedAt)) {
                         interrupted(DptsInterruption.BUDGET_EXPIRED)
                         return@launchDiagnostic
                     }
                     statusText.text = context.getString(R.string.dpts_status_case, case.label)
                     val row = guardedProbe(case.method, case.target, 5000)
-                    if (SystemClock.elapsedRealtime() - startedAt >= budget) {
+                    if (!suite.mayFinishProbe(SystemClock.elapsedRealtime() - startedAt)) {
                         interrupted(DptsInterruption.BUDGET_EXPIRED)
                         return@launchDiagnostic
                     }

@@ -142,12 +142,15 @@ def archive_evidence(path, record):
 
 
 def check_reports(manifest, name, report=None, local_csv=None):
+    text_times, csv_times = [], []
     if report is not None:
-        matched, reason = verify_report(manifest, report, expected_version=name)
+        matched, reason = verify_report(manifest, report, expected_version=name, timings=text_times)
         require(matched, reason)
     if local_csv is not None:
-        matched, reason = verify_csv(manifest, local_csv, expected_version=name)
+        matched, reason = verify_csv(manifest, local_csv, expected_version=name, timings=csv_times)
         require(matched, reason)
+    if report is not None and local_csv is not None:
+        require(text_times == csv_times, "case_timings_mismatch")
 
 
 def verified_bundle(directory, expected_commit, apksigner="apksigner", aapt="aapt",
