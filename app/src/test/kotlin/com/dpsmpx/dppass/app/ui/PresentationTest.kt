@@ -52,6 +52,16 @@ class PresentationTest {
     private val xhttp = profile("e", ProtocolSpec.Vless(Secret("00000000-0000-4000-8000-000000000002")), TransportSpec.XHttp("/x", null, XHttpMode.AUTO), tls)
 
     @Test
+    fun rowsDistinguishVisionFlowsEvenWithIdenticalTransport() {
+        val profiles = com.dpsmpx.dppass.config.VlessFlow.entries.map { flow ->
+            reality.copy(id = ProfileId(flow.wire), protocol = (reality.protocol as ProtocolSpec.Vless).copy(flow = flow))
+        }
+        val rows = ServerList.rows(profiles, { CandidateHealth() }, null, null, 0)
+        assertEquals(listOf("VLESS · REALITY · TCP"), rows.map { it.summary }.distinct())
+        assertEquals(listOf("SERVER_DEPENDENT", "VISION_NO_443", "VISION_ALLOW_443"), rows.map { it.udp.name })
+    }
+
+    @Test
     fun summaryNamesProtocolSecurityAndTransport() {
         assertEquals("VLESS · REALITY · TCP", ServerList.summary(reality))
         assertEquals("Trojan · TLS · WebSocket", ServerList.summary(trojanWs))

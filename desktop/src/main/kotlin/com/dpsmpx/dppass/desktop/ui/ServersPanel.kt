@@ -8,6 +8,8 @@ import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.desktop.DesktopGraph
 import com.dpsmpx.dppass.desktop.DesktopPrefs
 import com.dpsmpx.dppass.desktop.SessionStatus
+import com.dpsmpx.dppass.engine.ProtocolSupportCatalog
+import com.dpsmpx.dppass.engine.XrayUdpMode
 import com.dpsmpx.dppass.network.LatencyResult
 import com.dpsmpx.dppass.network.TcpLatencyProbe
 import kotlinx.coroutines.CoroutineScope
@@ -148,7 +150,15 @@ class ServersPanel(
             }
             else -> p.protocol::class.simpleName ?: "?"
         }
-        return "$protocol · ${p.transport::class.simpleName?.lowercase()} · ${p.security::class.simpleName?.lowercase()}"
+        val udp = when (ProtocolSupportCatalog.xrayUdp(p.protocol)) {
+            XrayUdpMode.SERVER_DEPENDENT -> "UDP зависит от сервера"
+            XrayUdpMode.SOCKS_ASSOCIATE -> "Для UDP нужен SOCKS5 ASSOCIATE"
+            XrayUdpMode.TCP_ONLY -> "Только TCP, без UDP"
+            XrayUdpMode.VISION_NO_443 -> "Vision блокирует UDP/443"
+            XrayUdpMode.VISION_ALLOW_443 -> "Vision разрешает UDP/443 при поддержке сервера"
+            XrayUdpMode.UNAVAILABLE -> "UDP недоступен"
+        }
+        return "$protocol · ${p.transport::class.simpleName?.lowercase()} · ${p.security::class.simpleName?.lowercase()} · $udp"
     }
 
     private inner class Renderer : DefaultListCellRenderer() {

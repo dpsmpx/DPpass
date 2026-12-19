@@ -13,6 +13,8 @@ import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.FailureKind
+import com.dpsmpx.dppass.engine.ProtocolSupportCatalog
+import com.dpsmpx.dppass.engine.XrayUdpMode
 import com.dpsmpx.dppass.network.LatencyResult
 import com.dpsmpx.dppass.subscriptions.RoutingBinding
 import com.dpsmpx.dppass.subscriptions.SubscriptionSource
@@ -33,6 +35,7 @@ data class ServerRow(
     val name: String,
     /** Протокол, защита и транспорт: «VLESS · REALITY · TCP». */
     val summary: String,
+    val udp: XrayUdpMode,
     val health: RowHealth,
     /** Сколько ещё секунд пауза после отказа ([RowHealth.PAUSED]). */
     val pauseSeconds: Long,
@@ -116,6 +119,7 @@ object ServerList {
                 id = p.id,
                 name = p.name,
                 summary = summary(p),
+                udp = ProtocolSupportCatalog.xrayUdp(p.protocol),
                 health = when {
                     paused -> RowHealth.PAUSED
                     h.state == HealthState.HEALTHY -> RowHealth.HEALTHY

@@ -1,6 +1,10 @@
 package com.dpsmpx.dppass.engine
 
+import com.dpsmpx.dppass.config.PlainProxyKind
 import com.dpsmpx.dppass.config.ProtocolKind
+import com.dpsmpx.dppass.config.ProtocolSpec
+import com.dpsmpx.dppass.config.VlessFlow
+import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.xray.XrayBackend
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,5 +45,27 @@ class ProtocolSupportCatalogTest {
             assertEquals(UdpSupport.TCP_ONLY, row(kind).udp)
             assertEquals(setOf(ImportDialect.URI, ImportDialect.DP_PASS, ImportDialect.SING_BOX), row(kind).imports)
         }
+    }
+
+    @Test
+    fun visionOnlyAllowsUdp443WithExplicitFlow() {
+        val id = Secret("00000000-0000-4000-8000-000000000022")
+        fun mode(flow: VlessFlow) = ProtocolSupportCatalog.xrayUdp(ProtocolSpec.Vless(id, flow))
+        assertEquals(XrayUdpMode.SERVER_DEPENDENT, mode(VlessFlow.NONE))
+        assertEquals(XrayUdpMode.VISION_NO_443, mode(VlessFlow.VISION))
+        assertEquals(XrayUdpMode.VISION_ALLOW_443, mode(VlessFlow.VISION_UDP443))
+    }
+
+    @Test
+    fun tcpTransportAloneDoesNotDecideApplicationUdp() {
+        val key = Secret("fixture")
+        for (kind in PlainProxyKind.entries) {
+            val expected = if (kind == PlainProxyKind.SOCKS5) XrayUdpMode.SOCKS_ASSOCIATE else XrayUdpMode.TCP_ONLY
+            assertEquals(expected, ProtocolSupportCatalog.xrayUdp(ProtocolSpec.PlainProxy(kind)))
+        }
+        assertEquals(XrayUdpMode.SOCKS_ASSOCIATE, ProtocolSupportCatalog.xrayUdp(ProtocolSpec.Socks(key, key)))
+        assertEquals(XrayUdpMode.TCP_ONLY, ProtocolSupportCatalog.xrayUdp(ProtocolSpec.HttpsProxy(key, key)))
+        assertEquals(XrayUdpMode.SERVER_DEPENDENT, ProtocolSupportCatalog.xrayUdp(ProtocolSpec.Trojan(key)))
+        assertEquals(XrayUdpMode.SERVER_DEPENDENT, ProtocolSupportCatalog.xrayUdp(ProtocolSpec.Vmess(key)))
     }
 }

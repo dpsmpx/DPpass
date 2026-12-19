@@ -1,6 +1,8 @@
 package com.dpsmpx.dppass.engine
 
 import com.dpsmpx.dppass.config.ProtocolKind
+import com.dpsmpx.dppass.config.ProtocolSpec
+import com.dpsmpx.dppass.config.VlessFlow
 import com.dpsmpx.dppass.engine.xray.XrayBackend
 
 /** B1: возможности реализации, не результат подключения к конкретному серверу. */
@@ -15,6 +17,9 @@ enum class ImportDialect(val label: String) {
 }
 
 enum class UdpSupport { CAPABLE, CONDITIONAL, TCP_ONLY, UNAVAILABLE }
+
+/** Outbound limits of the selected Xray profile, independent of the outer transport. */
+enum class XrayUdpMode { SERVER_DEPENDENT, SOCKS_ASSOCIATE, TCP_ONLY, VISION_NO_443, VISION_ALLOW_443, UNAVAILABLE }
 
 enum class ProtocolAvailability { PARTIAL, UNAVAILABLE }
 
@@ -34,6 +39,27 @@ data class ProtocolSupportRow(
  * Обёртка Base64 не является отдельным протоколом или диалектом.
  */
 object ProtocolSupportCatalog {
+    fun xrayUdp(protocol: ProtocolSpec): XrayUdpMode {
+        val row = rows.singleOrNull { it.kind == protocol.kind } ?: return XrayUdpMode.UNAVAILABLE
+        if (row.availability == ProtocolAvailability.UNAVAILABLE) return XrayUdpMode.UNAVAILABLE
+        return when (row.udp) {
+            UdpSupport.TCP_ONLY -> XrayUdpMode.TCP_ONLY
+            UdpSupport.CAPABLE -> XrayUdpMode.SERVER_DEPENDENT
+            UdpSupport.UNAVAILABLE -> XrayUdpMode.UNAVAILABLE
+            UdpSupport.CONDITIONAL -> when (protocol) {
+                is ProtocolSpec.Vless -> when (protocol.flow) {
+                    VlessFlow.NONE -> XrayUdpMode.SERVER_DEPENDENT
+                    VlessFlow.VISION -> XrayUdpMode.VISION_NO_443
+                    VlessFlow.VISION_UDP443 -> XrayUdpMode.VISION_ALLOW_443
+                }
+                else -> when (protocol.kind) {
+                    ProtocolKind.SOCKS, ProtocolKind.SOCKS5 -> XrayUdpMode.SOCKS_ASSOCIATE
+                    else -> XrayUdpMode.UNAVAILABLE
+                }
+            }
+        }
+    }
+
     private val standard = setOf(ImportDialect.URI, ImportDialect.X_RAY, ImportDialect.SING_BOX, ImportDialect.CLASH, ImportDialect.DP_PASS)
     private val native = setOf(ImportDialect.DP_PASS)
 

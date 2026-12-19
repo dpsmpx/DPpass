@@ -948,7 +948,7 @@
     <string name="dpts_script_renamed">Сохранённый скрипт переименован.</string>
     <string name="dpts_script_saved">Сценарий сохранён локально.</string>
     <string name="dpts_suite_unsupported">Этот встроенный сценарий не поддерживается.</string>
-    <string name="dpts_train_no_run">Сначала полностью выполни прямой DPTS-тест на этой сети.</string>
+    <string name="dpts_train_no_run">Повтори полный тест DPTS в этой сети. Обучение доступно пять минут с начала подготовки DNS.</string>
     <string name="dpts_train_no_evidence">Глобальное обучение не выполнено: нужны три подтверждённых HTML-ответа на каждом из двух IP по одному протоколу при отказе plain.</string>
     <string name="dpts_train_disabled">Обучение отключено в скрипте. Результаты сохранены в диагностическом отчёте.</string>
     <string name="dpts_train_partial">Успех подтверждён только на одном IP. Доказательство сохранено в отчёте, но не применено как глобальная метка обучения.</string>
@@ -1252,6 +1252,12 @@
     <string name="protocol_support_note">Показаны только реализованные подмножества. Сервер, транспорт, TLS, DNS и IPv4/IPv6 могут иметь дополнительные ограничения. Возможность UDP не доказывает работоспособность подключения. Base64 может оборачивать поддерживаемые текстовые форматы.</string>
     <string name="protocol_support_partial">Частичная поддержка</string>
     <string name="protocol_support_unavailable">Не поддерживается</string>
+    <string name="server_udp_dependent">UDP зависит от сервера</string>
+    <string name="server_udp_associate">Для UDP нужен SOCKS5 ASSOCIATE</string>
+    <string name="server_udp_none">Только TCP, без UDP</string>
+    <string name="server_udp_vision">Vision блокирует UDP/443</string>
+    <string name="server_udp_vision_443">Vision разрешает UDP/443 при поддержке сервера</string>
+    <string name="server_udp_unavailable">UDP недоступен</string>
     <string name="protocol_support_udp_capable">Реализован; зависит от сервера</string>
     <string name="protocol_support_udp_conditional">Условно (зависит от профиля и сервера)</string>
     <string name="protocol_support_udp_tcp_only">Нет (только TCP)</string>

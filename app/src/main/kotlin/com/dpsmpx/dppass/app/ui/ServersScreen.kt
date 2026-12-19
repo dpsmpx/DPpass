@@ -149,7 +149,8 @@ class ServersScreen(host: Host) : Screen(host) {
             list.addView(Ui.divider(context, 72))
             list.addView(
                 row(
-                    r.id, r.avatar, Avatar.stripFlag(r.name), r.summary, state(r), r.latency, r.selected, r.connected,
+                    r.id, r.avatar, Avatar.stripFlag(r.name), r.summary + "\n" + context.getString(r.udp.hintResource()),
+                    state(r), r.latency, r.selected, r.connected,
                     favorite = r.id in favorites,
                 ),
             )
@@ -212,7 +213,7 @@ class ServersScreen(host: Host) : Screen(host) {
                 ellipsize = TextUtils.TruncateAt.END
             },
         )
-        texts.addView(Ui.text(context, R.style.Text_DPpass_Caption, summary).apply { maxLines = 2 })
+        texts.addView(Ui.text(context, R.style.Text_DPpass_Caption, summary).apply { maxLines = 4 })
         val chips = Ui.row(context, 6)
         if (connected) chips.addView(Ui.chip(context, context.getString(R.string.server_connected), R.color.primary_container, R.color.on_primary_container))
         if (state != null) chips.addView(Ui.chip(context, state.first, state.second, state.third))

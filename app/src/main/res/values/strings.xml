@@ -919,7 +919,7 @@
     <string name="dpts_script_renamed">Saved script renamed.</string>
     <string name="dpts_script_saved">Script saved locally.</string>
     <string name="dpts_suite_unsupported">This built-in suite is not supported.</string>
-    <string name="dpts_train_no_run">Run a complete direct DPTS matrix first on this network.</string>
+    <string name="dpts_train_no_run">Run a complete DPTS test on this network. Training is available for five minutes from the start of DNS preparation.</string>
     <string name="dpts_train_no_evidence">No global training: three verified HTML replies per IP on at least two IPs with the same HTTP protocol and failed plain baselines are required.</string>
     <string name="dpts_train_disabled">Learning is disabled in this script. The report is diagnostic only.</string>
     <string name="dpts_train_partial">Verified on one IP only. Address-scoped evidence retained in the report, not used as a global training label.</string>
@@ -1223,6 +1223,12 @@
     <string name="protocol_support_note">Implementation and import subsets only. Server, transport, TLS, DNS and IPv4/IPv6 combinations may have additional limits. UDP support is not proof of a working connection. Base64 may wrap supported textual formats.</string>
     <string name="protocol_support_partial">Partial support</string>
     <string name="protocol_support_unavailable">Not supported</string>
+    <string name="server_udp_dependent">UDP depends on server</string>
+    <string name="server_udp_associate">UDP requires SOCKS5 ASSOCIATE</string>
+    <string name="server_udp_none">TCP only, no UDP</string>
+    <string name="server_udp_vision">Vision blocks UDP/443</string>
+    <string name="server_udp_vision_443">Vision permits UDP/443 if supported by server</string>
+    <string name="server_udp_unavailable">UDP unavailable</string>
     <string name="protocol_support_udp_capable">Implemented; server-dependent</string>
     <string name="protocol_support_udp_conditional">Conditional (profile/server dependent)</string>
     <string name="protocol_support_udp_tcp_only">No (TCP only)</string>

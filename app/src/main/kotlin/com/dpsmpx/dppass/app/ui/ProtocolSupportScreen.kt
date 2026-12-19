@@ -6,6 +6,16 @@ import com.dpsmpx.dppass.app.TunnelStatus
 import com.dpsmpx.dppass.engine.ProtocolAvailability
 import com.dpsmpx.dppass.engine.ProtocolSupportCatalog
 import com.dpsmpx.dppass.engine.UdpSupport
+import com.dpsmpx.dppass.engine.XrayUdpMode
+
+internal fun XrayUdpMode.hintResource(): Int = when (this) {
+    XrayUdpMode.SERVER_DEPENDENT -> R.string.server_udp_dependent
+    XrayUdpMode.SOCKS_ASSOCIATE -> R.string.server_udp_associate
+    XrayUdpMode.TCP_ONLY -> R.string.server_udp_none
+    XrayUdpMode.VISION_NO_443 -> R.string.server_udp_vision
+    XrayUdpMode.VISION_ALLOW_443 -> R.string.server_udp_vision_443
+    XrayUdpMode.UNAVAILABLE -> R.string.server_udp_unavailable
+}
 
 /** B1: одинаковая матрица реализации для Android и Desktop. */
 class ProtocolSupportScreen(host: Host) : SubScreen(host, R.string.protocol_support_title) {

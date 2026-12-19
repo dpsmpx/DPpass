@@ -20,6 +20,7 @@ import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.engine.ProtocolSupportCatalog
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -87,7 +88,7 @@ class ConnectScreen(host: Host) : Screen(host) {
         ellipsize = android.text.TextUtils.TruncateAt.END
     }
     private val serverHint = Ui.text(context, R.style.Text_DPpass_Caption).apply {
-        maxLines = 2
+        maxLines = 4
         ellipsize = android.text.TextUtils.TruncateAt.END
     }
     private val serverLatency = LinearLayout(context)
@@ -427,7 +428,9 @@ class ConnectScreen(host: Host) : Screen(host) {
         serverHint.text = if (selectedRelay != null) {
             context.getString(R.string.relays_summary)
         } else {
-            shown?.let(ServerList::summary) ?: context.getString(R.string.server_auto_hint)
+            shown?.let {
+                ServerList.summary(it) + "\n" + context.getString(ProtocolSupportCatalog.xrayUdp(it.protocol).hintResource())
+            } ?: context.getString(R.string.server_auto_hint)
         }
         (relay?.name ?: shown?.name)?.let { serverAvatar.text = Avatar.of(it) }
         serverAvatar.visibility = if (relay != null || shown != null) View.VISIBLE else View.GONE
