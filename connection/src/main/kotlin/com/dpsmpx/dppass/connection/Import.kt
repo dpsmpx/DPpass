@@ -8,7 +8,12 @@ import com.dpsmpx.dppass.core.JsonString
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.subscriptions.FetchPolicy
+import com.dpsmpx.dppass.subscriptions.FilterResult
 import com.dpsmpx.dppass.subscriptions.PayloadDecoder
+import com.dpsmpx.dppass.subscriptions.ProfileCounts
+import com.dpsmpx.dppass.subscriptions.ProfileFilter
+import com.dpsmpx.dppass.subscriptions.previewCounts
 
 /** Что пользователь принёс: буфер обмена, файл, «Поделиться» (D-42). */
 sealed interface ImportKind {
@@ -25,9 +30,10 @@ sealed interface ImportKind {
      * Ссылки, внешние JSON/YAML или их список в base64.
      * [usable] — сколько из [total] рассмотренных записей разобралось;
      * [problems] — почему остальные нет (без значений из ссылок).
+     * [counts] — результат проверки разобранных профилей до активации.
      * При [truncated] полный размер списка неизвестен.
      */
-    data class Links(val usable: Int, val total: Int, val problems: List<Diagnostic>) : ImportKind {
+    data class Links(val usable: Int, val total: Int, val problems: List<Diagnostic>, val counts: ProfileCounts) : ImportKind {
         // The shared decoders emit a pathless skipped warning only when
         // the entry budget stops traversal, not for individual records.
         val truncated: Boolean
@@ -63,7 +69,7 @@ object ImportClassifier {
     /** Больше документ DPpass всё равно не примет (`ConfigLimits.maxBytes`). */
     const val MAX_BYTES: Int = 1 shl 20
 
-    fun classify(text: String): ImportKind {
+    fun classify(text: String, filter: ProfileFilter = ProfileFilter { profiles, _ -> FilterResult(profiles, emptyList()) }): ImportKind {
         val t = text.removePrefix("\uFEFF").trim()
         if (t.isEmpty()) return ImportKind.Empty
         if (t.toByteArray(Charsets.UTF_8).size > MAX_BYTES) {
@@ -116,11 +122,11 @@ object ImportClassifier {
                 if (d.value.profiles.isEmpty() && total == 0) {
                     ImportKind.Unrecognized(problems.firstOrNull())
                 } else {
-                    ImportKind.Links(d.value.profiles.size, total, problems)
+                    ImportKind.Links(d.value.profiles.size, total, problems, d.value.previewCounts(filter))
                 }
             }
         }
     }
 
-    private const val MAX_ENTRIES = 1000
+    private val MAX_ENTRIES = FetchPolicy().maxEntries
 }

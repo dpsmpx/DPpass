@@ -120,7 +120,8 @@
     <string name="import_links_note">Сохраняются зашифрованными на телефоне как «свои серверы» — работают как подписка, только без источника в сети.</string>
     <string name="import_links_add">Добавить и применить</string>
     <string name="import_links_limited_summary">Записей разобрано: %1$d; рассмотрено: %2$d.</string>
-    <string name="import_links_skipped_count">Пропущено среди рассмотренных записей: %1$d.</string>
+    <string name="import_links_skipped_count">Не удалось разобрать записей: %1$d.</string>
+    <string name="import_links_checked">Подходят для импорта %1$d. Ошибок в профилях %2$d, повторов %3$d, сверх лимита профилей %4$d, без поддержки ядра %5$d.</string>
     <string name="import_links_limit_note">Достигнут лимит записей. Остальные не проверялись.</string>
     <string name="import_no_usable">В ссылках нет пригодных серверов</string>
     <string name="own_servers_default_name">Мои серверы</string>

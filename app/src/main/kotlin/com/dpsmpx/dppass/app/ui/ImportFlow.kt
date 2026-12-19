@@ -68,7 +68,8 @@ internal object ImportFlow {
     /** Распознать и спросить. */
     fun handle(host: Host, text: String) {
         val c = host.activity
-        if (host.graph == null) {
+        val graph = host.graph
+        if (graph == null) {
             host.toast(c.getString(R.string.not_ready))
             return
         }
@@ -90,7 +91,7 @@ internal object ImportFlow {
             return
         }
         host.scope.launch {
-            when (val kind = withContext(Dispatchers.Default) { ImportClassifier.classify(text) }) {
+            when (val kind = withContext(Dispatchers.Default) { ImportClassifier.classify(text, graph.core.profileFilter()) }) {
                 ImportKind.Empty -> host.toast(c.getString(R.string.clipboard_empty))
                 ImportKind.OwnDocument -> confirmDocument(host, text)
                 is ImportKind.SubscriptionUrl -> addSubscription(host, kind.url)
@@ -223,6 +224,14 @@ internal object ImportFlow {
 
     private fun confirmLinks(host: Host, text: String, kind: ImportKind.Links) {
         val c = host.activity
+        val counts = kind.counts
+        val checked = c.getString(
+            R.string.import_links_checked, counts.eligible, counts.invalid, counts.duplicates, counts.overLimit, counts.unsupported,
+        )
+        if (kind.usable > 0 && counts.eligible == 0) {
+            host.problem(c.getString(R.string.import_no_usable), Diagnostic.error(DiagCode.SUBSCRIPTION_NO_USABLE_SERVERS, checked))
+            return
+        }
         if (kind.usable == 0) {
             val first = kind.problems.firstOrNull()
                 ?: Diagnostic.error(DiagCode.SUBSCRIPTION_NO_USABLE_SERVERS, c.getString(R.string.import_no_usable))
@@ -238,6 +247,7 @@ internal object ImportFlow {
                 c.resources.getQuantityString(R.plurals.import_links_summary, kind.total, kind.usable, kind.total)
             }
             addView(Ui.text(c, R.style.Text_DPpass_Body, summary))
+            if (kind.usable != counts.eligible) addView(Ui.text(c, R.style.Text_DPpass_Secondary, checked))
             if (kind.skipped > 0) {
                 addView(Ui.text(c, R.style.Text_DPpass_Caption, c.getString(R.string.import_links_skipped_count, kind.skipped)))
             }

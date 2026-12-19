@@ -208,6 +208,68 @@ object PayloadDecoder {
     }
 }
 
+/** Safe to display before confirmation. No profile names, endpoints or diagnostics. */
+data class ProfileCounts(val eligible: Int, val invalid: Int, val duplicates: Int, val overLimit: Int, val unsupported: Int)
+
+internal class ProfileSelection(
+    val counts: ProfileCounts,
+    val result: FilterResult,
+    val notes: List<Diagnostic>,
+)
+
+/** Expose only totals, never the profile credentials or diagnostics containing names. */
+fun DecodedPayload.previewCounts(filter: ProfileFilter): ProfileCounts = selectProfiles(filter).counts
+
+/** Shared by manual preview and updates. Preserve source paths and validation order. */
+internal fun DecodedPayload.selectProfiles(filter: ProfileFilter, checkActive: () -> Unit = {}): ProfileSelection {
+    val notes = mutableListOf<Diagnostic>()
+    var invalid = 0
+    var duplicates = 0
+    var overLimit = 0
+    val valid = mutableListOf<ServerProfile>()
+    val validPaths = mutableListOf<String>()
+    val seen = HashMap<ProfileId, ServerProfile>()
+    val limit = ConfigLimits().maxProfiles
+    for ((i, p) in profiles.withIndex()) {
+        checkActive()
+        val at = paths[i]
+        val problems = ConfigValidator.validateProfile(p, at)
+        val first = seen[p.id]
+        when {
+            problems.any { it.isError } -> {
+                invalid++
+                notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "сервер «${p.name}» пропущен: не прошёл проверку", at)
+                    .copy(causes = problems)
+            }
+            // id ссылки — от всего, кроме имени: тот же id — тот же сервер с теми же
+            // настройками. Второй такой профиль сделал бы конфигурацию нечитаемой (ID_DUPLICATE).
+            first != null -> {
+                duplicates++
+                notes += Diagnostic.warning(
+                    DiagCode.SUBSCRIPTION_ENTRY_SKIPPED,
+                    "сервер «${p.name}» пропущен: та же запись, что «${first.name}», отличается только именем",
+                    at,
+                )
+            }
+            // Больше профилей, чем принимает документ, — конфигурация не прочиталась бы.
+            valid.size >= limit -> {
+                overLimit++
+                notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "сервер «${p.name}» пропущен: серверов больше $limit", at)
+            }
+            else -> {
+                valid += p
+                validPaths += at
+                seen[p.id] = p
+            }
+        }
+    }
+    checkActive()
+    val filtered = filter.filter(valid, validPaths)
+    checkActive()
+    val counts = ProfileCounts(filtered.usable.size, invalid, duplicates, overLimit, valid.size - filtered.usable.size)
+    return ProfileSelection(counts, filtered, notes + filtered.notes)
+}
+
 /**
  * Готовый к активации результат обновления подписки. Сама активация
  * (компиляция, проверка ядром, проверка здоровья, замена) — в
@@ -335,41 +397,9 @@ class SubscriptionUpdater(
             }
         }
 
-        val valid = mutableListOf<ServerProfile>()
-        val validPaths = mutableListOf<String>()
-        val seen = HashMap<ProfileId, ServerProfile>()
-        val limit = ConfigLimits().maxProfiles
-        for ((i, p) in decoded.profiles.withIndex()) {
-            context.ensureActive()
-            val at = decoded.paths[i]
-            val problems = ConfigValidator.validateProfile(p, at)
-            val first = seen[p.id]
-            when {
-                problems.any { it.isError } ->
-                    notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "сервер «${p.name}» пропущен: не прошёл проверку", at)
-                        .copy(causes = problems)
-                // id ссылки — от всего, кроме имени: тот же id — тот же сервер с теми же
-                // настройками. Второй такой профиль сделал бы конфигурацию нечитаемой (ID_DUPLICATE).
-                first != null ->
-                    notes += Diagnostic.warning(
-                        DiagCode.SUBSCRIPTION_ENTRY_SKIPPED,
-                        "сервер «${p.name}» пропущен: та же запись, что «${first.name}», отличается только именем",
-                        at,
-                    )
-                // Больше профилей, чем принимает документ, — конфигурация не прочиталась бы.
-                valid.size >= limit ->
-                    notes += Diagnostic.warning(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "сервер «${p.name}» пропущен: серверов больше $limit", at)
-                else -> {
-                    valid += p
-                    validPaths += at
-                    seen[p.id] = p
-                }
-            }
-        }
-        context.ensureActive()
-        val filtered = filter.filter(valid, validPaths)
-        context.ensureActive()
-        notes += filtered.notes
+        val selection = decoded.selectProfiles(filter) { context.ensureActive() }
+        val filtered = selection.result
+        notes += selection.notes
         if (filtered.usable.isEmpty()) {
             return fail(Diagnostic.error(DiagCode.SUBSCRIPTION_NO_USABLE_SERVERS, "в подписке нет ни одного пригодного сервера"), checksum)
         }

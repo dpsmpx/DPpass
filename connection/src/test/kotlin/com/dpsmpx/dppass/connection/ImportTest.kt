@@ -1,6 +1,18 @@
 package com.dpsmpx.dppass.connection
 
+import com.dpsmpx.dppass.config.ProtocolKind
+import com.dpsmpx.dppass.core.ManualClock
+import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Secret
+import com.dpsmpx.dppass.engine.xray.XrayBackend
+import com.dpsmpx.dppass.subscriptions.InlineSubscriptionFetcher
+import com.dpsmpx.dppass.subscriptions.ProfileCounts
+import com.dpsmpx.dppass.subscriptions.Subscription
+import com.dpsmpx.dppass.subscriptions.SubscriptionSource
+import com.dpsmpx.dppass.subscriptions.SubscriptionUpdater
+import com.dpsmpx.dppass.subscriptions.UpdateResult
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.Base64
 import kotlin.test.Test
@@ -146,6 +158,101 @@ class ImportClassifierTest {
         assertTrue(preview.truncated)
         assertEquals(preview.total - preview.usable, preview.skipped)
         assertEquals(preview, ImportClassifier.classify(Base64.getEncoder().encodeToString(raw.toByteArray())))
+    }
+
+    @Test
+    fun manualPreviewAndOfflineUpdateAgreeAcrossFormats() = runBlocking {
+        val link = "trojan://synthetic-password@example.test:443"
+        val json = """{"type":"trojan","server":"example.test","server_port":443,"password":"synthetic-password","tls":{"enabled":true}}"""
+        val proxy = "type: trojan, server: example.test, port: 443, password: synthetic-password"
+        val forms = listOf(
+            "$link#private-label\n$link#second-label\ntuic://invalid",
+            """{"outbounds":[$json,$json,{"type":"tuic"}]}""",
+            "proxies:\n  - {name: private-label, $proxy}\n  - {name: second-label, $proxy}\n  - {type: tuic}",
+        )
+        val clock = ManualClock(1000)
+        val updater = SubscriptionUpdater(InlineSubscriptionFetcher(clock), clock, "test")
+        val filter = EngineProfileFilter(XrayBackend.CAPABILITIES)
+        for (raw in forms) {
+            for (text in listOf(raw, Base64.getEncoder().encodeToString(raw.toByteArray()))) {
+                val preview = assertIs<ImportKind.Links>(ImportClassifier.classify(text, filter))
+                assertEquals(2 to 3, preview.usable to preview.total)
+                assertEquals(ProfileCounts(1, 0, 1, 0, 0), preview.counts)
+                assertFalse("private-label" in preview.toString() || "synthetic-password" in preview.toString())
+                val sub = Subscription(SubscriptionId("in"), "test", SubscriptionSource.Inline(Secret(text)))
+                val update = assertIs<UpdateResult.Ready>(updater.update(sub, filter))
+                assertEquals(preview.counts.eligible, update.candidate.revision.profileCount)
+                assertEquals(2, update.diagnostics.count { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED })
+            }
+        }
+    }
+
+    @Test
+    fun previewsMatchOfflinePanelAndFileFixtures() = runBlocking {
+        val key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+        val wg = """
+            [Interface]
+            PrivateKey = $key
+            Address = 10.8.0.2/32
+            [Peer]
+            PublicKey = $key
+            AllowedIPs = 0.0.0.0/0
+            Endpoint = example.com:51820
+        """.trimIndent()
+        val xray = """
+            {"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"192.0.2.11","port":443,"password":"test-password-1"}]},
+            "streamSettings":{"network":"grpc","security":"tls","tlsSettings":{"serverName":"example.com"},"grpcSettings":{"serviceName":"svc"}}}]}
+        """.trimIndent()
+        val sip = """
+            {"version":1,"servers":[{"id":"00000000-0000-4000-8000-000000000001","remarks":"Test 1","server":"2001:db8::5",
+            "server_port":8388,"method":"aes-128-gcm","password":"test:pass@word%"}]}
+        """.trimIndent()
+        val clock = ManualClock(1000)
+        val updater = SubscriptionUpdater(InlineSubscriptionFetcher(clock), clock, "test")
+        val filter = EngineProfileFilter(XrayBackend.CAPABILITIES)
+        fun check(text: String, expected: Int, label: String): Subscription {
+            val kind = assertIs<ImportKind.Links>(ImportClassifier.classify(text, filter), label)
+            assertEquals(expected, kind.counts.eligible, label)
+            assertFalse(key in kind.toString())
+            return Subscription(SubscriptionId("in"), "test", SubscriptionSource.Inline(Secret(text)))
+        }
+        for ((format, text) in mapOf("wg" to wg, "xray" to xray, "sip" to sip)) {
+            val plain = assertIs<UpdateResult.Ready>(updater.update(check(text, 1, format), filter))
+            val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(text.toByteArray())
+            val wrapped = assertIs<UpdateResult.Ready>(updater.update(check(encoded, 1, "base64url"), filter))
+            assertEquals(plain.candidate.profiles, wrapped.candidate.profiles)
+        }
+        for ((label, count) in mapOf(
+            "remnawave-links" to 10, "remnawave-duplicate-names" to 2, "remnawave-format-v2" to 3,
+            "remnawave-fm-vless" to 1, "remnawave-fm-debug" to 2, "remnawave-fm-finalmask" to 1,
+            "links-invalid-names" to 1, "links-invalid-paths" to 1,
+        )) {
+            val sub = check(doc("subscriptions/$label.txt"), count, label)
+            val actual = assertIs<UpdateResult.Ready>(updater.update(sub, filter), label)
+            assertEquals(count, actual.candidate.profiles.size, label)
+        }
+    }
+
+    @Test
+    fun previewSeparatesInvalidDuplicatesAndEngineExclusions() {
+        val link = "trojan://synthetic-password@198.51.100.1:443"
+        val raw = "$link#private-label\n$link#second-label\n$link?sni=bad%20name.example.org#bad"
+        val caps = XrayBackend.CAPABILITIES.copy(protocols = setOf(ProtocolKind.VLESS))
+        val preview = assertIs<ImportKind.Links>(ImportClassifier.classify(raw, EngineProfileFilter(caps)))
+        assertEquals(ProfileCounts(0, 1, 1, 0, 1), preview.counts)
+        assertFalse(preview.truncated)
+        assertFalse("private-label" in preview.toString() || "synthetic-password" in preview.toString())
+    }
+
+    @Test
+    fun profileLimitIsSeparateFromEntryBudget() {
+        fun links(n: Int) = (1..n).joinToString("\n") { "trojan://synthetic-password@example.test:$it#Fixture" }
+        val below = assertIs<ImportKind.Links>(ImportClassifier.classify(links(513)))
+        assertEquals(ProfileCounts(512, 0, 0, 1, 0), below.counts)
+        assertFalse(below.truncated)
+        val above = assertIs<ImportKind.Links>(ImportClassifier.classify(links(1001)))
+        assertEquals(ProfileCounts(512, 0, 0, 488, 0), above.counts)
+        assertTrue(above.truncated)
     }
 
     @Test
