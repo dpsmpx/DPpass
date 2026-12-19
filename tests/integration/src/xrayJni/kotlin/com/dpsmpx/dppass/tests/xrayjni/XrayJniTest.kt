@@ -17,12 +17,14 @@ import com.dpsmpx.dppass.engine.ConnNetwork
 import com.dpsmpx.dppass.engine.ConnState
 import com.dpsmpx.dppass.engine.DesyncTrick
 import com.dpsmpx.dppass.engine.EngineState
+import com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.xray.DnsProbeOutcome
 import com.dpsmpx.dppass.engine.xray.GeoKind
 import com.dpsmpx.dppass.engine.xray.GeoMatchResult
 import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
+import com.dpsmpx.dppass.engine.xray.PersonalVpnIdentity
 import com.dpsmpx.dppass.engine.xray.XrayBackend
 import com.dpsmpx.dppass.engine.xray.XrayCompiler
 import com.dpsmpx.dppass.engine.xray.XrayFailureKind
@@ -225,6 +227,54 @@ class XrayJniTest {
         echo.close()
     }
 
+    @Test
+    fun personalRelayPublishesActualPortAndRejectsThrowingCallback() {
+        val server = assertNotNull(PersonalVpnIdentity.generate().valueOrNull())
+        val loop = java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        for (accept in listOf(true, false)) {
+            DatagramSocket(InetSocketAddress(loop, 0)).use { udp ->
+                val bound = LinkedBlockingQueue<Int>()
+                val owner = object : PersonalVpnRelaySocketProtector {
+                    override val relayPort = udp.localPort
+                    override fun protect(socketFd: Int) = socketFd >= 0
+                    override fun relaySocketBound(sourcePort: Int): Boolean {
+                        bound.add(sourcePort)
+                        if (!accept) error("fixture refuses native port")
+                        return true
+                    }
+                }
+                // Synthetic key material; no actual remote server.
+                val payload = """{
+                    "log":{"loglevel":"none"},"stats":{},
+                    "policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
+                    "outbounds":[{"tag":"proxy","protocol":"wireguard","settings":{
+                        "secretKey":"${shareKey(9)}","address":["10.214.128.2"],
+                        "noKernelTun":true,"mtu":1420,
+                        "peers":[{"publicKey":"${server.publicKey}","endpoint":"127.0.0.1:${udp.localPort}","allowedIPs":["0.0.0.0/0"]}]
+                    }}]
+                }""".encodeToByteArray()
+                assertEquals(XrayResult.Ok, runtime.startPersonalRelay(payload, NO_TUN, 0, owner))
+                try {
+                    val probe = runtime.probeDns("udp://10.214.128.1:53", 1500)
+                    assertTrue(probe.outcome != DnsProbeOutcome.OK)
+                    val port = assertNotNull(bound.poll(3, TimeUnit.SECONDS))
+                    udp.soTimeout = 500
+                    val packet = DatagramPacket(ByteArray(2048), 2048)
+                    if (accept) {
+                        udp.receive(packet)
+                        assertEquals(port, packet.port)
+                        assertTrue(packet.length >= 32)
+                    } else {
+                        kotlin.test.assertFailsWith<SocketTimeoutException> { udp.receive(packet) }
+                    }
+                } finally {
+                    payload.fill(0)
+                    assertEquals(XrayResult.Ok, runtime.stop())
+                }
+            }
+        }
+    }
+
     // ---- учёт соединений (D-106) ----
 
     @Test
@@ -297,24 +347,43 @@ class XrayJniTest {
     // ---- проба здоровья (D-32) ----
 
     @Test
+    fun dnsProbeCannotFollowReplacement() {
+        assertNull(runtime.captureDnsProbe())
+        assertEquals(XrayResult.Ok, runtime.start(config(), NO_TUN, 0, null))
+        val old = assertNotNull(runtime.captureDnsProbe())
+        val invalid = "dns://127.0.0.1"
+        assertEquals(DnsProbeOutcome.CONTRACT, old.ask(invalid, 1000).outcome)
+        assertEquals(XrayResult.Ok, runtime.stop())
+        assertNull(runtime.captureDnsProbe())
+        assertEquals(XrayResult.Ok, runtime.start(config(), NO_TUN, 0, null))
+        assertEquals(DnsProbeOutcome.NOT_RUNNING, old.ask(invalid, 1000).outcome)
+        assertEquals(DnsProbeOutcome.CONTRACT, assertNotNull(runtime.captureDnsProbe()).ask(invalid, 1000).outcome)
+    }
+
+    @Test
     fun dnsProbeGoesThroughProxyAndProtector() {
         assertEquals(DnsProbeOutcome.NOT_RUNNING, runtime.probeDns("udp://127.0.0.1:53", 1000).outcome)
-        val dns = DatagramSocket(0, LOOPBACK)
-        val server = thread(isDaemon = true) {
-            val buf = ByteArray(512)
-            val p = DatagramPacket(buf, buf.size)
-            dns.receive(p)
-            buf[2] = (buf[2].toInt() or 0x80).toByte() // ответ: флаг QR, тот же id и вопрос
-            dns.send(DatagramPacket(buf, p.length, p.socketAddress))
-        }
         val seen = ConcurrentLinkedQueue<Int>()
         assertEquals(XrayResult.Ok, runtime.start(config(), NO_TUN, 0, SocketProtector { fd -> seen += fd; true }))
-        val r = runtime.probeDns("udp://127.0.0.1:${dns.localPort}", 3000)
-        assertEquals(DnsProbeOutcome.OK, r.outcome, "проба: $r ${r.text}")
-        assertTrue(r.receivedBytes > 0, "ответ пришёл через ядро: $r")
-        assertTrue(seen.isNotEmpty(), "сокет пробы прошёл мимо защитника")
-        server.join(1000)
-        dns.close()
+        val probe = assertNotNull(runtime.captureDnsProbe())
+        for (scoped in listOf(false, true)) {
+            seen.clear()
+            val dns = DatagramSocket(0, LOOPBACK)
+            val server = thread(isDaemon = true) {
+                val buf = ByteArray(512)
+                val p = DatagramPacket(buf, buf.size)
+                dns.receive(p)
+                buf[2] = (buf[2].toInt() or 0x80).toByte() // ответ: флаг QR, тот же id и вопрос
+                dns.send(DatagramPacket(buf, p.length, p.socketAddress))
+            }
+            val target = "udp://127.0.0.1:${dns.localPort}"
+            val r = if (scoped) probe.ask(target, 3000) else runtime.probeDns(target, 3000)
+            assertEquals(DnsProbeOutcome.OK, r.outcome, "проба: $r ${r.text}")
+            assertTrue(r.receivedBytes > 0, "ответ пришёл через ядро: $r")
+            assertTrue(seen.isNotEmpty(), "сокет пробы прошёл мимо защитника")
+            server.join(1000)
+            dns.close()
+        }
         assertEquals(DnsProbeOutcome.CONTRACT, runtime.probeDns("dns://127.0.0.1", 1000).outcome)
     }
 

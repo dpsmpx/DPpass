@@ -12,10 +12,13 @@ import kotlinx.coroutines.flow.asStateFlow
 internal object RootHotspotProcessHost {
     private val state = MutableStateFlow(processRootHotspotServiceOwner.snapshot())
     val status: StateFlow<RootHotspotServiceOwner.Snapshot> = state.asStateFlow()
+    fun snapshot() = processRootHotspotServiceOwner.snapshot()
+    fun idleEpoch() = processRootHotspotServiceOwner.idleEpoch()
     val coordinator by lazy {
         RootHotspotServiceCoordinator(
             processRootHotspotServiceOwner,
             RootHotspotServiceCoordinator.processWorker(), { state.value = it },
+            admission = { AppGraph.storageRecovery.acquireRootHotspot(TunnelState.snapshot().status) },
         )
     }
 }

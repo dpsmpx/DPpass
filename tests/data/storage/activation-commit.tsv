@@ -1,0 +1,4 @@
+fault	stored
+drop	old
+fail	old
+fail_after	new

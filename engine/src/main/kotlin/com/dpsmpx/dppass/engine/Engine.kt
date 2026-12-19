@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.engine
 import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.config.ProtocolKind
 import com.dpsmpx.dppass.config.SecurityKind
+import com.dpsmpx.dppass.config.ShadowsocksKeys
 import com.dpsmpx.dppass.config.TransportKind
 import com.dpsmpx.dppass.config.VlessFlow
 import com.dpsmpx.dppass.core.Cidr
@@ -38,6 +39,9 @@ enum class EngineFeature {
 
     /** Ядро различает сеть устройства (условие network в правилах). */
     NETWORK_CONDITION,
+
+    /** Мост может использовать библиотеку Hysteria 2 как исходящий транспорт (D-134). */
+    HYSTERIA2_UPSTREAM,
 }
 
 /**
@@ -80,12 +84,17 @@ class CompiledConfig(
     val profileId: ProfileId,
     private val payload: String,
     val checksum: String,
+    /** Explicitly compiled probe-only alternatives; never part of ordinary routing. */
+    val serviceProbeCandidates: List<CompiledServiceCandidate> = emptyList(),
 ) {
     /** Только для передачи ядру и для тестов компилятора. */
     fun payloadForEngine(): String = payload
 
     override fun toString(): String = "CompiledConfig($backendId $backendVersion, profile=$profileId, sha256=${checksum.take(12)})"
 }
+
+/** Identifies the isolated outbound, not an endpoint or credential. */
+data class CompiledServiceCandidate(val profileId: ProfileId, val tag: String, val checksum: String)
 
 /**
  * Что именно компилировать: какой профиль активен, есть ли TUN,
@@ -108,6 +117,8 @@ data class CompilePlan(
     val local: LocalProxySpec? = null,
     val systemTun: SystemTun? = null,
     val desync: DesyncTrick? = null,
+    /** Explicit opt-in; default compilation never installs alternatives. */
+    val serviceProbeCandidates: List<ProfileId> = emptyList(),
 )
 
 /**
@@ -265,15 +276,7 @@ data class ShareSpec(
         require(endpoints.isNotEmpty()) { "раздача без адресов" }
         require(endpoints.map { it.address }.distinct().size == endpoints.size) { "адрес раздачи повторяется" }
         require(port in MIN_PORT..MAX_PORT) { "порт раздачи вне $MIN_PORT..$MAX_PORT" }
-        require(com.dpsmpx.dppass.config.ShadowsocksKeys.valid(user.reveal())) { "раздача требует нового ключа SS2022; выполните сопряжение заново" }
-        require(
-            (
-                listOf(password) + guests.map {
-                    it.password
-                }
-                ).all { com.dpsmpx.dppass.config.ShadowsocksKeys.valid(it.reveal()) },
-        ) { "ключ клиента SS2022 — 32 байта base64" }
-        require((listOf(password) + guests.map { it.password }).distinct().size == guests.size + 1) { "ключ клиента повторяется" }
+        require(validKeys(user, password, guests.map { it.password })) { "раздача требует разных ключей SS2022 длиной 32 байта" }
         require((listOf(user) + guests.map { it.user }).distinct().size == guests.size + 1) { "логин входа раздачи повторяется" }
     }
 
@@ -308,6 +311,15 @@ data class ShareSpec(
     }
 
     companion object {
+        /** D-217. Разные написания Base64 могут обозначать один и тот же ключ доступа. */
+        fun validKeys(server: Secret, primary: Secret, guests: List<Secret>): Boolean {
+            val seen = HashSet<String>()
+            return (listOf(server, primary) + guests).all { key ->
+                val value = key.reveal()
+                ShadowsocksKeys.valid(value) && seen.add(ShadowsocksKeys.canonical(value))
+            }
+        }
+
         const val MIN_PORT: Int = 1024
         const val MAX_PORT: Int = 65535
 
@@ -345,6 +357,9 @@ interface BackendCompiler {
 
     fun compile(ir: ConfigIr, plan: CompilePlan): Outcome<CompiledConfig>
 
+    /** Select only lazy, supported candidates from the existing eligible plan. */
+    fun eligibleServiceProbeCandidates(ir: ConfigIr, eligible: List<ProfileId>): List<ProfileId> = emptyList()
+
     /** Конфигурация без сервера (D-73); ядро, которое так не умеет, — отказ, а не подмена (D-05). */
     fun compileServerless(plan: ServerlessPlan): Outcome<CompiledConfig> =
         Outcome.failure(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "${capabilities.backendId}: режима без сервера нет")
@@ -357,6 +372,14 @@ interface BackendCompiler {
  */
 fun interface SocketProtector {
     fun protect(socketFd: Int): Boolean
+}
+
+/** Explicit experimental owner, never selected by a subscription.
+ * Callbacks run on native threads: no blocking network I/O or engine reentry.
+ */
+interface PersonalVpnRelaySocketProtector : SocketProtector {
+    val relayPort: Int
+    fun relaySocketBound(sourcePort: Int): Boolean
 }
 
 /**
@@ -470,6 +493,17 @@ interface EngineSession {
     fun stats(): TrafficStats
 
     suspend fun stop()
+}
+
+/** Explicit personal-client start: report exact cleanup ownership even when
+ * native startup is only partially confirmed. Ordinary starts are unchanged. */
+interface PersonalVpnOwnedStarter {
+    suspend fun startPersonal(config: CompiledConfig, tun: TunInput, onOwned: (EngineSession) -> Unit): Outcome<EngineSession>
+}
+
+/** Evidence from the exact personal session, not a generic start error. */
+interface PersonalVpnCleanupEvidence {
+    val requiresProcessRestart: Boolean
 }
 
 /**

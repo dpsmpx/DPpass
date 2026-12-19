@@ -1,19 +1,8 @@
 package com.dpsmpx.dppass.storage
 
-import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
-import java.io.File
-import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.FileAlreadyExistsException
-import java.nio.file.Files
-import java.nio.file.LinkOption
-import java.nio.file.NoSuchFileException
-import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.BasicFileAttributes
 import java.security.SecureRandom
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -35,7 +24,15 @@ interface BlobStore {
 object StorageKeys {
     private val KEY = Regex("""[a-z0-9][a-z0-9._-]{0,63}(/[a-z0-9][a-z0-9._-]{0,63}){0,7}""")
 
-    fun isValid(key: String): Boolean = KEY.matches(key) && ".." !in key
+    // D-204. Префикс архива не занимает два из восьми сегментов исходной записи.
+    private val ARCHIVE = Regex("""^lost/[0-9]{1,19}(?:-[1-9][0-9]{0,3})?/""")
+
+    fun isValid(key: String): Boolean {
+        if (".." in key) return false
+        if (KEY.matches(key)) return true
+        val prefix = ARCHIVE.find(key) ?: return false
+        return KEY.matches(key.substring(prefix.value.length))
+    }
 
     fun check(key: String): Diagnostic? =
         if (isValid(key)) null else Diagnostic.error(DiagCode.STORAGE_KEY_INVALID, "недопустимый ключ хранилища")
@@ -71,145 +68,6 @@ class InMemoryBlobStore : BlobStore {
 }
 
 /**
- * Файлы в каталоге. Атомарность: запись во временный файл, `fsync`,
- * переименование поверх (`ATOMIC_MOVE`). Обрыв посередине оставляет
- * прежний файл нетронутым.
- */
-class FileBlobStore(private val root: File) : BlobStore {
-    private val rootPath = root.toPath().toAbsolutePath().normalize()
-
-    private fun attributes(path: Path): BasicFileAttributes? = try {
-        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-    } catch (_: NoSuchFileException) {
-        null
-    }
-
-    private fun directory(path: Path, create: Boolean): Boolean {
-        val existing = attributes(path)
-        if (existing != null) {
-            if (!existing.isDirectory) throw IOException("ожидался каталог хранилища")
-            return true
-        }
-        if (!create) return false
-        try {
-            if (path == rootPath) Files.createDirectories(path) else Files.createDirectory(path)
-        } catch (_: FileAlreadyExistsException) {
-            // Another writer may have created the same directory.
-        }
-        if (attributes(path)?.isDirectory != true) throw IOException("каталог хранилища не создан")
-        return true
-    }
-
-    private fun target(key: String, create: Boolean): Path? {
-        if (!directory(rootPath, create)) return null
-        var parent = rootPath
-        val parts = key.split('/')
-        for (part in parts.dropLast(1)) {
-            parent = parent.resolve(part)
-            if (!directory(parent, create)) return null
-        }
-        return parent.resolve(parts.last())
-    }
-
-    private fun regular(path: Path): Boolean {
-        val existing = attributes(path) ?: return false
-        if (!existing.isRegularFile) throw IOException("ожидался обычный файл хранилища")
-        return true
-    }
-
-    private inline fun <T> guarded(code: DiagCode, message: String, block: () -> Outcome<T>): Outcome<T> =
-        try { block() } catch (e: IOException) {
-            Outcome.failure(Diagnostic.fromThrowable(code, message, e))
-        } catch (e: SecurityException) {
-            Outcome.failure(Diagnostic.fromThrowable(code, message, e))
-        } catch (e: UnsupportedOperationException) {
-            Outcome.failure(Diagnostic.fromThrowable(code, message, e))
-        }
-
-    override fun read(key: String): Outcome<ByteArray?> {
-        StorageKeys.check(key)?.let { return Outcome.failure(it) }
-        return guarded(DiagCode.STORAGE_READ_FAILED, "не прочитан ключ «$key»") {
-            val path = target(key, false)
-            Outcome.Success(
-                if (path != null && regular(path)) {
-                    Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readBytes() }
-                } else {
-                    null
-                },
-            )
-        }
-    }
-
-    override fun write(key: String, bytes: ByteArray): Outcome<Unit> {
-        StorageKeys.check(key)?.let { return Outcome.failure(it) }
-        return guarded(DiagCode.STORAGE_WRITE_FAILED, "не записан ключ «$key»") {
-            val path = checkNotNull(target(key, true))
-            regular(path) // Reject non-regular existing targets, including dangling links.
-            val temporary = Files.createTempFile(path.parent, ".${path.fileName}.", ".tmp").toFile()
-            try {
-                temporary.outputStream().use { out ->
-                    out.write(bytes)
-                    out.fd.sync()
-                }
-                // Preserve the existing atomic-replacement contract.
-                try {
-                    Files.move(temporary.toPath(), path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                } catch (e: AtomicMoveNotSupportedException) {
-                    return@guarded Outcome.failure(
-                        Diagnostic.fromThrowable(
-                            DiagCode.STORAGE_WRITE_FAILED,
-                            "файловая система не умеет атомарную замену", e,
-                        ),
-                    )
-                }
-                Outcome.Success(Unit)
-            } finally {
-                temporary.delete()
-            }
-        }
-    }
-
-    override fun delete(key: String): Outcome<Unit> {
-        StorageKeys.check(key)?.let { return Outcome.failure(it) }
-        return guarded(DiagCode.STORAGE_WRITE_FAILED, "не удалён ключ «$key»") {
-            val path = target(key, false)
-            if (path != null && regular(path)) Files.deleteIfExists(path)
-            Outcome.Success(Unit)
-        }
-    }
-
-    override fun keys(prefix: String): Outcome<List<String>> =
-        guarded(DiagCode.STORAGE_READ_FAILED, "не прочитан список ключей хранилища") {
-            if (!directory(rootPath, false)) return@guarded Outcome.Success(emptyList())
-            val out = mutableListOf<String>()
-            fun visit(path: Path, relative: String, depth: Int) {
-                if (depth > 8) throw IOException("слишком глубокий каталог хранилища")
-                Files.newDirectoryStream(path).use { entries ->
-                    for (entry in entries) {
-                        val name = entry.fileName.toString()
-                        // Temporary files are not committed blobs.
-                        if (name.startsWith(".")) continue
-                        val key = if (relative.isEmpty()) name else "$relative/$name"
-                        val attr = attributes(entry) ?: throw IOException("запись исчезла при перечислении")
-                        if (!StorageKeys.isValid(key)) throw IOException("недопустимое имя записи хранилища")
-                        when {
-                            attr.isDirectory -> visit(entry, key, depth + 1)
-                            attr.isRegularFile -> if (key.startsWith(prefix)) out += key
-                            else -> throw IOException("необычный файл в хранилище")
-                        }
-                    }
-                }
-            }
-            try {
-                visit(rootPath, "", 0)
-            } catch (e: java.nio.file.DirectoryIteratorException) {
-                throw e.cause ?: IOException("не прочитан каталог", e)
-            }
-            Outcome.Success(out.sorted())
-        }
-}
-
-/**
  * Источник ключа шифрования. На Android — [WrappedKeyProvider] с ключом
  * Keystore (`app/`); в тестах — фиксированный ключ. Отказ — значение
  * (`STORAGE_DATA_KEY_UNAVAILABLE`, `STORAGE_DATA_KEY_LOST`), а не
@@ -233,9 +91,20 @@ class EncryptingBlobStore(
     private val keys: KeyProvider,
     private val random: SecureRandom = SecureRandom(),
 ) : BlobStore {
-    private fun denied(): Outcome.Failure? = (keys as? WrappedKeyProvider)?.accessDenied()
+    private val wrapped = keys as? WrappedKeyProvider
+    private val lock = wrapped?.lock ?: keys
 
-    override fun read(key: String): Outcome<ByteArray?> = synchronized(keys) {
+    private fun denied(): Outcome.Failure? = wrapped?.accessDenied()
+
+    // SecretKeySpec копирует вход. Только WrappedKeyProvider гарантирует
+    // отдельную копию для каждого вызова, чужой буфер не очищаем.
+    private fun cipherKey(dataKey: ByteArray): SecretKeySpec = try {
+        SecretKeySpec(dataKey, "AES")
+    } finally {
+        if (wrapped != null) dataKey.fill(0)
+    }
+
+    override fun read(key: String): Outcome<ByteArray?> = synchronized(lock) {
         denied()?.let { return it }
         val raw = when (val r = inner.read(key)) {
             is Outcome.Failure -> return r
@@ -250,7 +119,7 @@ class EncryptingBlobStore(
         }
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(dataKey, "AES"), GCMParameterSpec(TAG_BYTES * 8, raw, HEADER, NONCE))
+            cipher.init(Cipher.DECRYPT_MODE, cipherKey(dataKey), GCMParameterSpec(TAG_BYTES * 8, raw, HEADER, NONCE))
             cipher.updateAAD(key.toByteArray(Charsets.UTF_8))
             Outcome.Success(cipher.doFinal(raw, HEADER + NONCE, raw.size - HEADER - NONCE))
         } catch (e: AEADBadTagException) {
@@ -260,7 +129,7 @@ class EncryptingBlobStore(
         }
     }
 
-    override fun write(key: String, bytes: ByteArray): Outcome<Unit> = synchronized(keys) {
+    override fun write(key: String, bytes: ByteArray): Outcome<Unit> = synchronized(lock) {
         denied()?.let { return it }
         StorageKeys.check(key)?.let { return Outcome.failure(it) }
         val dataKey = when (val k = keys.key()) {
@@ -270,7 +139,7 @@ class EncryptingBlobStore(
         val nonce = ByteArray(NONCE).also(random::nextBytes)
         val sealed = try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(dataKey, "AES"), GCMParameterSpec(TAG_BYTES * 8, nonce))
+            cipher.init(Cipher.ENCRYPT_MODE, cipherKey(dataKey), GCMParameterSpec(TAG_BYTES * 8, nonce))
             cipher.updateAAD(key.toByteArray(Charsets.UTF_8))
             cipher.doFinal(bytes)
         } catch (e: java.security.GeneralSecurityException) {
@@ -279,9 +148,18 @@ class EncryptingBlobStore(
         return inner.write(key, byteArrayOf(VERSION) + nonce + sealed)
     }
 
-    override fun delete(key: String): Outcome<Unit> = synchronized(keys) { denied() ?: inner.delete(key) }
+    override fun delete(key: String): Outcome<Unit> = synchronized(lock) {
+        denied()?.let { return it }
+        StorageKeys.check(key)?.let { return Outcome.failure(it) }
+        when (val allowed = wrapped?.mayDelete()) {
+            is Outcome.Failure -> return allowed
+            is Outcome.Success -> if (!allowed.value) return Outcome.Success(Unit)
+            null -> Unit
+        }
+        inner.delete(key)
+    }
 
-    override fun keys(prefix: String): Outcome<List<String>> = synchronized(keys) { denied() ?: inner.keys(prefix) }
+    override fun keys(prefix: String): Outcome<List<String>> = synchronized(lock) { denied() ?: inner.keys(prefix) }
 
     private companion object {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
@@ -289,28 +167,5 @@ class EncryptingBlobStore(
         const val HEADER = 1
         const val NONCE = 12
         const val TAG_BYTES = 16
-    }
-}
-
-/**
- * Карантин: неподдержанный или повреждённый документ сохраняется как
- * есть, с причиной, и **не заменяется** конфигурацией по умолчанию
- * (D-06). Пользователь может забрать исходник и разобраться.
- */
-class Quarantine(private val store: BlobStore, private val clock: Clock) {
-    fun keep(kind: String, bytes: ByteArray, reason: Diagnostic): Outcome<String> {
-        val key = "quarantine/$kind-${clock.nowMillis()}"
-        return when (val w = store.write("$key.data", bytes)) {
-            is Outcome.Failure -> w
-            is Outcome.Success -> when (val r = store.write("$key.reason", reason.render().toByteArray(Charsets.UTF_8))) {
-                is Outcome.Failure -> r
-                is Outcome.Success -> Outcome.Success(key)
-            }
-        }
-    }
-
-    fun list(): Outcome<List<String>> = when (val k = store.keys("quarantine/")) {
-        is Outcome.Failure -> k
-        is Outcome.Success -> Outcome.Success(k.value.filter { it.endsWith(".data") }.map { it.removeSuffix(".data") })
     }
 }

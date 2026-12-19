@@ -13,17 +13,13 @@ internal enum class RootDpiExecutor(
     val kind: RootDpiPreflight.Kind,
     val profileId: String = backend.wire,
 ) {
-    SOCKET(Zapret2Backend.ROOT_SOCKET, R.string.local_backend_root_socket, RootDpiPreflight.Kind.SOCKET),
     SOCKET_AUTO(Zapret2Backend.ROOT_SOCKET_AUTO, R.string.local_backend_root_socket_tcp_plan, RootDpiPreflight.Kind.SOCKET),
     PACKET(Zapret2Backend.ROOT_PACKET, R.string.local_backend_root_packet, RootDpiPreflight.Kind.NFQUEUE),
-    ZAPRET2(Zapret2Backend.ROOT, R.string.local_backend_root, RootDpiPreflight.Kind.PACKET, "zapret2-root"),
-    BYEDPI(Zapret2Backend.BYEDPI_ROOT, R.string.local_backend_byedpi_root, RootDpiPreflight.Kind.SOCKET),
     ;
 
     fun unavailable(context: Context): Int? = when {
         !RootDpiPreflight.permitsRoot(context.packageName) -> R.string.local_backend_root_unavailable
-        this == SOCKET_AUTO && !experimentalAvailable(context) -> R.string.local_backend_root_socket_test_build
-        this in setOf(SOCKET, SOCKET_AUTO) && !RootHelperDeployment.available(context, RootPackagedHelper.SOCKET) ->
+        this == SOCKET_AUTO && (!experimentalAvailable(context) || !RootHelperDeployment.available(context, RootPackagedHelper.SOCKET)) ->
             R.string.local_backend_root_socket_assets
         this == PACKET && (!experimentalAvailable(context) || !RootHelperDeployment.available(context, RootPackagedHelper.PACKET)) ->
             R.string.local_backend_root_packet_assets
@@ -31,11 +27,8 @@ internal enum class RootDpiExecutor(
     }
 
     fun create(context: Context): RootDpiRuntime = when (this) {
-        SOCKET -> RootSocketRuntime(context, false)
-        SOCKET_AUTO -> RootSocketRuntime(context, true)
+        SOCKET_AUTO -> RootSocketRuntime(context)
         PACKET -> RootPacketRuntime(context)
-        ZAPRET2 -> RootZapret2(context)
-        BYEDPI -> RootByeDpi(context)
     }
 
     private fun experimentalAvailable(context: Context): Boolean = RootDpiPreflight.experimentalRootAvailable(

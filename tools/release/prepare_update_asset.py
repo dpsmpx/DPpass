@@ -15,10 +15,11 @@ PACKAGE = re.compile(
     r"versionName='([0-9]+\.[0-9]+\.[0-9]+(?:-(?:rc|alpha)\.[0-9]+)?)'(?: .*)?"
 )
 PRERELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+-(?:rc|alpha)\.[0-9]+")
+STABLE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
 
 def version_from_badging(badging: str, mode: str) -> tuple[int, str]:
-    if mode not in ("artifact", "prerelease"):
+    if mode not in ("artifact", "prerelease", "stable"):
         raise ValueError("Unknown update preparation mode")
     packages = [line for line in badging.splitlines() if line.startswith("package: ")]
     match = PACKAGE.fullmatch(packages[0]) if len(packages) == 1 else None
@@ -26,6 +27,8 @@ def version_from_badging(badging: str, mode: str) -> tuple[int, str]:
         raise ValueError("Invalid signed update package or version")
     if mode == "prerelease" and not PRERELEASE.fullmatch(match[2]):
         raise ValueError("Prerelease publication requires an rc or alpha version")
+    if mode == "stable" and not STABLE.fullmatch(match[2]):
+        raise ValueError("Stable publication requires a version without a suffix")
     return int(match[1]), match[2]
 
 
@@ -64,7 +67,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--badging", type=Path, required=True)
-    parser.add_argument("--mode", choices=("artifact", "prerelease"), required=True)
+    parser.add_argument("--mode", choices=("artifact", "prerelease", "stable"), required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     try:

@@ -74,11 +74,7 @@ func run(ctx context.Context, args []string, uid int, stdin io.Reader, stdout io
 // Register only the baseline the bound queue can execute. Packet metadata
 // does not identify TLS/HTTP/QUIC content and never becomes model evidence.
 func ready(stdout io.Writer) error {
-	caps, err := localdpi.NewCapabilities(localdpi.RootPacket, true, []localdpi.Support{
-		{Transport: localdpi.TLS, MethodID: "pass"},
-		{Transport: localdpi.HTTP, MethodID: "pass"},
-		{Transport: localdpi.QUIC, MethodID: "pass"},
-	})
+	caps, err := localdpi.RuntimeCapabilities(localdpi.RootPacket, true)
 	if err != nil {
 		return err
 	}

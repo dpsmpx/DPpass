@@ -38,8 +38,14 @@ object LocalProxyDialog {
             SecretClipboard.protectSelection(this)
         }
         val masked = password.echoChar
+        val enabled = JCheckBox("Подключаться без VPN", current.enabled).apply {
+            isOpaque = false
+            foreground = Theme.palette.text
+        }
+        val grid = JPanel(GridBagLayout())
         var settings = current
         fun fill(s: LocalProxySettings) {
+            enabled.isSelected = s.enabled
             settings = s
             port.text = s.port.toString()
             user.text = s.user.reveal()
@@ -49,9 +55,21 @@ object LocalProxyDialog {
         val problem = Widgets.Banner(error = false)
         fun apply(event: String, change: () -> Outcome<LocalProxySettings>) {
             when (val r = change()) {
-                is Outcome.Failure -> problem.show("Не сохранено: ${r.errors.first().message}")
+                is Outcome.Failure -> {
+                    // D-219. Запись могла состояться даже при отказе проверочного чтения.
+                    val actual = core.localProxy.current().valueOrNull()
+                    if (actual != null) {
+                        fill(actual)
+                    } else {
+                        enabled.isVisible = false
+                        grid.isVisible = false
+                    }
+                    problem.show("Настройки не подтверждены. ${r.errors.first().message}. Проверьте их перед переподключением.")
+                    changed()
+                }
                 is Outcome.Success -> {
-                    problem.show(null)
+                    r.diagnostics.forEach(core.log::diagnostic)
+                    problem.show(r.diagnostics.firstOrNull()?.message)
                     fill(r.value)
                     core.log.info(event, "enabled" to r.value.enabled)
                     reconnect()
@@ -59,17 +77,13 @@ object LocalProxyDialog {
                 }
             }
         }
-        val enabled = JCheckBox("Подключаться без VPN", current.enabled).apply {
-            isOpaque = false
-            foreground = Theme.palette.text
-            addActionListener { apply("local_proxy_switched") { core.localProxy.setEnabled(isSelected) } }
-        }
+        enabled.addActionListener { apply("local_proxy_switched") { core.localProxy.setEnabled(enabled.isSelected) } }
         val reveal = JCheckBox("Показать").apply {
             isOpaque = false
             foreground = Theme.palette.text
             addActionListener { password.echoChar = if (isSelected) '\u0000' else masked }
         }
-        val grid = JPanel(GridBagLayout()).apply {
+        grid.apply {
             isOpaque = false
             val rows = listOf<Triple<String, JComponent, () -> String>>(
                 Triple("Адрес", field().apply { text = LocalProxySpec.ADDRESS }) { LocalProxySpec.ADDRESS },

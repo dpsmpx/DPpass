@@ -1,0 +1,5 @@
+fault	confirmed	removed_after_reopen
+drop	false	false
+fail	false	false
+fail_after	true	true
+unreadable	false	true

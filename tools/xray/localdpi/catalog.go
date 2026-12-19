@@ -16,11 +16,18 @@ const (
 )
 
 type transportMask uint8
+type executorMask uint8
 
 const (
     tlsMask transportMask = 1 << iota
     httpMask
     quicMask
+)
+
+const (
+    vpnSocketMask executorMask = 1 << (VPNSocket - 1)
+    rootSocketMask executorMask = 1 << (RootSocket - 1)
+    rootPacketMask executorMask = 1 << (RootPacket - 1)
 )
 
 type method struct {
@@ -29,19 +36,21 @@ type method struct {
     trainTCP bool
     trainQUIC bool
     profileOrder int // explicit planner profile; -1 means AUTO-only
+    executors executorMask
 }
 
 // Entries declare the current socket candidates and learning eligibility.
 // A changed learning layout invalidates old models through ModelFormat.
-// Packet-level ROOT capabilities are separate.
+// Explicit executor assignments also prevent a new catalog entry from
+// becoming eligible before an implementation has been registered.
 var methods = [...]method{
-    {"split-1", tlsMask, true, false, 4},
-    {"split", tlsMask | httpMask, true, false, 3},
-    {"fake-3", tlsMask | httpMask | quicMask, true, true, 0},
-    {"fake-5", tlsMask | httpMask | quicMask, true, true, 1},
-    {"disorder", tlsMask | httpMask, true, false, 2},
-    {"tlsrec-split", tlsMask, true, false, 5},
-    {"pass", tlsMask | httpMask | quicMask, false, true, -1},
+    {"split-1", tlsMask, true, false, 4, vpnSocketMask},
+    {"split", tlsMask | httpMask, true, false, 3, vpnSocketMask | rootSocketMask},
+    {"fake-3", tlsMask | httpMask | quicMask, true, true, 0, vpnSocketMask},
+    {"fake-5", tlsMask | httpMask | quicMask, true, true, 1, vpnSocketMask},
+    {"disorder", tlsMask | httpMask, true, false, 2, vpnSocketMask},
+    {"tlsrec-split", tlsMask, true, false, 5, vpnSocketMask},
+    {"pass", tlsMask | httpMask | quicMask, false, true, -1, vpnSocketMask | rootSocketMask | rootPacketMask},
 }
 
 func mask(t Transport) transportMask {

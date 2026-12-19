@@ -11,8 +11,11 @@ on:
   pull_request:
     paths:
       - 'desktop/src/**'
+      - 'tools/desktop/*netns_check.py'
       - 'connection/src/**'
       - 'subscriptions/src/**'
+      - 'config/src/**'
+      - 'engine/src/**'
       - '.github/workflows/desktop-subscription.yml'
 permissions:
   contents: read
@@ -22,10 +25,63 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Test Linux acceptance report validation
+        run: python3 -m unittest discover -s tools/desktop -p 'test_netns_check.py'
+      - id: desktop-java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # Isolate the desktop dependency set from immutable caches of other jobs.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            **/libs.versions.toml
+            gradle/verification-metadata.xml
+            .github/workflows/desktop-subscription.yml
+      # Restore only if the workflow-specific cache is absent. Gradle still
+      # resolves pinned versions and verifies downloaded dependencies.
+      - name: Seed empty Desktop Gradle cache from available JVM cache
+        if: steps.desktop-java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: setup-java-Linux-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            dppass-gradle-full-seed-v1-
+            setup-java-Linux-x64-gradle-
+      - name: Test SOCKS4 configuration and compiler
+        run: bash tools/ci/gradle-resolution-retry.sh :config:test :engine:test --tests '*XrayCompilerTest' --tests '*ProtocolSupportCatalogTest'
       - name: Test desktop subscription refresh
-        run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test :connection:test --tests com.dpsmpx.dppass.connection.SubscriptionFlowTest :desktop:test --tests com.dpsmpx.dppass.desktop.SubscriptionAutoUpdateTest --tests com.dpsmpx.dppass.desktop.DesktopNetworkCheckTest --tests com.dpsmpx.dppass.desktop.NetworkWatchTest --tests com.dpsmpx.dppass.desktop.SessionWatchTest --tests com.dpsmpx.dppass.desktop.SessionRecoveryTest --tests com.dpsmpx.dppass.desktop.SessionWorkersTest --tests com.dpsmpx.dppass.desktop.ui.SecretClipboardTest :network:test
+        run: >-
+          bash tools/ci/gradle-resolution-retry.sh :subscriptions:test
+          :connection:test
+          --tests com.dpsmpx.dppass.connection.SubscriptionFlowTest
+          --tests com.dpsmpx.dppass.connection.SubscriptionCommitTest
+          --tests com.dpsmpx.dppass.connection.SubscriptionCommitJournalTest
+          --tests com.dpsmpx.dppass.connection.ProviderConsentTest
+          --tests com.dpsmpx.dppass.connection.PolicyCommitTest
+          --tests com.dpsmpx.dppass.connection.PolicyServiceTest
+          --tests com.dpsmpx.dppass.connection.SessionSupervisorTest
+          --tests com.dpsmpx.dppass.connection.RegimeTest
+          --tests com.dpsmpx.dppass.connection.ProviderListsTest
+          --tests com.dpsmpx.dppass.connection.ProviderPolicyTest
+          --tests com.dpsmpx.dppass.connection.ServiceProfileEditorTest
+          --tests com.dpsmpx.dppass.connection.ServiceProfilesTest
+          --tests com.dpsmpx.dppass.connection.ServiceFlowSamplerTest
+          :desktop:test
+          --tests com.dpsmpx.dppass.desktop.SubscriptionAutoUpdateTest
+          --tests com.dpsmpx.dppass.desktop.DesktopNetworkCheckTest
+          --tests com.dpsmpx.dppass.desktop.NetworkWatchTest
+          --tests com.dpsmpx.dppass.desktop.SessionWatchTest
+          --tests com.dpsmpx.dppass.desktop.SessionRecoveryTest
+          --tests com.dpsmpx.dppass.desktop.SessionWorkersTest
+          --tests com.dpsmpx.dppass.desktop.DesktopSessionResourcesTest
+          --tests com.dpsmpx.dppass.desktop.DesktopSessionStopTest
+          --tests com.dpsmpx.dppass.desktop.LinuxRoutesTest
+          --tests com.dpsmpx.dppass.desktop.ui.SecretClipboardTest
+          --tests com.dpsmpx.dppass.desktop.PortableArchiveFileTest
+          :network:test

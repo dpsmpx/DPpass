@@ -119,7 +119,7 @@ class LocalProxyScreen(host: Host) : SubScreen(host, R.string.local_proxy_title)
     }
 
     /**
-     * Смена настроек: сохранить; не сохранилось — причина, прежнее остаётся.
+     * D-219. При отказе сверки скрываем прежний пароль и перечитываем запись.
      * Итог — в журнале ([event], без логина и пароля, D-11); подключение
      * поднято — переподключение с новым входом или через VPN.
      */
@@ -128,22 +128,25 @@ class LocalProxyScreen(host: Host) : SubScreen(host, R.string.local_proxy_title)
         if (busy) return
         busy = true
         host.scope.launch {
-            val r = try {
-                withContext(Dispatchers.IO) { f(core.localProxy) }
+            try {
+                val r = withContext(Dispatchers.IO) { f(core.localProxy) }
+                r.diagnostics.forEach(core.log::diagnostic)
+                when (r) {
+                    is Outcome.Failure -> {
+                        settings = null
+                        host.changed()
+                        load()
+                        host.problem(context.getString(R.string.local_proxy_not_saved), r.errors.first())
+                    }
+                    is Outcome.Success -> {
+                        settings = r.value
+                        failure = r.diagnostics.firstOrNull()
+                        core.log.info(event, *fields)
+                        host.reconnectIfBusy()
+                    }
+                }
             } finally {
                 busy = false
-            }
-            when (r) {
-                is Outcome.Failure -> {
-                    r.errors.forEach(core.log::diagnostic)
-                    host.problem(context.getString(R.string.local_proxy_not_saved), r.errors.first())
-                }
-                is Outcome.Success -> {
-                    settings = r.value
-                    failure = null
-                    core.log.info(event, *fields)
-                    host.reconnectIfBusy()
-                }
             }
             host.changed()
         }

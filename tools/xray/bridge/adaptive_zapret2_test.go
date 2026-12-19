@@ -463,10 +463,13 @@ func TestSocketObservationCapabilityGate(t *testing.T) {
         transport:=localdpi.TLS
         if strings.HasPrefix(tc.host,"http:") {transport=localdpi.HTTP}
         if strings.HasPrefix(tc.host,"udp:") {transport=localdpi.QUIC}
-        pick:=zapret2Auto.newSocketPick(tc.host,tc.method,0,transport)
+        pick:=zapret2Auto.newSocketPick(tc.host,tc.method,1,transport)
         if got:=socketEvidenceAdmissible(pick,tc.evidence);got!=tc.want {t.Fatalf("%+v got %v",tc,got)}
     }
     if socketEvidenceAdmissible(nil,down) {t.Fatal("nil pick admitted")}
+    if socketEvidenceAdmissible(zapret2Auto.newSocketPick("example.test","pass",0,localdpi.TLS),down) {
+        t.Fatal("uninitialized network generation admitted")
+    }
 }
 
 func TestSocketPickIdentityCannotCrossExecutorOrProtocol(t *testing.T) {

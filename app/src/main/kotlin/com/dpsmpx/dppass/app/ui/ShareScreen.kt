@@ -10,9 +10,6 @@ import android.text.format.DateFormat
 import android.view.View
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.PairingLink
-import com.dpsmpx.dppass.app.RootHotspotReadiness
-import com.dpsmpx.dppass.app.RootHotspotRootAccess
-import com.dpsmpx.dppass.app.RootHotspotWifiReadiness
 import com.dpsmpx.dppass.app.TetherInterfaces
 import com.dpsmpx.dppass.app.TunnelState
 import com.dpsmpx.dppass.app.TunnelStatus
@@ -24,7 +21,6 @@ import com.dpsmpx.dppass.connection.ShareSettings
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
-import com.dpsmpx.dppass.diagnostics.map
 import com.dpsmpx.dppass.engine.ShareSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,8 +34,7 @@ import java.util.Date
 /**
  * «Раздача» (D-51): пустить через туннель другие свои устройства — по
  * Wi-Fi (точка доступа), USB или Bluetooth. Телефон открывает на адресах
- * раздачи прокси SOCKS5/HTTP с логином и паролем; что указать на другом
- * устройстве — здесь. Логин и пароль видны только на этом экране: вся
+ * раздачи вход SS2022 (D-110). Ключи видны только на этом экране. Вся
  * активность под `FLAG_SECURE` (T9), в буфер они уходят с пометкой
  * «чувствительное».
  *
@@ -53,9 +48,6 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
     private var busy = false
     private var watch: Job? = null
     private var pairing: Job? = null
-    private var rootCheck: Job? = null
-    private var rootChecking = false
-    private var rootReport: String? = null
 
     override fun content(): View = body
 
@@ -75,41 +67,25 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
             )
         }
         body.addView(
-            Ui.button(context, R.string.root_share_permissions, Ui.Style.OUTLINE).apply {
-                setOnClickListener {
-                    val required = RootHotspotWifiReadiness.requiredPermissions(Build.VERSION.SDK_INT).toTypedArray()
-                    if (required.all { context.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
-                        host.toast(context.getString(R.string.root_share_permissions_ready))
-                    } else {
-                        host.activity.requestPermissions(required, 120)
-                    }
-                }
+            Ui.listCard(context).apply {
+                addView(
+                    Ui.ListRow(context, R.drawable.ic_shield, context.getString(R.string.root_share_title))
+                        .subtitle(context.getString(R.string.root_share_activation_blocked))
+                        .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
+                        .onClick { host.push(RootHotspotDiagnosticsScreen(host)) },
+                    Ui.matchWidth(),
+                )
+                addView(Ui.divider(context))
+                addView(
+                    Ui.ListRow(context, R.drawable.ic_shield, context.getString(R.string.personal_vpn_title))
+                        .subtitle(context.getString(R.string.personal_vpn_disabled))
+                        .trailing(Ui.icon(context, R.drawable.ic_chevron, R.color.text_secondary))
+                        .onClick { host.push(PersonalVpnScreen(host)) },
+                    Ui.matchWidth(),
+                )
             },
             Ui.matchWidth(),
         )
-        body.addView(note(R.string.root_share_check_note))
-        body.addView(
-            Ui.button(context, R.string.root_share_check, Ui.Style.OUTLINE).apply {
-                isEnabled = !rootChecking
-                setOnClickListener { inspectRootRouter() }
-            },
-            Ui.matchWidth(),
-        )
-        if (rootChecking) body.addView(note(R.string.root_share_check_running))
-        rootReport?.let { report ->
-            body.addView(
-                Ui.card(context).apply {
-                    addView(Ui.text(context, R.style.Text_DPpass_Secondary, report))
-                    addView(
-                        Ui.button(context, R.string.root_share_copy_report, Ui.Style.OUTLINE).apply {
-                            setOnClickListener { copy(report, sensitive = false) }
-                        },
-                        Ui.matchWidth(),
-                    )
-                },
-                Ui.matchWidth(),
-            )
-        }
         val s = settings ?: return
         body.addView(
             Ui.listCard(context).apply {
@@ -250,7 +226,8 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
      */
     private fun startPairing() {
         val core = host.graph?.core ?: return
-        if (pairing?.isActive == true) return
+        if (busy || pairing?.isActive == true) return
+        val expected = settings?.takeIf { it.enabled } ?: return
         val endpoints = TetherInterfaces.find(context)
         if (endpoints.isEmpty()) {
             host.toast(context.getString(R.string.share_pair_no_tether))
@@ -283,25 +260,22 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
                             SecureRandom(),
                             { code -> withContext(MainThread) { PairingDialog.ask(context, code) } },
                         ) {
-                            val now = core.share.current().valueOrNull()
-                            val name = context.getString(R.string.share_paired_default, (now?.paired?.size ?: 0) + 1)
-                            core.share.pair(name, core.clock.nowMillis()).map { d ->
-                                Pairing.Offer(now?.port ?: 0, now?.user?.reveal().orEmpty(), d.password.reveal(), label)
-                            }
+                            val name = context.getString(R.string.share_paired_default, expected.paired.size + 1)
+                            core.share.issueOffer(expected, name, core.clock.nowMillis(), label)
                         }
                     }
                 }
             } catch (e: IOException) {
                 Outcome.failure(Diagnostic.fromThrowable(DiagCode.PAIRING_BROKEN, "соединение сопряжения прервано", e))
             }
+            // Обрыв отправки возможен уже после сохранения гостя. Показываем его для отзыва.
+            load()
+            r.diagnostics.forEach(core.log::diagnostic)
             when (r) {
-                is Outcome.Failure -> {
-                    r.errors.forEach(core.log::diagnostic)
-                    host.problem(context.getString(R.string.share_pair), r.errors.first())
-                }
+                is Outcome.Failure -> host.problem(context.getString(R.string.share_pair), r.errors.first())
                 is Outcome.Success -> {
                     core.log.info("share_paired")
-                    settings = core.share.current().valueOrNull() ?: settings
+                    failure = failure ?: r.diagnostics.firstOrNull()
                     host.toast(context.getString(R.string.share_pair_done))
                     // Новый вход — во вход ядра: только новым запуском (D-51).
                     host.reconnectIfBusy()
@@ -334,91 +308,14 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
     override fun onHidden() {
         watch?.cancel()
         watch = null
-        rootCheck?.cancel()
-        rootCheck = null
-        rootChecking = false
-        rootReport = null
-    }
-
-    /** Only an explicit user action may run su. No AP dispatch, mutation
-     * of network settings, owner recovery or raw output in the report. */
-    private fun inspectRootRouter() {
-        if (rootChecking) return
-        rootChecking = true
-        rootReport = null
-        render(TunnelState.status.value)
-        val app = context.applicationContext
-        rootCheck = host.scope.launch {
-            try {
-                val (wifi, root) = withContext(Dispatchers.IO) {
-                    RootHotspotWifiReadiness.inspect(app) to
-                        RootHotspotReadiness(RootHotspotRootAccess()).inspect()
-                }
-                rootReport = buildString {
-                    fun line(id: Int, ok: Boolean) {
-                        append(context.getString(id))
-                        append(": ")
-                        appendLine(
-                            context.getString(
-                                if (ok) {
-                                    R.string.root_share_check_ok
-                                } else {
-                                    R.string.root_share_check_unconfirmed
-                                },
-                            ),
-                        )
-                    }
-                    for ((check, label) in listOf(
-                        RootHotspotWifiReadiness.Check.WIFI_HARDWARE to R.string.root_share_wifi_hardware,
-                        RootHotspotWifiReadiness.Check.WIFI_SERVICE to R.string.root_share_wifi_service,
-                        RootHotspotWifiReadiness.Check.WIFI_PERMISSION to R.string.root_share_permissions_check,
-                    )) {
-                        line(label, check !in wifi.failed)
-                    }
-                    if (Build.VERSION.SDK_INT < 33) {
-                        line(
-                            R.string.root_share_location_check,
-                            RootHotspotWifiReadiness.Check.LOCATION_ENABLED !in wifi.failed,
-                        )
-                    }
-                    line(R.string.root_share_root_check, RootHotspotReadiness.Check.ROOT_BASELINE in root.passed)
-                    append(context.getString(R.string.root_share_claim_check))
-                    append(": ")
-                    appendLine(
-                        context.getString(
-                            when (root.claim) {
-                                RootHotspotReadiness.ClaimStatus.ABSENT -> R.string.root_share_claim_absent
-                                RootHotspotReadiness.ClaimStatus.PRESENT -> R.string.root_share_claim_present
-                                RootHotspotReadiness.ClaimStatus.UNKNOWN -> R.string.root_share_check_unconfirmed
-                            },
-                        ),
-                    )
-                    line(R.string.root_share_tether_check, RootHotspotReadiness.Check.TETHER_IDLE in root.passed)
-                    line(R.string.root_share_inventory_check, RootHotspotReadiness.Check.INVENTORY in root.passed)
-                    append(context.getString(R.string.root_share_activation_blocked))
-                }
-                rootChecking = false
-                render(TunnelState.status.value)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                rootReport = context.getString(R.string.root_share_check_failed)
-                rootChecking = false
-                render(TunnelState.status.value)
-            }
-        }
     }
 
     private suspend fun load() {
         val core = host.graph?.core ?: return
         // Первое чтение — из зашифрованного хранилища (D-19): не на главном потоке.
-        when (val r = withContext(Dispatchers.IO) { core.share.current() }) {
-            is Outcome.Failure -> failure = r.errors.first()
-            is Outcome.Success -> {
-                settings = r.value
-                failure = r.diagnostics.firstOrNull()
-            }
-        }
+        val r = withContext(Dispatchers.IO) { core.share.current() }
+        settings = r.valueOrNull()
+        failure = r.errors.firstOrNull() ?: r.diagnostics.firstOrNull()
     }
 
     /**
@@ -439,8 +336,8 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
     }
 
     /**
-     * Смена настроек раздачи: сохранить; не сохранилось — причина, прежнее
-     * остаётся. Итог — в журнале ([event], без логина и пароля, D-11).
+     * После ошибки проверки читаем фактическое состояние. Не оставляем на
+     * экране старые ключи. Итог — в журнале ([event], без ключей, D-11).
      */
     private fun change(event: String, vararg fields: Pair<String, Any?>, f: (ShareService) -> Outcome<ShareSettings>) {
         val core = host.graph?.core ?: return
@@ -448,7 +345,13 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
         busy = true
         host.scope.launch {
             val r = try {
-                withContext(Dispatchers.IO) { f(core.share) }
+                val result = withContext(Dispatchers.IO) { f(core.share) }
+                if (result is Outcome.Failure) {
+                    val previous = settings
+                    load()
+                    if (settings != previous) host.reconnectIfBusy()
+                }
+                result
             } finally {
                 busy = false
             }
@@ -459,7 +362,8 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
                 }
                 is Outcome.Success -> {
                     settings = r.value
-                    failure = null
+                    failure = r.diagnostics.firstOrNull()
+                    r.diagnostics.forEach(core.log::diagnostic)
                     core.log.info(event, *fields)
                     host.reconnectIfBusy()
                 }
@@ -469,7 +373,7 @@ class ShareScreen(host: Host) : SubScreen(host, R.string.share_title) {
     }
 
     /**
-     * «Поделиться входом» (D-55): ссылка `socks5://` для DPpass на другом
+     * «Поделиться входом» (D-55): ссылка `dppass-relay://` для DPpass на другом
      * телефоне — он добавит этот телефон в устройства раздачи. В ссылке —
      * логин и пароль: уходит только в приложение, которое выбрал пользователь.
      */

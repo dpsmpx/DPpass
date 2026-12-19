@@ -1,5 +1,10 @@
 package com.dpsmpx.dppass.app
 
+import com.dpsmpx.dppass.network.NetworkProbeEpoch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+
 /**
  * Расписание восстановления соединения (D-113): пропала сеть или выбранный
  * сервер не отвечает, а автопереключение выключено — DPpass держит тот же
@@ -21,6 +26,30 @@ internal object Recovery {
         !networkUp -> AttemptResult.WAIT_FOR_NETWORK
         connected -> AttemptResult.RESTORED
         else -> AttemptResult.RETRY
+    }
+
+    /** D-210. Даже краткая потеря с возвратом того же handle прерывает паузу. */
+    suspend fun waitForAttempt(
+        epoch: NetworkProbeEpoch,
+        network: NetworkProbeEpoch.Snapshot,
+        current: () -> Long?,
+        settle: Boolean,
+        failed: Int,
+        pollMillis: Long = Long.MAX_VALUE,
+        pause: suspend (Long) -> Unit = { delay(it) },
+    ): Boolean {
+        require(pollMillis > 0)
+        var remaining = if (settle) SETTLE_MILLIS else delayMillis(failed)
+        while (remaining > 0) {
+            val step = minOf(remaining, pollMillis)
+            pause(step)
+            currentCoroutineContext().ensureActive()
+            val status = epoch.status(network, current)
+            currentCoroutineContext().ensureActive()
+            if (status != NetworkProbeEpoch.Status.CURRENT) return false
+            remaining -= step
+        }
+        return true
     }
 
     /** Пауза после возвращения сети: Wi-Fi и мобильная сеть «мигают», переподключаться на первой секунде рано. */

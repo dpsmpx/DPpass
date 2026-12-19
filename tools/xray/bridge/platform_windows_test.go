@@ -93,6 +93,16 @@ func TestWindowsPolicyAcceptsOnlyCompilerSystemTun(t *testing.T) {
 			t.Errorf("%s: политика должна отвергнуть вход TUN, получено %v", name, err)
 		}
 	}
+	for _, present := range []string{
+		`["853", "windnsclient", "misconfigtun"]`,
+		`["53", "windnsclient", "misconfigtun"]`,
+		`["53", "853", "misconfigtun"]`,
+	} {
+		incomplete := strings.Replace(good, `["dns", "misconfigtun"]`, present, 1)
+		if _, _, err := build(config(incomplete)); err == nil || !strings.Contains(err.Error(), "мост:") {
+			t.Errorf("неполный набор фильтров %s: %v", present, err)
+		}
+	}
 }
 
 // Маршрут по умолчанию (D-97) — тот, что выбрало бы ядро: есть Wi-Fi —

@@ -36,6 +36,7 @@ func TestDPTSVerifiedHTMLDoesNotTrainPassiveTransportHead(t *testing.T) {
     w,err:=parseAdaptiveNN(snapshot)
     if err!=nil {t.Fatal(err)}
     if w.ContextBias[0][5]!=old || w.ContextObservations[0]!=0 {t.Fatal("passive head was changed")}
+    if w.ContextTrainedMillis!=nil {t.Fatal("HTML calibration refreshed passive provenance")}
     if w.VerifiedHTMLBias[0][5]<=0 || w.VerifiedHTMLObservations[0]!=1 {t.Fatal("missing HTML calibration")}
     if w.VerifiedHTMLObservations[1]!=0 || w.VerifiedHTMLObservations[2]!=0 {t.Fatal("cross-network training")}
 }

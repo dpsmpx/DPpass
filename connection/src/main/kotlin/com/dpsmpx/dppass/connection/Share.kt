@@ -9,12 +9,9 @@ import com.dpsmpx.dppass.core.JsonObject
 import com.dpsmpx.dppass.core.JsonParseException
 import com.dpsmpx.dppass.core.JsonString
 import com.dpsmpx.dppass.diagnostics.DiagCode
-import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.ShareSpec
-import com.dpsmpx.dppass.storage.BlobStore
-import com.dpsmpx.dppass.storage.Quarantine
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -23,6 +20,11 @@ import java.util.Base64
  * выданные при сопряжении. Удалить — отозвать доверие только у него.
  */
 data class PairedDevice(val id: String, val name: String, val user: Secret, val password: Secret, val pairedAtMillis: Long)
+
+/** D-217. Подтверждённый вход одного гостя. Основной клиентский ключ сюда не передаётся. */
+internal class PairedAccess(private val port: Int, private val server: Secret, val device: PairedDevice) {
+    fun offer(label: String): Pairing.Offer = Pairing.Offer(port, server.reveal(), device.password.reveal(), label)
+}
 
 /**
  * Раздача туннеля другим устройствам (D-110): включена ли, порт, ключ сервера и
@@ -36,6 +38,8 @@ data class ShareSettings(val enabled: Boolean, val port: Int, val user: Secret, 
         require(port in PORT_FROM until PORT_UNTIL) { "порт раздачи вне $PORT_FROM..${PORT_UNTIL - 1}" }
         require((listOf(user) + paired.map { it.user }).distinct().size == paired.size + 1) { "логин входа раздачи повторяется" }
     }
+
+    internal fun validKeys(): Boolean = ShareSpec.validKeys(user, password, paired.map { it.password })
 
     /** Вход для ядра на этих интерфейсах раздачи; раздача выключена или интерфейсов нет — null. */
     fun spec(endpoints: List<ShareSpec.Endpoint>): ShareSpec? {
@@ -55,6 +59,8 @@ data class ShareSettings(val enabled: Boolean, val port: Int, val user: Secret, 
         private const val ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
 
         internal fun key(random: SecureRandom): String = Base64.getEncoder().encodeToString(ByteArray(32).also(random::nextBytes))
+
+        internal fun isWord(value: String): Boolean = value.all { it in ALPHABET }
 
         internal fun word(random: SecureRandom, n: Int): String = String(CharArray(n) { ALPHABET[random.nextInt(ALPHABET.length)] })
 
@@ -134,115 +140,10 @@ object ShareCodec {
             if (paired.size > ShareSettings.MAX_PAIRED || paired.distinctBy { it.id }.size != paired.size) return bad("devices")
         }
         if ((listOf(user) + paired.map { it.user.reveal() }).distinct().size != paired.size + 1) return bad("логин повторяется")
-        return Outcome.Success(ShareSettings(enabled, port, Secret(user), Secret(password), paired))
+        val settings = ShareSettings(enabled, port, Secret(user), Secret(password), paired)
+        if (!settings.validKeys()) return bad("ключ раздачи повторяется")
+        return Outcome.Success(settings)
     }
 
     private val DEVICE_KEYS = setOf("id", "name", "user", "client_key", "paired_at")
-}
-
-/** Хранение настроек раздачи одной записью (атомарно — от [BlobStore]). */
-class ShareStore(private val blobs: BlobStore, private val quarantine: Quarantine) {
-    /** Записи нет — новые случайные настройки (раздача выключена), они и сохраняются. */
-    fun load(): Outcome<ShareSettings> {
-        val bytes = when (val r = blobs.read(KEY)) {
-            is Outcome.Failure -> return r
-            is Outcome.Success -> r.value ?: return fresh()
-        }
-        return when (val parsed = ShareCodec.read(String(bytes, Charsets.UTF_8))) {
-            is Outcome.Success -> parsed
-            is Outcome.Failure -> when (val kept = quarantine.keep("share", bytes, parsed.errors.first())) {
-                is Outcome.Failure -> Outcome.Failure(
-                    listOf(
-                        Diagnostic.error(DiagCode.STORAGE_CORRUPTED, "настройки раздачи не прочитаны и не сохранены в карантин")
-                            .copy(causes = parsed.diagnostics + kept.diagnostics),
-                    ),
-                )
-                is Outcome.Success -> when (val f = fresh()) {
-                    is Outcome.Failure -> f
-                    is Outcome.Success -> Outcome.Success(
-                        f.value,
-                        listOf(
-                            Diagnostic.warning(
-                                DiagCode.STORAGE_CORRUPTED,
-                                "настройки раздачи не прочитаны; исходник сохранён в карантин, раздача выключена, ключи новые; обновите оба устройства и выполните сопряжение заново",
-                            )
-                                .copy(causes = parsed.diagnostics),
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
-    fun save(s: ShareSettings): Outcome<Unit> = blobs.write(KEY, ShareCodec.write(s).toByteArray(Charsets.UTF_8))
-
-    private fun fresh(): Outcome<ShareSettings> {
-        val s = ShareSettings.generate()
-        return when (val w = save(s)) {
-            is Outcome.Failure -> w
-            is Outcome.Success -> Outcome.Success(s)
-        }
-    }
-
-    companion object {
-        const val KEY: String = "settings/share"
-    }
-}
-
-/**
- * Раздача в приложении (D-51): прочитать, включить или выключить, сменить
- * логин и пароль. Каждая смена сохраняется сразу; что не сохранилось,
- * того нет. Переподключение туннеля с новыми входами — дело оболочки.
- */
-class ShareService(private val store: ShareStore, private val random: SecureRandom = SecureRandom()) {
-    @Volatile
-    private var cached: ShareSettings? = null
-
-    fun current(): Outcome<ShareSettings> = cached?.let { Outcome.Success(it) } ?: store.load().also { r ->
-        if (r is Outcome.Success) cached = r.value
-    }
-
-    fun setEnabled(on: Boolean): Outcome<ShareSettings> = change { it.copy(enabled = on) }
-
-    /**
-     * Новые порт, логин и пароль: прежние другие устройства больше не подойдут
-     * — и сопряжённые тоже, их список очищается (D-56).
-     */
-    fun regenerate(): Outcome<ShareSettings> = change { ShareSettings.generate(random).copy(enabled = it.enabled) }
-
-    /**
-     * Сопряжение (D-56): новый вход только для этого устройства — свой логин и
-     * пароль. Не сохранилось — входа нет и выдавать нечего.
-     */
-    fun pair(name: String, nowMillis: Long): Outcome<PairedDevice> {
-        RelayService.nameProblem(name)?.let { return Outcome.failure(DiagCode.NAME_INVALID, it) }
-        val now = when (val c = current()) {
-            is Outcome.Failure -> return c
-            is Outcome.Success -> c.value
-        }
-        if (now.paired.size >= ShareSettings.MAX_PAIRED) {
-            return Outcome.failure(DiagCode.LIMIT_EXCEEDED, "сопряжённых устройств не больше ${ShareSettings.MAX_PAIRED} — уберите ненужное")
-        }
-        val taken = (listOf(now.user) + now.paired.map { it.user }).map { it.reveal() }.toSet()
-        var user: String
-        do user = "d" + ShareSettings.word(random, 11) while (user in taken)
-        val id = ByteArray(6).also(random::nextBytes).joinToString("") { "%02x".format(it) }
-        val device = PairedDevice(id, name.trim(), Secret(user), Secret(ShareSettings.key(random)), nowMillis)
-        return change { it.copy(paired = it.paired + device) }.let { r -> if (r is Outcome.Failure) r else Outcome.Success(device) }
-    }
-
-    /** Отозвать доверие (D-56): вход этого устройства перестаёт действовать после переподключения. */
-    fun unpair(id: String): Outcome<ShareSettings> = change { s -> s.copy(paired = s.paired.filterNot { it.id == id }) }
-
-    private fun change(f: (ShareSettings) -> ShareSettings): Outcome<ShareSettings> {
-        val now = when (val c = current()) {
-            is Outcome.Failure -> return c
-            is Outcome.Success -> c.value
-        }
-        val next = f(now)
-        return when (val w = store.save(next)) {
-            is Outcome.Failure -> w
-            is Outcome.Success -> Outcome.Success(next.also { cached = it })
-        }
-    }
 }

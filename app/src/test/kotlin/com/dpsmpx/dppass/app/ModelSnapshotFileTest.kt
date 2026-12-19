@@ -5,6 +5,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ModelSnapshotFileTest {
@@ -81,6 +82,110 @@ class ModelSnapshotFileTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    private fun withSnapshotDirectory(block: (File) -> Unit) {
+        val root = Files.createTempDirectory("model-snapshot-integrity").toFile()
+        try {
+            block(root)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun boundedReadRejectsSymbolicLinkToValidModel() = withSnapshotDirectory { root ->
+        val target = File(root, "target.json").apply { writeBytes(byteArrayOf(1, 2)) }
+        val link = File(root, "model.json")
+        Files.createSymbolicLink(link.toPath(), target.toPath())
+        assertNull(ModelSnapshotFile.readBounded(link, 16))
+        assertContentEquals(byteArrayOf(1, 2), target.readBytes())
+    }
+
+    @Test
+    fun compareAndReplaceRejectsSymbolicLinkEvenWithMatchingBytes() = withSnapshotDirectory { root ->
+        val original = byteArrayOf(1, 2)
+        val target = File(root, "target.json").apply { writeBytes(original) }
+        val link = File(root, "model.json")
+        Files.createSymbolicLink(link.toPath(), target.toPath())
+        assertFalse(ModelSnapshotFile.replaceIfUnchanged(link, original, byteArrayOf(3), 16))
+        assertTrue(Files.isSymbolicLink(link.toPath()))
+        assertContentEquals(original, target.readBytes())
+    }
+
+    @Test
+    fun explicitReplacementDoesNotReplaceSymbolicLinkOrTarget() = withSnapshotDirectory { root ->
+        val target = File(root, "target.json").apply { writeBytes(byteArrayOf(1)) }
+        val link = File(root, "model.json")
+        Files.createSymbolicLink(link.toPath(), target.toPath())
+        assertFalse(ModelSnapshotFile.replace(link, byteArrayOf(2)))
+        assertTrue(Files.isSymbolicLink(link.toPath()))
+        assertContentEquals(byteArrayOf(1), target.readBytes())
+    }
+
+    @Test
+    fun danglingSymbolicLinkIsNotAnAbsentModel() = withSnapshotDirectory { root ->
+        val target = File(root, "missing.json")
+        val link = File(root, "model.json")
+        Files.createSymbolicLink(link.toPath(), target.toPath())
+        assertNull(ModelSnapshotFile.readBounded(link, 16))
+        assertFalse(ModelSnapshotFile.replace(link, byteArrayOf(1)))
+        assertTrue(Files.isSymbolicLink(link.toPath()))
+        assertFalse(target.exists())
+    }
+
+    @Test
+    fun emptyWritePreservesExistingSnapshot() = withSnapshotDirectory { root ->
+        val file = File(root, "model.json").apply { writeBytes(byteArrayOf(1)) }
+        assertFalse(ModelSnapshotFile.replace(file, byteArrayOf()))
+        assertContentEquals(byteArrayOf(1), file.readBytes())
+    }
+
+    @Test
+    fun emptyExpectedSnapshotCannotAuthorizeReplacement() = withSnapshotDirectory { root ->
+        val file = File(root, "model.json").apply { writeBytes(byteArrayOf()) }
+        assertFalse(ModelSnapshotFile.replaceIfUnchanged(file, byteArrayOf(), byteArrayOf(1), 16))
+        assertEqualsZeroLength(file)
+    }
+
+    private fun assertEqualsZeroLength(file: File) {
+        assertTrue(file.isFile)
+        assertTrue(file.length() == 0L)
+    }
+
+    @Test
+    fun oversizedExpectedSnapshotCannotAuthorizeReplacement() = withSnapshotDirectory { root ->
+        val original = ByteArray(17) { 1 }
+        val file = File(root, "model.json").apply { writeBytes(original) }
+        assertFalse(ModelSnapshotFile.replaceIfUnchanged(file, original, byteArrayOf(2), 16))
+        assertContentEquals(original, file.readBytes())
+    }
+
+    @Test
+    fun equalPrefixWithTrailingBytesCannotAuthorizeReplacement() = withSnapshotDirectory { root ->
+        val original = byteArrayOf(1, 2, 3)
+        val file = File(root, "model.json").apply { writeBytes(original) }
+        assertFalse(ModelSnapshotFile.replaceIfUnchanged(file, byteArrayOf(1, 2), byteArrayOf(4), 16))
+        assertContentEquals(original, file.readBytes())
+    }
+
+    @Test
+    fun differenceBeyondStreamingBufferCannotAuthorizeReplacement() = withSnapshotDirectory { root ->
+        val original = ByteArray(16_385) { 1 }
+        val file = File(root, "model.json").apply { writeBytes(original) }
+        val stale = original.copyOf().also { it[16_384] = 2 }
+        assertFalse(ModelSnapshotFile.replaceIfUnchanged(file, stale, byteArrayOf(3), 16_385))
+        assertContentEquals(original, file.readBytes())
+    }
+
+    @Test
+    fun exactMultiBufferSnapshotCanBeReplacedAtLimit() = withSnapshotDirectory { root ->
+        val original = ByteArray(16_385) { it.toByte() }
+        val file = File(root, "model.json").apply { writeBytes(original) }
+        val next = original.reversedArray()
+        assertTrue(ModelSnapshotFile.replaceIfUnchanged(file, original, next, next.size))
+        assertContentEquals(next, ModelSnapshotFile.readBounded(file, next.size))
+        assertTrue(root.listFiles()!!.map { it.name } == listOf(file.name))
     }
 
     @Test

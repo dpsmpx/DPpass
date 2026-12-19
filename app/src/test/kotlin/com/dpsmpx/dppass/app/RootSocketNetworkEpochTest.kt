@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -111,6 +112,101 @@ class RootSocketNetworkEpochTest {
         } finally {
             directory.deleteRecursively()
         }
+    }
+
+    private fun withEpoch(block: (File, RootSocketEpochFile, String) -> Unit) {
+        val directory = Files.createTempDirectory("dppass-root-socket-integrity").toFile()
+        try {
+            val file = File(directory, "epoch")
+            val token = "0123456789abcdef0123456789abcdef"
+            val epoch = RootSocketEpochFile(RootSocketEpochSource(file, token))
+            block(file, epoch, token)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun changedCategoryInFileRetiresEvidence() = withEpoch { file, epoch, token ->
+        epoch.publish("WIFI", networkChanged = true)
+        val before = epoch.published
+        file.writeText("v2 $token 1 OTHER 0\n")
+        epoch.publish("WIFI", networkChanged = false)
+        assertEquals("v2 $token 2 WIFI 0\n", file.readText())
+        assertFalse(before == epoch.published)
+    }
+
+    @Test fun changedMaskInFileCannotPreserveGeneration() = withEpoch { file, epoch, token ->
+        epoch.publish("WIFI", networkChanged = true)
+        file.writeText("v2 $token 1 WIFI 3\n")
+        epoch.publish("WIFI", networkChanged = false)
+        assertEquals(RootSocketTrainingEpoch(token, 2, "WIFI"), epoch.published)
+        assertEquals("v2 $token 2 WIFI 0\n", file.readText())
+    }
+
+    @Test fun changedSessionInFileIsNotAccepted() = withEpoch { file, epoch, token ->
+        epoch.publish("MOBILE", networkChanged = true)
+        file.writeText("v2 ${"0".repeat(32)} 1 MOBILE 0\n")
+        epoch.publish("MOBILE", networkChanged = false)
+        assertEquals(RootSocketTrainingEpoch(token, 2, "MOBILE"), epoch.published)
+    }
+
+    @Test fun appendedOrTruncatedWireRequiresNewGeneration() = withEpoch { file, epoch, token ->
+        epoch.publish("OTHER", networkChanged = true)
+        file.appendText("extra")
+        epoch.publish("OTHER", networkChanged = false)
+        assertEquals(RootSocketTrainingEpoch(token, 2, "OTHER"), epoch.published)
+        file.writeText(file.readText().trimEnd())
+        epoch.publish("OTHER", networkChanged = false)
+        assertEquals(RootSocketTrainingEpoch(token, 3, "OTHER"), epoch.published)
+    }
+
+    @Test fun oversizedFileIsReplacedWithBoundedWire() = withEpoch { file, epoch, token ->
+        epoch.publish("WIFI", networkChanged = true)
+        file.writeText("x".repeat(100_000))
+        epoch.publish("WIFI", networkChanged = false)
+        assertEquals("v2 $token 2 WIFI 0\n", file.readText())
+    }
+
+    @Test fun symbolicLinkIsNotAcceptedAsConfirmedWire() = withEpoch { file, epoch, token ->
+        epoch.publish("WIFI", networkChanged = true)
+        val other = File(file.parentFile, "other")
+        other.writeText(file.readText())
+        assertTrue(file.delete())
+        Files.createSymbolicLink(file.toPath(), other.toPath())
+        epoch.publish("WIFI", networkChanged = false)
+        assertFalse(Files.isSymbolicLink(file.toPath()))
+        assertEquals("v2 $token 2 WIFI 0\n", file.readText())
+        assertEquals("v2 $token 1 WIFI 0\n", other.readText())
+    }
+
+    @Test fun simultaneousNetworkChangeAndCorruptionRetireEpochOnce() = withEpoch { file, epoch, token ->
+        epoch.publish("WIFI", networkChanged = true)
+        file.writeText("invalid")
+        epoch.publish("MOBILE", networkChanged = true, passRanks = 4)
+        assertEquals("v2 $token 2 MOBILE 1\n", file.readText())
+        assertEquals(RootSocketTrainingEpoch(token, 2, "MOBILE"), epoch.published)
+    }
+
+    @Test fun invalidCategoryDoesNotModifyConfirmedState() = withEpoch { file, epoch, token ->
+        epoch.publish("WIFI", networkChanged = true)
+        assertFailsWith<IllegalArgumentException> { epoch.publish("UNKNOWN", networkChanged = true) }
+        assertEquals("v2 $token 1 WIFI 0\n", file.readText())
+        assertEquals(RootSocketTrainingEpoch(token, 1, "WIFI"), epoch.published)
+    }
+
+    @Test fun corruptionFollowedByFailedWriteNeverReopensOldEpoch() = withEpoch { file, epoch, token ->
+        epoch.publish("WIFI", networkChanged = true)
+        file.writeText("invalid")
+        val blocker = File(file.parentFile, "epoch.new")
+        assertTrue(blocker.mkdir())
+        File(blocker, "occupied").writeText("test")
+        epoch.publish("WIFI", networkChanged = false)
+        assertNull(epoch.published)
+        assertFalse(file.exists())
+        assertTrue(blocker.deleteRecursively())
+        epoch.publish("WIFI", networkChanged = false)
+        assertEquals("v2 $token 2 WIFI 0\n", file.readText())
+        assertEquals(RootSocketTrainingEpoch(token, 2, "WIFI"), epoch.published)
     }
 
     @Test fun failedFirstPublicationDoesNotCreateEvidenceUntilRecovery() {

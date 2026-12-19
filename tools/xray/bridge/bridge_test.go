@@ -5,6 +5,7 @@ package bridge
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -51,8 +52,8 @@ func setup(t *testing.T) {
 }
 
 func TestVersionIsPinnedCore(t *testing.T) {
-	if v := Version(); v != "26.9.30" {
-		t.Fatalf("в мост вкомпилирован Xray %s, а закреплён 26.9.30 (D-24)", v)
+	if v := Version(); v != "26.11.9" {
+		t.Fatalf("в мост вкомпилирован Xray %s, а закреплён 26.11.9 (D-24)", v)
 	}
 }
 
@@ -263,4 +264,60 @@ func (r *recorder) Protect(fd int) bool {
 		}
 	}
 	return r.allow
+}
+
+func TestBridgeRejectsExecutableConfigBeforeBuild(t *testing.T) {
+	setup(t)
+	t.Setenv("DPPASS_CONFIG_INPUT_TEST", "original")
+	configs := []string{
+		`{"Env":{"DPPASS_CONFIG_INPUT_TEST":"changed"}}`,
+		`{"dns":{"Script":"ignored.lua"}}`,
+		`{"Routing":{"script":"ignored.lua"}}`,
+		`{"geodata":{"assets":[]}}`,
+		`{"outbounds":[{"protocol":"freedom","streamSettings":{"finalmask":{"tcp":[{"type":"header-custom"}]}}}]}`,
+		`{"outbounds":[{"protocol":"freedom","streamSettings":{"finalmask":{"udp":[{"type":"header-custom"}]}}}]}`,
+	}
+	for i, config := range configs {
+		if _, err := Validate([]byte(config)); err == nil || kindOf(t, err) != KindConfig || !strings.Contains(err.Error(), "D-132") {
+			t.Errorf("case %d: want rejection before Xray Build, got %v", i, err)
+		}
+	}
+	if value := os.Getenv("DPPASS_CONFIG_INPUT_TEST"); value != "original" {
+		t.Fatal("Xray applied configuration environment")
+	}
+}
+
+func TestUncertainCoreCleanupRemainsOccupied(t *testing.T) {
+	setup(t)
+	// Inject the same sticky failure used by rollback and Stop, without
+	// relying on a particular Xray feature to fail nondeterministically.
+	mu.Lock()
+	first := quarantineCleanup(errors.New("fixture close failure"))
+	second := quarantineCleanup(errors.New("later failure"))
+	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		cleanupUncertain = nil // test isolation only; no production reset
+		mu.Unlock()
+	}()
+	if first != second || kindOf(t, first) != KindCleanup {
+		t.Fatal("original cleanup evidence lost")
+	}
+	if !Occupied() || Running() {
+		t.Fatal("quarantine is occupied, not running")
+	}
+	for i := 0; i < 2; i++ {
+		if Stop() != first {
+			t.Fatal("empty Stop falsely confirmed cleanup")
+		}
+	}
+	if err := Start(cfg(""), NoTun, nil); kindOf(t, err) != KindRunning {
+		t.Fatalf("quarantined start: %v", err)
+	}
+	if full, err := Validate(cfg("")); full || err != nil {
+		t.Fatalf("quarantined validation must not construct another core: %v %v", full, err)
+	}
+	if err := SetAssetDir(t.TempDir()); kindOf(t, err) != KindRunning {
+		t.Fatalf("quarantined asset mutation: %v", err)
+	}
 }

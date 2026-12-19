@@ -103,6 +103,7 @@ CODE_ROOTS = {
     "_COROUTINE/": "kotlinx-coroutines: метки кадров стека (матрица, §1.1)",
     "org/jetbrains/annotations/": "org.jetbrains:annotations (матрица, §1.1)",
     "org/intellij/lang/annotations/": "org.jetbrains:annotations (матрица, §1.1)",
+    "org/yaml/snakeyaml/": "SnakeYAML: external subscription data (матрица, §1.1, D-126)",
     "com/google/zxing/": "ZXing core: QR с картинки (матрица, §1.1, D-65)",
     "com/android/tools/r8/": "поддержка desugaring, которую D8 (AGP) добавляет в APK (матрица, §1.3)",
 }
@@ -117,6 +118,7 @@ TEST_ONLY_CODE = {
 SYNTHETIC_ONLY_ROOTS = ("android/", "dalvik/")
 # Нативные библиотеки: ровно ядро Xray (D-25) для каждого ABI — {путь в APK: ABI}.
 NATIVE_OK = {f"lib/{abi}/{native.LIBRARY}": abi for abi in native.ABIS}
+ROOT_HELPERS = {"root-pidfd", "root-socket", "root-packet"}
 PAGE_16K = native.PAGE_16K
 # Предел APK одного ABI (D-28), МиБ: замер 5 октября 2026 с набором
 # геоданных (D-27) — 40,8…44,2 МиБ (больше всех x86_64) плюс запас; до
@@ -314,6 +316,11 @@ def check_natives(apk, problems, only_abi=None, alpine=False):
         found = {n for n in infos if n.startswith("lib/")}
         for n in sorted(found - set(expected)):
             problems.append(f"нативный код {n}: в APK допускается только {native.LIBRARY} {which} (D-25)")
+        if only_abi is not None:
+            for name in infos:
+                helper_abi = root_helper_abi(name.split("/"))
+                if helper_abi is not None and helper_abi != only_abi:
+                    problems.append(f"{name}: ROOT-помощник другого ABI в APK {only_abi} (D-136)")
         for n, abi in sorted(expected.items()):
             info = infos.get(n)
             if info is None:
@@ -404,8 +411,14 @@ def entry_span(f, i):
     return 30 + name_len + extra_len + i.compress_size + (16 if i.flag_bits & 0x08 else 0)
 
 
+def root_helper_abi(parts):
+    if len(parts) >= 4 and parts[0] == "assets" and parts[1] in ROOT_HELPERS:
+        return parts[2]
+    return None
+
+
 def apk_layout(apk):
-    """(байт содержимого, байт пустот, {ABI: байт записей lib/<ABI>/}).
+    """(байт содержимого, байт пустот, {ABI: байт библиотек и ROOT-помощников}).
 
     Содержимое — записи, центральный каталог, конец каталога и блок
     подписи. Пустоты — то, что между записями: пошаговая упаковка AGP
@@ -421,9 +434,10 @@ def apk_layout(apk):
             span = entry_span(f, i)
             used += span
             parts = i.filename.split("/")
-            if len(parts) > 2 and parts[0] == "lib":
+            abi = parts[1] if len(parts) > 2 and parts[0] == "lib" else root_helper_abi(parts)
+            if abi in native.ABIS:
                 central = 46 + len(i.orig_filename.encode()) + len(i.extra) + len(i.comment)
-                per_abi[parts[1]] = per_abi.get(parts[1], 0) + span + central
+                per_abi[abi] = per_abi.get(abi, 0) + span + central
         f.seek(-22, 2)
         eocd = f.read(22)
         if eocd[:4] != b"PK\x05\x06":
@@ -439,9 +453,8 @@ def apk_layout(apk):
 def abi_apk_sizes(apk):
     """{ABI: байт} — сколько весил бы APK только с этим ABI (D-28), и байт пустот файла.
 
-    Из содержимого APK вычитаются записи `lib/<другой ABI>/`: данные,
-    локальный заголовок и запись центрального каталога (46 байт, имя,
-    extra, комментарий).
+    Из содержимого APK вычитаются библиотеки и ROOT-помощники других ABI:
+    данные, локальный заголовок и запись центрального каталога.
     """
     used, holes, per_abi = apk_layout(apk)
     return {abi: used - sum(c for other, c in per_abi.items() if other != abi) for abi in per_abi}, holes
@@ -451,21 +464,25 @@ NOTICES_ASSET = "assets/notices/NOTICES.txt"
 
 
 def check_notices(apk, problems):
-    """Уведомления о компонентах (D-43): каждый компонент APK из матрицы — с версией. Строка итога или None."""
+    """Validate matrix labels, license text references, and actual optional assets."""
     sys.path.insert(0, os.path.join(PROJ, "tools", "legal"))
-    import notices  # noqa: E402 — тот же разбор матрицы, что у сборщика уведомлений
+    import notices  # noqa: E402
+    import notice_checks  # noqa: E402
+    items = notices.components()
     with zipfile.ZipFile(apk) as z:
-        if NOTICES_ASSET not in z.namelist():
-            problems.append(f"нет {NOTICES_ASSET}: уведомлений о сторонних компонентах в APK нет (D-43; задача legalNotices<Вариант>)")
+        try:
+            info = z.getinfo(NOTICES_ASSET)
+            if not 0 < info.file_size <= notice_checks.MAX_NOTICE:
+                raise ValueError("empty or oversized")
+            text = z.read(info).decode("utf-8")
+        except (KeyError, ValueError, UnicodeError, OSError):
+            problems.append(f"нет или повреждён {NOTICES_ASSET}")
             return None
-        text = z.read(NOTICES_ASSET).decode("utf-8", errors="replace")
-    expected = [(name, version) for kind, name, version, _ in notices.components() if kind != "data"]
-    missing = [f"{n} {v}" for n, v in expected if f"* {n} {v} —" not in text]
-    for m in missing:
-        problems.append(f"{NOTICES_ASSET}: нет уведомления о {m} из матрицы лицензий (D-43)")
-    if "Go (среда выполнения)" not in text:
-        problems.append(f"{NOTICES_ASSET}: нет уведомления о среде выполнения Go (она в библиотеке ядра)")
-    return f"уведомления — {len(expected)} компонентов матрицы с текстами лицензий"
+        problems.extend(f"{NOTICES_ASSET}: {problem}"
+                        for problem in notice_checks.check_catalog(text, items, notices.expected_markers(items)))
+        problems.extend(notice_checks.check_assets(z))
+    return f"уведомления — {len(items)} строк матрицы, ссылки на тексты и дополнительные assets"
+
 
 
 def main():

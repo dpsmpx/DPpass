@@ -23,7 +23,7 @@ import javax.swing.JPasswordField
 import javax.swing.JTextField
 
 /**
- * «Раздача» (D-84, D-101, к D-51): вход прокси SOCKS5 и HTTP с паролем на
+ * «Раздача» (D-84, D-101, к D-51): защищённый вход SS2022 на
  * адресах точки доступа ПК — для других устройств в ней; где она, говорит
  * система ([DesktopShares]). Включить, адреса, порт,
  * логин и пароль, новые логин, пароль и порт. Включение и смена входа
@@ -48,6 +48,7 @@ class SharePanel(private val graph: DesktopGraph, private val session: DesktopSe
     private val masked = password.echoChar
     private var last: SessionStatus = SessionStatus.Disconnected
     private var lastShare: ShareStatus? = null
+    private var displayed: ShareSettings? = null
 
     /** Последнее несохранённое изменение — до следующего удачного. */
     private var failure: String? = null
@@ -87,7 +88,9 @@ class SharePanel(private val graph: DesktopGraph, private val session: DesktopSe
         lastShare = share
         val read = graph.core.share.current()
         val settings = read.valueOrNull()
+        if (settings !== displayed) show(settings)
         val on = settings?.enabled == true
+        enabled.isSelected = on
         val connected = status as? SessionStatus.Connected
         val (text, warning) = when {
             read is Outcome.Failure -> " " to "Настройки раздачи не прочитаны: ${read.errors.first().message}"
@@ -108,15 +111,22 @@ class SharePanel(private val graph: DesktopGraph, private val session: DesktopSe
 
     /** Настройки раздачи с диска: переключатель и вход. */
     fun reload() {
-        graph.core.share.current().valueOrNull()?.let(::show)
         render(last, lastShare)
     }
 
-    private fun show(s: ShareSettings) {
-        enabled.isSelected = s.enabled
-        port.text = s.port.toString()
-        user.text = s.user.reveal()
-        password.text = s.password.reveal()
+    private fun show(s: ShareSettings?) {
+        displayed = s
+        port.text = s?.port?.toString().orEmpty()
+        user.text = s?.user?.reveal().orEmpty()
+        password.text = s?.password?.reveal().orEmpty()
+    }
+
+    /** Отказ проверки может последовать за записью новых ключей (D-217). */
+    private fun unconfirmed(result: Outcome.Failure) {
+        failure = "Не удалось подтвердить настройки раздачи. ${result.errors.first().message}"
+        val previous = displayed
+        render(last, lastShare)
+        if (displayed != previous) session.reconnectIfConnected()
     }
 
     private fun credentials(): JPanel = JPanel(GridBagLayout()).apply {
@@ -143,13 +153,9 @@ class SharePanel(private val graph: DesktopGraph, private val session: DesktopSe
 
     private fun switch(on: Boolean) {
         when (val r = graph.core.share.setEnabled(on)) {
-            is Outcome.Failure -> {
-                enabled.isSelected = !on
-                failure = "Настройки раздачи не сохранены: ${r.errors.first().message}"
-            }
+            is Outcome.Failure -> return unconfirmed(r)
             is Outcome.Success -> {
-                failure = null
-                show(r.value)
+                failure = r.diagnostics.firstOrNull()?.message
                 graph.core.log.info("share_set", "on" to on)
                 session.reconnectIfConnected()
             }
@@ -167,10 +173,9 @@ class SharePanel(private val graph: DesktopGraph, private val session: DesktopSe
         )
         if (answer != JOptionPane.OK_OPTION) return
         when (val r = graph.core.share.regenerate()) {
-            is Outcome.Failure -> failure = "Настройки раздачи не сохранены: ${r.errors.first().message}"
+            is Outcome.Failure -> return unconfirmed(r)
             is Outcome.Success -> {
-                failure = null
-                show(r.value)
+                failure = r.diagnostics.firstOrNull()?.message
                 graph.core.log.info("share_regenerated")
                 if (r.value.enabled) session.reconnectIfConnected()
             }

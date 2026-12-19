@@ -11,7 +11,6 @@ import com.dpsmpx.dppass.app.device.expect
 import com.dpsmpx.dppass.app.ui.PowerButton
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import org.robolectric.Robolectric
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 
 /**
@@ -34,9 +33,7 @@ internal fun connectUntilFailed(link: String, tun: () -> ParcelFileDescriptor?):
         val consent = act.d.main { shadowOf(a).nextStartedActivityForResult }
         expect(consent != null) { "«Подключить» не спросило согласия на VPN" }
         act.d.main { shadowOf(a).receiveResult(consent!!.intent, Activity.RESULT_OK, null) }
-        val app = RuntimeEnvironment.getApplication()
-        val intent = act.d.main { shadowOf(app).nextStartedService }
-        expect(intent?.component?.className == DPpassVpnService::class.java.name) { "согласие есть, а сервис туннеля не запущен: $intent" }
+        val intent = act.awaitTunnelStart()
         val service = act.d.main { Robolectric.buildService(DPpassVpnService::class.java, intent).create().startCommand(0, 1) }
 
         try {

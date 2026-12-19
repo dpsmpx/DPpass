@@ -29,6 +29,7 @@ interface LinuxPlatform {
     /** fd или −errno. */
     fun openTun(name: String): Int
 
+    /** 0 или −errno. Повторять close по числовому fd после ошибки нельзя. */
     fun closeFd(fd: Int): Int
 
     /** 0 или −errno. */
@@ -47,10 +48,14 @@ class LinuxTunnelProvider(
     private val selfPackage: String,
     private val log: Logger,
 ) : TunnelProvider {
+    @Volatile
+    private var uncertainClose = false
+
     override suspend fun establish(spec: TunnelSpec): Outcome<TunnelHandle> = establish(spec, emptyList())
 
     /** С подсетями раздачи (D-84): трафик к гостям точки доступа — мимо туннеля ([LinuxRoutes]). */
     fun establish(spec: TunnelSpec, share: List<Cidr>): Outcome<TunnelHandle> {
+        if (uncertainClose) return Outcome.failure(closeProblem())
         if (!platform.hasNetAdmin()) {
             return Outcome.failure(
                 DiagCode.TUN_ESTABLISH_FAILED,
@@ -59,18 +64,28 @@ class LinuxTunnelProvider(
         }
         LinuxRoutes.appPolicyProblem(spec, selfPackage)?.let { return Outcome.failure(it) }
         // Правила прежнего запуска остаются и после смерти процесса — сначала убрать их.
-        apply(LinuxRoutes.down())
-        val fd = platform.openTun(LinuxRoutes.DEVICE)
+        val fd = try {
+            apply(LinuxRoutes.down())
+            platform.openTun(LinuxRoutes.DEVICE)
+        } catch (_: Exception) {
+            return Outcome.failure(DiagCode.TUN_ESTABLISH_FAILED, "сбой подготовки TUN")
+        } catch (_: LinkageError) {
+            return Outcome.failure(DiagCode.TUN_ESTABLISH_FAILED, "мост TUN недоступен")
+        }
         if (fd < 0) {
             val hint = if (fd == -EBUSY) " — устройство занято: DPpass уже запущен?" else ""
             return Outcome.failure(DiagCode.TUN_ESTABLISH_FAILED, "TUN ${LinuxRoutes.DEVICE} не открыт: errno ${-fd}$hint")
         }
-        val ipv6 = platform.ipv6Enabled()
-        apply(LinuxRoutes.up(spec, ipv6, share))?.let { failed ->
-            apply(LinuxRoutes.down())
-            platform.closeFd(fd)
-            return Outcome.failure(failed)
+        val ipv6: Boolean
+        val failed = try {
+            ipv6 = platform.ipv6Enabled()
+            apply(LinuxRoutes.up(spec, ipv6, share))
+        } catch (_: Exception) {
+            return rollback(fd, Diagnostic.error(DiagCode.TUN_ESTABLISH_FAILED, "сбой подготовки маршрутов TUN"))
+        } catch (_: LinkageError) {
+            return rollback(fd, Diagnostic.error(DiagCode.TUN_ESTABLISH_FAILED, "мост TUN недоступен"))
         }
+        if (failed != null) return rollback(fd, failed)
         log.info(
             "linux_tunnel_up",
             "device" to Safe(LinuxRoutes.DEVICE),
@@ -80,6 +95,34 @@ class LinuxTunnelProvider(
             "share" to share.size,
         )
         return Outcome.Success(LinuxTunnel(fd, spec))
+    }
+
+    private fun closeProblem(): Diagnostic =
+        Diagnostic.error(DiagCode.TUN_ESTABLISH_FAILED, "очистка TUN не подтверждена, требуется перезапуск DPpass")
+
+    private fun rollback(fd: Int, reason: Diagnostic): Outcome.Failure =
+        Outcome.failure(if (release(fd)) reason else closeProblem().withCause(reason))
+
+    private fun release(fd: Int): Boolean {
+        // Очистка маршрутов может выбросить исключение. Сам fd закрываем в любом случае.
+        val ok = try {
+            var result: Int
+            try {
+                apply(LinuxRoutes.down())
+            } finally {
+                result = platform.closeFd(fd)
+            }
+            result == 0
+        } catch (_: Exception) {
+            false
+        } catch (_: LinkageError) {
+            false
+        }
+        if (!ok) {
+            uncertainClose = true
+            log.diagnostic(closeProblem())
+        }
+        return ok
     }
 
     /** Выполнить команды по порядку; первая неудачная (не уборка) — диагностика, дальше не идём. */
@@ -112,8 +155,7 @@ class LinuxTunnelProvider(
         /** Правила — раньше fd: с закрытием fd исчезает устройство и его маршруты. */
         override fun close() {
             if (!closed.compareAndSet(false, true)) return
-            apply(LinuxRoutes.down())
-            platform.closeFd(fd)
+            check(release(fd)) { "очистка TUN не подтверждена" }
             log.info("linux_tunnel_down", "device" to Safe(LinuxRoutes.DEVICE))
         }
     }

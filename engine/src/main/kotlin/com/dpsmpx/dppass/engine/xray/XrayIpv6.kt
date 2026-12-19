@@ -48,16 +48,16 @@ object XrayIpv6 {
     /**
      * Пробы по порядку через [ask] (цель → результат): первый ответ IPv6 —
      * «выпускает», не про IPv6 — «не понять» сразу; оба отказа — проба
-     * IPv4. Не больше трёх проб.
+     * IPv4. При утрате владельца (null) отбрасываем всю цепочку.
      */
-    fun probe(ask: (String) -> DnsProbeResult): Ipv6Check {
+    fun probe(ask: (String) -> DnsProbeResult?): Ipv6Check {
         val results = mutableListOf<DnsProbeResult>()
         for (target in TARGETS) {
-            val o = ask(target).also { results += it }.outcome
+            val o = ask(target)?.also { results += it }?.outcome ?: return Ipv6Check(Ipv6Egress.UNKNOWN, emptyList())
             if (o == DnsProbeOutcome.OK) return Ipv6Check(Ipv6Egress.FORWARDED, results)
             if (o !in REFUSED) return Ipv6Check(Ipv6Egress.UNKNOWN, results)
         }
-        val control = ask(CONTROL).also { results += it }.outcome
+        val control = ask(CONTROL)?.also { results += it }?.outcome ?: return Ipv6Check(Ipv6Egress.UNKNOWN, emptyList())
         return Ipv6Check(if (control == DnsProbeOutcome.OK) Ipv6Egress.NOT_FORWARDED else Ipv6Egress.UNKNOWN, results)
     }
 }

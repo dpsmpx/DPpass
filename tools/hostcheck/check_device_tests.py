@@ -44,7 +44,7 @@ FORBIDDEN = [
     (r"(?<![\w.])(connect|disconnect|reconnectIfBusy)\s*\(|\bDPpassVpnService\b|\bVpnService\b", "подключение туннеля", set()),
     (r"\bClipboardManager\b|\bsetPrimaryClip\s*\(", "буфер обмена телефона", set()),
     (r"\bstart(Foreground)?Service\s*\(|\bsendBroadcast\s*\(", "службы и рассылки", set()),
-    (r"\.(activation|subscriptions|userPolicy|share|relays|latency)\b", "состояние ядра: тесты его не трогают", set()),
+    (r"\.(activation|userPolicy|share|relays|latency)\b|(?<!\bcom\.dpsmpx\.dppass)\.subscriptions\b|\.subscriptions\b(?!\.(?:Subscription|SubscriptionSource|SubscriptionsState)\b)", "состояние ядра: тесты его не трогают", set()),
     (r"\bsetChecked\s*\(|\.isChecked\s*=|\bsetText\s*\(|\.text\s*=", "ввод и переключение", set()),
     (r"\bstartActivity(ForResult)?\s*\(", "запуск экранов мимо Device.launch", set()),
 ]

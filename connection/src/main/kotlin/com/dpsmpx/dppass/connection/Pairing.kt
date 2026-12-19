@@ -57,7 +57,9 @@ object Pairing {
     const val CODE_DIGITS: Int = 6
 
     /** Что хозяин отдаёт гостю: вход раздачи и имя, под которым гость покажет устройство. */
-    data class Offer(val port: Int, val user: String, val password: String, val name: String)
+    data class Offer(val port: Int, val user: String, val password: String, val name: String) {
+        override fun toString(): String = "Offer(…)"
+    }
 
     /**
      * Ход хозяина: [confirm] — решение пользователя, увидевшего код (можно
@@ -90,15 +92,22 @@ object Pairing {
             return refused("код не подтверждён на этом телефоне")
         }
         if (receive(input, CONFIRMED) == null) return refused("код не подтверждён на другом телефоне")
-        val offer = when (val o = issue()) {
+        val offer = issue()
+        when (offer) {
             is Outcome.Failure -> {
                 sendLast(output, REFUSE)
-                return o
+                return offer
             }
-            is Outcome.Success -> o.value
+            is Outcome.Success -> {
+                val bytes = encode(offer.value)
+                try {
+                    send(output, OFFER, seal(transcript.key(secret), transcript.aad(), bytes, random))
+                } finally {
+                    bytes.fill(0)
+                }
+                return Outcome.Success(Unit, offer.diagnostics)
+            }
         }
-        send(output, OFFER, seal(transcript.key(secret), transcript.aad(), encode(offer), random))
-        return Outcome.Success(Unit)
     }
 
     /** Ход гостя: [confirm] — решение пользователя, увидевшего код. Итог — вход раздачи хозяина. */

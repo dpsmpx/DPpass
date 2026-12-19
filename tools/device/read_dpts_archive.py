@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import sys
 
+from device_artifact_digest import read_bounded_file
+
 MAX_RECORDS = 20
 MAX_FIELD_BYTES = 128 * 1024
 MAX_ARCHIVE_BYTES = MAX_RECORDS * (2 * MAX_FIELD_BYTES + 512) + 1024
@@ -99,8 +101,7 @@ def parse(raw):
 
 
 def load(path):
-    with path.open("rb") as stream:
-        return parse(stream.read(MAX_ARCHIVE_BYTES + 1))
+    return parse(read_bounded_file(path, MAX_ARCHIVE_BYTES))
 
 
 def describe(archive):

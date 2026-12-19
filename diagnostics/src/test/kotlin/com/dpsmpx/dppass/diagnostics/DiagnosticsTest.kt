@@ -218,6 +218,16 @@ class OutcomeTest {
     }
 
     @Test
+    fun credentialComparisonDoesNotExposeValues() {
+        val first = Secret("synthetic-token")
+        assertTrue(first.matchesCredential(Secret("synthetic-token")))
+        assertFalse(first.matchesCredential(Secret("synthetic-tokeN")))
+        assertFalse(first.matchesCredential(Secret("synthetic-token-extra")))
+        assertFalse(first.matchesCredential(Secret("")))
+        assertEquals(Secret.REDACTED, first.toString())
+    }
+
+    @Test
     fun reportRedactsEverythingAgain() {
         val report = DiagnosticReport.Builder("r")
             .section("s", "server" to "203.0.113.5", "link" to "vless://00000000-0000-4000-8000-000000000001@a.example.com:443")

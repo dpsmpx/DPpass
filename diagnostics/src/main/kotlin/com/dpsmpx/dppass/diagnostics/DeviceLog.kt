@@ -55,13 +55,18 @@ class FileLogSink(
      */
     fun startSession(header: List<String>) {
         executor.execute {
+            if (closed || failure != null) return@execute
             try {
+                out?.close()
+                out = null
                 dir.mkdirs()
                 for (name in SESSION_FILES) {
                     val prev = File(dir, "previous" + name.removePrefix("current"))
-                    prev.delete()
-                    File(dir, name).takeIf { it.isFile }?.renameTo(prev)
+                    val current = File(dir, name)
+                    if (prev.exists() && !prev.delete()) throw IOException("не удалён ${prev.name}")
+                    if (current.isFile && !current.renameTo(prev)) throw IOException("не переименован ${current.name}")
                 }
+                part = 1
                 open()
                 for (line in header) write(line)
             } catch (e: IOException) {

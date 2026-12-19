@@ -181,7 +181,9 @@ static void test_namespace_status(void) {
 int main(void) {
     test_namespace_status();
     test_argument_validation();
-    assert(dppass_pidfd_probe() == DPPASS_PIDFD_EXITED);
+    const char *reason;
+    assert(dppass_pidfd_probe(&reason) == DPPASS_PIDFD_EXITED);
+    assert(reason == NULL);
     char boot[64], exe[4096];
     FILE *f = fopen("/proc/sys/kernel/random/boot_id", "r");
     assert(f && fgets(boot, sizeof(boot), f));

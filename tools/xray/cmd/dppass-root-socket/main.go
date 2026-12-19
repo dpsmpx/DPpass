@@ -31,6 +31,9 @@ func run(ctx context.Context, args []string, uid int, stdout io.Writer) error {
 		_, err := fmt.Fprintln(stdout, protocolVersion)
 		return err
 	}
+	if len(args) > 0 && args[0] == "supervise" {
+		return runSupervisor(ctx, args[1:], uid, os.Stdin, stdout)
+	}
 	if (len(args) != 2 && len(args) != 3 && len(args) != 6) ||
 		args[0] != "serve" || (len(args) > 2 && args[2] != "tcp-plan") {
 		return errors.New("usage: dppass-root-socket serve <loopback:port> [tcp-plan [epoch-file session-id snapshot-file]]")

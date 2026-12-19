@@ -59,7 +59,11 @@ class DPpassTileService : TileService() {
                     is TunnelStatus.Connected -> R.string.status_connected
                     is TunnelStatus.Connecting -> R.string.status_connecting
                     TunnelStatus.Stopping -> R.string.status_stopping
-                    is TunnelStatus.Failed -> if (status.trafficBlocked) R.string.status_blocked else R.string.status_failed
+                    is TunnelStatus.Failed -> when {
+                        status.personalCleanup != PersonalCleanup.NONE -> R.string.personal_vpn_client_cleanup_pending
+                        status.trafficBlocked -> R.string.status_blocked
+                        else -> R.string.status_failed
+                    }
                     TunnelStatus.Idle -> R.string.status_off
                 },
             )
@@ -74,6 +78,14 @@ class DPpassTileService : TileService() {
             return
         }
         val status = TunnelState.status.value
+        if (PersonalVpnAndroidService.enabled(this)) {
+            if (PersonalVpnClientControls.forStatus(status).canDisconnect) {
+                DPpassVpnService.stop(this)
+            } else if (status != TunnelStatus.Stopping) {
+                openApp()
+            }
+            return
+        }
         if (status.busy) {
             DPpassVpnService.stop(this)
             return
@@ -96,7 +108,7 @@ class DPpassTileService : TileService() {
                 if (core.activation.state.activeConfig == null) core.restore()
                 val prefs = AppPrefs(this@DPpassTileService)
                 // Устройство раздачи (D-55) — подключаться есть к чему и без подписки.
-                val relay = prefs.selectedRelay?.let(core.relays::find) != null
+                val relay = prefs.selectedRelay != null
                 // Без сервера (D-73) — туннель для сайтов списка, когда серверов нет.
                 backend != Zapret2Backend.OFF ||
                     core.activation.state.activeConfig?.profiles?.isNotEmpty() == true || relay ||

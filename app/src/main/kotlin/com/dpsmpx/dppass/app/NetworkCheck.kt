@@ -26,7 +26,9 @@ import com.dpsmpx.dppass.network.QuietWindow
 import com.dpsmpx.dppass.network.SocketProber
 import com.dpsmpx.dppass.network.UnderlyingNetworks
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -42,7 +44,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object NetworkCheck {
     /** Кто начал проверку — в журнал (`network_check`), без адресов. */
-    enum class Trigger { BUTTON, NETWORK_CHANGE }
+    private enum class Trigger { BUTTON, NETWORK_CHANGE }
+
+    internal enum class ChangeResult { ASSESSED, BUSY, SKIPPED }
 
     /** Идёт проверка: по кнопке и после смены сети — не вперемешку, пробы двух проверок упёрлись бы в бюджет. */
     private val checking = AtomicBoolean(false)
@@ -104,16 +108,14 @@ object NetworkCheck {
      * поднятой сессии. Один замер за раз; null — замер уже идёт или пауза
      * после прошлого ещё не прошла ([speedReadyInMillis]).
      */
-    suspend fun speed(engine: XrayProxyEngine, log: Logger, profile: ProfileId?): Outcome<SpeedReport>? {
-        if (speedCooldown.remainingMillis() > 0 || !diagnosticSlot.compareAndSet(false, true)) return null
-        measuring.set(true)
-        quiet.begin()
+    suspend fun speed(engine: XrayProxyEngine, log: Logger, profile: ProfileId?): Outcome<SpeedReport>? = exclusive(measuring) {
+        if (speedCooldown.remainingMillis() > 0) return@exclusive null
         // Counters are process-wide, not per speed-test request. These
         // deltas still show whether DPI tricks were attempted while the
         // measurement ran, without exposing destinations or user payloads.
-        val desyncBefore = engine.desyncCounters()
         var r: Outcome<SpeedReport>? = null
-        return try {
+        try {
+            val desyncBefore = engine.desyncCounters()
             r = withContext(Dispatchers.IO) { engine.speedTest() }
             val desyncAfter = engine.desyncCounters()
             if (desyncBefore != null && desyncAfter != null) {
@@ -144,9 +146,6 @@ object NetworkCheck {
         } finally {
             // Прерванный замер (ушли с экрана) — тоже трафик: пауза как после удачного.
             speedCooldown.restart(if (r is Outcome.Failure) SPEED_RETRY_MILLIS else SPEED_COOLDOWN_MILLIS)
-            quiet.end()
-            measuring.set(false)
-            diagnosticSlot.set(false)
         }
     }
 
@@ -177,37 +176,66 @@ object NetworkCheck {
     suspend fun run(
         context: Context,
         log: Logger,
-        trigger: Trigger = Trigger.BUTTON,
         onResult: (ProbeResult) -> Unit = {},
     ): NetworkAssessment? = withContext(Dispatchers.IO) {
-        if (!diagnosticSlot.compareAndSet(false, true)) return@withContext null
-        checking.set(true)
+        exclusive(checking) { assess(context, log, onResult) }
+    }
+
+    internal suspend fun runAfterChange(context: Context, log: Logger, check: ServiceNetworkWatch.Check): ChangeResult =
+        withContext(Dispatchers.IO) {
+            exclusive(checking) {
+                if (assess(context, log, {}, check) == null) ChangeResult.SKIPPED else ChangeResult.ASSESSED
+            } ?: ChangeResult.BUSY
+        }
+
+    /** D-197. Не оставлять слот занятым даже при сбое первого вызова JNI. */
+    internal suspend fun <T> selfTest(block: suspend () -> T): T? = exclusive(checking, block)
+
+    private suspend fun <T> exclusive(flag: AtomicBoolean, block: suspend () -> T): T? {
+        if (!diagnosticSlot.compareAndSet(false, true)) return null
+        flag.set(true)
         quiet.begin()
         try {
-            assess(context, log, trigger, onResult)
+            return block()
         } finally {
             quiet.end()
-            checking.set(false)
+            flag.set(false)
             diagnosticSlot.set(false)
         }
     }
 
-    private suspend fun assess(context: Context, log: Logger, trigger: Trigger, onResult: (ProbeResult) -> Unit): NetworkAssessment {
+    private suspend fun assess(
+        context: Context,
+        log: Logger,
+        onResult: (ProbeResult) -> Unit,
+        check: ServiceNetworkWatch.Check? = null,
+    ): NetworkAssessment? {
         val u = underlying(context)
         val network = u.network
+        if (check != null && !check.tryStart(network?.networkHandle)) {
+            val reason = if (check.network == network?.networkHandle) "limit" else "network_gone"
+            log.info("network_check_skipped", "reason" to Safe(reason))
+            return null
+        }
         val prober = if (network == null) {
             Prober { ProbeResult(it, ProbeOutcome.UNREACHABLE) }
         } else {
             SocketProber(AndroidProbeNetwork(network, u.caps), Clock.MONOTONIC, SecureRandom())
         }
+        val trigger = if (check == null) Trigger.BUTTON else Trigger.NETWORK_CHANGE
         log.info("network_check", "type" to u.type, "trigger" to trigger)
         val assessment = NetworkAssessor(prober, budget) { delay(it) }.assess(u.type) { r ->
             log.info("network_probe", "kind" to r.request.kind, "target" to r.request.target, "outcome" to r.outcome, "ms" to r.latencyMillis)
             onResult(r)
         }
+        currentCoroutineContext().ensureActive()
+        val actual = underlying(context).network?.networkHandle
+        if (check != null) {
+            if (!check.publish(actual) { regime.remember(assessment, check.network) }) return null
+        } else if (network != null && actual == network.networkHandle) {
+            regime.remember(assessment, network.networkHandle)
+        }
         log.info("network_assessed", "type" to assessment.type, "class" to assessment.restriction, "confidence" to assessment.confidence)
-        // Итог — в память режима этой сети (D-64), любой: «не белый список» тоже сведение. Сеть в журнал не идёт.
-        network?.let { regime.remember(assessment, it.networkHandle) }
         // Доводы классификатора — шаблоны без адресов и имён (NetworkClassifier).
         assessment.evidence.forEach { log.info("network_evidence", "text" to Safe(it)) }
         return assessment
@@ -251,7 +279,7 @@ object NetworkCheck {
      * Пробы в сети [network]: её резолвер (с «Частным DNS», если он включён)
      * и сокеты, привязанные к ней; о странице входа говорит система.
      */
-    private class AndroidProbeNetwork(private val network: Network, private val caps: NetworkCapabilities?) : ProbeNetwork {
+    internal class AndroidProbeNetwork(private val network: Network, private val caps: NetworkCapabilities?) : ProbeNetwork {
         override fun resolve(host: String): List<InetAddress> = network.getAllByName(host).toList()
 
         override fun tcpSocket(): Socket = network.socketFactory.createSocket()

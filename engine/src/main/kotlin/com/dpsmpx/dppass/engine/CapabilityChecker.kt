@@ -1,6 +1,8 @@
 package com.dpsmpx.dppass.engine
 
 import com.dpsmpx.dppass.config.ConfigIr
+import com.dpsmpx.dppass.config.Hysteria2Backend
+import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
@@ -29,9 +31,13 @@ object CapabilityChecker {
         if (p.security.kind !in caps.securities) {
             out += Diagnostic.error(DiagCode.CAPABILITY_SECURITY_UNSUPPORTED, "$who не поддерживает ${p.security.kind}", "$path.security")
         }
-        val flow = (p.protocol as? com.dpsmpx.dppass.config.ProtocolSpec.Vless)?.flow
+        val flow = (p.protocol as? ProtocolSpec.Vless)?.flow
         if (flow != null && flow !in caps.flows) {
             out += Diagnostic.error(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "$who не поддерживает flow ${flow.wire}", "$path.protocol.flow")
+        }
+        val hysteria = p.protocol as? ProtocolSpec.Hysteria2
+        if (hysteria?.backend == Hysteria2Backend.UPSTREAM && EngineFeature.HYSTERIA2_UPSTREAM !in caps.features) {
+            out += Diagnostic.error(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "$who не поддерживает клиент Hysteria 2 upstream", "$path.protocol.backend")
         }
         return out
     }
