@@ -55,6 +55,11 @@ func udpDNS(t *testing.T, reply func(q []byte) []byte) int {
 
 func tcpDNS(t *testing.T) int {
 	t.Helper()
+	return tcpDNSReply(t, answerTo)
+}
+
+func tcpDNSReply(t *testing.T, reply func([]byte) []byte) int {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +73,7 @@ func tcpDNS(t *testing.T) int {
 			}
 			go func() {
 				defer c.Close()
+				c.SetDeadline(time.Now().Add(5 * time.Second))
 				var n uint16
 				if binary.Read(c, binary.BigEndian, &n) != nil {
 					return
@@ -76,7 +82,7 @@ func tcpDNS(t *testing.T) int {
 				if _, err := io.ReadFull(c, q); err != nil {
 					return
 				}
-				a := answerTo(q)
+				a := reply(q)
 				_, _ = c.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(a))), a...))
 			}()
 		}
