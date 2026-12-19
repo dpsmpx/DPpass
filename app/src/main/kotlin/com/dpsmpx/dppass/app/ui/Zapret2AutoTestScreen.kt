@@ -173,13 +173,14 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 runCatching { JniXrayRuntime.dptsGeneration() }.getOrNull(),
             )
         }
-        if (!ready(TunnelState.status.value)) return null
+        val snapshot = TunnelState.snapshot()
+        if (!ready(snapshot.status)) return null
         val underlying = NetworkCheck.underlying(context)
         return DptsSession.capture(
             underlying.type.toString(),
             underlying.network?.networkHandle,
-            runCatching { JniXrayRuntime.dptsGeneration() }.getOrNull(),
-        )
+            runCatching { JniXrayRuntime.dptsGeneration() }.getOrNull(), snapshot.revision,
+        )?.takeIf { TunnelState.snapshot().revision == snapshot.revision }
     }
 
     private class DiagnosticIncomplete : Exception()
@@ -1075,11 +1076,11 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
         // A regenerated or independently persisted model must not be replaced
         // using a later baseline that was not part of this training action.
         val expected = Zapret2NeuralModel.readVerified(context, kind) ?: run {
-            val generated = Zapret2NeuralModel.generate(
-                context, kind,
-                Zapret2NeuralModel.DEFAULT_HIDDEN,
-            ).getOrNull()
-            if (generated == null ||
+            val generated = Zapret2NeuralModel.createForDptsIfAbsent(context) {
+                run.matches(dptsEditor.text.toString(), currentSession())
+            }
+            if (generated == null || Zapret2NeuralModel.readVerified(context, kind)?.contentEquals(generated) != true ||
+                !run.matches(dptsEditor.text.toString(), currentSession()) ||
                 runCatching { JniXrayRuntime.configureZapret2NeuralModel(generated) }
                     .getOrNull() != XrayResult.Ok
             ) {
@@ -1089,15 +1090,15 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
             }
             generated
         }
+        if (Zapret2NeuralModel.readVerified(context, kind)?.contentEquals(expected) != true) {
+            statusText.text = context.getString(R.string.dpts_train_model_error)
+            appendTrainingLog("not_applied reason=model_changed_before_training")
+            return
+        }
         if (!run.matches(dptsEditor.text.toString(), currentSession())) {
             invalidateDptsRun()
             statusText.text = context.getString(R.string.dpts_train_no_run)
             appendTrainingLog("not_applied reason=session_changed_before_training")
-            return
-        }
-        if (Zapret2NeuralModel.readVerified(context, kind)?.contentEquals(expected) != true) {
-            statusText.text = context.getString(R.string.dpts_train_model_error)
-            appendTrainingLog("not_applied reason=model_changed_before_training")
             return
         }
         val trained = runCatching {
@@ -2042,7 +2043,8 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 }
             }
             try {
-                val window = DptsRunWindow(SystemClock.elapsedRealtime(), DNS_TIMEOUT_MILLIS)
+                val startedAt = SystemClock.elapsedRealtime()
+                val window = DptsRunWindow(startedAt, DNS_TIMEOUT_MILLIS)
                 val prepared = guardedProbe(
                     "plain",
                     Zapret2SiteSearch.prepare(plan.host), DNS_TIMEOUT_MILLIS,
@@ -2102,7 +2104,7 @@ class Zapret2AutoTestScreen(host: Host) : SubScreen(host, R.string.zapret2_autot
                 val report = DptsScript.report(plan, network, prepared, rows)
                 // Keep the diagnostic report even for inconsistent rows,
                 // but never expose training for an unbound experiment.
-                lastDptsRun = DptsCompletedRun.capture(source, plan, prepared, rows, session)
+                lastDptsRun = DptsCompletedRun.capture(source, plan, prepared, rows, session, startedAt, SystemClock::elapsedRealtime)
                 publishCompletedReport("DPpass DPTS", report, R.string.dpts_copied)
                 matrixCsv = DptsCsv.render(plan, network, prepared, rows)
             } catch (_: DiagnosticIncomplete) {

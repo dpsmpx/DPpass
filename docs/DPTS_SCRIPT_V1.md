@@ -155,18 +155,28 @@ with other steps in a single script.
 
 ### Opt-in neural training
 
-The **Train neural model from completed script** action trains the
-*existing* locally installed STRATEGY MLP, not a synthetic UI counter.
+The **Train neural model from completed script** action uses the local
+STRATEGY model. Automatic initialization requires a confirmed absent
+file. A damaged or unreadable file requires separate recovery.
 
+- The five-minute eligibility window starts before DNS preparation.
+  The editor source must still compile to the executed plan. A changed
+  tunnel revision, network handle, native generation, clock rollback or
+  expired window permanently retires the captured evidence. A new run
+  is required even if the previous network returns. The report remains
+  available for review.
 - The user must have executed a complete generic DPTS/1 script with
   `learn observe`, with the same current network and no partial
   execution, and must explicitly press Train once.
 - A stable training pair must be on the exact HTTPS
-  `www.youtube.com` fixed public homepage, HTTP/1.1, with
+  `www.youtube.com` fixed public homepage, HTTP/1.1 or HTTP/2, with
   independently certificate-verified HTTP 200–299 and at least
   128 bounded response bytes, **3/3 attempts on each of two public IP
   indices** for one implemented TCP candidate. Baseline `plain` must
-  have no such content-verified response on either IP in its own 3/3.
+  time out after ClientHello without a reply in all three attempts per
+  IP. Repeats must use the same HTTP protocol and matching timeouts.
+  The candidate must have one applied action with zero skips, and the
+  control must have neither applied nor skipped actions.
   Both candidate and baseline must have an exactly matching, complete,
   unique step per attempt; duplicated/missing/misaligned observations
   invalidate learning.

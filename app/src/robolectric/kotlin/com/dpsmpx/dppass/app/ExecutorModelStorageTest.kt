@@ -19,6 +19,32 @@ import kotlin.test.assertTrue
 @Config(sdk = [26, 29, 36], manifest = Config.NONE)
 class ExecutorModelStorageTest {
     @Test
+    fun dptsCreatesOnlyMissingStrategyWhileOwned() = withDirectory { directory ->
+        val file = File(directory, Kind.STRATEGY.filename)
+        var checks = 0
+        assertNull(Zapret2NeuralModel.createForDptsIfAbsent(directory) { ++checks == 1 })
+        assertFalse(file.exists())
+        val generated = requireNotNull(Zapret2NeuralModel.createForDptsIfAbsent(directory) { true })
+        assertContentEquals(generated, Zapret2NeuralModel.readVerified(directory, Kind.STRATEGY))
+        assertNull(Zapret2NeuralModel.createForDptsIfAbsent(directory) { true })
+        assertContentEquals(generated, file.readBytes())
+    }
+
+    @Test
+    fun dptsPreservesCorruptAndInterveningFiles() = withDirectory { directory ->
+        val file = File(directory, Kind.STRATEGY.filename)
+        val damaged = byteArrayOf(1, 2)
+        assertNull(
+            Zapret2NeuralModel.createForDptsIfAbsent(directory) {
+                file.writeBytes(damaged)
+                true
+            },
+        )
+        assertNull(Zapret2NeuralModel.createForDptsIfAbsent(directory) { true })
+        assertContentEquals(damaged, file.readBytes())
+    }
+
+    @Test
     fun exactModelKindIsRequiredOnDisk() = withDirectory { directory ->
         val models = Kind.entries.associateWith { Zapret2NeuralModel.build(it, 32) }
         assertEquals(models.size, models.keys.map { it.filename }.distinct().size)

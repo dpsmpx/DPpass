@@ -583,6 +583,17 @@ object Zapret2NeuralModel {
         runCatching { Files.deleteIfExists(file(directory, expected.kind).toPath()) }.getOrDefault(false)
     }
 
+    /** A failed read is not permission to replace a damaged or newly installed model. */
+    internal fun createForDptsIfAbsent(context: Context, current: () -> Boolean): ByteArray? =
+        createForDptsIfAbsent(directory(context), current)
+
+    internal fun createForDptsIfAbsent(directory: File, current: () -> Boolean): ByteArray? {
+        val token = editToken(directory, Kind.STRATEGY) ?: return null
+        if (token.present || !current()) return null
+        val raw = runCatching { build(Kind.STRATEGY, DEFAULT_HIDDEN) }.getOrNull() ?: return null
+        return raw.takeIf { current() && replaceForEdit(directory, token, it) }
+    }
+
     fun generate(context: Context, kind: Kind, hidden: Int): Result<ByteArray> = runCatching {
         build(kind, hidden).also { check(store(context, kind, it)) }
     }
