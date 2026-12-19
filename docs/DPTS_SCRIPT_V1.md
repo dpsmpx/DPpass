@@ -175,6 +175,11 @@ file. A damaged or unreadable file requires separate recovery.
   indices** for one implemented TCP candidate. Baseline `plain` must
   time out after ClientHello without a reply in all three attempts per
   IP. Repeats must use the same HTTP protocol and matching timeouts.
+  A control timeout must last at least the declared timeout and less
+  than the five-minute lifetime of the prepared DNS set. Native timing
+  includes setup and scheduling. A successful candidate must finish
+  within the declared timeout. Inconsistent timing excludes the pair
+  from training and increments `elapsed_invalid_pairs` in the report.
   The candidate must have one applied action with zero skips, and the
   control must have neither applied nor skipped actions.
   Both candidate and baseline must have an exactly matching, complete,
