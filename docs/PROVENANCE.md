@@ -299,3 +299,21 @@ DP-Verify, поставлен копией; руками не правится, 
 ### DPpass direct-distribution release identity (2026-11-24)
 
 The owner confirmed the installed 0.8.1 optimized signed APK updates in place and designated its existing signing identity as permanent for this distribution channel. Keep applicationId `com.dpsmpx.dppass` and SHA-256 `c18792812566ca4a18b518d51313515ff2d62bf8299446e99943eeb5d0630d11` unchanged. This is the existing GitHub Actions certificate, not a claim that it is the historical store certificate. Do not regenerate the signing key or fall back to a debug key. All subsequent releases must verify this fingerprint and increase versionCode; keep signing secrets out of source control. The separate `.alpine` debug package is not an update candidate.
+
+## Контроль состава каждого пакета по D-221
+
+План S9/S10 и C9. Для каждой платформы и ABI собирать SBOM (машиночитаемую
+ведомость компонентов, например SPDX или CycloneDX). Включить прямые
+и транзитивные зависимости, нативные модули, встроенные исполняемые файлы,
+геоданные и поставляемые среды. Записать версию, источник, хеш, лицензию,
+обязательства и связь с файлом в поставке. Сверить фактический архив
+с ведомостью и экраном уведомлений. Неясные права или неучтённый компонент
+блокируют его поставку. Для нового ядра до включения получить решение
+по [матрице лицензий](legal/THIRD_PARTY_MATRIX.md) и замер прироста размера.
+
+Для двух чистых сборок одного коммита зафиксировать инструменты, параметры
+и хеши входов. Сравнить неподписанное содержимое, отдельно проверить
+итоговую подпись. Любое различие объяснить до допуска. К отчёту приложить
+результаты проверки известных проблем зависимостей, ответственного
+за обновление и проверку исправленной версии. Отдельно оценить возможность
+срочного обновления каждого поставляемого компонента.

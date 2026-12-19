@@ -789,3 +789,24 @@ T7: выбор приложений и split_sites в SharedPreferences не ш�
 DPpass reads the public GitHub Releases catalog over HTTPS on launch and when the user checks for updates (D-121). New signed ARM64 assets use a versionCode and SHA-256 in their names. The app checks the hash, package ID, version name, increasing version code and matching signing certificate before handing off the APK. Download requires an explicit Update action. Android requires source authorization and installation confirmation. DPpass grants a system installer temporary read-only access to a URI bound to the verified APK's digest. The catalog request carries no subscription or user data. The direct-distribution build uses `REQUEST_INSTALL_PACKAGES` for this flow.
 
 Release CI derives the versionCode and versionName from the signed APK, publishes the hash-named asset as part of a draft, then exposes the prerelease only after upload. Subsequent feature-branch publications require a higher versionCode and a valid rc/alpha versionName. A CI-only feature build may retain the published versionCode; it never publishes. Use the explicit commit marker `[publish prerelease]` or a manual dispatch to request publication. Published updater assets are immutable through this workflow.
+
+## Приватность и аварийное обслуживание по D-221
+
+Требования к S2, B3 и S10. Для каждой категории данных указать цель,
+место хранения, срок удаления, границу резервного копирования и согласие.
+Проверить истечение срока, ручную очистку после перезапуска, отключение
+обучения и отдельное удаление моделей без потери настроек и подписок.
+Разделять локальную статистику, переносимый архив и добровольный отчёт.
+До отправки показать состав отчёта и запросить отдельное согласие.
+В общедоступном журнале исключить ключи, пароли, URL подписок, x-hwid,
+идентификаторы устройств, адреса пользователей и историю посещений.
+Проверять обезличивание на синтетических контрольных значениях.
+
+При подозрении на компрометацию подписи остановить выдачу и публикацию,
+изолировать доступ, отозвать затронутые учётные данные CI, сохранить
+свидетельства и определить затронутые версии. Сверить доверенный сертификат
+и хеши по независимому каналу. Восстановление проводить в чистой среде
+с проверкой полномочий, возможности штатной смены ключа и обновления
+на поддерживаемых ОС. Если цепочка доверия потеряна, отдельно описать
+безопасный путь установки и переноса данных. Не отключать проверку подписи.
+Отработать процедуру с тестовыми ключами до допуска новой автоматизации.
