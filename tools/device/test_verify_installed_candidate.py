@@ -93,7 +93,7 @@ class FakeDevice:
         self.paths = [self.path] * 4
         self.digests = [hashlib.sha256(raw).hexdigest()] * 2
         self.digest_output = None
-        self.signer = "Signer #1 certificate SHA-256 digest: " + v.PIN
+        self.signer = "Number of signers: 1\nSigner #1 certificate SHA-256 digest: " + v.PIN
         self.badging = f"package: name='{v.PACKAGE}' versionCode='{code}' versionName='{version}'"
         self.size = len(raw)
         self.calls = []
@@ -126,6 +126,22 @@ class FakeDevice:
 
 
 class VerifyInstalledTest(unittest.TestCase):
+    def test_build_tools_36_and_37_require_one_pinned_signer(self):
+        count = "Number of signers: 1\n"
+        old = "Signer #1 certificate SHA-256 digest: " + v.PIN
+        new = "V3.0 Signer: certificate SHA-256 digest: " + v.PIN
+        for line in (old, new):
+            v.check_signer("Verifies\n" + count + line + "\n")
+        for invalid in (
+            new, count + count + new, "Number of signers: 2\n" + new,
+            count + old + "\n" + new, count + new + "\n" + new,
+            count + new[:-1], count + new.replace(v.PIN, "0" * 64),
+            count + new.replace("V3.0", "V3.1"), count + old.replace("#1", "#2"),
+            count + new.replace("certificate", "public key"),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(v.Mismatch, "signer_mismatch"):
+                v.check_signer(invalid)
+
     def test_exact_candidate_and_read_only_commands(self):
         raw, manifest = fixture()
         device = FakeDevice(raw)
@@ -241,8 +257,8 @@ class VerifyInstalledTest(unittest.TestCase):
             ("size", v.MAX_APK + 1, "apk_size_limit"),
             ("size", len(raw) + 1, "installed_apk_size_changed"),
             ("raw", b"x" * len(raw), "apk_digest_mismatch"),
-            ("signer", "Signer #1 certificate SHA-256 digest: " + "b" * 64, "signer_mismatch"),
-            ("signer", "Signer #1 certificate SHA-256 digest: " + v.PIN + "\nSigner #2 certificate SHA-256 digest: " + v.PIN, "signer_mismatch"),
+            ("signer", "Number of signers: 1\nSigner #1 certificate SHA-256 digest: " + "b" * 64, "signer_mismatch"),
+            ("signer", "Number of signers: 1\nSigner #1 certificate SHA-256 digest: " + v.PIN + "\nSigner #2 certificate SHA-256 digest: " + v.PIN, "signer_mismatch"),
             ("badging", "package: name='com.example.other' versionCode='165' versionName='0.8.3-rc.9'", "package_or_version_mismatch"),
         ]:
             with self.subTest(field=field, reason=reason):

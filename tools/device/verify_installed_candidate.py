@@ -85,9 +85,15 @@ def hash_stream(stream, limit):
 
 
 def check_signer(output):
-    rows = [line for line in output.splitlines()
-            if re.match(r"Signer #[0-9]+ certificate SHA-256 digest:", line)]
-    require(rows == ["Signer #1 certificate SHA-256 digest: " + PIN], "signer_mismatch")
+    # Build Tools 36 and 37 label the same certificate differently.
+    # Require exactly one signer and one digest, even for mixed formats.
+    lines = output.splitlines()
+    counts = [line for line in lines if line.startswith("Number of signers:")]
+    rows = [line for line in lines if "certificate SHA-256 digest:" in line]
+    require(counts == ["Number of signers: 1"] and len(rows) == 1 and rows[0] in (
+        "Signer #1 certificate SHA-256 digest: " + PIN,
+        "V3.0 Signer: certificate SHA-256 digest: " + PIN,
+    ), "signer_mismatch")
 
 
 def check_badging(output, code, name):
@@ -118,7 +124,7 @@ def verify_apk(apk, m, code, name, apksigner, aapt, command=run):
         with archive.open(matches[0]) as stream:
             digest, total = hash_stream(stream, MAX_JNI)
         require(total == matches[0].file_size and digest == m["jni_sha256"], "jni_digest_mismatch")
-    check_signer(command([apksigner, "verify", "--print-certs", str(apk)]))
+    check_signer(command([apksigner, "verify", "--verbose", "--print-certs", str(apk)]))
     check_badging(command([aapt, "dump", "badging", str(apk)]), code, name)
 
     require(not apk.is_symlink() and apk.is_file(), "regular_apk_required")

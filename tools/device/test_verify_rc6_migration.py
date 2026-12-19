@@ -74,7 +74,7 @@ class Rc6MigrationTest(unittest.TestCase):
             def tools(args):
                 commands.append(args)
                 if args[0] == "apksigner":
-                    return "Signer #1 certificate SHA-256 digest: " + PIN
+                    return "Number of signers: 1\nSigner #1 certificate SHA-256 digest: " + PIN
                 return f"package: name='{migration.PACKAGE}' versionCode='162' versionName='0.8.3-rc.6'"
 
             with self.assertRaisesRegex(Mismatch, "rc6_digest_mismatch"):

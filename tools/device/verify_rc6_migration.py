@@ -40,7 +40,7 @@ def apk_hash(apk):
 
 def check_rc6(apk, apksigner, aapt, command):
     require(apk_hash(apk) == RC6_SHA256, "rc6_digest_mismatch")
-    check_signer(command([apksigner, "verify", "--print-certs", str(apk)]))
+    check_signer(command([apksigner, "verify", "--verbose", "--print-certs", str(apk)]))
     check_badging(command([aapt, "dump", "badging", str(apk)]), RC6_CODE, RC6_NAME)
     require(apk_hash(apk) == RC6_SHA256, "rc6_changed_during_verification")
 
