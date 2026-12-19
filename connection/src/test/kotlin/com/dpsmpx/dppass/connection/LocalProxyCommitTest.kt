@@ -74,6 +74,7 @@ class LocalProxyCommitTest {
         val before = service.setEnabled(true).valueOrNull()!!
         fault = "unreadable"
         assertIs<Outcome.Failure>(service.regenerate())
+        assertFalse(service.owns(before))
         assertIs<Outcome.Failure>(service.prepare())
         blocked = false
         val persisted = open().current().valueOrNull()!!

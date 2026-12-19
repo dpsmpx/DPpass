@@ -89,8 +89,10 @@ class ShareCommitTest {
     fun failedReadAfterRevokeCannotRestoreGuestOnNextEdit() {
         service.setEnabled(true)
         val guest = service.pair("guest", 1).valueOrNull()!!
+        val before = service.current().valueOrNull()!!
         mode = "unreadable"
         assertIs<Outcome.Failure>(service.unpair(guest.id))
+        assertFalse(service.owns(before))
         mode = ""
         assertIs<Outcome.Failure>(service.current())
         assertIs<Outcome.Failure>(service.setEnabled(false))

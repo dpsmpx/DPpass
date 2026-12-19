@@ -4,6 +4,7 @@ import com.dpsmpx.dppass.core.Cidr
 import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Logger
 import com.dpsmpx.dppass.diagnostics.MemoryLogSink
 import com.dpsmpx.dppass.diagnostics.Outcome
@@ -202,6 +203,27 @@ class ServiceFirewallControllerTest {
         assertTrue(assertNotNull(binding.status().valueOrNull()).synchronizedWithSaved)
         assertNull(engine.runningSession())
         report.session.stop()
+    }
+
+    @Test
+    fun changedListenerStopsPendingFirewallSession() = runBlocking {
+        val clock = ManualClock(0)
+        val config = ir("valid-multi.json")
+        val book = HealthBook()
+        val plan = CandidatePlanner.plan(config, MockBackend.FULL, null, book, null, 0)
+        val state = save(0, Conditions(ipCidrs = listOf(Cidr.parse("203.0.113.0/24")!!.cidr)))
+        val orch = ConnectionOrchestrator(
+            MockBackendCompiler(), MockProxyEngine(), { _, _ -> error("probe") },
+            book, clock, Logger("t", MemoryLogSink(), clock::nowMillis),
+            listenerProblem = {
+                if (starter.sessions.isEmpty()) null else Diagnostic.error(DiagCode.LOCAL_PROXY_UNAVAILABLE, "changed")
+            },
+        ) { error("retry") }
+        val report = orch.connect(config, plan, null, firewall = ServiceFirewallStartRequest(controller, scope, state.revision))
+        assertEquals(DiagCode.LOCAL_PROXY_UNAVAILABLE, assertIs<ConnectionReport.Failed>(report).reason.code)
+        assertNull(starter.sessions.single().confirmation)
+        assertNull(controller.current())
+        assertTrue(plan.attempts.all { book.of(it.profile.id).state == HealthState.UNKNOWN })
     }
 
     @Test

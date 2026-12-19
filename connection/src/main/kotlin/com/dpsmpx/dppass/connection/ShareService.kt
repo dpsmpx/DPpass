@@ -20,6 +20,9 @@ class ShareService(private val store: ShareStore, private val random: SecureRand
         if (r is Outcome.Success) cached = r.value
     }
 
+    @Synchronized
+    internal fun owns(settings: ShareSettings): Boolean = cached === settings
+
     fun setEnabled(on: Boolean): Outcome<ShareSettings> = change { it.copy(enabled = on) }
 
     /** Смена ключей отзывает все ранее выданные входы. */

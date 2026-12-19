@@ -30,6 +30,7 @@ import com.dpsmpx.dppass.connection.PersonalVpnRelayRecoveryHttps
 import com.dpsmpx.dppass.connection.PersonalVpnRelayRuntimeOwner
 import com.dpsmpx.dppass.connection.PersonalVpnRelaySession
 import com.dpsmpx.dppass.connection.PersonalVpnRendezvousBrokerHttps
+import com.dpsmpx.dppass.connection.PreparedListeners
 import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.connection.ServiceExecutor
 import com.dpsmpx.dppass.connection.ServiceFlowSampler
@@ -1556,13 +1557,14 @@ class DPpassVpnService : VpnService() {
             }
         }
         // Без VPN (D-95): локальный прокси вместо TUN; порт занят — новый, свободного нет — отказ до серверов.
-        val local = when (val l = withContext(Dispatchers.IO) { core.localProxy.prepare() }) {
+        val localSettings = when (val l = withContext(Dispatchers.IO) { core.localProxy.prepareSettings() }) {
             is Outcome.Failure -> {
                 fail(l.errors.first())
                 return
             }
             is Outcome.Success -> l.value.also { l.diagnostics.forEach(core.log::diagnostic) }
         }
+        val local = localSettings.spec()
         core.relays.selectionProblem(prefs.selectedRelay, relay)?.let { return fail(it) }
         // Без сервера (D-73): серверов нет, устройство раздачи не выбрано, а сайтам списка нужен туннель.
         val sites = prefs.splitSites()
@@ -1630,7 +1632,9 @@ class DPpassVpnService : VpnService() {
         val failingUnderRegime = regime?.let(core::failingUnder).orEmpty()
         // Раздача (D-51): входы — на адресах интерфейсов раздачи, если пользователь её включил.
         val shareSettings = core.share.current().also { r -> r.diagnostics.forEach(core.log::diagnostic) }.valueOrNull()
-        val share = if (shareSettings?.enabled == true) shareSettings.spec(tetherForConnect()) else null
+        val endpoints = if (shareSettings?.enabled == true) tetherForConnect() else emptyList()
+        val listeners = PreparedListeners(localSettings, shareSettings, endpoints)
+        val share = listeners.share
         val job = currentCoroutineContext().job
         core.relays.selectionProblem(prefs.selectedRelay, relay)?.let { return fail(it) }
         val serverAutoMode = prefs.serverAutoMode
@@ -1649,7 +1653,7 @@ class DPpassVpnService : VpnService() {
                 }
             }
             if (relay != null && target != null) {
-                core.connectVia(relay, target.address, checker, tun, share, local) { delay(it) }
+                core.connectVia(relay, target.address, checker, tun, listeners) { delay(it) }
             } else {
                 // Разбиение ClientHello к серверу (D-68) — выбор пользователя; к устройству раздачи — нет.
                 val split = prefs.splitClientHello
@@ -1657,7 +1661,7 @@ class DPpassVpnService : VpnService() {
                 // Сайты напрямую с разбиением (D-72): в журнал — число записей, не сами сайты.
                 core.log.info("split_sites", "n" to sites.size)
                 core.connect(
-                    null, checker, tun, preferred, share, regime, split, sites, local,
+                    null, checker, tun, preferred, listeners, regime, split, sites,
                     pinned = strictId != null,
                     rerank = serverLearningToken?.let { token ->
                         { plan ->

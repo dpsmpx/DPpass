@@ -24,11 +24,9 @@ import com.dpsmpx.dppass.engine.CapabilityChecker
 import com.dpsmpx.dppass.engine.DesyncTrick
 import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.EngineSession
-import com.dpsmpx.dppass.engine.LocalProxySpec
 import com.dpsmpx.dppass.engine.ProxyEngine
 import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.engine.ServiceFirewallStarter
-import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.SystemTun
 import com.dpsmpx.dppass.engine.TunInput
@@ -283,16 +281,13 @@ class DPpassCore(
         checker: HealthChecker,
         tun: TunInput?,
         preferred: ProfileId? = null,
-        /** Раздача туннеля другим устройствам (D-51); null — без раздачи. */
-        share: ShareSpec? = null,
+        listeners: PreparedListeners? = null,
         /** Режим сети по свежей проверке (D-64): порядок плана и контекст опыта попыток. */
         regime: NetworkAssessment? = null,
         /** Разбивать ClientHello к серверу (D-68): выбор пользователя, по умолчанию — нет. */
         splitClientHello: Boolean = false,
         /** Сайты напрямую с разбиением (D-72): список пользователя, по умолчанию пуст. */
         splitSites: SplitSites = SplitSites.NONE,
-        /** Подключение без VPN (D-95): локальный прокси вместо [tun]; null — через VPN. */
-        local: LocalProxySpec? = null,
         /** TUN, который создаёт само ядро (Windows, D-97): вместо [tun]. */
         systemTun: SystemTun? = null,
         /**
@@ -332,7 +327,12 @@ class DPpassCore(
                 full
             }
         }
-        val orchestrator = ConnectionOrchestrator(compiler, engine, checker, health, clock, log, policy, stability, assessment ?: regime, splitMemory, pause)
+        val local = listeners?.local
+        val share = listeners?.share
+        val orchestrator = ConnectionOrchestrator(
+            compiler, engine, checker, health, clock, log, policy, stability, assessment ?: regime, splitMemory,
+            listenerProblem = { listeners?.problem(localProxy, this.share) }, pause = pause,
+        )
         val saved = serviceProfiles.state()
         if (saved is Outcome.Failure) return ConnectionReport.Failed(saved.errors.first(), emptyList(), plan)
         val serviceState = checkNotNull(saved.valueOrNull())
@@ -466,9 +466,7 @@ class DPpassCore(
         at: IpAddress,
         checker: HealthChecker,
         tun: TunInput?,
-        share: ShareSpec? = null,
-        /** Без VPN (D-95): локальный прокси вместо [tun]. */
-        local: LocalProxySpec? = null,
+        listeners: PreparedListeners? = null,
         /** TUN, который создаёт ядро (Windows, D-97), — вместо [tun]; сокеты ядра — к сети устройства (D-102). */
         systemTun: SystemTun? = null,
         pause: suspend (Long) -> Unit,
@@ -483,8 +481,11 @@ class DPpassCore(
             ir, compiler.capabilities, null, health, health.lastGood(), clock.nowMillis(), policy, device.profileId, latency::millis, stability,
         )
         log.info("relay_connect", "device" to Safe(device.id), "port" to device.port)
-        val orchestrator = ConnectionOrchestrator(compiler, engine, checker, health, clock, log, policy, stability, null, pause = pause)
-        val report = orchestrator.connect(ir, plan, tun, share, local = local, systemTun = systemTun)
+        val orchestrator = ConnectionOrchestrator(
+            compiler, engine, checker, health, clock, log, policy, stability,
+            listenerProblem = { listeners?.problem(localProxy, share) }, pause = pause,
+        )
+        val report = orchestrator.connect(ir, plan, tun, listeners?.share, local = listeners?.local, systemTun = systemTun)
         // Вход раздачи ответил, а данные не пошли (D-59): сбоит туннель того телефона, а не сервер.
         val failure = (report as? ConnectionReport.Failed)?.attempts?.singleOrNull()?.failure
         if (report !is ConnectionReport.Failed || failure == null || failure.code !in RELAY_HEALTH_CODES) return report

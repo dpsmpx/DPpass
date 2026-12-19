@@ -108,6 +108,7 @@ class ConnectionOrchestrator(
     private val assessment: com.dpsmpx.dppass.network.NetworkAssessment? = null,
     /** Серверы, не принявшие разбитый ClientHello (D-69): общая на процесс, у [DPpassCore]. */
     private val splitMemory: SplitMemory = SplitMemory(),
+    private val listenerProblem: () -> Diagnostic? = { null },
     // pause — последним: вызывается замыкающей лямбдой у вызывающего.
     private val pause: suspend (Long) -> Unit,
 ) {
@@ -198,7 +199,7 @@ class ConnectionOrchestrator(
             }
             // Локальный прокси не поднялся (D-95): порт занят на этом устройстве — у
             // следующих кандидатов то же, а сервер ни при чём. Так же — TUN ядра (D-97).
-            if (t.firewallStartFailed ||
+            if (t.localStartFailed ||
                 failure.code == DiagCode.LOCAL_PROXY_UNAVAILABLE || failure.code == DiagCode.TUN_ESTABLISH_FAILED
             ) {
                 log.diagnostic(failure)
@@ -249,7 +250,7 @@ class ConnectionOrchestrator(
         data class Fail(
             val reason: Diagnostic, override val shareRefused: Diagnostic? = null, val split: Boolean = false,
             override val serverLearningEvidence: ServerLearningEvidence = ServerLearningEvidence.NONE,
-            val firewallStartFailed: Boolean = false,
+            val localStartFailed: Boolean = false,
         ) : Try
     }
 
@@ -265,10 +266,12 @@ class ConnectionOrchestrator(
         firewall: ServiceFirewallStartRequest? = null,
         serviceProbeCandidates: List<ProfileId> = emptyList(),
     ): Try {
+        fun stale(): Try.Fail? = listenerProblem()?.let { Try.Fail(it, localStartFailed = true) }
+        stale()?.let { return it }
         val basePlan = CompilePlan(p.id, tun != null || systemTun != null, share, split, sites, local, systemTun)
         val c = compiler.compile(ir, basePlan)
         val ordinary = when (c) {
-            is Outcome.Failure -> return Try.Fail(c.errors.first())
+            is Outcome.Failure -> return stale() ?: Try.Fail(c.errors.first())
             is Outcome.Success -> c.value
         }
         // Предупреждения сборки — в журнал (раньше успех их терял): например,
@@ -287,14 +290,16 @@ class ConnectionOrchestrator(
         // or revive an excluded candidate. Try the ordinary config if the
         // augmented config cannot be validated, before starting any engine.
         val compiled = prepared?.takeIf { it.serviceProbeCandidates.isNotEmpty() && engine.validate(it).isSuccess }
-            ?: ordinary.also { (engine.validate(it) as? Outcome.Failure)?.let { failed -> return Try.Fail(failed.errors.first()) } }
+            ?: ordinary.also { (engine.validate(it) as? Outcome.Failure)?.let { failed -> return stale() ?: Try.Fail(failed.errors.first()) } }
+        stale()?.let { return it }
         val binding = if (firewall != null) {
             when (val started = firewall.controller.start(compiled, tun, firewall.scope, firewall.revision)) {
                 is Outcome.Failure -> {
+                    stale()?.let { return it }
                     if (compiled !== ordinary && started.errors.first().code == DiagCode.BACKEND_START_FAILED) {
                         return tryOne(ir, p, tun, share, split, sites, local, systemTun, firewall)
                     }
-                    return Try.Fail(started.errors.first(), firewallStartFailed = true)
+                    return Try.Fail(started.errors.first(), localStartFailed = true)
                 }
                 is Outcome.Success -> started.value
             }
@@ -303,6 +308,7 @@ class ConnectionOrchestrator(
         }
         val session = binding?.session ?: when (val s = engine.start(compiled, tun)) {
             is Outcome.Failure -> {
+                stale()?.let { return it }
                 val reason = s.errors.first()
                 if (compiled !== ordinary && reason.code == DiagCode.BACKEND_START_FAILED) {
                     return tryOne(ir, p, tun, share, split, sites, local, systemTun, firewall)
@@ -337,15 +343,18 @@ class ConnectionOrchestrator(
         // Сеанс запущен и до передачи вызывающему — наш. Отмена посреди проверки
         // здоровья («Отключить», onRevoke, переподключение) иначе оставила бы ядро
         // работать: TUN уже закрыт, а вход раздачи (D-51) — открыт, со старым паролем.
+        var accepted = false
         val result = try {
-            withTimeoutOrNull(policy.healthTimeoutMillis) { health.check(session, p) }
+            stale()?.let { return it }
+            val checked = withTimeoutOrNull(policy.healthTimeoutMillis) { health.check(session, p) }
                 ?: Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "проверка здоровья не уложилась в ${policy.healthTimeoutMillis} мс")
-        } catch (e: Throwable) {
-            withContext(NonCancellable) { session.stop() }
-            throw e
+            stale()?.let { return it }
+            accepted = checked.isSuccess
+            checked
+        } finally {
+            if (!accepted) withContext(NonCancellable) { session.stop() }
         }
         if (result is Outcome.Failure) {
-            session.stop()
             return Try.Fail(
                 result.errors.first(), split = applied,
                 serverLearningEvidence = ServerLearningEvidence.fromHealthFailure(result.errors.first().code),

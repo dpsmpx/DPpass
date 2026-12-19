@@ -6,6 +6,7 @@ import com.dpsmpx.dppass.connection.ConnectionReport
 import com.dpsmpx.dppass.connection.Degradation
 import com.dpsmpx.dppass.connection.HealthChecker
 import com.dpsmpx.dppass.connection.NetworkContext
+import com.dpsmpx.dppass.connection.PreparedListeners
 import com.dpsmpx.dppass.connection.ServerlessSettings
 import com.dpsmpx.dppass.connection.ServiceExecutor
 import com.dpsmpx.dppass.connection.ServiceFlowSampler
@@ -408,10 +409,11 @@ class DesktopSession(
             }
         }
         // Без VPN (D-95): локальный прокси вместо TUN — и прав на туннель не нужно; порт занят — новый.
-        val local = when (val l = withContext(Dispatchers.IO) { core.localProxy.prepare() }) {
+        val localSettings = when (val l = withContext(Dispatchers.IO) { core.localProxy.prepareSettings() }) {
             is Outcome.Failure -> return refuse(recovering, l.errors.first())
             is Outcome.Success -> l.value.also { l.diagnostics.forEach(core.log::diagnostic) }
         }
+        val local = localSettings.spec()
         core.relays.selectionProblem(prefs.selectedRelay, relay)?.let { return refuse(recovering, it) }
         // Восстановление — только тем же путём, что и сеанс: TUN стоит — через него, без VPN — без него.
         if (recovering && (local == null) != (tunnel != null)) {
@@ -451,7 +453,8 @@ class DesktopSession(
         val finder = shares
         val scan = if (shareSettings?.enabled == true && finder != null) withContext(Dispatchers.IO) { finder.find() } else null
         if (scan != null && scan.endpoints.isEmpty()) core.log.info("share_no_tether", "seen" to Safe(scan.seen))
-        val share = if (scan != null) shareSettings?.spec(scan.endpoints) else null
+        val listeners = PreparedListeners(localSettings, shareSettings, scan?.endpoints.orEmpty())
+        val share = listeners.share
         val shareSubnets = share?.endpoints.orEmpty().map { it.subnet }
         return withPendingTunnel(recovering) { pending ->
             val handle = if (recovering) {
@@ -482,7 +485,7 @@ class DesktopSession(
             val failingUnderRegime = regime?.let(core::failingUnder).orEmpty()
             core.relays.selectionProblem(prefs.selectedRelay, relay)?.let { return@withPendingTunnel it }
             val report = if (relay != null && target != null) {
-                core.connectVia(relay, target.address, checker, handle?.tunInput, share, local, handle?.systemTun) { delay(it) }
+                core.connectVia(relay, target.address, checker, handle?.tunInput, listeners, handle?.systemTun) { delay(it) }
             } else {
                 // Разбиение ClientHello к серверу (D-68, D-81) — выбор пользователя; отказ сервера — повтор без него (D-69, ядро).
                 // К устройству раздачи — нет.
@@ -496,7 +499,7 @@ class DesktopSession(
                 if (strict != null) core.log.info("server_pinned", "profile" to Safe(strict.value))
                 val first = strict ?: preferred
                 val tun = handle?.tunInput
-                core.connect(null, checker, tun, first, share, regime, split, sites, local, handle?.systemTun, pinned = strict != null) { delay(it) }
+                core.connect(null, checker, tun, first, listeners, regime, split, sites, handle?.systemTun, pinned = strict != null) { delay(it) }
             }
             when (report) {
                 is ConnectionReport.Connected -> {

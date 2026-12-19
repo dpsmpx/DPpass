@@ -44,8 +44,14 @@ class LocalProxyService(
      * приложением — новый случайный (он и сохраняется, пароль прежний);
      * свободного не нашлось — отказ с причиной, до попыток серверов.
      */
-    fun prepare(): Outcome<LocalProxySpec?> = current().then { now ->
-        if (!now.enabled) return@then Outcome.Success(null)
+    fun prepare(): Outcome<LocalProxySpec?> = prepareSettings().map { it.spec() }
+
+    /** D-222. Сохраняем владельца даже для выключенного режима до передачи сеанса. */
+    @Synchronized
+    internal fun owns(settings: LocalProxySettings): Boolean = cached === settings
+
+    fun prepareSettings(): Outcome<LocalProxySettings> = current().then { now ->
+        if (!now.enabled) return@then Outcome.Success(now)
         // Привязка сокета не блокирует выключение режима или смену пароля.
         if (isFree(now.port)) return@then accept(now, now.port)
         repeat(PORT_TRIES) {
@@ -56,15 +62,15 @@ class LocalProxyService(
     }
 
     @Synchronized
-    private fun accept(now: LocalProxySettings, port: Int): Outcome<LocalProxySpec?> {
+    private fun accept(now: LocalProxySettings, port: Int): Outcome<LocalProxySettings> {
         // Смена режима туда и обратно тоже отменяет результат старой пробы.
         if (cached !== now) {
             return Outcome.failure(DiagCode.LOCAL_PROXY_UNAVAILABLE, "настройки локального прокси изменились, повторите подключение")
         }
-        if (port == now.port) return Outcome.Success(now.spec())
+        if (port == now.port) return Outcome.Success(now)
         return save(now.copy(port = port)).then {
             val note = Diagnostic.info(DiagCode.LOCAL_PROXY_PORT_CHANGED, "порт ${now.port} локального прокси занят — новый порт $port")
-            Outcome.Success(it.spec(), listOf(note))
+            Outcome.Success(it, listOf(note))
         }
     }
 
