@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/xray"))
 import native
 import license_inventory
+from license_inventory import unique_keys
 
 REVISION = "b53bebbb859f2970e99432d53047a1bb8620e987"
 VERSION = "5.53.0"
@@ -99,7 +100,7 @@ def verify(directory, abis):
     manifest = directory / MANIFEST
     if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size > 8192:
         raise ValueError("invalid manifest file")
-    actual = json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=license_inventory.unique_keys)
+    actual = json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
     expected = make_manifest(directory, abis)
     # Compare canonical encodings, so booleans are not accepted as integers.
     if json.dumps(actual, sort_keys=True) != json.dumps(expected, sort_keys=True):
@@ -238,7 +239,7 @@ def check_apk(apk_path, directory, abis):
         manifest_path = "assets/v2fly/" + MANIFEST
         if manifest_path not in names or apk.getinfo(manifest_path).file_size > 8192:
             raise ValueError("APK worker manifest missing or oversized")
-        embedded = json.loads(apk.read(manifest_path), object_pairs_hook=license_inventory.unique_keys)
+        embedded = json.loads(apk.read(manifest_path), object_pairs_hook=unique_keys)
         if json.dumps(embedded, sort_keys=True) != json.dumps(manifest, sort_keys=True):
             raise ValueError("APK worker manifest mismatch")
         if not native_abis <= set(abis):

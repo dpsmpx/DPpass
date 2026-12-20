@@ -6,6 +6,7 @@ import unittest
 from zipfile import ZipFile
 
 import android_candidate as candidate
+import personal_vpn_android_candidate as personal
 from test_root_socket_assets import fixture
 
 
@@ -18,6 +19,21 @@ class AndroidCandidateTest(unittest.TestCase):
         manifest = directory / candidate.MANIFEST
         manifest.write_text(json.dumps(candidate.make_manifest(directory, abis)))
         return manifest
+
+    def test_personal_vpn_uses_shared_manifest_checks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            abi = "arm64-v8a"
+            binary = directory / "lib" / abi / personal.BINARY
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(fixture(abi))
+            manifest = directory / "manifest.json"
+            raw = json.dumps(personal.manifest(directory, [abi]))
+            manifest.write_text(raw)
+            personal.verify(directory, [abi])
+            manifest.write_text('{"backend":"v2fly",' + raw[1:])
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                personal.verify(directory, [abi])
 
     def test_all_abis_and_reject_invalid_elf(self):
         for abi in candidate.native.ABIS:
