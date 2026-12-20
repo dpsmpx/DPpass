@@ -314,7 +314,9 @@ func TestXrayToRealV2Fly(t *testing.T) {
 		mode, worker string
 		tcpDelta, udpDelta int32
 	}{
-		{"trusted", launcher, 3, 9},
+		// Three ordinary generations plus one TCP and one UDP delivery
+		// per engine after clearing the TUN dispatcher block.
+		{"trusted", launcher, 5, 11},
 		{"denied", launcher, 0, 0},
 		{"untrusted", exe, 0, 0},
 		{"xray-denied", exe, 0, 0},

@@ -19,6 +19,7 @@ import com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector
 import com.dpsmpx.dppass.engine.ProxyEngine
 import com.dpsmpx.dppass.engine.ServiceEndpointMeasurement
 import com.dpsmpx.dppass.engine.ServiceFirewallApplied
+import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.engine.ServiceFirewallStarter
 import com.dpsmpx.dppass.engine.ServiceFirewallUpdate
 import com.dpsmpx.dppass.engine.ServiceProbeEngineSession
@@ -192,6 +193,29 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         }
     }
 
+    /** Both owners call this under the engine lock after checking session identity. */
+    private fun applyAdmission(
+        rt: XrayRuntime, confirmed: ServiceFirewallApplied?, update: ServiceFirewallUpdate, acknowledge: (ServiceFirewallApplied) -> Unit,
+    ): Outcome<Unit> {
+        if (update.expectedRevision != (confirmed?.revision ?: 0L) || (confirmed != null && update.scope != confirmed.scope)) {
+            return Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "устаревшая или несовместимая ревизия фаервола")
+        }
+        val payload = update.bytes()
+        val result = try {
+            rt.setServiceAdmission(payload)
+        } finally {
+            payload.fill(0)
+        }
+        return when (result) {
+            XrayResult.Ok -> {
+                acknowledge(ServiceFirewallApplied(update.scope, update.revision, update.ruleCount))
+                Outcome.Success(Unit)
+            }
+            XrayResult.Partial -> Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "фаервол не применён полностью")
+            is XrayResult.Failed -> failed(result, "правила фаервола не применены")
+        }
+    }
+
     /** Explicit experimental reservation, exclusive with ordinary VPN and ROOT. */
     fun reserveComparison(engine: ComparisonEngine): ComparisonLease? = synchronized(lock) {
         val rt = (runtime as? Outcome.Success)?.value ?: return@synchronized null
@@ -203,7 +227,9 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
         }
     }
 
-    inner class ComparisonLease internal constructor(private val rt: XrayRuntime, val engine: ComparisonEngine) {
+    inner class ComparisonLease internal constructor(private val rt: XrayRuntime, val engine: ComparisonEngine) :
+        NewFlowFirewallSession {
+        private var confirmedFirewall: ServiceFirewallApplied? = null
         private var phase = HotspotState.RESERVED
         private var canStop = false
         private var startupProbe: V2FlyStartupProbe? = null
@@ -214,24 +240,44 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
 
         fun state(): HotspotState = synchronized(lock) { phase }
 
-        fun start(plan: ComparisonPlan, artifact: V2FlyArtifact, tun: TunInput): Outcome<Unit> = synchronized(lock) {
+        fun start(
+            plan: ComparisonPlan, artifact: V2FlyArtifact, tun: TunInput, initial: ServiceFirewallUpdate? = null,
+        ): Outcome<Unit> = synchronized(lock) {
             if (candidate !== this || phase != HotspotState.RESERVED || tun.fd < 0 || tun.mtu !in 576..1500) {
                 return@synchronized Outcome.failure(DiagCode.BACKEND_START_FAILED, "${engine.label}: неверный владелец или TUN")
             }
+            if (initial != null && (initial.scope != ServiceFirewallScope.TUN_IP || initial.expectedRevision != 0L || initial.revision != 1L)) {
+                return@synchronized Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "неверная начальная политика фаервола TUN")
+            }
             val config = plan.config
+            val policy = initial?.bytes()
             phase = HotspotState.QUARANTINED
-            val result = when (engine) {
-                ComparisonEngine.XRAY -> {
-                    val payload = config.baselinePayloadForEngine().encodeToByteArray()
-                    try {
-                        rt.start(payload, tun.fd, tun.mtu, tun.protector)
-                    } finally {
-                        payload.fill(0)
+            val result = try {
+                when (engine) {
+                    ComparisonEngine.XRAY -> {
+                        val payload = config.baselinePayloadForEngine().encodeToByteArray()
+                        try {
+                            if (policy == null) {
+                                rt.start(payload, tun.fd, tun.mtu, tun.protector)
+                            } else {
+                                rt.startWithServiceAdmission(payload, tun.fd, tun.mtu, tun.protector, policy)
+                            }
+                        } finally {
+                            payload.fill(0)
+                        }
+                    }
+                    ComparisonEngine.V2FLY -> try {
+                        (rt as JniXrayRuntime).startV2FlyCandidate(
+                            config, artifact.executable, artifact.digestForEngine(), tun.fd, tun.mtu, tun.protector, policy,
+                        )
+                    } catch (_: UnsatisfiedLinkError) {
+                        // Missing entry point: no native owner and no retry without admission.
+                        phase = HotspotState.STOPPED
+                        return@synchronized Outcome.failure(DiagCode.BACKEND_NOT_AVAILABLE, "нет поддержки запуска V2Fly")
                     }
                 }
-                ComparisonEngine.V2FLY -> (rt as JniXrayRuntime).startV2FlyCandidate(
-                    config, artifact.executable, artifact.digestForEngine(), tun.fd, tun.mtu, tun.protector,
-                )
+            } finally {
+                policy?.fill(0)
             }
             if (result is XrayResult.Failed && result.kind == XrayFailureKind.RUNNING) {
                 phase = HotspotState.STOPPED
@@ -248,6 +294,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
                 XrayResult.Ok -> {
                     startupProbe = V2FlyStartupProbe.capture(plan.dns, rt.captureDnsProbe())
                         ?: return@synchronized Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "${engine.label}: нет DNS активной сессии")
+                    confirmedFirewall = initial?.let { ServiceFirewallApplied(it.scope, it.revision, it.ruleCount) }
                     phase = HotspotState.RUNNING
                     Outcome.Success(Unit)
                 }
@@ -258,6 +305,16 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
 
         fun healthy(): Boolean = synchronized(lock) {
             candidate === this && phase == HotspotState.RUNNING && rt.running()
+        }
+
+        override fun lastConfirmedServiceFirewall(): ServiceFirewallApplied? = synchronized(lock) {
+            confirmedFirewall?.takeIf { healthy() }
+        }
+
+        override fun applyNewFlowFirewall(update: ServiceFirewallUpdate): Outcome<Unit> = synchronized(lock) {
+            val confirmed = lastConfirmedServiceFirewall()
+                ?: return@synchronized Outcome.failure(DiagCode.BACKEND_NOT_AVAILABLE, "сессия фаервола не активна")
+            applyAdmission(rt, confirmed, update) { confirmedFirewall = it }
         }
 
         fun stats(): TrafficStats? = synchronized(lock) {
@@ -663,18 +720,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
             if (current !== this || state != EngineState.RUNNING) {
                 return@synchronized Outcome.failure(DiagCode.BACKEND_NOT_AVAILABLE, "сессия фаервола не активна")
             }
-            val confirmed = confirmedFirewall
-            if (update.expectedRevision != (confirmed?.revision ?: 0L) || (confirmed != null && update.scope != confirmed.scope)) {
-                return@synchronized Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "устаревшая или несовместимая ревизия фаервола")
-            }
-            when (val r = rt.setServiceAdmission(update.bytes())) {
-                XrayResult.Ok -> {
-                    confirmedFirewall = ServiceFirewallApplied(update.scope, update.revision, update.ruleCount)
-                    Outcome.Success(Unit)
-                }
-                XrayResult.Partial -> Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "фаервол не применён полностью")
-                is XrayResult.Failed -> failed(r, "правила фаервола не применены")
-            }
+            applyAdmission(rt, confirmedFirewall, update) { confirmedFirewall = it }
         }
 
         override suspend fun stop() {

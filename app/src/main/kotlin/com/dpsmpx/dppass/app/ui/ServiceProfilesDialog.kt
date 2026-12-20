@@ -10,6 +10,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.connection.ServiceAutomaticState
+import com.dpsmpx.dppass.connection.ServiceFirewallBinding
 import com.dpsmpx.dppass.connection.ServiceFirewallStatus
 import com.dpsmpx.dppass.connection.ServiceProbeBatch
 import com.dpsmpx.dppass.connection.ServiceProbeBatchStatus
@@ -41,15 +42,16 @@ class ServiceProfilesDialog(private val host: Host) {
     fun show() {
         val core = host.graph?.core ?: return
         host.scope.launch {
-            val (state, live, automatic) = withContext(Dispatchers.IO) {
+            val (state, session, automatic) = withContext(Dispatchers.IO) {
                 Triple(
-                    core.serviceProfiles.state(), core.serviceFirewall.current()?.status()?.valueOrNull(),
+                    core.serviceProfiles.state(),
+                    core.serviceFirewall.current()?.let { it to it.status().valueOrNull() },
                     core.serviceProbeController.automaticState(),
                 )
             }
             when (state) {
                 is Outcome.Failure -> host.problem(label(R.string.service_title), state.errors.first())
-                is Outcome.Success -> menu(ServiceProfileEditor(core.serviceProfiles), state.value, live, automatic)
+                is Outcome.Success -> menu(ServiceProfileEditor(core.serviceProfiles), state.value, session, automatic)
             }
         }
     }
@@ -73,10 +75,10 @@ class ServiceProfilesDialog(private val host: Host) {
         return summary + "\n" + label(if (synchronized) R.string.service_firewall_synced else R.string.service_firewall_pending)
     }
 
-    private fun applyFirewall(state: ServiceProfileState) {
+    private fun applyFirewall(state: ServiceProfileState, binding: ServiceFirewallBinding) {
         val core = host.graph?.core ?: return
         host.scope.launch {
-            val result = withContext(Dispatchers.IO) { core.serviceFirewall.applyCurrent(state.revision) }
+            val result = withContext(Dispatchers.IO) { core.serviceFirewall.applyCurrent(state.revision, binding) }
             if (result is Outcome.Failure) host.problem(label(R.string.settings_not_applied), result.errors.first())
             show()
         }
@@ -324,7 +326,11 @@ class ServiceProfilesDialog(private val host: Host) {
         ServiceProbeRequestStatus.UNVERIFIED -> label(R.string.service_probe_unverified)
     }
 
-    private fun menu(editor: ServiceProfileEditor, state: ServiceProfileState, live: ServiceFirewallStatus?, automatic: ServiceAutomaticState) {
+    private fun menu(
+        editor: ServiceProfileEditor, state: ServiceProfileState,
+        session: Pair<ServiceFirewallBinding, ServiceFirewallStatus?>?, automatic: ServiceAutomaticState,
+    ) {
+        val live = session?.second
         val active = editor.active(state) ?: return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         actions += label(if (state.firewallEnabled) R.string.service_firewall_off else R.string.service_firewall_on) to {
@@ -332,9 +338,9 @@ class ServiceProfilesDialog(private val host: Host) {
                 save { editor.firewall(state, !state.firewallEnabled) }
             }
         }
-        if (live?.acknowledged != null && (!live.synchronizedWithSaved || live.savedRevision != state.revision)) {
+        if (session != null && live?.acknowledged != null && (!live.synchronizedWithSaved || live.savedRevision != state.revision)) {
             actions += label(R.string.service_firewall_apply) to {
-                confirm(R.string.service_firewall_apply_note) { applyFirewall(state) }
+                confirm(R.string.service_firewall_apply_note) { applyFirewall(state, session.first) }
             }
         }
         actions += label(R.string.service_switch) to {

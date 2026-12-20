@@ -10,6 +10,7 @@ import com.dpsmpx.dppass.engine.ServiceFirewallApplied
 import com.dpsmpx.dppass.engine.ServiceFirewallCompiler
 import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.engine.ServiceFirewallStarter
+import com.dpsmpx.dppass.engine.ServiceFirewallUpdate
 import com.dpsmpx.dppass.engine.TunInput
 import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
 import kotlinx.coroutines.NonCancellable
@@ -26,29 +27,57 @@ data class ServiceFirewallStatus(
         get() = acknowledged != null && appliedSavedRevision == savedRevision
 }
 
+/** Captured before allocating the comparison TUN. Disabled is distinct from a failed compile. */
+class ComparisonFirewallPlan internal constructor(internal val savedRevision: Long, val initial: ServiceFirewallUpdate?)
+
 /**
  * Explicit start with a reviewed saved policy. Never enables pending
  * rules merely because an unrelated connection or learning toggle starts.
  * The owner retains responsibility for health checks, session lifetime
- * and TUN retirement. Not used for relay, ROOT or V2Fly.
+ * and TUN retirement. Not used for relay or ROOT.
  */
 class ServiceFirewallController(
     private val profiles: ServiceProfiles,
     private val starter: ServiceFirewallStarter?,
 ) {
-    // Only the ordinary orchestrator publishes a health-checked binding.
     @Volatile
-    private var active: ServiceFirewallConnection? = null
+    private var active: ServiceFirewallBinding? = null
 
+    @Synchronized
     internal fun publish(binding: ServiceFirewallConnection?) {
         active = binding
     }
 
-    fun current(): ServiceFirewallConnection? =
-        active?.takeIf { it.session.state() == EngineState.RUNNING }
+    fun current(): ServiceFirewallBinding? = active?.takeIf { it.live() }
 
-    fun applyCurrent(reviewedRevision: Long): Outcome<ServiceFirewallStatus> {
-        val binding = current() ?: return unavailable()
+    fun prepareComparison(): Outcome<ComparisonFirewallPlan> {
+        val saved = profiles.state()
+        if (saved is Outcome.Failure) return saved
+        val state = checkNotNull(saved.valueOrNull())
+        if (!state.firewallEnabled) return Outcome.Success(ComparisonFirewallPlan(state.revision, null))
+        val profile = state.profiles.single { it.id == state.activeId }
+        val lowered = ServiceFirewallCompiler.compile(profile, ServiceFirewallScope.TUN_IP, 0, 1)
+        if (lowered is Outcome.Failure) return lowered
+        return Outcome.Success(ComparisonFirewallPlan(state.revision, checkNotNull(lowered.valueOrNull())))
+    }
+
+    fun comparisonCurrent(plan: ComparisonFirewallPlan): Boolean {
+        val saved = profiles.state().valueOrNull() ?: return false
+        return saved.revision == plan.savedRevision && saved.firewallEnabled == (plan.initial != null)
+    }
+
+    /** Called only by the comparison TUN owner after its network and DNS checks. */
+    @Synchronized
+    fun publishComparison(plan: ComparisonFirewallPlan, firewall: NewFlowFirewallSession): Boolean {
+        if (current() != null) return false
+        val expected = plan.initial?.let { ServiceFirewallApplied(it.scope, it.revision, it.ruleCount) }
+        if (firewall.lastConfirmedServiceFirewall() != expected || !comparisonCurrent(plan)) return false
+        active = expected?.let { ServiceFirewallBinding(profiles, firewall, plan.savedRevision, it) }
+        return true
+    }
+
+    fun applyCurrent(reviewedRevision: Long, reviewedBinding: ServiceFirewallBinding? = current()): Outcome<ServiceFirewallStatus> {
+        val binding = reviewedBinding?.takeIf { it === current() } ?: return unavailable()
         val state = profiles.state()
         if (state is Outcome.Failure) return state
         val saved = checkNotNull(state.valueOrNull())
@@ -84,19 +113,28 @@ class ServiceFirewallController(
     }
 }
 
+/** The ordinary orchestrator also owns an EngineSession. Comparison TUNs have a separate stop protocol. */
+class ServiceFirewallConnection internal constructor(
+    profiles: ServiceProfiles, val session: EngineSession, firewall: NewFlowFirewallSession,
+    appliedSavedRevision: Long, acknowledged: ServiceFirewallApplied,
+) : ServiceFirewallBinding(profiles, firewall, appliedSavedRevision, acknowledged) {
+    internal override fun live(): Boolean = session.state() == EngineState.RUNNING
+}
+
 /**
  * One binding per successfully started engine session. Updates serialize
  * here; the engine itself independently verifies ownership and native CAS.
  * Edits persist independently: a rejected apply keeps the old confirmed
  * revision and status shows pending saved changes, not a false success.
  */
-class ServiceFirewallConnection internal constructor(
+open class ServiceFirewallBinding internal constructor(
     private val profiles: ServiceProfiles,
-    val session: EngineSession,
     private val firewall: NewFlowFirewallSession,
     private var appliedSavedRevision: Long,
     private var acknowledged: ServiceFirewallApplied,
 ) {
+    internal open fun live(): Boolean = firewall.lastConfirmedServiceFirewall() != null
+
     @Synchronized
     fun status(): Outcome<ServiceFirewallStatus> {
         val saved = profiles.state()

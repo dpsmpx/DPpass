@@ -10,6 +10,8 @@ public final class XrayJni {
     static native byte[] nativeSetAssetDir(byte[] dir);
     static native byte[] nativeStartVerifiedWorker(byte[] cfg, byte[] payload, byte[] exe, byte[] digest,
                                                    int fd, int mtu, SocketProtector protector);
+    static native byte[] nativeStartVerifiedWorkerWithServiceAdmission(byte[] cfg, byte[] payload, byte[] exe, byte[] digest,
+                                                   int fd, int mtu, SocketProtector protector, byte[] policy);
     static native boolean nativeRunning();
     static native byte[] nativeStop();
     static native long[] nativeTraffic();
@@ -44,7 +46,12 @@ public final class XrayJni {
         status(nativeSetAssetDir(utf8(args[2])), 0);
         try {
             status(nativeStartVerifiedWorker(config,payload,exe,digest,-1,0,null),4);
+            for (byte[] invalid : new byte[][]{null, new byte[0], new byte[2*1024*1024+1], utf8("v1\t0\t1\ttun")}) {
+                status(nativeStartVerifiedWorkerWithServiceAdmission(config,payload,exe,digest,-1,0,protector,invalid),1);
+                check(!nativeRunning() && nativeTraffic() == null);
+            }
             status(nativeStartVerifiedWorker(config,payload,exe,digest,-1,0,protector),0);
+            check(nativeSetServiceAdmission(utf8("v1\t0\t1\ttun"))[0] != 0);
             check(nativeRunning() && nativeTraffic() != null);
             long first = nativeDnsGeneration();
             check(first > 0);
@@ -94,6 +101,8 @@ public final class XrayJni {
             byte[] localConfig = utf8(local.substring(0, local.length()-1) +
                 ",\"inbounds\":[{\"tag\":\"dppass:local\",\"listen\":\"127.0.0.1\",\"port\":" + port +
                 ",\"protocol\":\"socks\",\"settings\":{\"auth\":\"password\",\"accounts\":[{\"user\":\"test\",\"pass\":\"test\"}],\"udp\":true}}]}");
+            status(nativeStartVerifiedWorkerWithServiceAdmission(localConfig,payload,exe,digest,-1,0,protector,utf8("v1\t0\t1\tlocal")),1);
+            check(!nativeRunning() && nativeTraffic() == null);
             status(nativeStartWithServiceAdmission(localConfig,-1,0,null,utf8("v1\t1\t2\tlocal")),1);
             status(nativeStartWithServiceAdmission(localConfig,-1,0,null,utf8("v1\t0\t1\tlocal")),0);
             check(nativeTraffic() != null);

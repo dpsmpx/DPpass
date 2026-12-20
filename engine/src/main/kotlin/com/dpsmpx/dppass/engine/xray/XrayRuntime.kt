@@ -252,6 +252,11 @@ internal object XrayJni {
         tunFd: Int, tunMtu: Int, protector: SocketProtector,
     ): ByteArray
 
+    @JvmStatic external fun nativeStartVerifiedWorkerWithServiceAdmission(
+        config: ByteArray, payload: ByteArray, executable: ByteArray, digest: ByteArray,
+        tunFd: Int, tunMtu: Int, protector: SocketProtector, policy: ByteArray,
+    ): ByteArray
+
     @JvmStatic external fun nativePersonalVpnStart(
         payload: ByteArray, executable: ByteArray, digest: ByteArray, protector: SocketProtector,
     ): ByteArray
@@ -521,15 +526,18 @@ class JniXrayRuntime private constructor() : XrayRuntime {
         tunFd: Int,
         tunMtu: Int,
         protector: SocketProtector,
+        initial: ByteArray?,
     ): XrayResult {
         val bridge = config.bridgePayloadForEngine().encodeToByteArray()
         val worker = config.workerPayloadForEngine().encodeToByteArray()
         return try {
-            XrayJni.decode(
-                XrayJni.nativeStartVerifiedWorker(
-                    bridge, worker, executable.encodeToByteArray(), digest, tunFd, tunMtu, protector,
-                ),
-            )
+            val path = executable.encodeToByteArray()
+            val answer = if (initial == null) {
+                XrayJni.nativeStartVerifiedWorker(bridge, worker, path, digest, tunFd, tunMtu, protector)
+            } else {
+                XrayJni.nativeStartVerifiedWorkerWithServiceAdmission(bridge, worker, path, digest, tunFd, tunMtu, protector, initial)
+            }
+            XrayJni.decodeLifecycle(answer)
         } finally {
             bridge.fill(0)
             worker.fill(0)
@@ -593,7 +601,7 @@ class JniXrayRuntime private constructor() : XrayRuntime {
     override fun connections(): EngineConnections = XrayJni.decodeConnections(XrayJni.nativeConnections())
 
     override fun setServiceAdmission(policy: ByteArray): XrayResult = try {
-        XrayJni.decode(XrayJni.nativeSetServiceAdmission(policy))
+        XrayJni.decodeLifecycle(XrayJni.nativeSetServiceAdmission(policy))
     } catch (_: UnsatisfiedLinkError) {
         XrayResult.Failed(XrayFailureKind.CONTRACT, "service firewall unavailable")
     }

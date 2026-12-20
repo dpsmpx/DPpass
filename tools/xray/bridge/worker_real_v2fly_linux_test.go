@@ -105,12 +105,7 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 		baseline := baselineOnly || i == 1
 		var startErr error
 		if baseline {
-			// Only the fixture uses the process-local CA instead of Xray's
-			// built-in roots. Keep certificate and hostname checks enabled.
-			proxy := fmt.Sprintf(`"protocol":"vmess",
-				"settings":{"address":"127.0.0.1","port":%d,"id":"00000000-0000-4000-8000-000000000001","security":"aes-128-gcm"},
-				"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.test","useSystemCA":true}}`, server)
-			config := bytes.Replace(cfg(""), []byte(`"protocol": "freedom"`), []byte(proxy), 1)
+			config := fixtureXrayConfig("", server)
 			startErr = Start(config, NoTun, p)
 		} else {
 			start, cancelStart := context.WithTimeout(ctx, 5*time.Second)
@@ -200,4 +195,18 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 			t.Fatal("retired generation still publishes traffic")
 		}
 	}
+	if mode == "trusted" {
+		for _, baseline := range []bool{false,true} {
+			checkRealTunAdmission(t, ctx, p, worker, payload, baseline, server, tcp, udp)
+		}
+	}
+}
+
+func fixtureXrayConfig(inbound string, server xnet.Port) []byte {
+	// Only the fixture uses the process-local CA instead of Xray's
+	// built-in roots. Keep certificate and hostname checks enabled.
+	proxy := fmt.Sprintf(`"protocol":"vmess",
+		"settings":{"address":"127.0.0.1","port":%d,"id":"00000000-0000-4000-8000-000000000001","security":"aes-128-gcm"},
+		"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.test","useSystemCA":true}}`, server)
+	return bytes.Replace(cfg(inbound), []byte(`"protocol": "freedom"`), []byte(proxy), 1)
 }

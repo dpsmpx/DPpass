@@ -29,7 +29,6 @@ import (
 	"github.com/xtls/xray-core/common/platform"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/stats"
-	"github.com/xtls/xray-core/features/routing"
 	"github.com/xtls/xray-core/infra/conf"
 	"github.com/xtls/xray-core/infra/conf/serial"
 
@@ -200,17 +199,7 @@ func startCoreWithAdmission(config []byte, tun Tun, p Protector, next coreCompan
 	}
 	// Derive the supported scope from validated inbounds; never trust the
 	// policy header to select an inbound or broaden coverage.
-	scope := ""
-	if next == nil {
-		for _, in := range cfg.Inbound {
-			if in.Tag == "tun-in" && tunIn != nil {
-				scope = "tun"
-			}
-			if in.Tag == localTag && tunIn == nil {
-				scope = "local"
-			}
-		}
-	}
+	scope := serviceAdmissionScope(cfg, tunIn, next != nil)
 	if initial != nil {
 		expected, requested, _, err := parseServiceAdmission(initial)
 		if err != nil || expected != 0 || scope == "" || requested != scope {
@@ -254,16 +243,9 @@ func startCoreWithAdmission(config []byte, tun Tun, p Protector, next coreCompan
 	}
 	// Publish only to this instance, before any inbound is started.
 	// An unavailable dispatcher or rejected revision cannot open listeners.
-	if next == nil {
-		if d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher); ok {
-			d.admission.scope = scope
-			if initial != nil {
-				if err := d.admission.replace(initial); err != nil {
-					return rollbackCoreStart(inst, coreFD, tun, fail(KindConfig, "service firewall: initial policy rejected"))
-				}
-			}
-		} else if initial != nil {
-			return rollbackCoreStart(inst, coreFD, tun, fail(KindConfig, "service firewall: dispatcher unavailable"))
+	if next == nil || initial != nil {
+		if err := installInitialAdmission(inst, scope, initial); err != nil {
+			return rollbackCoreStart(inst, coreFD, tun, err)
 		}
 	}
 	// Защитник — до Start: исходящие соединения могут начаться сразу.

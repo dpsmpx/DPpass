@@ -1311,9 +1311,9 @@ class DPpassVpnService : VpnService() {
             candidateFailure(start, getString(R.string.comparison_dns, selection.engine.label))
             return
         }
-        // Neither comparison path installs an initial service firewall policy.
-        fun firewallOff() = core.serviceProfiles.state().valueOrNull()?.firewallEnabled == false
-        if (!firewallOff()) {
+        // Compile before reserving either engine or establishing the OS tunnel.
+        val firewall = core.serviceFirewall.prepareComparison().valueOrNull()
+        if (firewall == null) {
             candidateFailure(start, getString(R.string.comparison_firewall_unavailable))
             return
         }
@@ -1341,7 +1341,7 @@ class DPpassVpnService : VpnService() {
         val network = V2FlyNetworkGuard(underlying.networkHandle) {
             NetworkCheck.underlying(this).network?.networkHandle
         }
-        if (!stillSelected() || !firewallOff()) {
+        if (!stillSelected() || !core.serviceFirewall.comparisonCurrent(firewall)) {
             candidateFailure(start, getString(R.string.v2fly_start_changed))
             return
         }
@@ -1361,16 +1361,26 @@ class DPpassVpnService : VpnService() {
             owner.attach(handle)
             if (xrayTunnel.revoked || TunnelState.snapshot() != start) return@withContext false
             network.startAndProbe(
-                start = { stillSelected() && lease.start(plan, artifact, handle.toTunInput()).isSuccess },
+                start = {
+                    stillSelected() && core.serviceFirewall.comparisonCurrent(firewall) &&
+                        lease.start(plan, artifact, handle.toTunInput(), firewall.initial).isSuccess
+                },
                 probe = { !xrayTunnel.revoked && TunnelState.snapshot() == start && stillSelected() && lease.probe().isSuccess },
             )
         }
         currentCoroutineContext().ensureActive()
         // Stop/revoke has already queued cleanup of this exact owner.
         if (xrayTunnel.revoked || TunnelState.snapshot() != start) return
-        if (!started || !network.matches() || !stillSelected() || !firewallOff()) {
+        val ready = started && network.matches() && stillSelected() && lease.healthy()
+        if (!ready || !core.serviceFirewall.publishComparison(firewall, lease)) {
+            val firewallFailure = ready || !core.serviceFirewall.comparisonCurrent(firewall)
             if (stopCandidate(owner)) {
-                candidateFailure(start, getString(R.string.comparison_probe, selection.engine.label))
+                val failure = if (firewallFailure) {
+                    getString(R.string.comparison_firewall_unavailable)
+                } else {
+                    getString(R.string.comparison_probe, selection.engine.label)
+                }
+                candidateFailure(start, failure)
             } else {
                 candidateFailure(start, getString(R.string.comparison_stop))
             }

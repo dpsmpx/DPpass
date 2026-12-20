@@ -404,6 +404,26 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartVerifiedWorker(
 	env *C.JNIEnv, _ C.jclass, config C.jbyteArray, payload C.jbyteArray, executable C.jbyteArray, digest C.jbyteArray,
 	tunFd C.jint, tunMtu C.jint, protector C.jobject,
 ) C.jbyteArray {
+	return startVerifiedWorker(env, config, payload, executable, digest, tunFd, tunMtu, protector, nil)
+}
+
+//export Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartVerifiedWorkerWithServiceAdmission
+func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartVerifiedWorkerWithServiceAdmission(
+	env *C.JNIEnv, _ C.jclass, config C.jbyteArray, payload C.jbyteArray, executable C.jbyteArray, digest C.jbyteArray,
+	tunFd C.jint, tunMtu C.jint, protector C.jobject, policy C.jbyteArray,
+) C.jbyteArray {
+	if n := C.dppass_length(env, policy); n <= 0 || n > 2*1024*1024 {
+		return status(env, byte(bridge.KindConfig), "worker: invalid initial policy size")
+	}
+	initial := bytesOf(env, policy)
+	defer clear(initial)
+	return startVerifiedWorker(env, config, payload, executable, digest, tunFd, tunMtu, protector, initial)
+}
+
+func startVerifiedWorker(
+	env *C.JNIEnv, config C.jbyteArray, payload C.jbyteArray, executable C.jbyteArray, digest C.jbyteArray,
+	tunFd C.jint, tunMtu C.jint, protector C.jobject, initial []byte,
+) C.jbyteArray {
 	jmu.Lock()
 	defer jmu.Unlock()
 	if personalWorker!=nil || bridge.Occupied() {
@@ -422,8 +442,14 @@ func Java_com_dpsmpx_dppass_engine_xray_XrayJni_nativeStartVerifiedWorker(
 	cfg, worker := bytesOf(env, config), bytesOf(env, payload)
 	defer clear(cfg)
 	defer clear(worker)
-	err := bridge.StartVerifiedWorker(cfg, worker, string(bytesOf(env, executable)), bytesOf(env, digest),
-		bridge.Tun{FD:int(tunFd), MTU:int(tunMtu)}, owner)
+	tun := bridge.Tun{FD: int(tunFd), MTU: int(tunMtu)}
+	path, hash := string(bytesOf(env, executable)), bytesOf(env, digest)
+	var err error
+	if initial != nil {
+		err = bridge.StartVerifiedWorkerWithServiceAdmission(cfg, worker, path, hash, tun, owner, initial)
+	} else {
+		err = bridge.StartVerifiedWorker(cfg, worker, path, hash, tun, owner)
+	}
 	if err != nil {
 		// Deny even a retained worker callback before deleting the ref.
 		owner.release(env)

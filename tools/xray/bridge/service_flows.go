@@ -141,20 +141,35 @@ type serviceFlowReader struct {
 }
 
 func (r *serviceFlowReader) ReadMultiBuffer() (buf.MultiBuffer, error) {
-	if r.flow.revoked.Load() { return nil, errServiceAdmission }
-	mb, err := r.Reader.ReadMultiBuffer()
-	return r.after(mb, err)
+	for {
+		if r.flow.revoked.Load() { return nil, errServiceAdmission }
+		mb, err := r.Reader.ReadMultiBuffer()
+		filtered, err := r.after(mb, err)
+		if err != nil || len(mb) == 0 || len(filtered) != 0 { return filtered, err }
+		// Dropping the whole batch must not signal EOF to the outbound.
+	}
 }
 
 func (r *serviceFlowReader) ReadMultiBufferTimeout(d time.Duration) (buf.MultiBuffer, error) {
-	if r.flow.revoked.Load() { return nil, errServiceAdmission }
 	reader, ok := r.Reader.(buf.TimeoutReader)
 	if !ok { return r.ReadMultiBuffer() }
-	mb, err := reader.ReadMultiBufferTimeout(d)
-	return r.after(mb, err)
+	if r.flow.dest.Network != xnet.Network_UDP {
+		if r.flow.revoked.Load() { return nil, errServiceAdmission }
+		return r.after(reader.ReadMultiBufferTimeout(d))
+	}
+	deadline := time.Now().Add(d)
+	for {
+		if r.flow.revoked.Load() { return nil, errServiceAdmission }
+		mb, err := reader.ReadMultiBufferTimeout(d)
+		filtered, err := r.after(mb, err)
+		if err != nil || len(mb) == 0 || len(filtered) != 0 { return filtered, err }
+		d = time.Until(deadline)
+		if d <= 0 { return nil, buf.ErrReadTimeout }
+	}
 }
 
 func (r *serviceFlowReader) after(mb buf.MultiBuffer, err error) (buf.MultiBuffer, error) {
+	mb = r.flow.filterTunUDP(mb)
 	if r.flow.revoked.Load() {
 		buf.ReleaseMulti(mb)
 		return nil, errServiceAdmission
@@ -177,10 +192,13 @@ type serviceFlowWriter struct {
 }
 
 func (w *serviceFlowWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
+	original := len(mb)
+	mb = w.flow.filterTunUDP(mb)
 	if w.flow.revoked.Load() {
 		buf.ReleaseMulti(mb)
 		return errServiceAdmission
 	}
+	if original > 0 && len(mb) == 0 { return nil }
 	err := w.Writer.WriteMultiBuffer(mb)
 	if err != nil { w.flow.writeEnded() }
 	if w.flow.revoked.Load() { return errServiceAdmission }
@@ -194,3 +212,31 @@ func (w *serviceFlowWriter) Close() error {
 }
 
 func (w *serviceFlowWriter) Interrupt() { w.flow.abort() }
+
+// Xray's TUN can reuse a UDP association for multiple remote endpoints
+// on the same local socket. Check the per-packet peer in both directions.
+// A packet without an override belongs to the already admitted destination.
+func (f *serviceFlow) filterTunUDP(mb buf.MultiBuffer) buf.MultiBuffer {
+	if f.dest.Network != xnet.Network_UDP || f.gate.scope != "tun" {
+		return mb
+	}
+	policy := f.gate.policy.Load()
+	if policy == nil || len(policy.rules) == 0 {
+		return mb
+	}
+	kept := mb[:0]
+	for _, packet := range mb {
+		if packet == nil {
+			continue
+		}
+		if peer := packet.UDP; peer != nil && (peer.Network != xnet.Network_UDP ||
+			peer.Address == nil || !peer.Address.Family().IsIP() || peer.Port == 0 ||
+			policy.blocksDestination("tun", *peer)) {
+			packet.Release()
+			continue
+		}
+		kept = append(kept, packet)
+	}
+	clear(mb[len(kept):])
+	return kept
+}

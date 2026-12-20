@@ -1362,14 +1362,14 @@
     <string name="service_probe_stale">Сеть, сессия или профиль изменились. Выберите назначение заново.</string>
     <string name="service_probe_unverified">Подтверждённого результата нет. Рейтинг сервера не изменён.</string>
     <string name="service_title">Адаптивные профили</string>
-    <string name="service_warning">Эксперимент: обычный Xray, в TUN только IP, в локальном прокси явные назначения. ROOT, relay, раздача, V2Fly и трафик вне области не охвачены. Автопереключение пока не реализовано. Для обучения нужен анализатор.</string>
+    <string name="service_warning">Экспериментальный фаервол фильтрует IP в TUN, в том числе в отдельной тестовой сборке Xray и V2Fly. В локальном прокси проверяются явные назначения. ROOT, relay, раздача и трафик вне этих входов не охвачены. Для обучения нужен анализатор.</string>
     <string name="service_firewall_on">Включить фаервол</string>
     <string name="service_firewall_off">Выключить фаервол</string>
-    <string name="service_firewall_enable_note">Включить для обычных подключений? Несовместимые правила остановят подключение. Для уже работающей сессии без фаервола нужно переподключение.</string>
+    <string name="service_firewall_enable_note">Включить для поддерживаемых подключений? Несовместимые правила остановят подключение. Для уже работающей сессии без фаервола нужно переподключение.</string>
     <string name="service_firewall_disable_note">Сохранить отключение? Действующие правила сохранятся до явного применения или остановки.</string>
     <string name="service_firewall_apply">Применить сохранённые правила сейчас</string>
     <string name="service_firewall_apply_note">Применить сохранённую ревизию? Совпавшие активные потоки могут быть прерваны.</string>
-    <string name="service_firewall_wait">Нет подтверждённой сессии фаервола. Правила вступят в силу при следующем обычном подключении.</string>
+    <string name="service_firewall_wait">Нет подтверждённой сессии фаервола. Правила вступят в силу при следующем поддерживаемом подключении.</string>
     <string name="service_firewall_inactive">Нет подтверждённой сессии фаервола.</string>
     <string name="service_firewall_tun">IP в TUN</string>
     <string name="service_firewall_local">Назначение локального прокси</string>
@@ -1550,7 +1550,7 @@
     <string name="comparison_engine_note">Оба движка используют выбранный профиль VMess через TCP и TLS. Автоматического переключения нет. Для смены движка сначала отключитесь.</string>
     <string name="comparison_select_server">Перед выбором движка укажите конкретный сервер VMess.</string>
     <string name="comparison_profile_unavailable">Для проверки нужен VMess через TCP и TLS с числовым IP сервера, без заданного отпечатка и ALPN.</string>
-    <string name="comparison_firewall_unavailable">В тестовом режиме нельзя применить фаервол сервисов. Подключение заблокировано.</string>
+    <string name="comparison_firewall_unavailable">Не удалось подтвердить правила фаервола. Проверьте сохранённую ревизию. Для блокировки в TUN укажите IP или подсеть, при необходимости добавьте TCP, UDP и порты.</string>
     <string name="personal_vpn_client_start_failed">Не удалось запустить клиент персонального VPN или сохранённая пара изменилась</string>
     <string name="personal_vpn_client_network_lost">Сеть или движок персонального VPN изменились; остановите туннель перед повтором</string>
     <string name="personal_vpn_client_recovering">Восстановление персонального VPN</string>

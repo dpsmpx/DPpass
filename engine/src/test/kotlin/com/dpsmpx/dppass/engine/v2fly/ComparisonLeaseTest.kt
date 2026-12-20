@@ -11,6 +11,9 @@ import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.CompilePlan
+import com.dpsmpx.dppass.engine.ServiceFirewallApplied
+import com.dpsmpx.dppass.engine.ServiceFirewallCompiler
+import com.dpsmpx.dppass.engine.ServiceFirewallScope
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.TunInput
 import com.dpsmpx.dppass.engine.xray.FakeRuntime
@@ -18,6 +21,7 @@ import com.dpsmpx.dppass.engine.xray.XrayCompiler
 import com.dpsmpx.dppass.engine.xray.XrayFailureKind
 import com.dpsmpx.dppass.engine.xray.XrayProxyEngine
 import com.dpsmpx.dppass.engine.xray.XrayResult
+import com.dpsmpx.dppass.routing.AdaptiveConnectionProfile
 import com.dpsmpx.dppass.routing.DnsPolicy
 import com.dpsmpx.dppass.routing.DnsRoute
 import com.dpsmpx.dppass.routing.DnsServer
@@ -49,6 +53,58 @@ class ComparisonLeaseTest {
 
     private fun withArtifact(block: (V2FlyArtifact) -> Unit) = withWorkerFixture { dir, _, manifest ->
         block(assertNotNull(V2FlyArtifact.verifyInstalled(manifest, dir, listOf("arm64-v8a"), 35).valueOrNull()))
+    }
+
+    private fun policy(expected: Long = 0, revision: Long = 1, scope: ServiceFirewallScope = ServiceFirewallScope.TUN_IP) =
+        assertNotNull(ServiceFirewallCompiler.compile(AdaptiveConnectionProfile.defaults(), scope, expected, revision).valueOrNull())
+
+    @Test
+    fun comparisonRefusesForeignScopeAndNeverFallsBackAfterInitialRejection() = withArtifact { artifact ->
+        val rt = FakeRuntime()
+        val lease = assertNotNull(XrayProxyEngine(Outcome.Success(rt)).reserveComparison(ComparisonEngine.XRAY))
+        for (invalid in listOf(policy(scope = ServiceFirewallScope.LOCAL_DESTINATION), policy(1, 2), policy(0, 2))) {
+            assertFalse(lease.start(plan, artifact, tun, invalid).isSuccess)
+        }
+        assertTrue(rt.initialPolicies.isEmpty())
+        assertFalse(lease.start(plan, artifact, tun, policy()).isSuccess)
+        assertEquals(listOf("v1\t0\t1\ttun"), rt.initialPolicies)
+        assertTrue(rt.starts.isEmpty())
+        assertNull(lease.lastConfirmedServiceFirewall())
+        assertTrue(lease.stop())
+        assertTrue(lease.releaseAfterTunClosed(true))
+        assertEquals(0, rt.stops)
+    }
+
+    @Test
+    fun comparisonFirewallRequiresAnAcknowledgedLiveOwnerAndRevision() = withArtifact { artifact ->
+        val rt = FakeRuntime()
+        rt.initialAnswer = XrayResult.Ok
+        val engine = XrayProxyEngine(Outcome.Success(rt))
+        val lease = assertNotNull(engine.reserveComparison(ComparisonEngine.XRAY))
+        assertTrue(lease.start(plan, artifact, tun, policy()).isSuccess)
+        assertTrue(rt.starts.isEmpty())
+        assertEquals(listOf("v1\t0\t1\ttun"), rt.initialPolicies)
+        val initial = ServiceFirewallApplied(ServiceFirewallScope.TUN_IP, 1, 0)
+        assertEquals(initial, lease.lastConfirmedServiceFirewall())
+        assertFalse(lease.applyNewFlowFirewall(policy()).isSuccess)
+        assertFalse(lease.applyNewFlowFirewall(policy(1, 2, ServiceFirewallScope.LOCAL_DESTINATION)).isSuccess)
+        assertTrue(rt.updates.isEmpty())
+        rt.firewallAnswer = XrayResult.Partial
+        assertFalse(lease.applyNewFlowFirewall(policy(1, 2)).isSuccess)
+        assertEquals(initial, lease.lastConfirmedServiceFirewall())
+        rt.firewallAnswer = XrayResult.Ok
+        assertTrue(lease.applyNewFlowFirewall(policy(1, 2)).isSuccess)
+        assertEquals(initial.copy(revision = 2), lease.lastConfirmedServiceFirewall())
+        assertTrue(lease.stop())
+        assertNull(lease.lastConfirmedServiceFirewall())
+        assertTrue(lease.releaseAfterTunClosed(true))
+        val next = assertNotNull(engine.reserveComparison(ComparisonEngine.XRAY))
+        assertTrue(next.start(plan, artifact, tun).isSuccess)
+        assertFalse(lease.applyNewFlowFirewall(policy(2, 3)).isSuccess)
+        assertFalse(next.applyNewFlowFirewall(policy()).isSuccess)
+        assertEquals(listOf("v1\t1\t2\ttun", "v1\t1\t2\ttun"), rt.updates)
+        assertTrue(next.stop())
+        assertTrue(next.releaseAfterTunClosed(true))
     }
 
     @Test

@@ -26,7 +26,7 @@ class ServiceFirewallUpdate internal constructor(
     override fun toString(): String = "ServiceFirewallUpdate($scope, revision=$revision, rules=$ruleCount)"
 }
 
-/** Optional interface implemented by ordinary Xray sessions only.
+/** Implemented by ordinary Xray sessions and explicit TUN comparison leases.
  * Native gate rejects new covered dispatches and requests cancellation
  * and interruption of registered matching flows. Success is not proof
  * that all underlying OS sockets are closed; root/relay/exclusions

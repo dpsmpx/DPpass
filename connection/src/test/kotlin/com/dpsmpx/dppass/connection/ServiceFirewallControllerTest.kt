@@ -91,6 +91,62 @@ class ServiceFirewallControllerTest {
     }
 
     @Test
+    fun comparisonPreflightsOnlyEnabledTunRulesAndRejectsChangesDuringProbe() {
+        val domain = Conditions(domains = listOf(DomainMatcher.Full("game.example")))
+        val saved = save(0, domain)
+        val disabled = assertNotNull(controller.prepareComparison().valueOrNull())
+        assertNull(disabled.initial)
+        val enabled = assertNotNull(ServiceProfileEditor(profiles).firewall(saved, true).valueOrNull())
+        assertFalse(controller.comparisonCurrent(disabled))
+        assertFalse(controller.prepareComparison().isSuccess)
+        val ip = Conditions(ipCidrs = listOf(Cidr.parse("203.0.113.0/24")!!.cidr))
+        val valid = save(enabled.revision, ip)
+        val plan = assertNotNull(controller.prepareComparison().valueOrNull())
+        val initial = assertNotNull(plan.initial)
+        assertEquals(scope, initial.scope)
+        assertEquals(1, initial.ruleCount)
+        val session = Session(compiled, initial)
+        session.confirmation = null
+        assertFalse(controller.publishComparison(plan, session))
+        session.confirmation = ServiceFirewallApplied(scope, 1, 0)
+        assertFalse(controller.publishComparison(plan, session))
+        session.confirmation = ServiceFirewallApplied(scope, 1, 1)
+        save(valid.revision, ip)
+        assertFalse(controller.publishComparison(plan, session))
+        assertNull(controller.current())
+    }
+
+    @Test
+    fun comparisonPublishesOneOwnerAndNeverReplaysAnOldDialogOnReplacement() = runBlocking {
+        val ip = Conditions(ipCidrs = listOf(Cidr.parse("203.0.113.0/24")!!.cidr))
+        val saved = save(0, ip)
+        val enabled = assertNotNull(ServiceProfileEditor(profiles).firewall(saved, true).valueOrNull())
+        val plan = assertNotNull(controller.prepareComparison().valueOrNull())
+        val initial = assertNotNull(plan.initial)
+        val first = Session(compiled, initial)
+        val next = Session(compiled, initial)
+        assertTrue(controller.publishComparison(plan, first))
+        val old = assertNotNull(controller.current())
+        assertTrue(assertNotNull(old.status().valueOrNull()).synchronizedWithSaved)
+        assertFalse(controller.publishComparison(plan, next))
+        first.stop()
+        assertNull(controller.current())
+        assertTrue(controller.publishComparison(plan, next))
+        val binding = assertNotNull(controller.current())
+        val incompatible = save(enabled.revision, Conditions(domains = listOf(DomainMatcher.Full("game.example"))))
+        assertFalse(controller.applyCurrent(incompatible.revision, binding).isSuccess)
+        assertEquals(enabled.revision, binding.status().valueOrNull()?.appliedSavedRevision)
+        val disabled = assertNotNull(ServiceProfileEditor(profiles).firewall(incompatible, false).valueOrNull())
+        assertFalse(controller.applyCurrent(disabled.revision, old).isSuccess)
+        assertEquals(0, next.calls)
+        val cleared = assertNotNull(controller.applyCurrent(disabled.revision, binding).valueOrNull())
+        assertEquals(ServiceFirewallApplied(scope, 2, 0), cleared.acknowledged)
+        next.stop()
+        assertTrue(controller.publishComparison(assertNotNull(controller.prepareComparison().valueOrNull()), next))
+        assertNull(controller.current())
+    }
+
+    @Test
     fun reviewedSavedRevisionIsSeparateFromNativeRevision() = runBlocking {
         val ip = Conditions(ipCidrs = listOf(Cidr.parse("203.0.113.0/24")!!.cidr))
         save(0, ip)

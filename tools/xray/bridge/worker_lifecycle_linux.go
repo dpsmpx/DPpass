@@ -89,6 +89,10 @@ func (w *workerCoreCompanion) running() bool {
 // IR compilation remain prerequisites before wiring JNI. A nil protector
 // is never allowed, even on a NoTun test connection.
 func startWorkerCore(ctx context.Context, config []byte, tun Tun, p Protector, worker protectedGeneration, payload []byte) error {
+	return startWorkerWithPolicy(ctx, config, tun, p, worker, payload, nil)
+}
+
+func startWorkerWithPolicy(ctx context.Context, config []byte, tun Tun, p Protector, worker protectedGeneration, payload, initial []byte) error {
 	if ctx == nil || ctx.Err() != nil || p == nil || worker == nil || len(payload) == 0 {
 		return fail(KindContract, "worker: invalid explicit start parameters")
 	}
@@ -101,13 +105,26 @@ func startWorkerCore(ctx context.Context, config []byte, tun Tun, p Protector, w
 		c.payload = nil
 		c.startup = nil
 	}()
-	return startCore(config, tun, p, c)
+	return startCoreWithAdmission(config, tun, p, c, initial)
 }
 
 // StartVerifiedWorker is an explicit platform-only JNI boundary. The
 // digest must be obtained from a trusted release manifest; neither
 // path nor digest can be read from a subscription. No fallback.
 func StartVerifiedWorker(config, payload []byte, executable string, digest []byte, tun Tun, p Protector) error {
+	return startVerifiedWorker(config, payload, executable, digest, tun, p, nil)
+}
+
+// StartVerifiedWorkerWithServiceAdmission requires an initial TUN policy.
+// No retry through the legacy worker entry point is allowed.
+func StartVerifiedWorkerWithServiceAdmission(config, payload []byte, executable string, digest []byte, tun Tun, p Protector, initial []byte) error {
+	if len(initial) == 0 || len(initial) > maxServiceAdmissionBytes {
+		return fail(KindConfig, "worker: invalid initial policy size")
+	}
+	return startVerifiedWorker(config, payload, executable, digest, tun, p, initial)
+}
+
+func startVerifiedWorker(config, payload []byte, executable string, digest []byte, tun Tun, p Protector, initial []byte) error {
 	if p == nil || len(payload) == 0 || len(payload) > 256*1024 || len(config) == 0 || len(config) > 4*1024*1024 {
 		return fail(KindContract, "worker: invalid start parameters")
 	}
@@ -117,5 +134,5 @@ func StartVerifiedWorker(config, payload []byte, executable string, digest []byt
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	return startWorkerCore(ctx, config, tun, p, worker, payload)
+	return startWorkerWithPolicy(ctx, config, tun, p, worker, payload, initial)
 }
