@@ -211,6 +211,9 @@ func (m *ParentMux) deliver(frame Frame) error {
 		case f.in<-frame:
 		default:
 			clear(frame.Data)
+			// A UDP datagram is self-contained. Drop only the excess
+			// datagram; reliable streams must still fail on a gap.
+			if frame.Kind == UDPData { return nil }
 			f.discardLocked()
 			f.requestCloseLocked()
 		}

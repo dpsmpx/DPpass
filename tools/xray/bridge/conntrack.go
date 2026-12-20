@@ -227,6 +227,7 @@ func (c *trackedConn) finish(failed bool) {
 
 // trackingDispatcher — диспетчер ядра с учётом соединений.
 type trackingDispatcher struct {
+	workerUDP *workerUDPRouter
 	admission serviceAdmission
 	inner     *dispatcher.DefaultDispatcher
 	outbounds outbound.Manager
@@ -266,6 +267,7 @@ func (*trackingDispatcher) Type() interface{} { return routing.DispatcherType() 
 func (d *trackingDispatcher) Start() error { return d.inner.Start() }
 
 func (d *trackingDispatcher) Close() error {
+	if d.workerUDP != nil { d.workerUDP.cancel() }
 	d.admission.close()
 	return d.inner.Close()
 }
@@ -314,12 +316,22 @@ func (d *trackingDispatcher) Dispatch(ctx context.Context, dest xnet.Destination
 // DispatchLink — вход TUN и тестовый вход: каналы входа ядро передаёт
 // исходящему; чтение — от программы к серверу, запись — ответ.
 func (d *trackingDispatcher) DispatchLink(ctx context.Context, dest xnet.Destination, link *transport.Link) error {
+	if d.workerUDP != nil && dest.Network == xnet.Network_UDP {
+		if in := session.InboundFromContext(ctx); in != nil && in.Tag == "tun-in" {
+			return d.dispatchWorkerUDP(ctx, dest, link)
+		}
+	}
 	ctx, flow, admissionErr := d.admission.admit(ctx, dest)
 	if admissionErr != nil {
 		common.Interrupt(link.Reader)
 		common.Interrupt(link.Writer)
 		return admissionErr
 	}
+	return d.dispatchAdmittedLink(ctx, dest, link, flow)
+}
+
+// Every admitted peer follows the same tracking and routing path.
+func (d *trackingDispatcher) dispatchAdmittedLink(ctx context.Context, dest xnet.Destination, link *transport.Link, flow *serviceFlow) error {
 	if flow != nil {
 		defer flow.finish()
 		if !flow.attach(link) { flow.abort(); return errServiceAdmission }

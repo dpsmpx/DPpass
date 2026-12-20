@@ -179,6 +179,9 @@ func (d *workerDispatcher) deliver(frame Frame) error {
 	case f.in <- frame:
 	default:
 		clear(frame.Data)
+		// Keep the admitted UDP association alive across a burst.
+		// Stream data and FIN remain lossless or terminate the flow.
+		if frame.Kind == UDPData { return nil }
 		f.cancel()
 		d.armCloseLocked(f)
 	}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -87,6 +88,9 @@ func checkRealTunAdmission(t *testing.T, ctx context.Context, p Protector, worke
 		t.Fatal(err)
 	}
 	denied()
+	if !baseline {
+		checkRealWorkerPeers(t, d, targets[1], func(raw string) error { return updateServiceAdmission(inst, companion, []byte(raw)) })
+	}
 	t.Logf("TUN dispatcher TCP/UDP block, echo, block passed; V2Fly worker active: %t", !baseline)
 }
 
@@ -129,4 +133,53 @@ func checkTaggedEcho(t *testing.T, d routing.Dispatcher, dest xnet.Destination) 
 	case <-time.After(4 * time.Second):
 		t.Fatal("tagged dispatch did not stop")
 	}
+}
+
+// Same source, two independent VMess associations and differently tagged
+// responses. Verify both the actual server and the source delivered to TUN.
+func checkRealWorkerPeers(t *testing.T, d routing.Dispatcher, first xnet.Destination, update func(string) error) {
+	t.Helper()
+	second := xnet.UDPDestination(xnet.LocalHostIP, fixturePort(t, "DPPASS_FIXTURE_OTHER_PORT"))
+	if err := update("v1\t3\t4\ttun"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(serviceContext("tun-in"), 5*time.Second)
+	defer cancel()
+	in, send := pipe.New(pipe.WithSizeLimit(4096))
+	recv, out := pipe.New(pipe.WithSizeLimit(4096))
+	done := make(chan error, 1)
+	go func() {
+		done <- d.DispatchLink(ctx, first, &transport.Link{Reader: &buf.TimeoutWrapperReader{Reader: in}, Writer: out})
+	}()
+	exchange := func(request buf.MultiBuffer, source xnet.Destination, answer byte) {
+		t.Helper()
+		if err := send.WriteMultiBuffer(request); err != nil {
+			t.Fatal(err)
+		}
+		mb, err := recv.ReadMultiBufferTimeout(2 * time.Second)
+		defer buf.ReleaseMulti(mb)
+		if err != nil || len(mb) != 1 || mb[0].UDP == nil || *mb[0].UDP != source || !bytes.Equal(mb[0].Bytes(), []byte{answer}) {
+			t.Fatalf("wrong UDP peer or payload on shared TUN link: %v", err)
+		}
+	}
+	exchange(buf.MultiBuffer{servicePacket(&first, 1)}, first, 1^0x5a)
+	exchange(buf.MultiBuffer{servicePacket(&second, 2)}, second, 2^0x37)
+	if err := update(fmt.Sprintf("v1\t4\t5\ttun\n-\t127.0.0.1/32\tudp\t%d", first.Port)); err != nil {
+		t.Fatal(err)
+	}
+	exchange(buf.MultiBuffer{servicePacket(&first, 3), servicePacket(&second, 4)}, second, 4^0x37)
+	if err := update("v1\t5\t6\ttun"); err != nil {
+		t.Fatal(err)
+	}
+	exchange(buf.MultiBuffer{servicePacket(nil, 5)}, first, 5^0x5a)
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("shared TUN socket did not stop")
+	}
+	t.Log("V2Fly shared UDP socket: two peers, selective block, recovery passed")
 }

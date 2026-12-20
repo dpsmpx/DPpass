@@ -10,6 +10,7 @@ import (
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/routing"
 	"github.com/xtls/xray-core/features/stats"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -96,5 +97,14 @@ func newWorkerCore(ctx context.Context, cfg *core.Config, mux *workerproc.Parent
 	if err != nil {
 		return nil, err
 	}
-	return core.NewWithContext(context.WithValue(ctx, workerInstanceKey{}, mux), withConnTracking(bound))
+	inst, err := core.NewWithContext(context.WithValue(ctx, workerInstanceKey{}, mux), withConnTracking(bound))
+	if err != nil {
+		return inst, err
+	}
+	d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher)
+	if !ok {
+		return inst, errWorkerInstance
+	}
+	d.workerUDP = newWorkerUDPRouter(ctx, mux.Done())
+	return inst, nil
 }

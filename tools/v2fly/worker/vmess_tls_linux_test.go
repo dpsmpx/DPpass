@@ -32,8 +32,34 @@ import (
 	"github.com/v2fly/v2ray-core/v5/proxy/vmess/inbound"
 	"github.com/v2fly/v2ray-core/v5/transport/internet"
 	vtls "github.com/v2fly/v2ray-core/v5/transport/internet/tls"
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/types/known/anypb"
 )
+
+// The upstream server enables SO_REUSEPORT even on ephemeral UDP
+// sockets. Overlapping loopback associations can then receive each
+// other's replies. Reserve one port per relay in the fixture process
+// only. The standalone worker and Android binaries do not link this file.
+func init() {
+	err := internet.RegisterListenerController(func(network, _ string, fd uintptr) error {
+		if strings.HasPrefix(network, "udp") {
+			return syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, unix.SO_REUSEPORT, 0)
+		}
+		return nil
+	})
+	if err != nil { panic(err) }
+}
+
+func TestFixtureUDPPortIsolation(t *testing.T) {
+	conn, err := internet.ListenSystemPacket(context.Background(), &net.UDPAddr{IP: net.IPv4(127,0,0,1)}, nil)
+	if err != nil { t.Fatal(err) }
+	defer conn.Close()
+	other, err := internet.ListenSystemPacket(context.Background(), conn.LocalAddr(), nil)
+	if err == nil {
+		_ = other.Close()
+		t.Fatal("duplicate fixture UDP bind was admitted")
+	}
+}
 
 // Test-only launcher. Exec preserves the PID and inherited private fds.
 // The actual candidate binary performs ordinary system-root verification.
@@ -148,6 +174,10 @@ func tcpEchoFixture(t *testing.T, payloadLen int, hits *atomic.Int32) netip.Addr
 }
 
 func udpEchoFixture(t *testing.T, hits *atomic.Int32) netip.AddrPort {
+	return taggedUDPEchoFixture(t, hits, 0x5a)
+}
+
+func taggedUDPEchoFixture(t *testing.T, hits *atomic.Int32, mask byte) netip.AddrPort {
 	t.Helper()
 	l, err := net.ListenUDP("udp4", &net.UDPAddr{IP:net.IPv4(127,0,0,1)})
 	if err != nil { t.Fatal(err) }
@@ -158,7 +188,7 @@ func udpEchoFixture(t *testing.T, hits *atomic.Int32) netip.AddrPort {
 			n, addr, err := l.ReadFromUDP(data)
 			if err != nil { return }
 			hits.Add(1)
-			transformEcho(data[:n])
+			for i := range data[:n] { data[i] ^= mask }
 			_, _ = l.WriteToUDP(data[:n], addr)
 		}
 	}()
@@ -309,29 +339,33 @@ func TestXrayToRealV2Fly(t *testing.T) {
 	var tcpHits, udpHits atomic.Int32
 	tcp := tcpEchoFixture(t, 1028, &tcpHits)
 	udp := udpEchoFixture(t, &udpHits)
+	var otherHits atomic.Int32
+	other := taggedUDPEchoFixture(t, &otherHits, 0x37)
 	launcher := xrayFixtureLauncher(t, exe, ca, empty)
 	for _, tc := range []struct {
 		mode, worker string
-		tcpDelta, udpDelta int32
+		tcpDelta, udpDelta, otherDelta int32
 	}{
 		// Three ordinary generations plus one TCP and one UDP delivery
 		// per engine after clearing the TUN dispatcher block.
-		{"trusted", launcher, 5, 11},
-		{"denied", launcher, 0, 0},
-		{"untrusted", exe, 0, 0},
-		{"xray-denied", exe, 0, 0},
-		{"xray-untrusted", exe, 0, 0},
+		// A shared V2Fly TUN socket also reaches each UDP server twice.
+		{"trusted", launcher, 5, 13, 2},
+		{"denied", launcher, 0, 0, 0},
+		{"untrusted", exe, 0, 0, 0},
+		{"xray-denied", exe, 0, 0, 0},
+		{"xray-untrusted", exe, 0, 0, 0},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 			defer cancel()
-			beforeTCP, beforeUDP := tcpHits.Load(), udpHits.Load()
+			beforeTCP, beforeUDP, beforeOther := tcpHits.Load(), udpHits.Load(), otherHits.Load()
 			cmd := exec.CommandContext(ctx, bridge, "-test.v", "-test.run=^TestWorkerOutboundRealV2Fly$", "-test.timeout=30s")
 			cmd.Env = []string{
 				"DPPASS_FIXTURE_WORKER=" + tc.worker,
 				"DPPASS_FIXTURE_MODE=" + tc.mode,
 				"DPPASS_FIXTURE_TCP_PORT=" + strconv.Itoa(int(tcp.Port())),
 				"DPPASS_FIXTURE_UDP_PORT=" + strconv.Itoa(int(udp.Port())),
+				"DPPASS_FIXTURE_OTHER_PORT=" + strconv.Itoa(int(other.Port())),
 				"DPPASS_FIXTURE_VM_PORT=" + strconv.Itoa(port),
 			}
 			if tc.mode == "trusted" || tc.mode == "xray-denied" {
@@ -343,8 +377,8 @@ func TestXrayToRealV2Fly(t *testing.T) {
 			if err != nil {
 				t.Fatal("separate Xray fixture failed", err)
 			}
-			if tcpHits.Load()-beforeTCP != tc.tcpDelta || udpHits.Load()-beforeUDP != tc.udpDelta {
-				t.Fatal("unexpected real target traffic", tcpHits.Load()-beforeTCP, udpHits.Load()-beforeUDP)
+			if tcpHits.Load()-beforeTCP != tc.tcpDelta || udpHits.Load()-beforeUDP != tc.udpDelta || otherHits.Load()-beforeOther != tc.otherDelta {
+				t.Fatal("unexpected real target traffic", tcpHits.Load()-beforeTCP, udpHits.Load()-beforeUDP, otherHits.Load()-beforeOther)
 			}
 		})
 	}
