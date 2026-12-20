@@ -93,6 +93,26 @@ class AndroidCandidateTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         candidate.check_apk(apk, source, abis)
 
+    def test_worker_isolation_in_both_candidates_and_normal_apk(self):
+        check = candidate.native.check_worker_layout
+        base = ["AndroidManifest.xml", "lib/arm64-v8a/libdppassxray.so"]
+        self.assertEqual(check(base), set())
+        for backend, other in (("v2fly", "personal-vpn"), ("personal-vpn", "v2fly")):
+            worker = candidate.native.WORKERS[backend]
+            own = [f"assets/{backend}/manifest.json", f"lib/arm64-v8a/{worker}"]
+            good = base + own
+            self.assertEqual(check(good, backend), {"arm64-v8a"})
+            for entry in own:
+                with self.assertRaises(ValueError):
+                    check(base + [entry])
+            for bad in (own, base, good + [own[0]], good + [f"assets/{other}/manifest.json"],
+                        good + ["lib/arm64-v8a/" + candidate.native.WORKERS[other]],
+                        good + ["lib/x86_64/libdppassxray.so"], good + ["lib/arm64-v8a/libextra.so"],
+                        good + [f"assets/{worker}"], good + ["assets/../assets/extra"],
+                        good + [f"assets/{backend}/old.json"]):
+                with self.subTest(backend=backend, bad=bad), self.assertRaises(ValueError):
+                    check(bad, backend)
+
     def test_select_verified_abi_without_rebuild(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

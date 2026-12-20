@@ -313,6 +313,10 @@ def check_natives(apk, problems, only_abi=None, alpine=False):
     which = f"ABI {only_abi}" if only_abi else "трёх ABI"
     with zipfile.ZipFile(apk) as z, tempfile.TemporaryDirectory() as tmp:
         infos = {i.filename: i for i in z.infolist()}
+        try:
+            native.check_worker_layout(z.namelist())
+        except ValueError as exc:
+            problems.append(f"APK: {exc}")
         found = {n for n in infos if n.startswith("lib/")}
         for n in sorted(found - set(expected)):
             problems.append(f"нативный код {n}: в APK допускается только {native.LIBRARY} {which} (D-25)")

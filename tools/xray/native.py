@@ -110,6 +110,35 @@ LDFLAGS_ANDROID = f"-s -w -buildid= -checklinkname=0 -extldflags={ANDROID_ELF_FL
 BUILD_FLAGS = ["-buildmode=c-shared", "-trimpath", "-buildvcs=false"]
 
 
+WORKERS = {"v2fly": "libdppassv2fly.so", "personal-vpn": "libdppasspersonalvpn.so"}
+
+
+def check_worker_layout(names, backend=None):
+    """Enforce experiment isolation on final ZIP entries, including split APKs."""
+    paths = set(names)
+    if len(paths) != len(names):
+        raise ValueError("duplicate APK entry")
+    if any("\\" in path or path.startswith("/") or
+           any(part in ("", ".", "..") for part in path.rstrip("/").split("/")) for path in paths):
+        raise ValueError("noncanonical APK entry")
+    files = {path for path in paths if not path.endswith("/")}
+    prefixes = tuple(f"assets/{key}/" for key in WORKERS)
+    worker_assets = {path for path in files if path.startswith(prefixes)}
+    binaries = {path for path in files if path.rsplit("/", 1)[-1] in WORKERS.values()}
+    if backend is None:
+        if worker_assets or binaries:
+            raise ValueError("experimental worker in ordinary APK")
+        return set()
+    if backend not in WORKERS or worker_assets != {f"assets/{backend}/manifest.json"}:
+        raise ValueError("missing or mixed worker assets")
+    abis = {abi for abi in ABIS if f"lib/{abi}/{LIBRARY}" in files}
+    expected = {f"lib/{abi}/{WORKERS[backend]}" for abi in abis}
+    libraries = {path for path in files if path.startswith("lib/")}
+    if not abis or binaries != expected or libraries != expected | {f"lib/{abi}/{LIBRARY}" for abi in abis}:
+        raise ValueError("unexpected worker or native ABI set")
+    return abis
+
+
 class Missing(Exception):
     """Нет инструмента — библиотеку не собрать (код 3)."""
 

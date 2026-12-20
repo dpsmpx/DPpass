@@ -24,7 +24,7 @@ import license_inventory
 
 REVISION = "b53bebbb859f2970e99432d53047a1bb8620e987"
 VERSION = "5.53.0"
-BINARY = "libdppassv2fly.so"
+BINARY = native.WORKERS["v2fly"]
 MAX_BYTES = 64 << 20
 MANIFEST = "manifest.json"
 
@@ -242,21 +242,15 @@ def check_apk(apk_path, directory, abis):
     manifest = verify(directory, abis)
     with ZipFile(apk_path) as apk:
         names = apk.namelist()
-        if len(names) != len(set(names)):
-            raise ValueError("duplicate APK entry")
+        native_abis = native.check_worker_layout(names, "v2fly")
         manifest_path = "assets/v2fly/" + MANIFEST
         if manifest_path not in names or apk.getinfo(manifest_path).file_size > 8192:
             raise ValueError("APK worker manifest missing or oversized")
         embedded = json.loads(apk.read(manifest_path), object_pairs_hook=unique_keys)
         if json.dumps(embedded, sort_keys=True) != json.dumps(manifest, sort_keys=True):
             raise ValueError("APK worker manifest mismatch")
-        native_abis = {abi for abi in native.ABIS if f"lib/{abi}/libdppassxray.so" in names}
-        if not native_abis or not native_abis <= set(abis):
+        if not native_abis <= set(abis):
             raise ValueError("APK Xray ABI mismatch")
-        worker_paths = {name for name in names if name.startswith("lib/") and name.endswith("/" + BINARY)}
-        expected_paths = {manifest["artifacts"][abi]["path"] for abi in native_abis}
-        if worker_paths != expected_paths:
-            raise ValueError("APK worker ABI mismatch")
         for abi in native_abis:
             entry = manifest["artifacts"][abi]
             info = apk.getinfo(entry["path"])

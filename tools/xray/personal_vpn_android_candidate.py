@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/v2fly"))
 from android_candidate import check_elf, unique_keys
 
-BINARY = "libdppasspersonalvpn.so"
+BINARY = native.WORKERS["personal-vpn"]
 MAX_BYTES = 64 << 20
 BACKEND = "personal-vpn"
 REVISION = "676eaf66f8f0"
@@ -122,16 +122,14 @@ def check_apk(directory, apk, abis):
     expected = verify(directory, abis)
     with ZipFile(apk) as z:
         names = z.namelist()
-        if len(names) != len(set(names)):
-            raise ValueError("duplicate APK entry")
+        if native.check_worker_layout(names, BACKEND) != set(abis):
+            raise ValueError("APK Xray ABI mismatch")
         name = f"assets/{BACKEND}/manifest.json"
         if z.getinfo(name).file_size > 8192:
             raise ValueError("oversized manifest")
         embedded = json.loads(z.read(name), object_pairs_hook=unique_keys)
         if json.dumps(embedded, sort_keys=True) != json.dumps(expected, sort_keys=True):
             raise ValueError("APK manifest mismatch")
-        if {n for n in names if n.endswith("/" + BINARY)} != {e["path"] for e in expected["artifacts"].values()}:
-            raise ValueError("APK worker ABI mismatch")
         for entry in expected["artifacts"].values():
             if z.getinfo(entry["path"]).file_size != entry["size"]:
                 raise ValueError("APK worker size mismatch")
