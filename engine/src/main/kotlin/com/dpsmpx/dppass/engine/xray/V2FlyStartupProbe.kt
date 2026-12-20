@@ -26,7 +26,7 @@ internal class V2FlyStartupProbe private constructor(
         return XrayHealth.outcome(server, result)
     }
 
-    private fun failed() = Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "V2Fly: ответ DNS активной сессии не подтверждён")
+    private fun failed() = Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "ответ DNS активной сессии не подтверждён")
 
     companion object {
         private const val TIMEOUT_MS = 8_000

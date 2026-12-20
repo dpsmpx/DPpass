@@ -59,7 +59,9 @@ class V2FlyCandidateCompilerTest {
                 worker,
             )
             val bridge = Json.parse(pair.bridgePayloadForEngine()) as JsonObject
-            val original = Json.parse(assertNotNull(XrayCompiler().compile(input, plan).valueOrNull()).payloadForEngine()) as JsonObject
+            val baseline = assertNotNull(XrayCompiler().compile(input, plan).valueOrNull()).payloadForEngine()
+            assertEquals(baseline, pair.baselinePayloadForEngine())
+            val original = Json.parse(baseline) as JsonObject
             assertEquals(original.fields - "outbounds", bridge.fields - "outbounds")
             val replaced = (bridge["outbounds"] as JsonArray).items
             val previous = (original["outbounds"] as JsonArray).items

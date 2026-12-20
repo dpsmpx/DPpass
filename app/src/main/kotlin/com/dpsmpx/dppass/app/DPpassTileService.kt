@@ -10,6 +10,7 @@ import android.service.quicksettings.TileService
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.ui.MainThread
 import com.dpsmpx.dppass.connection.Zapret2Backend
+import com.dpsmpx.dppass.engine.AndroidWorkerPackage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -91,6 +92,10 @@ class DPpassTileService : TileService() {
             return
         }
         if (status == TunnelStatus.Stopping) return
+        if (packageName == AndroidWorkerPackage.V2FLY.packageId) {
+            openApp()
+            return
+        }
         val s = scope ?: return
         s.launch {
             // Без согласия на VPN подключиться нельзя — его даёт только экран приложения;

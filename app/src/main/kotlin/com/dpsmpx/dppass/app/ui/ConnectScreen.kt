@@ -500,7 +500,10 @@ class ConnectScreen(host: Host) : Screen(host) {
     private fun renderDetail(status: TunnelStatus) {
         detail.text = when (status) {
             is TunnelStatus.Connecting -> status.profileName?.let { context.getString(R.string.status_checking, Avatar.stripFlag(it)) }.orEmpty()
-            is TunnelStatus.Connected -> Formats.duration(Clock.MONOTONIC.nowMillis() - status.sinceMonotonic)
+            is TunnelStatus.Connected -> {
+                val duration = Formats.duration(Clock.MONOTONIC.nowMillis() - status.sinceMonotonic)
+                status.path.comparison?.let { "${it.label} · $duration" } ?: duration
+            }
             else -> ""
         }
         detail.visibility = if (detail.text.isEmpty()) View.INVISIBLE else View.VISIBLE

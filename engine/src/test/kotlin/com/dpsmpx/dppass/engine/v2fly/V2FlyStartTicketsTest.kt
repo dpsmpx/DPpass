@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.engine.v2fly
 
 import com.dpsmpx.dppass.core.ProfileId
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -13,14 +14,30 @@ class V2FlyStartTicketsTest {
     private val config = listOf(1)
     private val server = ProfileId("server")
     private val other = ProfileId("other")
-    private fun issue() = assertNotNull(tickets.issue(1, config, server))
+    private fun issue() = assertNotNull(tickets.issue(1, config, server, ComparisonEngine.V2FLY))
     private fun dispatch(id: String) = tickets.dispatch(id, 1, config, server)
     private fun take(id: String) = tickets.take(id, 1, config, server)
 
     @Test
+    fun engineIsFixedBeforeConsentAndCannotBeReplacedByALateCommand() {
+        val old = issue()
+        assertTrue(dispatch(old))
+        tickets.clear()
+        val id = assertNotNull(tickets.issue(1, config, server, ComparisonEngine.XRAY))
+        assertNull(tickets.issue(1, config, server, ComparisonEngine.V2FLY))
+        assertTrue(dispatch(id))
+        assertNull(take(old))
+        assertEquals(ComparisonEngine.XRAY, assertNotNull(take(id)).engine)
+        assertNull(take(id))
+        val next = issue()
+        assertTrue(dispatch(next))
+        assertEquals(ComparisonEngine.V2FLY, assertNotNull(take(next)).engine)
+    }
+
+    @Test
     fun exactlyOneDispatchAndStart() {
         val id = issue()
-        assertNull(tickets.issue(1, config, server))
+        assertNull(tickets.issue(1, config, server, ComparisonEngine.V2FLY))
         assertTrue(dispatch(id))
         assertFalse(dispatch(id))
         assertNull(take("unknown"))

@@ -1,12 +1,10 @@
 package com.dpsmpx.dppass.engine.xray
 
-import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.core.Host
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
-import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.CompiledServiceCandidate
 import com.dpsmpx.dppass.engine.DesyncCounters
@@ -28,8 +26,9 @@ import com.dpsmpx.dppass.engine.ServiceRouteEngineSession
 import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.engine.TunInput
 import com.dpsmpx.dppass.engine.Zapret2Stages
+import com.dpsmpx.dppass.engine.v2fly.ComparisonEngine
+import com.dpsmpx.dppass.engine.v2fly.ComparisonPlan
 import com.dpsmpx.dppass.engine.v2fly.V2FlyArtifact
-import com.dpsmpx.dppass.engine.v2fly.V2FlyCandidateCompiler
 import com.dpsmpx.dppass.routing.DnsPolicy
 import com.dpsmpx.dppass.routing.RouteDecision
 import com.dpsmpx.dppass.routing.RouteEvaluator
@@ -55,7 +54,7 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
     private val lock = Any()
     private var current: Session? = null
     private var hotspot: HotspotLease? = null
-    private var candidate: V2FlyLease? = null
+    private var candidate: ComparisonLease? = null
 
     override suspend fun validate(config: CompiledConfig): Outcome<Unit> {
         foreign<Unit>(config)?.let { return it }
@@ -194,61 +193,80 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
     }
 
     /** Explicit experimental reservation, exclusive with ordinary VPN and ROOT. */
-    fun reserveV2FlyCandidate(): V2FlyLease? = synchronized(lock) {
-        val rt = (runtime as? Outcome.Success)?.value as? JniXrayRuntime
-        if (current != null || hotspot != null || candidate != null || rt == null) {
+    fun reserveComparison(engine: ComparisonEngine): ComparisonLease? = synchronized(lock) {
+        val rt = (runtime as? Outcome.Success)?.value ?: return@synchronized null
+        if (engine == ComparisonEngine.V2FLY && rt !is JniXrayRuntime) return@synchronized null
+        if (current != null || hotspot != null || candidate != null) {
             null
         } else {
-            V2FlyLease(rt).also { candidate = it }
+            ComparisonLease(rt, engine).also { candidate = it }
         }
     }
 
-    inner class V2FlyLease internal constructor(private val rt: JniXrayRuntime) {
+    inner class ComparisonLease internal constructor(private val rt: XrayRuntime, val engine: ComparisonEngine) {
         private var phase = HotspotState.RESERVED
         private var canStop = false
         private var startupProbe: V2FlyStartupProbe? = null
 
+        fun restartRequired(): Boolean = synchronized(lock) {
+            candidate === this && phase == HotspotState.QUARANTINED && !canStop
+        }
+
         fun state(): HotspotState = synchronized(lock) { phase }
 
-        fun start(ir: ConfigIr, plan: CompilePlan, artifact: V2FlyArtifact, tun: TunInput): Outcome<Unit> = synchronized(lock) {
-            if (candidate !== this || phase != HotspotState.RESERVED || !plan.withTun || tun.fd < 0 || tun.mtu !in 576..1500) {
-                return@synchronized Outcome.failure(DiagCode.BACKEND_START_FAILED, "V2Fly: неверный владелец или TUN")
+        fun start(plan: ComparisonPlan, artifact: V2FlyArtifact, tun: TunInput): Outcome<Unit> = synchronized(lock) {
+            if (candidate !== this || phase != HotspotState.RESERVED || tun.fd < 0 || tun.mtu !in 576..1500) {
+                return@synchronized Outcome.failure(DiagCode.BACKEND_START_FAILED, "${engine.label}: неверный владелец или TUN")
             }
-            val compiled = V2FlyCandidateCompiler().compile(ir, plan)
-            if (compiled is Outcome.Failure) return@synchronized compiled
-            val config = checkNotNull(compiled.valueOrNull())
+            val config = plan.config
             phase = HotspotState.QUARANTINED
-            val result = rt.startV2FlyCandidate(config, artifact.executable, artifact.digestForEngine(), tun.fd, tun.mtu, tun.protector)
+            val result = when (engine) {
+                ComparisonEngine.XRAY -> {
+                    val payload = config.baselinePayloadForEngine().encodeToByteArray()
+                    try {
+                        rt.start(payload, tun.fd, tun.mtu, tun.protector)
+                    } finally {
+                        payload.fill(0)
+                    }
+                }
+                ComparisonEngine.V2FLY -> (rt as JniXrayRuntime).startV2FlyCandidate(
+                    config, artifact.executable, artifact.digestForEngine(), tun.fd, tun.mtu, tun.protector,
+                )
+            }
             if (result is XrayResult.Failed && result.kind == XrayFailureKind.RUNNING) {
                 phase = HotspotState.STOPPED
-                return@synchronized failed(result, "V2Fly: ядро занято")
+                return@synchronized failed(result, "ядро занято")
             }
-            // Native entry point checks ownership before any input validation.
-            // A returned non-RUNNING result is ours; exceptions retain quarantine.
-            canStop = true
+            // A failed worker may still require retirement. On the ordinary
+            // path only an acknowledged successful start grants Stop. Never
+            // release an ambiguous or cleanup-failed native start.
+            if (engine == ComparisonEngine.XRAY && result is XrayResult.Failed && result.kind != XrayFailureKind.CLEANUP) {
+                phase = HotspotState.STOPPED
+            }
+            canStop = result == XrayResult.Ok || (engine == ComparisonEngine.V2FLY && result is XrayResult.Failed)
             when (result) {
                 XrayResult.Ok -> {
-                    startupProbe = V2FlyStartupProbe.capture(ir.dns, rt.captureDnsProbe())
-                        ?: return@synchronized Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "V2Fly: нет DNS активной сессии")
+                    startupProbe = V2FlyStartupProbe.capture(plan.dns, rt.captureDnsProbe())
+                        ?: return@synchronized Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "${engine.label}: нет DNS активной сессии")
                     phase = HotspotState.RUNNING
-                    Outcome.Success(Unit, compiled.diagnostics)
+                    Outcome.Success(Unit)
                 }
-                is XrayResult.Failed -> failed(result, "V2Fly: запуск не подтверждён")
-                XrayResult.Partial -> Outcome.failure(DiagCode.BACKEND_START_FAILED, "V2Fly: неполный запуск")
+                is XrayResult.Failed -> failed(result, "${engine.label}: запуск не подтверждён")
+                XrayResult.Partial -> Outcome.failure(DiagCode.BACKEND_START_FAILED, "${engine.label}: неполный запуск")
             }
         }
 
         fun healthy(): Boolean = synchronized(lock) {
-            candidate === this && phase == HotspotState.RUNNING && rt.candidateRunning()
+            candidate === this && phase == HotspotState.RUNNING && rt.running()
         }
 
         fun stats(): TrafficStats? = synchronized(lock) {
-            if (candidate === this && phase == HotspotState.RUNNING && rt.candidateRunning()) rt.traffic() else null
+            if (candidate === this && phase == HotspotState.RUNNING && rt.running()) rt.traffic() else null
         }
 
         fun probe(): Outcome<Unit> = synchronized(lock) {
             startupProbe?.check(::healthy)
-                ?: Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "V2Fly: нет DNS активной сессии")
+                ?: Outcome.failure(DiagCode.HEALTH_CHECK_FAILED, "${engine.label}: нет DNS активной сессии")
         }
 
         /** Retain the exact reservation and TUN after an uncertain stop. */
@@ -260,7 +278,9 @@ class XrayProxyEngine(private val runtime: Outcome<XrayRuntime>) : ProxyEngine, 
             }
             if (!canStop) return@synchronized false
             phase = HotspotState.QUARANTINED
-            if (rt.stop() != XrayResult.Ok || rt.candidateRunning() || rt.traffic() != null) return@synchronized false
+            val result = rt.stop()
+            if (result is XrayResult.Failed && result.kind == XrayFailureKind.CLEANUP) canStop = false
+            if (result != XrayResult.Ok || rt.running() || rt.traffic() != null) return@synchronized false
             phase = HotspotState.STOPPED
             canStop = false
             true

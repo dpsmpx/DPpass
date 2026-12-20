@@ -17,18 +17,20 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.CompilePlan
+import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.xray.XrayBackend
 import com.dpsmpx.dppass.engine.xray.XrayCompiler
 import com.dpsmpx.dppass.routing.DnsRoute
 import com.dpsmpx.dppass.routing.DnsTransport
 
 /**
- * Two payloads for the explicit, experimental bridge entry point.
- * Neither is a standalone BackendCompiler result: the placeholder must
- * never be activated via the ordinary Xray engine. Do not log either payload.
+ * One compilation for both experimental paths. Only the unchanged baseline
+ * may go to ordinary Xray. The placeholder and worker must be submitted
+ * together to the verified worker entry point. Never log any payload.
  */
 internal class V2FlyCandidateConfig(
     val profileId: ProfileId,
+    private val baseline: CompiledConfig,
     private val bridge: String,
     private val worker: String,
 ) {
@@ -37,6 +39,7 @@ internal class V2FlyCandidateConfig(
     val bridgeChecksum: String get() = Checksums.sha256(bridge)
     val workerChecksum: String get() = Checksums.sha256(worker)
 
+    fun baselinePayloadForEngine(): String = baseline.payloadForEngine()
     fun bridgePayloadForEngine(): String = bridge
     fun workerPayloadForEngine(): String = worker
 
@@ -109,7 +112,8 @@ internal class V2FlyCandidateCompiler(private val xray: XrayCompiler = XrayCompi
 
         val compiled = xray.compile(ir, plan)
         if (compiled is Outcome.Failure) return Outcome.Failure(problems + compiled.diagnostics)
-        val original = Json.parse(checkNotNull(compiled.valueOrNull()).payloadForEngine()) as JsonObject
+        val baseline = checkNotNull(compiled.valueOrNull())
+        val original = Json.parse(baseline.payloadForEngine()) as JsonObject
         val outbounds = (original["outbounds"] as JsonArray).items
         val proxy = outbounds.filter { (it as? JsonObject)?.get("tag") == JsonString(XrayBackend.TAG_PROXY) }
         if (proxy.size != 1 || (proxy.single() as JsonObject)["protocol"] != JsonString("vmess")) {
@@ -123,7 +127,7 @@ internal class V2FlyCandidateCompiler(private val xray: XrayCompiler = XrayCompi
             JsonObject(original.fields + ("outbounds" to Json.arr(outbounds.map { if (it === proxy.single()) placeholder else it }))),
             pretty = false,
         )
-        return Outcome.Success(V2FlyCandidateConfig(profile.id, bridge, worker), problems + compiled.diagnostics)
+        return Outcome.Success(V2FlyCandidateConfig(profile.id, baseline, bridge, worker), problems + compiled.diagnostics)
     }
 
     private fun usableAddress(address: IpAddress): Boolean {

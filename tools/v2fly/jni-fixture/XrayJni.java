@@ -53,6 +53,8 @@ public final class XrayJni {
             byte[] invalid = utf8("bad://invalid");
             status(nativeSessionDns(first, invalid, 1000), 6); // CONTRACT
             status(nativeStartVerifiedWorker(config,payload,exe,digest,-1,0,protector),3);
+            status(nativeStart(config,-1,0,protector),3);
+            check(nativeRunning() && nativeDnsGeneration() == first);
             status(nativeStop(),0);
             check(!nativeRunning() && nativeTraffic() == null);
             check(nativeDnsGeneration() == 0);
@@ -76,6 +78,11 @@ public final class XrayJni {
             status(nativeStartWithServiceAdmission(config,-1,0,null,new byte[0]),1);
             check(!nativeRunning() && nativeTraffic() == null);
             status(nativeStart(config,-1,0,null),0);
+            long baseline = nativeDnsGeneration();
+            check(baseline > second);
+            status(nativeStartVerifiedWorker(config,payload,exe,digest,-1,0,protector),3);
+            check(nativeRunning() && nativeDnsGeneration() == baseline);
+            status(nativeSessionDns(second, invalid, 1000), 5);
             check(nativeServiceProbeToken() == 0);
             status(nativeStop(),0);
 

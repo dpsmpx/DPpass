@@ -11,6 +11,7 @@ import com.dpsmpx.dppass.tunnel.TunnelOwner
 internal class V2FlyTunOwner(
     private val stopEngine: () -> Boolean,
     private val releaseLease: (Boolean) -> Boolean,
+    private val engineRestartRequired: () -> Boolean = { false },
 ) {
     private val tunnel = TunnelOwner()
     private var engineStopped = false
@@ -18,6 +19,7 @@ internal class V2FlyTunOwner(
 
     val present: Boolean get() = tunnel.present
     val closeUncertain: Boolean get() = tunnel.closeUncertain
+    val restartRequired: Boolean get() = engineRestartRequired()
 
     fun attach(tun: TunnelHandle) {
         check(!tunnel.present && !engineStopped && !released)

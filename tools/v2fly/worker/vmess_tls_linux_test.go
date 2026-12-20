@@ -314,9 +314,11 @@ func TestXrayToRealV2Fly(t *testing.T) {
 		mode, worker string
 		tcpDelta, udpDelta int32
 	}{
-		{"trusted", launcher, 2, 6},
+		{"trusted", launcher, 3, 9},
 		{"denied", launcher, 0, 0},
 		{"untrusted", exe, 0, 0},
+		{"xray-denied", exe, 0, 0},
+		{"xray-untrusted", exe, 0, 0},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
@@ -329,6 +331,10 @@ func TestXrayToRealV2Fly(t *testing.T) {
 				"DPPASS_FIXTURE_TCP_PORT=" + strconv.Itoa(int(tcp.Port())),
 				"DPPASS_FIXTURE_UDP_PORT=" + strconv.Itoa(int(udp.Port())),
 				"DPPASS_FIXTURE_VM_PORT=" + strconv.Itoa(port),
+			}
+			if tc.mode == "trusted" || tc.mode == "xray-denied" {
+				// Process-local trust for Xray's comparison generation only.
+				cmd.Env = append(cmd.Env, "SSL_CERT_FILE="+ca, "SSL_CERT_DIR="+empty)
 			}
 			out, err := cmd.CombinedOutput()
 			t.Log(string(out))

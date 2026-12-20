@@ -6,11 +6,11 @@ import java.util.UUID
 
 /** Process-local authority for one consent → dispatch → service start. Only the nonce leaves the process. */
 class V2FlyStartTickets<T : Any>(private val now: () -> Long) {
-    class Selection<T : Any>(val config: T, val profile: ProfileId) {
+    class Selection<T : Any>(val config: T, val profile: ProfileId, val engine: ComparisonEngine) {
         fun matches(current: T?, selected: ProfileId?): Boolean = config === current && profile == selected
     }
 
-    private class Ticket<T : Any>(val revision: Long, config: T, val profile: ProfileId, val issued: Long) {
+    private class Ticket<T : Any>(val revision: Long, config: T, val profile: ProfileId, val engine: ComparisonEngine, val issued: Long) {
         val nonce = UUID.randomUUID().toString()
         val config = WeakReference(config)
         var last = issued
@@ -20,10 +20,10 @@ class V2FlyStartTickets<T : Any>(private val now: () -> Long) {
     private var pending: Ticket<T>? = null
 
     @Synchronized
-    fun issue(revision: Long, config: T, profile: ProfileId): String? {
+    fun issue(revision: Long, config: T, profile: ProfileId, engine: ComparisonEngine): String? {
         val time = now()
         if (time < 0 || current(time, revision) != null) return null
-        return Ticket(revision, config, profile, time).also { pending = it }.nonce
+        return Ticket(revision, config, profile, engine, time).also { pending = it }.nonce
     }
 
     @Synchronized
@@ -39,7 +39,7 @@ class V2FlyStartTickets<T : Any>(private val now: () -> Long) {
         val ticket = matching(nonce, revision, config, profile) ?: return null
         pending = null
         if (!ticket.dispatched || config == null) return null
-        return Selection(config, ticket.profile)
+        return Selection(config, ticket.profile, ticket.engine)
     }
 
     @Synchronized

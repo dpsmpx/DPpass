@@ -54,7 +54,8 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** Мост без библиотеки: отвечает как настоящий (одно ядро, неполная проверка при работе). */
-private class FakeRuntime : XrayRuntime {
+internal class FakeRuntime : XrayRuntime {
+    var onStartPayload: ((ByteArray) -> Unit)? = null
     var running = false
     var validateAnswer: XrayResult = XrayResult.Ok
     var startAnswer: XrayResult = XrayResult.Ok
@@ -102,6 +103,7 @@ private class FakeRuntime : XrayRuntime {
 
     override fun start(config: ByteArray, tunFd: Int, tunMtu: Int, protector: SocketProtector?): XrayResult {
         if (running) return XrayResult.Failed(XrayFailureKind.RUNNING, "ядро уже запущено")
+        onStartPayload?.invoke(config)
         starts += Triple(tunFd, tunMtu, protector)
         startFailure?.let { throw it }
         if (startAnswer == XrayResult.Ok) running = true

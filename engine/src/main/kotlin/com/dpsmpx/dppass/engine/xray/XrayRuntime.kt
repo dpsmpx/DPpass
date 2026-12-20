@@ -536,8 +536,6 @@ class JniXrayRuntime private constructor() : XrayRuntime {
         }
     }
 
-    internal fun candidateRunning(): Boolean = XrayJni.nativeRunning()
-
     override fun personalRunning(): Boolean = XrayJni.nativeRunning()
 
     override fun stop(): XrayResult = XrayJni.decodeLifecycle(XrayJni.nativeStop())

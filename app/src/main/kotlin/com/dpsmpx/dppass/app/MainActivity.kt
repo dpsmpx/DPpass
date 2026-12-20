@@ -45,6 +45,7 @@ import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe
 import com.dpsmpx.dppass.engine.AndroidWorkerPackage
+import com.dpsmpx.dppass.engine.v2fly.ComparisonEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -86,6 +87,7 @@ class MainActivity : Activity(), Host {
     private var askedNotifications = false
     private var pendingVpnReconnect = false
     private var pendingCandidate: String? = null
+    private var engineDialog: AlertDialog? = null
     private var pendingPersonalClient: PersonalVpnClientStartTickets.Confirmation? = null
     private var pendingPersonalClientCancelled = false
     private var pendingImport: String? = null
@@ -490,9 +492,39 @@ class MainActivity : Activity(), Host {
         }
     }
 
-    private fun connectCandidate() {
-        if (pendingCandidate != null) return
-        val nonce = DPpassVpnService.prepareCandidate(this)
+    private fun chooseCandidate() {
+        if (pendingCandidate != null || engineDialog != null) return
+        val before = TunnelState.snapshot()
+        val config = graph?.core?.activation?.state?.activeConfig
+        val profile = prefs.selectedServer
+        if (config == null || profile == null || config.profiles.none { it.id == profile }) {
+            toast(getString(R.string.comparison_select_server))
+            return
+        }
+        fun choose(engine: ComparisonEngine) {
+            if (before != TunnelState.snapshot() || profile != prefs.selectedServer || config !== graph?.core?.activation?.state?.activeConfig) {
+                toast(getString(R.string.v2fly_start_changed))
+                return
+            }
+            connectCandidate(engine)
+        }
+        engineDialog = Ui.secure(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.comparison_engine_title)
+                .setMessage(R.string.comparison_engine_note)
+                .setPositiveButton(ComparisonEngine.V2FLY.label) { _, _ -> choose(ComparisonEngine.V2FLY) }
+                .setNegativeButton(ComparisonEngine.XRAY.label) { _, _ -> choose(ComparisonEngine.XRAY) }
+                .setNeutralButton(android.R.string.cancel, null)
+                .setOnDismissListener { engineDialog = null }
+                .show(),
+        ).also {
+            // The negative button starts Xray and needs the same protection as the positive button.
+            it.getButton(AlertDialog.BUTTON_NEGATIVE)?.filterTouchesWhenObscured = true
+        }
+    }
+
+    private fun connectCandidate(engine: ComparisonEngine) {
+        val nonce = DPpassVpnService.prepareCandidate(this, engine)
         if (nonce == null) {
             toast(getString(R.string.v2fly_start_changed))
             return
@@ -516,7 +548,7 @@ class MainActivity : Activity(), Host {
     override fun connect() {
         if (AppGraph.storageRecovery.blocked()) return
         askNotifications()
-        if (packageName == AndroidWorkerPackage.V2FLY.packageId) return connectCandidate()
+        if (packageName == AndroidWorkerPackage.V2FLY.packageId) return chooseCandidate()
         val backend = prefs.zapret2Backend
         // ROOT-исполнители запускаются без разрешения на Android TUN.
         if (backend.rooted) {
@@ -538,6 +570,7 @@ class MainActivity : Activity(), Host {
     }
 
     override fun disconnect() {
+        engineDialog?.dismiss()
         // Keep the dialog slot until its result arrives; otherwise an old
         // result with the same request code could approve a new confirmation.
         if (pendingPersonalClient != null) pendingPersonalClientCancelled = true
@@ -888,6 +921,7 @@ class MainActivity : Activity(), Host {
     }
 
     override fun onDestroy() {
+        engineDialog?.dismiss()
         pendingCandidate?.let { DPpassVpnService.discardCandidate(it) }
         pendingCandidate = null
         pendingPersonalClient = null

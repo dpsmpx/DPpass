@@ -69,7 +69,8 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 	setup(t)
 	exe := os.Getenv("DPPASS_FIXTURE_WORKER")
 	mode := os.Getenv("DPPASS_FIXTURE_MODE")
-	if exe == "" || (mode != "trusted" && mode != "denied" && mode != "untrusted") {
+	baselineOnly := mode == "xray-denied" || mode == "xray-untrusted"
+	if exe == "" || (mode != "trusted" && mode != "denied" && mode != "untrusted" && !baselineOnly) {
 		t.Fatal("missing explicit fixture parameters")
 	}
 	tcp := xnet.TCPDestination(xnet.LocalHostIP, fixturePort(t, "DPPASS_FIXTURE_TCP_PORT"))
@@ -80,12 +81,12 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &realWorkerProtector{deny: mode == "denied"}
+	p := &realWorkerProtector{deny: mode == "denied" || mode == "xray-denied"}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	generations := 1
 	if mode == "trusted" {
-		generations = 2
+		generations = 3
 	}
 	var previous int64
 	var dnsHits atomic.Int32
@@ -99,11 +100,29 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 	target := fmt.Sprintf("udp://127.0.0.1:%d", port)
 	for i := 0; i < generations; i++ {
 		before := p.calls.Load()
-		start, cancelStart := context.WithTimeout(ctx, 5*time.Second)
-		err := startWorkerCore(start, workerPlaceholder(), NoTun, p, worker, payload)
-		cancelStart()
-		if err != nil || !Running() {
-			t.Fatal("real worker startup", err)
+		// Same bridge, VMess server and resolver, switching only after Stop.
+		// The middle generation must work without a worker process.
+		baseline := baselineOnly || i == 1
+		var startErr error
+		if baseline {
+			// Only the fixture uses the process-local CA instead of Xray's
+			// built-in roots. Keep certificate and hostname checks enabled.
+			proxy := fmt.Sprintf(`"protocol":"vmess",
+				"settings":{"address":"127.0.0.1","port":%d,"id":"00000000-0000-4000-8000-000000000001","security":"aes-128-gcm"},
+				"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.test","useSystemCA":true}}`, server)
+			config := bytes.Replace(cfg(""), []byte(`"protocol": "freedom"`), []byte(proxy), 1)
+			startErr = Start(config, NoTun, p)
+		} else {
+			start, cancelStart := context.WithTimeout(ctx, 5*time.Second)
+			startErr = startWorkerCore(start, workerPlaceholder(), NoTun, p, worker, payload)
+			cancelStart()
+		}
+		if startErr != nil || !Running() || worker.Running() == baseline {
+			t.Fatal("unexpected comparison backend", i, startErr)
+		}
+		t.Logf("generation %d, V2Fly worker active: %t", i+1, !baseline)
+		if up, down, ok := Traffic(); !ok || up != 0 || down != 0 {
+			t.Fatal("counters leaked across generations", up, down, ok)
 		}
 		data := bytes.Repeat([]byte{0x19, 0x88, 0x37, 0x42}, 257)
 		if mode != "trusted" {
@@ -136,10 +155,13 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 			deadline := time.Now().Add(time.Second)
 			for {
 				up, down, ok := Traffic()
-				if ok && up == want && down == want {
+				// Worker counters measure payload. Xray also counts VMess
+				// framing. The echo check above verifies every payload byte.
+				if ok && ((baseline && up >= want && down >= want) || (up == want && down == want)) {
+					t.Logf("payload=%d, outbound up=%d down=%d", want, up, down)
 					break
 				}
-				if !ok || up > want || down > want || time.Now().After(deadline) {
+				if !ok || (!baseline && (up > want || down > want)) || time.Now().After(deadline) {
 					t.Fatalf("real traffic accounting: up=%d down=%d want=%d", up, down, want)
 				}
 				time.Sleep(time.Millisecond)

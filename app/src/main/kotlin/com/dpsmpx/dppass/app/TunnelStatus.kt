@@ -8,6 +8,7 @@ import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.engine.LocalProxySpec
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.TrafficStats
+import com.dpsmpx.dppass.engine.v2fly.ComparisonEngine
 import com.dpsmpx.dppass.engine.xray.Ipv6Egress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +20,16 @@ import kotlinx.coroutines.flow.asStateFlow
  * переходы проверяются на хосте.
  */
 sealed interface TunnelStatus {
-    enum class Path { XRAY_TUN, XRAY_RELAY, XRAY_LOCAL_PROXY, PERSONAL_DIRECT, PERSONAL_RELAY, V2FLY, UNKNOWN }
+    enum class Path(val comparison: ComparisonEngine? = null) {
+        XRAY_TUN,
+        XRAY_RELAY,
+        XRAY_LOCAL_PROXY,
+        PERSONAL_DIRECT,
+        PERSONAL_RELAY,
+        V2FLY(ComparisonEngine.V2FLY),
+        XRAY_COMPARISON(ComparisonEngine.XRAY),
+        UNKNOWN,
+    }
 
     /** Туннеля нет и не было отказа с прошлого запуска. */
     data object Idle : TunnelStatus

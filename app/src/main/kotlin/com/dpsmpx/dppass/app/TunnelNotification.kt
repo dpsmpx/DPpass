@@ -15,6 +15,7 @@ private const val CHANNEL = "tunnel"
 internal fun Context.tunnelNotification(status: TunnelStatus, traffic: Traffic?): Notification {
     val nm = getSystemService(NotificationManager::class.java)
     nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW))
+    fun TunnelStatus.Connected.displayName() = path.comparison?.let { "${it.label} · $profileName" } ?: profileName
     val text = when (status) {
         is TunnelStatus.Connected -> if (traffic != null && (traffic.downPerSec > 0 || traffic.upPerSec > 0)) {
             val units = resources.getStringArray(R.array.units_bytes).asList()
@@ -22,12 +23,12 @@ internal fun Context.tunnelNotification(status: TunnelStatus, traffic: Traffic?)
             val perSecond = getString(R.string.per_second)
             getString(
                 R.string.notification_connected_traffic,
-                status.profileName,
+                status.displayName(),
                 Formats.speed(traffic.downPerSec, units, locale, perSecond),
                 Formats.speed(traffic.upPerSec, units, locale, perSecond),
             )
         } else {
-            getString(R.string.notification_connected, status.profileName)
+            getString(R.string.notification_connected, status.displayName())
         }
         is TunnelStatus.Failed -> when (status.personalCleanup) {
             PersonalCleanup.RETRY -> getString(R.string.personal_vpn_client_cleanup_failed)
