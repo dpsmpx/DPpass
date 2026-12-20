@@ -508,6 +508,13 @@ UDP и TCP и отрицательные проверки учётных дан�
 На JVM проверяется путь от четырёх вариантов импорта Shadowsocks до
 конфигурации Xray. Прогоны без TUN не закрывают проверку на смартфонах.
 
+На локальном стенде S4 проверены VLESS Vision с TLS и REALITY,
+SOCKS4/4a/5, HTTP и HTTPS CONNECT. Результаты для TCP, UDP, DNS
+и семейств адресов разделены в [матрице](../BACKEND_SUPPORT.md).
+Импорт HTTPS CONNECT передаёт в Xray явный порядок ALPN из URI,
+Xray JSON, sing-box JSON и Clash/Mihomo. Для физической приёмки
+остаются Android TUN, системный DNS и смена сети.
+
 На 2947816 [hostcheck](https://github.com/dpsmpx/DPpass/actions/runs/49488064381)
 прошёл 37/37 за 42 мин 21 с, все десять workflow PR успешны.
 Подготовленная ветка защиты локальных снимков включается в общий

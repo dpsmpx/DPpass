@@ -154,6 +154,38 @@ IPv6 до внешнего сервера, MTU физической сети, д
 VMess оставлен для совместимости. Встроенный Xray предупреждает
 об устаревании протокола.
 
+### Стенд XTLS Vision и внешних прокси
+
+В каталоге `tools/xray` на Linux выполнить
+
+```sh
+go test -count=1 -run '^(TestVisionProxyPayload|TestVisionUDP443RequiresExplicitClientFlow|TestExternalProxyPayload|TestHTTPSProxyHTTP2|TestSocks4BridgeProtectedExchange)$' ./bridge
+```
+
+Эти тесты запускают локальные серверы без Android TUN. Серверный стенд
+Xray проверяет доставку по счётчику каждой цели отдельно. Неподдерживаемые
+сочетания не должны передавать данные. Цели для DNS находятся на IPv4.
+Проверяются корректный ответ и ответ с чужим идентификатором.
+
+| Профиль | Проверенная доставка | Проверенные отказы |
+|---|---|---|
+| VLESS Vision через TLS и REALITY | TCP и UDP к IPv4 и IPv6, DNS по обоим транспортам | Неверный UUID, неверный short ID у REALITY, отказ защиты сокета |
+| SOCKS4 и SOCKS4a | TCP к IPv4, DNS по TCP. Для 4a отдельная проверка передачи домена прокси | UDP, IPv6, отказ защиты сокета |
+| SOCKS5 | TCP и UDP к IPv4 и IPv6, DNS по обоим транспортам | Неверный пароль, отказ защиты сокета |
+| HTTP CONNECT и HTTPS CONNECT по HTTP/1.1 | TCP к IPv4 и IPv6, DNS по TCP | UDP, неверный пароль, отказ защиты сокета, неверное имя сертификата HTTPS |
+| HTTPS CONNECT по HTTP/2 | Один TCP-поток к локальному обработчику, проверены версия HTTP, адрес назначения и Basic-аутентификация | Проверка запрещает переход на HTTP/1.1 |
+
+Цель TLS для REALITY также локальная. Ключ создаётся на время теста.
+UDP/443 отдельно проверен для Vision с TLS. Для разрешения этого порта
+в профиле нужен `vision_udp443`.
+
+Импорт HTTPS CONNECT сохраняет явный порядок ALPN в `https-proxy` URI,
+`streamSettings.tlsSettings.alpn` Xray, `tls.alpn` sing-box и `alpn`
+Clash/Mihomo. В JSON и YAML нужен непустой список. Поддержаны `http/1.1`
+и `h2` без повторений. При отсутствии ALPN сохраняется поведение ядра.
+Если сервер объявляет HTTP/2, но обрабатывает только HTTP/1.1, в профиле
+следует оставить только `http/1.1`. Проверка TLS остаётся обязательной.
+
 ### Стенд Shadowsocks, Hysteria 2 upstream и WireGuard
 
 В каталоге `tools/xray` на Linux выполнить

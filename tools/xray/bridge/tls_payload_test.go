@@ -128,12 +128,32 @@ func TestShadowsocksProxyPayload(t *testing.T) {
 	}
 }
 
+type payloadMode int
+
+const (
+	dualStackTCPUDP payloadMode = iota
+	dualStackTCP
+	ipv4TCP
+)
+
+func (m payloadMode) supports(network, host string) bool {
+	if network == "udp" {
+		return m == dualStackTCPUDP
+	}
+	return m != ipv4TCP || host == "127.0.0.1"
+}
+
 func startPayloadServer(t *testing.T, inbound string) func(t *testing.T, config []byte, protect, ok bool) {
 	t.Helper()
-	var delivered atomic.Int32
+	return startPayloadServerFor(t, inbound, dualStackTCPUDP, 4*time.Second)
+}
+
+func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeout time.Duration) func(t *testing.T, config []byte, protect, ok bool) {
+	t.Helper()
 	var rules, outbounds []string
 	type flow struct{ network, host string }
 	flows := []flow{{"tcp", "127.0.0.1"}, {"udp", "127.0.0.1"}, {"udp", "127.0.0.1"}, {"tcp", "::1"}, {"udp", "::1"}}
+	delivered := make([]atomic.Int32, len(flows))
 	route := func(i int, redirect string) {
 		tag := fmt.Sprintf("target%d", i)
 		rules = append(rules, fmt.Sprintf(`{"type":"field","port":%d,"outboundTag":%q}`, 10000+i, tag))
@@ -141,7 +161,7 @@ func startPayloadServer(t *testing.T, inbound string) func(t *testing.T, config 
                   "finalRules":[{"action":"allow","ip":["127.0.0.1/32","::1/128"]}],"redirect":%q}}`, tag, redirect))
 	}
 	for i, f := range flows {
-		route(i, markedTarget(t, f.network, net.JoinHostPort(f.host, "0"), byte(i+1), &delivered))
+		route(i, markedTarget(t, f.network, net.JoinHostPort(f.host, "0"), byte(i+1), &delivered[i]))
 	}
 	// Only the proxy server knows the actual DNS listener ports.
 	dnsCases := []struct {
@@ -181,32 +201,35 @@ func startPayloadServer(t *testing.T, inbound string) func(t *testing.T, config 
 			}
 			armSockets(nil)
 		})
-		before := delivered.Load()
+
 		var wg sync.WaitGroup
 		for i, f := range flows {
 			wg.Go(func() {
+				before := delivered[i].Load()
+				allowed := ok && mode.supports(f.network, f.host)
 				dest, err := xnet.ParseDestination(f.network + ":" + net.JoinHostPort(f.host, fmt.Sprint(10000+i)))
 				if err != nil {
 					t.Error(err)
 					return
 				}
-				if err := markedExchange(current, dest, byte(i+1)); (err == nil) != ok {
-					t.Errorf("%s target %d: %v", f.network, i, err)
+				if err := markedExchange(current, dest, byte(i+1), timeout); (err == nil) != allowed || (delivered[i].Load() > before) != allowed {
+					t.Errorf("%s target %d: %v, deliveries %d, allowed %t", f.network, i, err, delivered[i].Load()-before, allowed)
 				}
 			})
 		}
 		generation := DNSProbeGeneration()
 		for i, d := range dnsCases {
 			target := fmt.Sprintf("%s://127.0.0.1:%d", d.network, 10010+i)
+			allowed := ok && mode.supports(d.network, "127.0.0.1")
 			want := d.want
-			if !ok {
+			if !allowed {
 				want = ProbeUnreachable
 			}
 			wg.Go(func() {
 				hits := dnsHits[i].Load()
-				result := ProbeDNSForGeneration(generation, target, 4*time.Second)
-				if result.Outcome != want || (result.Received > 0) != ok ||
-					(dnsHits[i].Load() > hits) != ok {
+				result := ProbeDNSForGeneration(generation, target, timeout)
+				if result.Outcome != want || (result.Received > 0) != allowed ||
+					(dnsHits[i].Load() > hits) != allowed {
 					t.Errorf("DNS %s: %v, deliveries %d", target, result, dnsHits[i].Load()-hits)
 				}
 			})
@@ -214,12 +237,6 @@ func startPayloadServer(t *testing.T, inbound string) func(t *testing.T, config 
 		wg.Wait()
 		if len(protector.fds) == 0 {
 			t.Error("no protection callback")
-		}
-		if ok && delivered.Load() == before {
-			t.Error("missing delivery through proxy")
-		}
-		if !ok && delivered.Load() != before {
-			t.Error("rejected session reached a target")
 		}
 	}
 }
@@ -284,8 +301,8 @@ func markedTarget(t *testing.T, network, address string, mark byte, delivered *a
 	return l.LocalAddr().String()
 }
 
-func markedExchange(client *core.Instance, dest xnet.Destination, mark byte) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+func markedExchange(client *core.Instance, dest xnet.Destination, mark byte, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	c, err := core.Dial(ctx, client, dest)
 	if err != nil {
