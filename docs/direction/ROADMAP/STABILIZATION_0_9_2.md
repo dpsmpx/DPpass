@@ -640,6 +640,9 @@ ktlintFormat patch (артефакт 16911115282): только перенос �
       поставки: license review, verified artifact, protected socket IPC,
       реальный Android TUN, SELinux, Stop/cleanup, capability и выбор UI.
       Отдельно проверить Windows/Linux; не переносить статус Android.
+- [x] Перед запуском экспериментального worker проверять изоляцию
+      установленного APK, соответствие ABI и отсутствие второго worker
+      в каталоге библиотек. Отдельные пакеты сохраняются.
 - [ ] Сверить обычный APK с экспериментальными V2Fly/Personal VPN:
       определить безопасную сборочную композицию и runtime interlock,
       убрать взаимоисключающие ограничения только после доказательств.
