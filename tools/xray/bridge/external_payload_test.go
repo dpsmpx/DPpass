@@ -34,7 +34,6 @@ func TestExternalProxyPayload(t *testing.T) {
 		{"https", "http", dualStackTCP, true, true},
 	} {
 		t.Run(proxy.label, func(t *testing.T) {
-			port := dualPayloadPort(t)
 			settings := `"auth":"noauth","udp":false`
 			const account = `"accounts":[{"user":"test","pass":"test-password"}]`
 			if proxy.protocol == "http" {
@@ -46,7 +45,7 @@ func TestExternalProxyPayload(t *testing.T) {
 			if proxy.tls {
 				stream = fmt.Sprintf(`,"streamSettings":{"network":"raw","security":"tls","tlsSettings":{"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}`, cert, key)
 			}
-			check := startPayloadServerFor(t, fmt.Sprintf(`{"listen":"127.0.0.1","port":%d,"protocol":%q,"settings":{%s}%s}`, port, proxy.protocol, settings, stream), proxy.mode, 4*time.Second)
+			port, check := startPayloadServerFor(t, fmt.Sprintf(`"protocol":%q,"settings":{%s}%s`, proxy.protocol, settings, stream), proxy.mode, 4*time.Second)
 			for _, tc := range []struct {
 				label, password, sni string
 				protect, ok          bool

@@ -42,15 +42,14 @@ func TestVisionProxyPayload(t *testing.T) {
 	const shortID = "0123456789abcdef"
 	for _, security := range []string{"tls", "reality"} {
 		t.Run(security, func(t *testing.T) {
-			port := freeTCPPort(t)
 			server := fmt.Sprintf(`"security":"tls","tlsSettings":{"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}`, cert, key)
 			if security == "reality" {
 				server = fmt.Sprintf(`"security":"reality","realitySettings":{"target":%q,"serverNames":[%q],"privateKey":%q,"shortIds":[%q]}`, target.Listener.Addr().String(), name, base64.RawURLEncoding.EncodeToString(secret.Bytes()), shortID)
 			}
 			// REALITY may wait five seconds for its initial TLS target probe.
-			check := startPayloadServerFor(t, fmt.Sprintf(`{"listen":"127.0.0.1","port":%d,"protocol":"vless",
+			port, check := startPayloadServerFor(t, fmt.Sprintf(`"protocol":"vless",
             "settings":{"decryption":"none","clients":[{"id":%q,"flow":"xtls-rprx-vision"}]},
-            "streamSettings":{"network":"raw",%s}}`, port, id, server), dualStackTCPUDP, 8*time.Second)
+            "streamSettings":{"network":"raw",%s}`, id, server), dualStackTCPUDP, 8*time.Second)
 			for _, tc := range []struct {
 				label, uuid, sid string
 				protect, ok      bool

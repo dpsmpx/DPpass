@@ -29,7 +29,6 @@ func TestTLSProxyPayload(t *testing.T) {
 	cert, key := loopbackTLSCertificate(t, name)
 	for _, proto := range []string{"vmess", "trojan", "vless"} {
 		t.Run(proto, func(t *testing.T) {
-			port := freeTCPPort(t)
 			field := "id"
 			if proto == "trojan" {
 				field = "password"
@@ -39,8 +38,8 @@ func TestTLSProxyPayload(t *testing.T) {
 				serverExtra = `,"decryption":"none"`
 			}
 			const credential = "00000000-0000-4000-8000-000000000022"
-			check := startPayloadServer(t, fmt.Sprintf(`{"listen":"127.0.0.1","port":%d,"protocol":%q,"settings":{"clients":[{%q:%q}]%s},
-     "streamSettings":{"network":"raw","security":"tls","tlsSettings":{"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}}`, port, proto, field, credential, serverExtra, cert, key))
+			port, check := startPayloadServer(t, fmt.Sprintf(`"protocol":%q,"settings":{"clients":[{%q:%q}]%s},
+     "streamSettings":{"network":"raw","security":"tls","tlsSettings":{"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}`, proto, field, credential, serverExtra, cert, key))
 			for _, tc := range []struct {
 				label, secret, sni string
 				protect, ok        bool
@@ -98,14 +97,13 @@ func TestShadowsocksProxyPayload(t *testing.T) {
 		{"2022-blake3-chacha20-poly1305", 32},
 	} {
 		t.Run(method.name, func(t *testing.T) {
-			port := dualPayloadPort(t)
 			good, bad := "classic:test-password", "classic:wrong-password"
 			if method.keyBytes != 0 {
 				good = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, method.keyBytes))
 				bad = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, method.keyBytes))
 			}
-			check := startPayloadServer(t, fmt.Sprintf(`{"listen":"127.0.0.1","port":%d,"protocol":"shadowsocks",
-                "settings":{"method":%q,"password":%q,"network":"tcp,udp"}}`, port, method.name, good))
+			port, check := startPayloadServer(t, fmt.Sprintf(`"protocol":"shadowsocks",
+                "settings":{"method":%q,"password":%q,"network":"tcp,udp"}`, method.name, good))
 			for _, tc := range []struct {
 				label, password string
 				protect, ok     bool
@@ -128,6 +126,8 @@ func TestShadowsocksProxyPayload(t *testing.T) {
 	}
 }
 
+type payloadCheck func(t *testing.T, config []byte, protect, ok bool)
+
 type payloadMode int
 
 const (
@@ -143,12 +143,12 @@ func (m payloadMode) supports(network, host string) bool {
 	return m != ipv4TCP || host == "127.0.0.1"
 }
 
-func startPayloadServer(t *testing.T, inbound string) func(t *testing.T, config []byte, protect, ok bool) {
+func startPayloadServer(t *testing.T, inbound string) (int, payloadCheck) {
 	t.Helper()
 	return startPayloadServerFor(t, inbound, dualStackTCPUDP, 4*time.Second)
 }
 
-func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeout time.Duration) func(t *testing.T, config []byte, protect, ok bool) {
+func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeout time.Duration) (int, payloadCheck) {
 	t.Helper()
 	var rules, outbounds []string
 	type flow struct{ network, host string }
@@ -187,9 +187,12 @@ func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeo
 		})
 		route(10+i, fmt.Sprintf("127.0.0.1:%d", port))
 	}
-	startTestXray(t, fmt.Sprintf(`{"log":{"loglevel":"none"},"inbounds":[%s],
-       "routing":{"rules":[%s]},"outbounds":[%s]}`, inbound, strings.Join(rules, ","), strings.Join(outbounds, ",")))
-	return func(t *testing.T, config []byte, protect, ok bool) {
+	// Allocate the inbound last. DNS and echo listeners also request
+	// ephemeral ports and could otherwise claim the selected UDP port.
+	port := dualPayloadPort(t)
+	startTestXray(t, fmt.Sprintf(`{"log":{"loglevel":"none"},"inbounds":[{"listen":"127.0.0.1","port":%d,%s}],
+       "routing":{"rules":[%s]},"outbounds":[%s]}`, port, inbound, strings.Join(rules, ","), strings.Join(outbounds, ",")))
+	return port, func(t *testing.T, config []byte, protect, ok bool) {
 		t.Helper()
 		protector := &recorder{allow: protect, fds: make(chan int, 32)}
 		if err := Start(config, NoTun, protector); err != nil {
