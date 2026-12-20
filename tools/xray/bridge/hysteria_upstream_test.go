@@ -17,17 +17,42 @@ import (
 	"time"
 
 	hy "github.com/apernet/hysteria/core/v2/server"
+	"github.com/miekg/dns"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
 )
 
 const hysteriaTestName, hysteriaTestAuth = "hysteria.example.test", "test-hysteria-auth"
 
-type hysteriaTestAuthenticator struct{ attempts atomic.Int32 }
+// Count the requests at the authenticated peer, independently of client replies.
+type hysteriaTestAuthenticator struct {
+	accepted, refused atomic.Int32
+	dnsTCP, dnsUDP    string
+	tcpHits, udpHits  atomic.Int32
+}
+
+func (a *hysteriaTestAuthenticator) Connect(net.Addr, string, uint64)         {}
+func (a *hysteriaTestAuthenticator) Disconnect(net.Addr, string, error)       {}
+func (a *hysteriaTestAuthenticator) TCPError(net.Addr, string, string, error) {}
+func (a *hysteriaTestAuthenticator) UDPError(net.Addr, string, uint32, error) {}
+func (a *hysteriaTestAuthenticator) TCPRequest(_ net.Addr, _ string, addr string) {
+	if addr == a.dnsTCP {
+		a.tcpHits.Add(1)
+	}
+}
+func (a *hysteriaTestAuthenticator) UDPRequest(_ net.Addr, _ string, _ uint32, addr string) {
+	if addr == a.dnsUDP {
+		a.udpHits.Add(1)
+	}
+}
 
 func (a *hysteriaTestAuthenticator) Authenticate(_ net.Addr, auth string, _ uint64) (bool, string) {
-	a.attempts.Add(1)
-	return auth == hysteriaTestAuth, "test"
+	if auth != hysteriaTestAuth {
+		a.refused.Add(1)
+		return false, ""
+	}
+	a.accepted.Add(1)
+	return true, "test"
 }
 
 func TestUpstreamHysteriaTCPAndUDP(t *testing.T) {
@@ -49,10 +74,23 @@ func TestUpstreamHysteriaTCPAndUDP(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = packet.Close() })
-			auth := &hysteriaTestAuthenticator{}
+			tcp, err := net.Listen("tcp", loopback)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { tcp.Close() })
+			udp, err := net.ListenPacket("udp", loopback)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { udp.Close() })
+			dnsTargets := serveProxyDNS(t, tcp, udp, dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+				_ = w.WriteMsg(new(dns.Msg).SetReply(req))
+			}))
+			auth := &hysteriaTestAuthenticator{dnsTCP: tcp.Addr().String(), dnsUDP: udp.LocalAddr().String()}
 			server, err := hy.NewServer(&hy.Config{
 				Conn: packet, TLSConfig: hy.TLSConfig{Certificates: []tls.Certificate{cert}},
-				Authenticator: auth,
+				Authenticator: auth, EventLogger: auth,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -62,14 +100,16 @@ func TestUpstreamHysteriaTCPAndUDP(t *testing.T) {
 			t.Cleanup(func() { _ = server.Close(); <-done })
 			targets := loopbackEchoTargets(t, loopback)
 			for _, tc := range []struct{ mode, roots string }{
-				{"trusted", certFile}, {"untrusted", t.TempDir() + "/absent.pem"},
+				{"trusted", certFile}, {"wrong-auth", certFile}, {"untrusted", t.TempDir() + "/absent.pem"},
 			} {
 				t.Run(tc.mode, func(t *testing.T) {
+					before := auth.refused.Load()
 					ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 					defer cancel()
 					cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestUpstreamHysteriaTCPAndUDP$", "-test.v")
 					cmd.Env = append(os.Environ(),
 						"DPPASS_TEST_HYSTERIA_CLIENT="+tc.mode,
+						"DPPASS_TEST_HYSTERIA_DNS_TCP="+dnsTargets[0], "DPPASS_TEST_HYSTERIA_DNS_UDP="+dnsTargets[1],
 						"DPPASS_TEST_HYSTERIA_PEER="+packet.LocalAddr().String(),
 						"DPPASS_TEST_HYSTERIA_TCP="+targets[0], "DPPASS_TEST_HYSTERIA_UDP="+targets[1],
 						"SSL_CERT_FILE="+tc.roots, "SSL_CERT_DIR="+t.TempDir(),
@@ -77,9 +117,15 @@ func TestUpstreamHysteriaTCPAndUDP(t *testing.T) {
 					if output, err := cmd.CombinedOutput(); err != nil {
 						t.Fatalf("клиент Hysteria 2: %v\n%s", err, output)
 					}
+					if (auth.refused.Load() > before) != (tc.mode == "wrong-auth") {
+						t.Fatal("unexpected Hysteria authentication rejection count")
+					}
 				})
 			}
-			if got := auth.attempts.Load(); got != 2 {
+			if auth.tcpHits.Load() != 2 || auth.udpHits.Load() != 2 {
+				t.Fatalf("DNS requests at Hysteria peer: TCP %d UDP %d", auth.tcpHits.Load(), auth.udpHits.Load())
+			}
+			if got := auth.accepted.Load(); got != 2 {
 				t.Fatalf("запросы аутентификации: %d, ожидалось два доверенных подключения", got)
 			}
 		})
@@ -131,18 +177,23 @@ func runHysteriaTestClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mode := os.Getenv("DPPASS_TEST_HYSTERIA_CLIENT")
+	password := hysteriaTestAuth
+	if mode == "wrong-auth" {
+		password = "wrong-test-password"
+	}
 	config := []byte(fmt.Sprintf(`{
 		"log":{"loglevel":"none"},"stats":{},
 		"policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
 		"outbounds":[{"tag":"proxy","protocol":%q,"settings":{
 			"address":%q,"port":%s,"auth":%q,"server_name":%q
 		}}]
-	}`, upstreamHysteriaProtocol, host, port, hysteriaTestAuth, hysteriaTestName))
+	}`, upstreamHysteriaProtocol, host, port, password, hysteriaTestName))
 	cases := []struct {
 		name        string
 		allow, echo bool
-	}{{"untrusted CA", true, false}}
-	if os.Getenv("DPPASS_TEST_HYSTERIA_CLIENT") == "trusted" {
+	}{{mode, true, false}}
+	if mode == "trusted" {
 		cases = []struct {
 			name        string
 			allow, echo bool
@@ -170,6 +221,7 @@ func runHysteriaTestClient(t *testing.T) {
 					t.Fatalf("%s: ожидался ответ %v, ошибка %v", endpoint, tc.echo, err)
 				}
 			}
+			checkProxyDNS(t, []string{os.Getenv("DPPASS_TEST_HYSTERIA_DNS_TCP"), os.Getenv("DPPASS_TEST_HYSTERIA_DNS_UDP")}, tc.echo)
 			if len(protector.fds) == 0 || (tc.echo && len(protector.fds) != 1) {
 				t.Errorf("ожидался один защищённый QUIC-сокет на успешную сессию, получено %d", len(protector.fds))
 			}

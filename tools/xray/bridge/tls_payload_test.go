@@ -5,6 +5,7 @@ package bridge
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -28,49 +29,7 @@ func TestTLSProxyPayload(t *testing.T) {
 	cert, key := loopbackTLSCertificate(t, name)
 	for _, proto := range []string{"vmess", "trojan", "vless"} {
 		t.Run(proto, func(t *testing.T) {
-			var delivered atomic.Int32
-			var rules, outbounds []string
-			type flow struct{ network, host string }
-			flows := []flow{{"tcp", "127.0.0.1"}, {"udp", "127.0.0.1"}, {"udp", "127.0.0.1"}, {"tcp", "::1"}, {"udp", "::1"}}
-			route := func(i int, redirect string) {
-				tag := fmt.Sprintf("target%d", i)
-				rules = append(rules, fmt.Sprintf(`{"type":"field","port":%d,"outboundTag":%q}`, 10000+i, tag))
-				outbounds = append(outbounds, fmt.Sprintf(`{"tag":%q,"protocol":"freedom","settings":{
-                  "finalRules":[{"action":"allow","ip":["127.0.0.1/32","::1/128"]}],"redirect":%q}}`, tag, redirect))
-			}
-			for i, f := range flows {
-				route(i, markedTarget(t, f.network, net.JoinHostPort(f.host, "0"), byte(i+1), &delivered))
-			}
-			// Only the TLS server knows the actual DNS listener ports.
-			dnsCases := []struct {
-				network string
-				listen  func(*testing.T, func([]byte) []byte) int
-				want    ProbeOutcome
-			}{
-				{"udp", udpDNS, ProbeOK}, {"tcp", tcpDNSReply, ProbeOK},
-				{"udp", udpDNS, ProbeBadAnswer}, {"tcp", tcpDNSReply, ProbeBadAnswer},
-			}
-			dnsHits := make([]atomic.Int32, len(dnsCases))
-			for i, d := range dnsCases {
-				port := d.listen(t, func(q []byte) []byte {
-					dnsHits[i].Add(1)
-					if len(q) < 17 {
-						return nil
-					}
-					a := answerTo(q)
-					if d.want == ProbeBadAnswer {
-						a[0] ^= 1
-					} // response to a different DNS transaction
-					return a
-				})
-				route(10+i, fmt.Sprintf("127.0.0.1:%d", port))
-			}
-			listener, err := net.Listen("tcp4", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			port := listener.Addr().(*net.TCPAddr).Port
-			listener.Close()
+			port := freeTCPPort(t)
 			field := "id"
 			if proto == "trojan" {
 				field = "password"
@@ -80,13 +39,8 @@ func TestTLSProxyPayload(t *testing.T) {
 				serverExtra = `,"decryption":"none"`
 			}
 			const credential = "00000000-0000-4000-8000-000000000022"
-			startTestXray(t, fmt.Sprintf(`{
-    "log":{"loglevel":"none"},
-    "inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":%q,"settings":{"clients":[{%q:%q}]%s},
-     "streamSettings":{"network":"raw","security":"tls","tlsSettings":{"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}}],
-    "routing":{"rules":[%s]},
-    "outbounds":[%s]
-   }`, port, proto, field, credential, serverExtra, cert, key, strings.Join(rules, ","), strings.Join(outbounds, ",")))
+			check := startPayloadServer(t, fmt.Sprintf(`{"listen":"127.0.0.1","port":%d,"protocol":%q,"settings":{"clients":[{%q:%q}]%s},
+     "streamSettings":{"network":"raw","security":"tls","tlsSettings":{"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}}`, port, proto, field, credential, serverExtra, cert, key))
 			for _, tc := range []struct {
 				label, secret, sni string
 				protect, ok        bool
@@ -109,59 +63,164 @@ func TestTLSProxyPayload(t *testing.T) {
        "outbounds":[{"tag":"proxy","protocol":%q,"settings":{"address":"127.0.0.1","port":%d,%q:%q%s},
        "streamSettings":{"network":"raw","security":"tls","tlsSettings":{"serverName":%q,"certificates":[{"usage":"verify","certificateFile":%q}]}}}]
      }`, proto, port, field, tc.secret, extra, tc.sni, cert))
-					protector := &recorder{allow: tc.protect, fds: make(chan int, 32)}
-					if err := Start(config, NoTun, protector); err != nil {
-						t.Fatal(err)
-					}
-					t.Cleanup(func() {
-						if err := Stop(); err != nil {
-							t.Error(err)
-						}
-						armSockets(nil)
-					})
-					before := delivered.Load()
-					var wg sync.WaitGroup
-					for i, f := range flows {
-						wg.Go(func() {
-							dest, err := xnet.ParseDestination(f.network + ":" + net.JoinHostPort(f.host, fmt.Sprint(10000+i)))
-							if err != nil {
-								t.Error(err)
-								return
-							}
-							if err := markedExchange(current, dest, byte(i+1)); (err == nil) != tc.ok {
-								t.Errorf("%s target %d: %v", f.network, i, err)
-							}
-						})
-					}
-					generation := DNSProbeGeneration()
-					for i, d := range dnsCases {
-						target := fmt.Sprintf("%s://127.0.0.1:%d", d.network, 10010+i)
-						want := d.want
-						if !tc.ok {
-							want = ProbeUnreachable
-						}
-						wg.Go(func() {
-							hits := dnsHits[i].Load()
-							result := ProbeDNSForGeneration(generation, target, 4*time.Second)
-							if result.Outcome != want || (result.Received > 0) != tc.ok ||
-								(dnsHits[i].Load() > hits) != tc.ok {
-								t.Errorf("DNS %s: %v, deliveries %d", target, result, dnsHits[i].Load()-hits)
-							}
-						})
-					}
-					wg.Wait()
-					if len(protector.fds) == 0 {
-						t.Error("no protection callback")
-					}
-					if tc.ok && delivered.Load() == before {
-						t.Error("missing delivery through proxy")
-					}
-					if !tc.ok && delivered.Load() != before {
-						t.Error("rejected session reached a target")
-					}
+					check(t, config, tc.protect, tc.ok)
 				})
 			}
 		})
+	}
+}
+
+// The inbound must own both transports on the same loopback port.
+func dualPayloadPort(t *testing.T) int {
+	t.Helper()
+	for range 10 {
+		port := freeTCPPort(t)
+		pc, err := net.ListenPacket("udp4", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			pc.Close()
+			return port
+		}
+	}
+	t.Fatal("no free TCP/UDP loopback port")
+	return 0
+}
+
+func TestShadowsocksProxyPayload(t *testing.T) {
+	setup(t)
+	armSockets(nil)
+	t.Cleanup(disarmSockets)
+	for _, method := range []struct {
+		name     string
+		keyBytes int
+	}{
+		{"aes-128-gcm", 0}, {"aes-256-gcm", 0}, {"chacha20-ietf-poly1305", 0},
+		{"2022-blake3-aes-128-gcm", 16}, {"2022-blake3-aes-256-gcm", 32},
+		{"2022-blake3-chacha20-poly1305", 32},
+	} {
+		t.Run(method.name, func(t *testing.T) {
+			port := dualPayloadPort(t)
+			good, bad := "classic:test-password", "classic:wrong-password"
+			if method.keyBytes != 0 {
+				good = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, method.keyBytes))
+				bad = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, method.keyBytes))
+			}
+			check := startPayloadServer(t, fmt.Sprintf(`{"listen":"127.0.0.1","port":%d,"protocol":"shadowsocks",
+                "settings":{"method":%q,"password":%q,"network":"tcp,udp"}}`, port, method.name, good))
+			for _, tc := range []struct {
+				label, password string
+				protect, ok     bool
+			}{
+				{"valid", good, true, true},
+				{"protection-refused", good, false, false},
+				{"wrong-credential", bad, true, false},
+			} {
+				t.Run(tc.label, func(t *testing.T) {
+					config := []byte(fmt.Sprintf(`{
+                        "log":{"loglevel":"none"},"stats":{},
+                        "policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
+                        "outbounds":[{"tag":"proxy","protocol":"shadowsocks","settings":{
+                        "address":"127.0.0.1","port":%d,"method":%q,"password":%q}}]
+                    }`, port, method.name, tc.password))
+					check(t, config, tc.protect, tc.ok)
+				})
+			}
+		})
+	}
+}
+
+func startPayloadServer(t *testing.T, inbound string) func(t *testing.T, config []byte, protect, ok bool) {
+	t.Helper()
+	var delivered atomic.Int32
+	var rules, outbounds []string
+	type flow struct{ network, host string }
+	flows := []flow{{"tcp", "127.0.0.1"}, {"udp", "127.0.0.1"}, {"udp", "127.0.0.1"}, {"tcp", "::1"}, {"udp", "::1"}}
+	route := func(i int, redirect string) {
+		tag := fmt.Sprintf("target%d", i)
+		rules = append(rules, fmt.Sprintf(`{"type":"field","port":%d,"outboundTag":%q}`, 10000+i, tag))
+		outbounds = append(outbounds, fmt.Sprintf(`{"tag":%q,"protocol":"freedom","settings":{
+                  "finalRules":[{"action":"allow","ip":["127.0.0.1/32","::1/128"]}],"redirect":%q}}`, tag, redirect))
+	}
+	for i, f := range flows {
+		route(i, markedTarget(t, f.network, net.JoinHostPort(f.host, "0"), byte(i+1), &delivered))
+	}
+	// Only the proxy server knows the actual DNS listener ports.
+	dnsCases := []struct {
+		network string
+		listen  func(*testing.T, func([]byte) []byte) int
+		want    ProbeOutcome
+	}{
+		{"udp", udpDNS, ProbeOK}, {"tcp", tcpDNSReply, ProbeOK},
+		{"udp", udpDNS, ProbeBadAnswer}, {"tcp", tcpDNSReply, ProbeBadAnswer},
+	}
+	dnsHits := make([]atomic.Int32, len(dnsCases))
+	for i, d := range dnsCases {
+		port := d.listen(t, func(q []byte) []byte {
+			dnsHits[i].Add(1)
+			if len(q) < 17 {
+				return nil
+			}
+			a := answerTo(q)
+			if d.want == ProbeBadAnswer {
+				a[0] ^= 1
+			} // response to a different DNS transaction
+			return a
+		})
+		route(10+i, fmt.Sprintf("127.0.0.1:%d", port))
+	}
+	startTestXray(t, fmt.Sprintf(`{"log":{"loglevel":"none"},"inbounds":[%s],
+       "routing":{"rules":[%s]},"outbounds":[%s]}`, inbound, strings.Join(rules, ","), strings.Join(outbounds, ",")))
+	return func(t *testing.T, config []byte, protect, ok bool) {
+		t.Helper()
+		protector := &recorder{allow: protect, fds: make(chan int, 32)}
+		if err := Start(config, NoTun, protector); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := Stop(); err != nil {
+				t.Error(err)
+			}
+			armSockets(nil)
+		})
+		before := delivered.Load()
+		var wg sync.WaitGroup
+		for i, f := range flows {
+			wg.Go(func() {
+				dest, err := xnet.ParseDestination(f.network + ":" + net.JoinHostPort(f.host, fmt.Sprint(10000+i)))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if err := markedExchange(current, dest, byte(i+1)); (err == nil) != ok {
+					t.Errorf("%s target %d: %v", f.network, i, err)
+				}
+			})
+		}
+		generation := DNSProbeGeneration()
+		for i, d := range dnsCases {
+			target := fmt.Sprintf("%s://127.0.0.1:%d", d.network, 10010+i)
+			want := d.want
+			if !ok {
+				want = ProbeUnreachable
+			}
+			wg.Go(func() {
+				hits := dnsHits[i].Load()
+				result := ProbeDNSForGeneration(generation, target, 4*time.Second)
+				if result.Outcome != want || (result.Received > 0) != ok ||
+					(dnsHits[i].Load() > hits) != ok {
+					t.Errorf("DNS %s: %v, deliveries %d", target, result, dnsHits[i].Load()-hits)
+				}
+			})
+		}
+		wg.Wait()
+		if len(protector.fds) == 0 {
+			t.Error("no protection callback")
+		}
+		if ok && delivered.Load() == before {
+			t.Error("missing delivery through proxy")
+		}
+		if !ok && delivered.Load() != before {
+			t.Error("rejected session reached a target")
+		}
 	}
 }
 

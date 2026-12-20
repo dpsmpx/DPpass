@@ -68,11 +68,7 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 		t.Fatal("WireGuard peer has no listen port")
 	}
 	const testHost = "wireguard.example.test"
-	dnsSocket, err := serverNet.ListenUDPAddrPort(netip.AddrPortFrom(serverIPs[0], 53))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dnsServer := &dns.Server{PacketConn: dnsSocket, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+	handler := dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
 		reply := new(dns.Msg).SetReply(req)
 		for _, q := range req.Question {
 			if strings.EqualFold(q.Name, testHost+".") && q.Qtype == dns.TypeA {
@@ -83,15 +79,21 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 			}
 		}
 		_ = w.WriteMsg(reply)
-	})}
-	dnsReady := make(chan struct{})
-	dnsServer.NotifyStartedFunc = func() { close(dnsReady) }
-	go func() { _ = dnsServer.ActivateAndServe() }()
-	t.Cleanup(func() { _ = dnsServer.Shutdown(); _ = dnsSocket.Close() })
-	select {
-	case <-dnsReady:
-	case <-time.After(2 * time.Second):
-		t.Fatal("WireGuard DNS peer did not start")
+	})
+	var dnsTargets []string
+	for _, ip := range serverIPs {
+		addr := netip.AddrPortFrom(ip, 53)
+		tcp, err := serverNet.ListenTCPAddrPort(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tcp.Close() })
+		udp, err := serverNet.ListenUDPAddrPort(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = udp.Close() })
+		dnsTargets = append(dnsTargets, serveProxyDNS(t, tcp, udp, handler)...)
 	}
 	config := []byte(fmt.Sprintf(`{
 		"log":{"loglevel":"none"}, "stats":{},
@@ -241,16 +243,13 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 			} else if err := exchange(targets[1], time.Second); err == nil {
 				t.Fatal("WireGuard returned a UDP response with wrong peer or refused protection")
 			}
-			probe := ProbeDNS("udp://"+serverIPs[0].String()+":53", 3*time.Second)
+			checkProxyDNS(t, dnsTargets, tc.allow && tc.keyOK)
 			handshake := wireGuardFixtureHandshake(t, server, peerKey)
 			if tc.allow && tc.keyOK {
-				if probe.Outcome != ProbeOK || probe.Received <= 0 {
-					t.Fatal("pinned WireGuard peer did not carry DNS payload")
-				}
 				if handshake.IsZero() || !handshake.After(lastHandshake) {
 					t.Fatal("server did not record a new authenticated peer handshake")
 				}
-			} else if probe.Outcome == ProbeOK || !handshake.Equal(lastHandshake) {
+			} else if !handshake.Equal(lastHandshake) {
 				t.Fatal("wrong peer or refused socket produced authenticated evidence")
 			}
 			lastHandshake = handshake
