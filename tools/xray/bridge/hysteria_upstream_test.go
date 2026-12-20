@@ -20,6 +20,7 @@ import (
 	"github.com/miekg/dns"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/routing"
 )
 
 const hysteriaTestName, hysteriaTestAuth = "hysteria.example.test", "test-hysteria-auth"
@@ -222,6 +223,15 @@ func runHysteriaTestClient(t *testing.T) {
 				}
 			}
 			checkProxyDNS(t, []string{os.Getenv("DPPASS_TEST_HYSTERIA_DNS_TCP"), os.Getenv("DPPASS_TEST_HYSTERIA_DNS_UDP")}, tc.echo)
+			if tc.echo {
+				h3 := newH3PayloadTarget(t, net.ParseIP(host))
+				up, down, _ := Traffic()
+				h3.check(t, current.GetFeature(routing.DispatcherType()).(routing.Dispatcher), h3.destination())
+				sent, received, ok := Traffic()
+				if !ok || sent-up < int64(len(h3.upload)) || received-down < int64(len(h3.download)) {
+					t.Fatalf("HTTP/3 payload missing from Hysteria counters: %d up, %d down", sent-up, received-down)
+				}
+			}
 			if len(protector.fds) == 0 || (tc.echo && len(protector.fds) != 1) {
 				t.Errorf("ожидался один защищённый QUIC-сокет на успешную сессию, получено %d", len(protector.fds))
 			}

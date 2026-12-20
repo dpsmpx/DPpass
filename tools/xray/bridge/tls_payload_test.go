@@ -17,6 +17,7 @@ import (
 
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/routing"
 )
 
 // Only the server knows the actual destinations. A direct dial to the
@@ -187,6 +188,14 @@ func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeo
 		})
 		route(10+i, fmt.Sprintf("127.0.0.1:%d", port))
 	}
+	var h3Targets []*h3PayloadTarget
+	if mode == dualStackTCPUDP {
+		for i, ip := range []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback} {
+			target := newH3PayloadTarget(t, ip)
+			route(20+i, target.addr.String())
+			h3Targets = append(h3Targets, target)
+		}
+	}
 	// Allocate the inbound last. DNS and echo listeners also request
 	// ephemeral ports and could otherwise claim the selected UDP port.
 	port := dualPayloadPort(t)
@@ -238,6 +247,12 @@ func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeo
 			})
 		}
 		wg.Wait()
+		if ok {
+			for i, target := range h3Targets {
+				d := current.GetFeature(routing.DispatcherType()).(routing.Dispatcher)
+				target.check(t, d, xnet.UDPDestination(xnet.IPAddress(target.addr.IP), xnet.Port(10020+i)))
+			}
+		}
 		if len(protector.fds) == 0 {
 			t.Error("no protection callback")
 		}

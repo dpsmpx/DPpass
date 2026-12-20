@@ -22,7 +22,7 @@ import (
 // Exercise the actual TUN dispatcher contract with real TLS/VMess peers.
 // No host network changes: feed the tagged DispatchLink directly instead
 // of opening a privileged OS interface. The server counts delivered packets.
-func checkRealTunAdmission(t *testing.T, ctx context.Context, p Protector, worker protectedGeneration, payload []byte, baseline bool, server xnet.Destination, targets ...xnet.Destination) {
+func checkRealTunAdmission(t *testing.T, ctx context.Context, p *realWorkerProtector, worker protectedGeneration, payload []byte, baseline bool, server, tcp, udp xnet.Destination) {
 	t.Helper()
 	raw := fixtureXrayConfig(tunIn, server)
 	var companion coreCompanion
@@ -71,8 +71,10 @@ func checkRealTunAdmission(t *testing.T, ctx context.Context, p Protector, worke
 		t.Fatal(err)
 	}
 	d := inst.GetFeature(routing.DispatcherType()).(routing.Dispatcher)
+	h3 := newH3PayloadTarget(t, server.Address.IP())
+	h3Dest := h3.destination()
 	denied := func() {
-		for _, dest := range targets {
+		for _, dest := range []xnet.Destination{tcp, udp, h3Dest} {
 			if err := d.DispatchLink(serviceContext("tun-in"), dest, servicePipe()); !errors.Is(err, errServiceAdmission) {
 				t.Fatalf("TUN block missing: %v %v", dest, err)
 			}
@@ -82,15 +84,19 @@ func checkRealTunAdmission(t *testing.T, ctx context.Context, p Protector, worke
 	if err := updateServiceAdmission(inst, companion, []byte("v1\t1\t2\ttun")); err != nil {
 		t.Fatal(err)
 	}
-	for _, dest := range targets {
-		checkTaggedEcho(t, d, dest)
+	calls := p.calls.Load()
+	h3.check(t, d, h3Dest)
+	if p.calls.Load() <= calls {
+		t.Fatal("no protected connection for HTTP/3")
 	}
+	checkTaggedEcho(t, d, tcp)
+	checkTaggedEcho(t, d, udp)
 	if err := updateServiceAdmission(inst, companion, []byte("v1\t2\t3\ttun"+block)); err != nil {
 		t.Fatal(err)
 	}
 	denied()
 	if !baseline {
-		checkRealWorkerPeers(t, d, targets[1], func(raw string) error { return updateServiceAdmission(inst, companion, []byte(raw)) })
+		checkRealWorkerPeers(t, d, udp, func(raw string) error { return updateServiceAdmission(inst, companion, []byte(raw)) })
 	}
 	t.Logf("TUN dispatcher TCP/UDP block, echo, block passed; V2Fly worker active: %t", !baseline)
 }

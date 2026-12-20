@@ -1547,7 +1547,7 @@
     <string name="comparison_stop">Остановка не подтверждена. Повторите остановку.</string>
     <string name="comparison_restart_required">Не удалось подтвердить остановку движка. Закройте приложения, которым нужна защита VPN, принудительно остановите DPpass в настройках Android и откройте снова.</string>
     <string name="comparison_engine_title">Выберите движок VPN</string>
-    <string name="comparison_engine_note">Оба движка используют выбранный профиль VMess через TCP и TLS. Автоматического переключения нет. Для смены движка сначала отключитесь.</string>
+    <string name="comparison_engine_note">Оба движка используют выбранный профиль VMess через TCP и TLS. V2Fly передаёт от 1 до 1400 байт данных в одном UDP-пакете. Пакеты за этими пределами отбрасываются в обоих направлениях. Автоматического переключения нет. Для смены движка сначала отключитесь.</string>
     <string name="comparison_select_server">Перед выбором движка укажите конкретный сервер VMess.</string>
     <string name="comparison_profile_unavailable">Для проверки нужен VMess через TCP и TLS с числовым IP сервера, без заданного отпечатка и ALPN.</string>
     <string name="comparison_firewall_unavailable">Не удалось подтвердить правила фаервола. Проверьте сохранённую ревизию. Для блокировки в TUN укажите IP или подсеть, при необходимости добавьте TCP, UDP и порты.</string>

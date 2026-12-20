@@ -419,3 +419,68 @@ func checkRealEngines(t *testing.T, exe, bridge string, host, opposite net.IP) {
 		})
 	}
 }
+
+// A server can probe a larger path MTU than the candidate supports.
+// Ignore just that packet, then deliver both subsequent replies over
+// the original VMess association, without redialling or truncation.
+func TestVMessUDPDownlinkBound(t *testing.T) {
+	exe := os.Getenv("DPPASS_V2FLY_WORKER")
+	if exe == "" {
+		t.Fatal("candidate binary not provided")
+	}
+	host := net.IPv4(127, 0, 0, 1)
+	port, ca, empty := vmessTLSServer(t, host)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	var calls atomic.Int32
+	c := startTLSWorker(t, ctx, exe, ca, empty, "example.test", port, &calls)
+	mux, err := workerproc.NewParentMux(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mux.Close()
+	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	deadline, _ := ctx.Deadline()
+	if err := server.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	assoc, err := mux.DialUDP(ctx, server.LocalAddr().(*net.UDPAddr).AddrPort())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assoc.Close()
+	var peer netip.AddrPort
+	for i, size := range []int{candidateUDPMax, 1} {
+		if err := assoc.Send(ctx, []byte{byte(i)}); err != nil {
+			t.Fatal(err)
+		}
+		var q [2]byte
+		n, from, err := server.ReadFromUDPAddrPort(q[:])
+		if err != nil || n != 1 || q[0] != byte(i) {
+			t.Fatalf("unexpected UDP request %d: %v", i, err)
+		}
+		if i == 0 {
+			peer = from
+			if _, err := server.WriteToUDPAddrPort(bytes.Repeat([]byte{0xee}, candidateUDPMax+1), peer); err != nil {
+				t.Fatal(err)
+			}
+		} else if from != peer {
+			t.Fatal("UDP association changed after oversized reply")
+		}
+		want := bytes.Repeat([]byte{byte(0x51 + i)}, size)
+		if _, err := server.WriteToUDPAddrPort(want, peer); err != nil {
+			t.Fatal(err)
+		}
+		got, err := assoc.Receive(ctx)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("UDP reply after oversize: got %d bytes, want %d: %v", len(got), size, err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected one protected connection, got %d", calls.Load())
+	}
+}

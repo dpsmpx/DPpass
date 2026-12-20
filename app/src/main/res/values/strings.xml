@@ -1518,7 +1518,7 @@
     <string name="comparison_stop">Shutdown could not be confirmed. Try stopping again.</string>
     <string name="comparison_restart_required">Engine shutdown is unconfirmed. Close apps that require VPN protection, force stop DPpass in Android settings, then reopen it.</string>
     <string name="comparison_engine_title">Choose a VPN engine</string>
-    <string name="comparison_engine_note">Use the selected VMess profile over TCP and TLS. There is no automatic fallback. To change engines, disconnect first.</string>
+    <string name="comparison_engine_note">Both engines use the selected VMess profile over TCP and TLS. V2Fly accepts UDP payloads of 1 to 1400 bytes. Packets outside this range are dropped in both directions. There is no automatic fallback. To change engines, disconnect first.</string>
     <string name="comparison_select_server">Select a specific VMess server before choosing an engine.</string>
     <string name="comparison_profile_unavailable">This test requires VMess over TCP and TLS with a numeric server IP, without a custom fingerprint or ALPN.</string>
     <string name="comparison_firewall_unavailable">This firewall configuration could not be confirmed. Check the saved revision and use IP or CIDR block rules with optional TCP, UDP and port filters.</string>

@@ -21,6 +21,7 @@ import (
 	"github.com/miekg/dns"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/routing"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun/netstack"
@@ -81,6 +82,7 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 		_ = w.WriteMsg(reply)
 	})
 	var dnsTargets []string
+	var h3Targets []*h3PayloadTarget
 	for _, ip := range serverIPs {
 		addr := netip.AddrPortFrom(ip, 53)
 		tcp, err := serverNet.ListenTCPAddrPort(addr)
@@ -94,6 +96,12 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = udp.Close() })
 		dnsTargets = append(dnsTargets, serveProxyDNS(t, tcp, udp, handler)...)
+		// UDP/443 exists only in the authenticated peer's userspace stack.
+		h3, err := serverNet.ListenUDPAddrPort(netip.AddrPortFrom(ip, 443))
+		if err != nil {
+			t.Fatal(err)
+		}
+		h3Targets = append(h3Targets, serveH3Payload(t, h3))
 	}
 	config := []byte(fmt.Sprintf(`{
 		"log":{"loglevel":"none"}, "stats":{},
@@ -239,6 +247,10 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 					if err := exchange(target, 5*time.Second); err != nil {
 						t.Errorf("WireGuard %s: %v", target, err)
 					}
+				}
+				d := current.GetFeature(routing.DispatcherType()).(routing.Dispatcher)
+				for _, h3 := range h3Targets {
+					h3.check(t, d, h3.destination())
 				}
 			} else if err := exchange(targets[1], time.Second); err == nil {
 				t.Fatal("WireGuard returned a UDP response with wrong peer or refused protection")

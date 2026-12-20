@@ -144,8 +144,13 @@ func sendBuffers(flow *workerproc.WorkerFlow, mb buf.MultiBuffer) bool {
 		}
 		data := b.Bytes()
 		if flow.Kind() == workerproc.OpenUDP {
-			if len(data) == 0 || len(data) > candidateUDPMax ||
-				flow.Send(workerproc.UDPData, data) != nil {
+			// Network datagrams outside the supported range are packet
+			// loss, not an IPC failure. Preserve the association and any
+			// valid datagrams in the same read (including after MTU probes).
+			if len(data) == 0 || len(data) > candidateUDPMax {
+				continue
+			}
+			if flow.Send(workerproc.UDPData, data) != nil {
 				return false
 			}
 			continue

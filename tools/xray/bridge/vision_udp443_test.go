@@ -21,6 +21,7 @@ import (
 
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/routing"
 )
 
 func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
@@ -42,6 +43,8 @@ func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
 		}
 	}()
 
+	// IPv4 uses the echo target. IPv6 uses HTTP/3, also on logical UDP/443.
+	h3 := newH3PayloadTarget(t, net.IPv6loopback)
 	const name = "vision.example.test"
 	cert, key := loopbackTLSCertificate(t, name)
 	const id = "00000000-0000-4000-8000-000000000011"
@@ -56,8 +59,11 @@ func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
 		"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"vless",
 			"settings":{"decryption":"none","clients":[{"id":%q,"flow":"xtls-rprx-vision"}]},
 			"streamSettings":{"network":"raw","security":"tls","tlsSettings":{"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}}],
-		"outbounds":[{"protocol":"freedom","settings":{"redirect":%q,"finalRules":[{"action":"allow","ip":["127.0.0.1/32"]}]}}]
-	}`, port, id, cert, key, echo.LocalAddr().String()))
+		"routing":{"rules":[{"type":"field","ip":["::1/128"],"port":443,"outboundTag":"h3"}]},
+		"outbounds":[
+			{"protocol":"freedom","settings":{"redirect":%q,"finalRules":[{"action":"allow","ip":["127.0.0.1/32"]}]}},
+			{"tag":"h3","protocol":"freedom","settings":{"redirect":%q,"finalRules":[{"action":"allow","ip":["::1/128"]}]}}]
+	}`, port, id, cert, key, echo.LocalAddr().String(), h3.addr.String()))
 	for _, tc := range []struct {
 		flow string
 		want bool
@@ -72,6 +78,10 @@ func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
 					"settings":{"address":"127.0.0.1","port":%d,"id":%q,"encryption":"none","flow":%q},
 					"streamSettings":{"network":"raw","security":"tls","tlsSettings":{"serverName":%q,"certificates":[{"usage":"verify","certificateFile":%q}]}}}]
 			}`, port, id, tc.flow, name, cert))
+			if tc.want {
+				d := client.GetFeature(routing.DispatcherType()).(routing.Dispatcher)
+				h3.check(t, d, xnet.UDPDestination(xnet.ParseAddress("::1"), 443))
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			c, err := core.Dial(ctx, client, xnet.UDPDestination(xnet.LocalHostIP, 443))

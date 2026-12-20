@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/v2fly/v2ray-core/v5/common"
+	"github.com/v2fly/v2ray-core/v5/common/buf"
 	"github.com/v2fly/v2ray-core/v5/dppass-workerproc"
 	"github.com/v2fly/v2ray-core/v5/transport"
 	"github.com/v2fly/v2ray-core/v5/transport/pipe"
@@ -39,6 +40,13 @@ func TestRelayLinkTCPAndUDP(t *testing.T) {
 				for {
 					mb, err := upR.ReadMultiBuffer()
 					if err != nil { return }
+					if flow.Kind() == workerproc.OpenUDP {
+						// Invalid network datagrams must not hide a valid
+						// sibling in the same read or terminate the flow.
+						large := buf.New()
+						large.Extend(candidateUDPMax + 1)
+						mb = append(buf.MultiBuffer{buf.New(), large}, mb...)
+					}
 					if downW.WriteMultiBuffer(mb) != nil { return }
 				}
 			}()
