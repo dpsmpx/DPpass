@@ -1,0 +1,220 @@
+[
+  {
+    "module": "github.com/adrg/xdg",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "fb119fabde05e05b70b07f445b3f41863b22326c0ebb5b7bee9f0309112d3640"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:xRnxJXne7+oWDatRhR1JLnvuccuIeCoBu2rtuLqQB78=",
+    "version": "v0.5.3"
+  },
+  {
+    "module": "github.com/dgryski/go-metro",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "4c9aa4187a0088cc5fd5914f89276463d0e1dc1c01d49bdac6fd5bd3d38db476"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:y7y0Oa6UawqTFPCDw9JG6pdKt4F9pAhHv0B7FMGaGD0=",
+    "version": "v0.0.0-20211217172704-adc40b04c140"
+  },
+  {
+    "module": "github.com/golang/protobuf",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "8778a9fc1eaffb03ab873caae251df2d224f6b5502be8777d3cd573a4dd43903"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:i7eJL8qZTpSEXOPTxNKhASYpMn+8e5Q6AdndVa1dWek=",
+    "version": "v1.5.4"
+  },
+  {
+    "module": "github.com/miekg/dns",
+    "notices": [
+      {
+        "name": "COPYRIGHT",
+        "sha256": "66550c0ad5ca7ec1e08683e5f872cc45c741f311eee3b8ee484206ecbf9c740d"
+      },
+      {
+        "name": "LICENSE",
+        "sha256": "f200ff9bad73385db2ed81e23ee2c1fe069eb5776e17fae4ee85ad0a9e1361a5"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:vhmr+TF2A3tuoGNkLDFK9zi36F2LS+hKTRW0Uf8kbzI=",
+    "version": "v1.1.72"
+  },
+  {
+    "module": "github.com/pires/go-proxyproto",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "666f1951be1d543e744818d232bb311a4a310fd1d344288642c796fca39af3c7"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:dTshmNbFm/D+0+sbrxUuddPOZ5Y0B7c5NhtsBkm6LqI=",
+    "version": "v0.15.0"
+  },
+  {
+    "module": "github.com/quic-go/quic-go",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "77d0b7b53e8abb84cf4dd3f9945a7fdf27044240d2e8023966a721a9a46fe96e"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:ui88A53s8MSVYLC56en0KQ17HARk+9986Dn0SBfKNvA=",
+    "version": "v0.61.0"
+  },
+  {
+    "module": "github.com/riobard/go-bloom",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:f/FNXud6gA3MNr8meMVVGxhp+QBTqY91tM8HjEuMjGg=",
+    "version": "v0.0.0-20200614022211-cdc8013cb5b3"
+  },
+  {
+    "module": "github.com/seiflotfy/cuckoofilter",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "c2c69d9fbc9e6be0b70e7cd0ec1751f8f80ed5fd4d5ed0bb4c56934eb7a8cfe4"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:XfLJSPIOUX+osiMraVgIrMR27uMXnRJWGm1+GL8/63U=",
+    "version": "v0.0.0-20220411075957-e3b120b3f5fb"
+  },
+  {
+    "module": "github.com/v2fly/ss-bloomring",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:5QefA066A1tF8gHIiADmOVOV5LS43gt3ONnlEl3xkwI=",
+    "version": "v0.0.0-20210312155135-28617310f63e"
+  },
+  {
+    "module": "golang.org/x/crypto",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+      },
+      {
+        "name": "PATENTS",
+        "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:YLIA59K4fiNzHzjnZt2tUJQjQtUWfWbeHBqKtk3eScw=",
+    "version": "v0.54.0"
+  },
+  {
+    "module": "golang.org/x/net",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+      },
+      {
+        "name": "PATENTS",
+        "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:Rw8j/hFzGvJUZwNBXnAtf5sVDVt+65SK2C7IxCxZt5o=",
+    "version": "v0.56.0"
+  },
+  {
+    "module": "golang.org/x/sys",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+      },
+      {
+        "name": "PATENTS",
+        "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:o7XGOvZQCADBQQ4Y7VNq2dRWQR7JmOUW8Kxx4ZsNgWs=",
+    "version": "v0.47.0"
+  },
+  {
+    "module": "golang.org/x/text",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+      },
+      {
+        "name": "PATENTS",
+        "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:Ub2Z6/xjgF1WrYQz2nuITOEegKFtiIy+rieRJ5lHZKs=",
+    "version": "v0.40.0"
+  },
+  {
+    "module": "google.golang.org/protobuf",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "4835612df0098ca95f8e7d9e3bffcb02358d435dbb38057c844c99d7f725eb20"
+      },
+      {
+        "name": "PATENTS",
+        "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+      }
+    ],
+    "review": "pending",
+    "sum": "h1:fV6ZwhNocDyBLK0dj+fg8ektcVegBBuEolpbTQyBNVE=",
+    "version": "v1.36.11"
+  },
+  {
+    "module": "github.com/v2fly/v2ray-core/v5",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "2e5a471f6c46964adc8ebd188dd43cc2a41ad5cefb2f9589a06bdb49f40199f1"
+      }
+    ],
+    "review": "pending",
+    "version": "b53bebbb859f2970e99432d53047a1bb8620e987"
+  },
+  {
+    "module": "Go runtime",
+    "notices": [
+      {
+        "name": "LICENSE",
+        "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+      },
+      {
+        "name": "PATENTS",
+        "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+      }
+    ],
+    "review": "pending",
+    "version": "go1.27.1"
+  }
+]

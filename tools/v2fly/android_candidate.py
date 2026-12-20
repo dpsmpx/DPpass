@@ -93,22 +93,13 @@ def make_manifest(directory, abis):
     }
 
 
-def unique_keys(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate manifest key")
-        result[key] = value
-    return result
-
-
 def verify(directory, abis):
     if not abis or len(set(abis)) != len(abis) or not set(abis) <= set(native.ABIS):
         raise ValueError("invalid expected ABI set")
     manifest = directory / MANIFEST
     if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size > 8192:
         raise ValueError("invalid manifest file")
-    actual = json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+    actual = json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=license_inventory.unique_keys)
     expected = make_manifest(directory, abis)
     # Compare canonical encodings, so booleans are not accepted as integers.
     if json.dumps(actual, sort_keys=True) != json.dumps(expected, sort_keys=True):
@@ -183,7 +174,8 @@ def build(out, abis, audit_out=None):
         (staged / MANIFEST).write_text(json.dumps(make_manifest(staged, abis), indent=2, sort_keys=True) + "\n", encoding="utf-8")
         manifest = verify(staged, abis)
         if audit_out is not None:
-            license_inventory.verify_audit(audit_out, manifest)
+            license_inventory.write_review(audit_out, manifest)
+            license_inventory.verify_audit(audit_out, manifest, staged)
         staged.rename(out)
     return verify(out, abis)
 
@@ -246,7 +238,7 @@ def check_apk(apk_path, directory, abis):
         manifest_path = "assets/v2fly/" + MANIFEST
         if manifest_path not in names or apk.getinfo(manifest_path).file_size > 8192:
             raise ValueError("APK worker manifest missing or oversized")
-        embedded = json.loads(apk.read(manifest_path), object_pairs_hook=unique_keys)
+        embedded = json.loads(apk.read(manifest_path), object_pairs_hook=license_inventory.unique_keys)
         if json.dumps(embedded, sort_keys=True) != json.dumps(manifest, sort_keys=True):
             raise ValueError("APK worker manifest mismatch")
         if not native_abis <= set(abis):
@@ -293,7 +285,7 @@ def main():
         else:
             result = verify(args.out.absolute(), abis)
             if args.audit_out:
-                license_inventory.verify_audit(args.audit_out.absolute(), result)
+                license_inventory.verify_audit(args.audit_out.absolute(), result, args.out.absolute())
     except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError, native.Missing, BadZipFile) as exc:
         parser.exit(1, f"V2Fly Android candidate: {exc}\n")
     print(json.dumps(result, indent=2, sort_keys=True))

@@ -8,11 +8,23 @@ import subprocess
 
 NOTICE = re.compile(r"^(LICENSE|LICENCE|COPYING|NOTICE|PATENTS|COPYRIGHT)(?:[._-].*)?$", re.I)
 MAX_NOTICE = 4 << 20
+CORE = "github.com/v2fly/v2ray-core/v5"
+BASELINE = Path(__file__).with_name("observed_modules.json")
+
+
+def unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate manifest key")
+        result[key] = value
+    return result
 
 
 def parse_buildinfo(raw):
     modules = {}
     main = None
+    worker = None
     toolchain = None
     for line in raw.splitlines():
         # First line is the executable's path and Go version.
@@ -22,6 +34,10 @@ def parse_buildinfo(raw):
             continue
         fields = line.strip().split("\t")
         kind = fields[0]
+        if kind == "path":
+            if worker or len(fields) != 2:
+                raise ValueError("invalid main package")
+            worker = fields[1]
         if kind == "=>":
             raise ValueError("unexpected Go module replacement")
         if kind in ("mod", "dep"):
@@ -36,7 +52,7 @@ def parse_buildinfo(raw):
                 if name in modules or len(fields) != 4 or not fields[3].startswith("h1:"):
                     raise ValueError("unverified or duplicate dependency")
                 modules[name] = {"version": version, "sum": fields[3]}
-    if main != "github.com/v2fly/v2ray-core/v5" or not toolchain or not modules:
+    if main != CORE or worker != CORE + "/dppass-worker" or not toolchain or not modules:
         raise ValueError("missing V2Fly build identity")
     if any(name.startswith("github.com/xtls/xray-core") for name in modules):
         raise ValueError("Xray in V2Fly worker")
@@ -101,21 +117,53 @@ def collect(binary, abi, source, env, out, revision):
     return report
 
 
-def verify_audit(out, manifest):
-    expected = {"texts"}
+def review_bytes(manifest, modules):
+    lines = ["# V2Fly Android — D-18", "", "Status: **not-approved**", "",
+             "Check license terms, source provenance and nested notices before distribution.",
+             "Only root notices are indexed here.", "",
+             "| ABI | Worker bytes | SHA-256 |", "|---|---:|---|"]
+    for abi, item in sorted(manifest["artifacts"].items()):
+        lines.append(f"| {abi} | {item['size']} | `{item['sha256']}` |")
+    lines.extend(["", "| Module | Version | Root notices | Review |", "|---|---|---|---|"])
+    for entry in modules:
+        links = " ".join(f"[{f['name']}](texts/{f['sha256']}.txt)" for f in entry["notices"])
+        lines.append(f"| `{entry['module']}` | `{entry['version']}` | {links} | {entry['review']} |")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def write_review(out, manifest):
+    modules = json.loads(BASELINE.read_bytes(), object_pairs_hook=unique_keys)
+    (out / "REVIEW.md").write_bytes(review_bytes(manifest, modules))
+
+
+def verify_audit(out, manifest, directory):
+    # The caller already verified the binary hashes and paths against the manifest.
+    baseline = json.loads(BASELINE.read_bytes(), object_pairs_hook=unique_keys)
+    expected = {"texts", "REVIEW.md"}
+    if out.is_symlink() or any(p.is_symlink() for p in out.iterdir()):
+        raise ValueError("symlink in license inventory")
+    if (out / "REVIEW.md").read_bytes() != review_bytes(manifest, baseline):
+        raise ValueError("license review summary mismatch")
     digests = set()
     for abi, artifact in manifest["artifacts"].items():
         name = abi + ".json"
         expected.add(name)
-        report = json.loads((out / name).read_text(encoding="utf-8"))
+        report = json.loads((out / name).read_bytes(), object_pairs_hook=unique_keys)
         if (report.get("schema") != 1 or report.get("abi") != abi
                 or report.get("worker_sha256") != artifact["sha256"]
                 or report.get("review_status") != "not-approved"):
             raise ValueError("license inventory identity mismatch")
         modules = report["modules"]
-        names = [entry["module"] for entry in modules]
-        if len(set(names)) != len(names) or not {"github.com/v2fly/v2ray-core/v5", "Go runtime"} <= set(names):
-            raise ValueError("incomplete or duplicate module inventory")
+        raw = subprocess.check_output(["go", "version", "-m", str(directory / artifact["path"])], text=True)
+        toolchain, deps = parse_buildinfo(raw)
+        linked = {name: (meta["version"], meta["sum"]) for name, meta in deps.items()}
+        linked[CORE] = (manifest["revision"], None)
+        linked["Go runtime"] = (toolchain, None)
+        recorded = {m["module"]: (m["version"], m.get("sum")) for m in modules}
+        if report.get("toolchain") != toolchain or len(recorded) != len(modules) or recorded != linked:
+            raise ValueError(f"{abi}: inventory differs from linked Go modules")
+        if modules != baseline:
+            raise ValueError(f"{abi}: compare inventory with observed_modules.json and repeat D-18 review")
         for entry in modules:
             files = entry["notices"]
             if entry["review"] != ("pending" if files else "missing-root-notice"):

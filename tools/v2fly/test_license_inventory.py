@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import license_inventory as audit
 
@@ -32,18 +33,76 @@ class LicenseInventoryTest(unittest.TestCase):
             files = audit.store_notices(source, out)
             self.assertEqual(len(files), 2)
             self.assertEqual(len(list((out / "texts").iterdir())), 1)
-            report = {"schema": 1, "abi": "arm64-v8a", "worker_sha256": "a" * 64,
-                      "review_status": "not-approved", "modules": [
-                          {"module": "Go runtime", "notices": files, "review": "pending"},
-                          {"module": "github.com/v2fly/v2ray-core/v5", "notices": [], "review": "missing-root-notice"},
-                      ]}
-            (out / "arm64-v8a.json").write_text(json.dumps(report))
-            manifest = {"artifacts": {"arm64-v8a": {"sha256": "a" * 64}}}
-            audit.verify_audit(out, manifest)
-            path = next((out / "texts").iterdir())
-            path.write_text("changed")
-            with self.assertRaises(ValueError):
-                audit.verify_audit(out, manifest)
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.out = Path(temp.name) / "audit"
+        (self.out / "texts").mkdir(parents=True)
+        self.baseline = Path(temp.name) / "baseline.json"
+        self.text = self.out / "texts" / (hashlib.sha256(b"license").hexdigest() + ".txt")
+        self.text.write_bytes(b"license")
+        self.modules = [
+            {"module": "golang.org/x/net", "version": "v1.0.0", "sum": "h1:abc"},
+            {"module": audit.CORE, "version": "revision"},
+            {"module": "Go runtime", "version": "go1.27.1"},
+        ]
+        for module in self.modules:
+            module.update(review="pending", notices=[{"name": "LICENSE", "sha256": self.text.stem}])
+        self.raw = (f"/tmp/worker: go1.27.1\n\tpath\t{audit.CORE}/dppass-worker\n"
+                    f"\tmod\t{audit.CORE}\t(devel)\n\tdep\tgolang.org/x/net\tv1.0.0\th1:abc\n")
+        self.baseline.write_text(json.dumps(self.modules))
+        baseline = patch.object(audit, "BASELINE", self.baseline)
+        baseline.start()
+        self.addCleanup(baseline.stop)
+        self.manifest = {"revision": "revision", "artifacts": {}}
+        for abi in ("arm64-v8a", "x86_64"):
+            self.manifest["artifacts"][abi] = {"sha256": "a" * 64, "size": 1, "path": abi}
+            self.report = {"schema": 1, "abi": abi, "worker_sha256": "a" * 64,
+                           "toolchain": "go1.27.1", "review_status": "not-approved", "modules": self.modules}
+            self.path = self.out / (abi + ".json")
+            self.path.write_text(json.dumps(self.report))
+        audit.write_review(self.out, self.manifest)
+
+    def verify(self):
+        with patch.object(audit.subprocess, "check_output", return_value=self.raw) as go:
+            audit.verify_audit(self.out, self.manifest, self.out.parent)
+            self.assertEqual(go.call_count, 2)
+
+    def test_artifact_integrity(self):
+        self.verify()
+        self.text.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            self.verify()
+        self.text.write_bytes(b"license")
+        (self.out / "REVIEW.md").write_text("approved")
+        with self.assertRaisesRegex(ValueError, "summary"):
+            self.verify()
+
+    def test_second_abi_missing_dependency(self):
+        self.modules.pop(0)
+        self.path.write_text(json.dumps(self.report))
+        with self.assertRaisesRegex(ValueError, "x86_64: inventory differs"):
+            self.verify()
+
+    def test_changed_binary_metadata(self):
+        self.raw = self.raw.replace("h1:", "h1:x", 1)
+        with self.assertRaisesRegex(ValueError, "linked Go modules"):
+            self.verify()
+
+    def test_missing_notice_despite_matching_graph(self):
+        self.modules[0].update(notices=[], review="missing-root-notice")
+        self.path.write_text(json.dumps(self.report))
+        with self.assertRaisesRegex(ValueError, "observed_modules"):
+            self.verify()
+
+    def test_reject_duplicate_keys_and_symlinks(self):
+        self.path.write_text('{"abi":"other",' + self.path.read_text()[1:])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.verify()
+        self.path.unlink()
+        self.path.symlink_to(self.baseline)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            self.verify()
 
 
 if __name__ == "__main__":
