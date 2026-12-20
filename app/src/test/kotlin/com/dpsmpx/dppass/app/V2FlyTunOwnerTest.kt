@@ -9,6 +9,30 @@ import kotlin.test.assertTrue
 
 class V2FlyTunOwnerTest {
     @Test
+    fun lostNetworkInvalidatesStartupAtEveryBoundary() {
+        for (loss in 0..2) {
+            var checks = 0
+            val guard = V2FlyNetworkGuard(11) { if (checks++ == loss) 22L else 11L }
+            val events = mutableListOf<String>()
+            assertFalse(guard.startAndProbe({ events.add("start") }, { events.add("probe") }))
+            assertEquals(listOf("start", "probe").take(loss), events)
+            assertFalse(guard.matches())
+        }
+    }
+
+    @Test
+    fun missingOrUnreadableNetworkNeverConfirmsAWorker() {
+        assertFalse(V2FlyNetworkGuard(1) { null }.matches())
+        assertFalse(V2FlyNetworkGuard(0) { 0L }.matches())
+        assertFalse(V2FlyNetworkGuard(1) { error("network unavailable") }.matches())
+        val stable = V2FlyNetworkGuard(1) { 1L }
+        assertFalse(stable.startAndProbe({ false }, { error("probe after failed start") }))
+        assertFalse(stable.startAndProbe({ true }, { false }))
+        assertTrue(stable.startAndProbe({ true }, { true }))
+        assertTrue(stable.matches())
+    }
+
+    @Test
     fun retriesNativeStopBeforeClosingExactTun() {
         val events = mutableListOf<String>()
         var canStop = false

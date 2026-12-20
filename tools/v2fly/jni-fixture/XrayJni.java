@@ -16,6 +16,8 @@ public final class XrayJni {
     static native byte[] nativeStart(byte[] cfg, int fd, int mtu, SocketProtector protector);
     static native byte[] nativeStartWithServiceAdmission(byte[] cfg, int fd, int mtu, SocketProtector protector, byte[] policy);
     static native byte[] nativeSetServiceAdmission(byte[] policy);
+    static native long nativeDnsGeneration();
+    static native byte[] nativeSessionDns(long generation, byte[] target, int timeoutMillis);
     static native long nativeServiceProbeToken();
     static native byte[] nativeServiceProbe(long token, byte[] host, int maxBytes, int timeoutMillis);
     static native byte[] nativeServiceCandidateProbe(long token, int slot, byte[] host, int maxBytes, int timeoutMillis);
@@ -44,9 +46,17 @@ public final class XrayJni {
             status(nativeStartVerifiedWorker(config,payload,exe,digest,-1,0,null),4);
             status(nativeStartVerifiedWorker(config,payload,exe,digest,-1,0,protector),0);
             check(nativeRunning() && nativeTraffic() != null);
+            long first = nativeDnsGeneration();
+            check(first > 0);
+            // The invalid scheme must be checked only by a matching live
+            // generation. No socket is needed for either response.
+            byte[] invalid = utf8("bad://invalid");
+            status(nativeSessionDns(first, invalid, 1000), 6); // CONTRACT
             status(nativeStartVerifiedWorker(config,payload,exe,digest,-1,0,protector),3);
             status(nativeStop(),0);
             check(!nativeRunning() && nativeTraffic() == null);
+            check(nativeDnsGeneration() == 0);
+            status(nativeSessionDns(first, invalid, 1000), 5); // NOT_RUNNING
             byte[] wrong = digest.clone();
             wrong[0] ^= 1;
             check(nativeStartVerifiedWorker(config,payload,exe,wrong,-1,0,protector)[0] != 0);
@@ -56,6 +66,10 @@ public final class XrayJni {
             check(!nativeRunning());
             status(nativeStop(),0);
             status(nativeStartVerifiedWorker(config,payload,exe,digest,-1,0,protector),0);
+            long second = nativeDnsGeneration();
+            check(second > first);
+            status(nativeSessionDns(first, invalid, 1000), 5);
+            status(nativeSessionDns(second, invalid, 1000), 6);
             status(nativeStop(),0);
             // No inbound: even a syntactically valid local policy must fail.
             status(nativeStartWithServiceAdmission(config,-1,0,null,utf8("v1\t0\t1\tlocal")),1);

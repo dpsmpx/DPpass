@@ -87,6 +87,16 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 	if mode == "trusted" {
 		generations = 2
 	}
+	var previous int64
+	var dnsHits atomic.Int32
+	port := udpDNS(t, func(q []byte) []byte {
+		dnsHits.Add(1)
+		if len(q) != 17 {
+			return nil
+		}
+		return answerTo(q)
+	})
+	target := fmt.Sprintf("udp://127.0.0.1:%d", port)
 	for i := 0; i < generations; i++ {
 		before := p.calls.Load()
 		start, cancelStart := context.WithTimeout(ctx, 5*time.Second)
@@ -138,8 +148,31 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 				t.Fatal("no protected worker socket")
 			}
 		}
+		// Match the Android startup check. A retired token must never
+		// redirect a delayed probe into the next worker generation.
+		generation := DNSProbeGeneration()
+		if generation <= 0 || generation == previous {
+			t.Fatal("missing fresh DNS generation")
+		}
+		hits := dnsHits.Load()
+		if ProbeDNSForGeneration(previous, target, time.Second).Outcome != ProbeNotRunning || dnsHits.Load() != hits {
+			t.Fatal("stale worker probe was admitted")
+		}
+		calls := p.calls.Load()
+		probe := ProbeDNSForGeneration(generation, target, 3*time.Second)
+		if mode == "trusted" {
+			if probe.Outcome != ProbeOK || probe.Received <= 0 || dnsHits.Load() != hits+1 || p.calls.Load() <= calls {
+				t.Fatal("missing protected DNS delivery", probe.Outcome, probe.Received)
+			}
+		} else if probe.Outcome != ProbeUnreachable || probe.Received != 0 || dnsHits.Load() != hits {
+			t.Fatal("refused worker reached DNS", probe.Outcome)
+		}
+		previous = generation
 		if err := Stop(); err != nil || Running() || worker.Running() {
 			t.Fatal("real worker stop not confirmed", err)
+		}
+		if ProbeDNSForGeneration(generation, target, time.Second).Outcome != ProbeNotRunning {
+			t.Fatal("stopped worker still admits DNS")
 		}
 		if _, _, ok := Traffic(); ok {
 			t.Fatal("retired generation still publishes traffic")

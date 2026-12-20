@@ -38,3 +38,22 @@ internal class V2FlyTunOwner(
         return true
     }
 }
+
+/** One observed loss invalidates this start even if the same network later returns. */
+internal class V2FlyNetworkGuard(private val handle: Long, private val current: () -> Long?) {
+    private var lost = false
+
+    fun matches(): Boolean {
+        if (!lost) {
+            lost = try {
+                handle == 0L || current() != handle
+            } catch (_: Exception) {
+                true
+            }
+        }
+        return !lost
+    }
+
+    fun startAndProbe(start: () -> Boolean, probe: () -> Boolean): Boolean =
+        matches() && start() && matches() && probe() && matches()
+}

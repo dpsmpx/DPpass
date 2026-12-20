@@ -1237,7 +1237,10 @@ class DPpassVpnService : VpnService() {
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        candidateFailure(start, "V2Fly: экспериментальное подключение не выполнено")
+                        if (TunnelState.snapshot() == start && !xrayTunnel.revoked) {
+                            stopCandidate(candidateOwner)
+                            candidateFailure(start, "V2Fly: экспериментальное подключение не выполнено")
+                        }
                     }
                 }
             }
@@ -1305,6 +1308,14 @@ class DPpassVpnService : VpnService() {
             return
         }
         if (xrayTunnel.revoked || TunnelState.snapshot() != start) return
+        val underlying = NetworkCheck.underlying(this).network
+        if (underlying == null) {
+            candidateFailure(start, "V2Fly: нет физической сети")
+            return
+        }
+        val network = V2FlyNetworkGuard(underlying.networkHandle) {
+            NetworkCheck.underlying(this).network?.networkHandle
+        }
         val lease = graph.engine.reserveV2FlyCandidate()
         if (lease == null) {
             candidateFailure(start, "V2Fly: движок занят")
@@ -1313,7 +1324,6 @@ class DPpassVpnService : VpnService() {
         val owner = V2FlyTunOwner(lease::stop, lease::releaseAfterTunClosed)
         candidateOwner = owner
         processCandidateOwner = owner
-        val underlying = NetworkCheck.underlying(this).network
         // Establish/attach and native start are a single cancellable boundary:
         // publish the exact owner before either can acquire resources.
         val started = withContext(NonCancellable) {
@@ -1321,13 +1331,15 @@ class DPpassVpnService : VpnService() {
                 ?: return@withContext false
             owner.attach(handle)
             if (xrayTunnel.revoked || TunnelState.snapshot() != start) return@withContext false
-            val result = lease.start(ir, CompilePlan(profile.id, true), artifact, handle.toTunInput())
-            result.isSuccess && lease.probe(ir.dns, 8_000).isSuccess && lease.healthy()
+            network.startAndProbe(
+                start = { lease.start(ir, CompilePlan(profile.id, true), artifact, handle.toTunInput()).isSuccess },
+                probe = { !xrayTunnel.revoked && TunnelState.snapshot() == start && lease.probe().isSuccess },
+            )
         }
         currentCoroutineContext().ensureActive()
         // Stop/revoke has already queued cleanup of this exact owner.
         if (xrayTunnel.revoked || TunnelState.snapshot() != start) return
-        if (!started) {
+        if (!started || !network.matches()) {
             if (stopCandidate(owner)) {
                 candidateFailure(start, "V2Fly: запуск или DNS-проба отклонены")
             } else {
@@ -1341,26 +1353,26 @@ class DPpassVpnService : VpnService() {
         val revision = TunnelState.replaceIfCurrent(start, connected) ?: return
         announce()
         startInForeground(connected)
-        watchCandidate(lease, owner, underlying?.networkHandle, revision)
+        watchCandidate(lease, owner, network, revision)
     }
 
     private fun watchCandidate(
         lease: XrayProxyEngine.V2FlyLease,
         owner: V2FlyTunOwner,
-        network: Long?,
+        network: V2FlyNetworkGuard,
         revision: TunnelState.StatusSnapshot,
     ) {
         ticker = scope.launch {
             val meter = TrafficMeter(averageMillis = 5_000)
             while (isActive && processCandidateOwner === owner && TunnelState.snapshot() == revision) {
-                val stats = lease.stats()
-                if (stats == null || NetworkCheck.underlying(this@DPpassVpnService).network?.networkHandle != network) {
+                val stats = runCatching { lease.stats() }.getOrNull()
+                if (stats == null || !network.matches()) {
                     candidateLifecycle.withLock {
                         if (processCandidateOwner === owner && TunnelState.snapshot() == revision) {
                             // Retire the worker immediately; leave the TUN owned until
                             // explicit Stop. Never allow a changed network to silently
                             // keep a live session under the old status.
-                            val stopped = lease.stop()
+                            val stopped = runCatching { lease.stop() }.getOrDefault(false)
                             candidateFailure(
                                 revision,
                                 if (stopped) {
