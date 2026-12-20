@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dpsmpx/dppass/tools/xray/workerproc"
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
@@ -21,7 +22,7 @@ import (
 // Exercise the actual TUN dispatcher contract with real TLS/VMess peers.
 // No host network changes: feed the tagged DispatchLink directly instead
 // of opening a privileged OS interface. The server counts delivered packets.
-func checkRealTunAdmission(t *testing.T, ctx context.Context, p Protector, worker protectedGeneration, payload []byte, baseline bool, server xnet.Port, targets ...xnet.Destination) {
+func checkRealTunAdmission(t *testing.T, ctx context.Context, p Protector, worker protectedGeneration, payload []byte, baseline bool, server xnet.Destination, targets ...xnet.Destination) {
 	t.Helper()
 	raw := fixtureXrayConfig(tunIn, server)
 	var companion coreCompanion
@@ -62,7 +63,7 @@ func checkRealTunAdmission(t *testing.T, ctx context.Context, p Protector, worke
 			t.Error(err)
 		}
 	}()
-	const block = "\n-\t127.0.0.1/32\ttcp,udp\t-"
+	const block = "\n-\t127.0.0.1/32,::1/128\ttcp,udp\t-"
 	if err := installInitialAdmission(inst, scope, []byte("v1\t0\t1\ttun"+block)); err != nil {
 		t.Fatal(err)
 	}
@@ -135,11 +136,16 @@ func checkTaggedEcho(t *testing.T, d routing.Dispatcher, dest xnet.Destination) 
 	}
 }
 
-// Same source, two independent VMess associations and differently tagged
+// Same source, three independent VMess associations and differently tagged
 // responses. Verify both the actual server and the source delivered to TUN.
 func checkRealWorkerPeers(t *testing.T, d routing.Dispatcher, first xnet.Destination, update func(string) error) {
 	t.Helper()
-	second := xnet.UDPDestination(xnet.LocalHostIP, fixturePort(t, "DPPASS_FIXTURE_OTHER_PORT"))
+	second := xnet.UDPDestination(first.Address, fixturePort(t, "DPPASS_FIXTURE_OTHER_PORT"))
+	opposite, firstCIDR := xnet.LocalHostIP, "::1/128"
+	if first.Address.Family().IsIPv4() {
+		opposite, firstCIDR = xnet.ParseAddress("::1"), "127.0.0.1/32"
+	}
+	mixed := xnet.UDPDestination(opposite, first.Port)
 	if err := update("v1\t3\t4\ttun"); err != nil {
 		t.Fatal(err)
 	}
@@ -151,27 +157,56 @@ func checkRealWorkerPeers(t *testing.T, d routing.Dispatcher, first xnet.Destina
 	go func() {
 		done <- d.DispatchLink(ctx, first, &transport.Link{Reader: &buf.TimeoutWrapperReader{Reader: in}, Writer: out})
 	}()
-	exchange := func(request buf.MultiBuffer, source xnet.Destination, answer byte) {
+	type replies map[xnet.Destination][]byte
+	exchange := func(request buf.MultiBuffer, pending replies) {
 		t.Helper()
 		if err := send.WriteMultiBuffer(request); err != nil {
 			t.Fatal(err)
 		}
-		mb, err := recv.ReadMultiBufferTimeout(2 * time.Second)
-		defer buf.ReleaseMulti(mb)
-		if err != nil || len(mb) != 1 || mb[0].UDP == nil || *mb[0].UDP != source || !bytes.Equal(mb[0].Bytes(), []byte{answer}) {
-			t.Fatalf("wrong UDP peer or payload on shared TUN link: %v", err)
+		for len(pending) > 0 {
+			mb, err := recv.ReadMultiBufferTimeout(2 * time.Second)
+			defer buf.ReleaseMulti(mb)
+			if err != nil || len(mb) == 0 {
+				t.Fatalf("missing %d UDP replies on shared TUN link: %v", len(pending), err)
+			}
+			for _, b := range mb {
+				if b.UDP == nil {
+					t.Fatal("missing peer address on shared TUN link")
+				}
+				if want, ok := pending[*b.UDP]; !ok || !bytes.Equal(b.Bytes(), want) {
+					t.Fatalf("unexpected or repeated UDP reply from %v (%d bytes)", *b.UDP, b.Len())
+				}
+				delete(pending, *b.UDP)
+			}
 		}
 	}
-	exchange(buf.MultiBuffer{servicePacket(&first, 1)}, first, 1^0x5a)
-	exchange(buf.MultiBuffer{servicePacket(&second, 2)}, second, 2^0x37)
-	if err := update(fmt.Sprintf("v1\t4\t5\ttun\n-\t127.0.0.1/32\tudp\t%d", first.Port)); err != nil {
+	// Three allowed datagrams in flight together. Replies can arrive
+	// in any order. The oversized datagram must never reach the server.
+	packet := func(peer *xnet.Destination, id byte, size int) *buf.Buffer {
+		b := buf.New()
+		b.UDP = peer
+		copy(b.Extend(int32(size)), bytes.Repeat([]byte{id}, size))
+		return b
+	}
+	exchange(buf.MultiBuffer{
+		packet(&first, 0xee, workerproc.V2FlyMaxUDPData+1),
+		servicePacket(&first, 1),
+		packet(&second, 2, 1200),
+		packet(&mixed, 6, workerproc.V2FlyMaxUDPData),
+	}, replies{
+		first:  {1 ^ 0x5a},
+		second: bytes.Repeat([]byte{2 ^ 0x37}, 1200),
+		mixed:  bytes.Repeat([]byte{6 ^ 0x24}, workerproc.V2FlyMaxUDPData),
+	})
+	if err := update(fmt.Sprintf("v1\t4\t5\ttun\n-\t%s\tudp\t%d", firstCIDR, first.Port)); err != nil {
 		t.Fatal(err)
 	}
-	exchange(buf.MultiBuffer{servicePacket(&first, 3), servicePacket(&second, 4)}, second, 4^0x37)
+	exchange(buf.MultiBuffer{servicePacket(&first, 3), servicePacket(&second, 4)}, replies{second: {4 ^ 0x37}})
+	exchange(buf.MultiBuffer{servicePacket(&mixed, 7)}, replies{mixed: {7 ^ 0x24}})
 	if err := update("v1\t5\t6\ttun"); err != nil {
 		t.Fatal(err)
 	}
-	exchange(buf.MultiBuffer{servicePacket(nil, 5)}, first, 5^0x5a)
+	exchange(buf.MultiBuffer{servicePacket(nil, 5)}, replies{first: {5 ^ 0x5a}})
 	cancel()
 	select {
 	case err := <-done:
@@ -181,5 +216,5 @@ func checkRealWorkerPeers(t *testing.T, d routing.Dispatcher, first xnet.Destina
 	case <-time.After(2 * time.Second):
 		t.Fatal("shared TUN socket did not stop")
 	}
-	t.Log("V2Fly shared UDP socket: two peers, selective block, recovery passed")
+	t.Log("V2Fly shared UDP socket: three peers, IPv4/IPv6 same port, selective block, recovery passed")
 }

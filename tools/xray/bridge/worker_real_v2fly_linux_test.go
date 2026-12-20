@@ -5,11 +5,14 @@ package bridge
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"strconv"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,7 +22,7 @@ import (
 )
 
 type realWorkerProtector struct {
-	deny bool
+	deny  bool
 	calls atomic.Int32
 }
 
@@ -73,10 +76,15 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 	if exe == "" || (mode != "trusted" && mode != "denied" && mode != "untrusted" && !baselineOnly) {
 		t.Fatal("missing explicit fixture parameters")
 	}
-	tcp := xnet.TCPDestination(xnet.LocalHostIP, fixturePort(t, "DPPASS_FIXTURE_TCP_PORT"))
-	udp := xnet.UDPDestination(xnet.LocalHostIP, fixturePort(t, "DPPASS_FIXTURE_UDP_PORT"))
-	server := fixturePort(t, "DPPASS_FIXTURE_VM_PORT")
-	payload := []byte(fmt.Sprintf(`{"address":"127.0.0.1","port":%d,"id":"00000000-0000-4000-8000-000000000001","server_name":"example.test","cipher":"aes-128-gcm"}`, server))
+	host := os.Getenv("DPPASS_FIXTURE_SERVER_IP")
+	if host != "127.0.0.1" && host != "::1" {
+		t.Fatal("expected a loopback fixture server")
+	}
+	addr := xnet.ParseAddress(host)
+	tcp := xnet.TCPDestination(addr, fixturePort(t, "DPPASS_FIXTURE_TCP_PORT"))
+	udp := xnet.UDPDestination(addr, fixturePort(t, "DPPASS_FIXTURE_UDP_PORT"))
+	server := xnet.TCPDestination(addr, fixturePort(t, "DPPASS_FIXTURE_VM_PORT"))
+	payload := []byte(fmt.Sprintf(`{"address":%q,"port":%d,"id":"00000000-0000-4000-8000-000000000001","server_name":"example.test","cipher":"aes-128-gcm"}`, host, server.Port))
 	worker, err := workerproc.NewProtectedWorkerSession(exe)
 	if err != nil {
 		t.Fatal(err)
@@ -89,15 +97,8 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 		generations = 3
 	}
 	var previous int64
-	var dnsHits atomic.Int32
-	port := udpDNS(t, func(q []byte) []byte {
-		dnsHits.Add(1)
-		if len(q) != 17 {
-			return nil
-		}
-		return answerTo(q)
-	})
-	target := fmt.Sprintf("udp://127.0.0.1:%d", port)
+	resolver := newFixtureResolver(t, host)
+	target := "udp://" + resolver.addr
 	for i := 0; i < generations; i++ {
 		before := p.calls.Load()
 		// Same bridge, VMess server and resolver, switching only after Stop.
@@ -171,24 +172,17 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 		if generation <= 0 || generation == previous {
 			t.Fatal("missing fresh DNS generation")
 		}
-		hits := dnsHits.Load()
-		if ProbeDNSForGeneration(previous, target, time.Second).Outcome != ProbeNotRunning || dnsHits.Load() != hits {
+		hits := resolver.hits()
+		if ProbeDNSForGeneration(previous, target, time.Second).Outcome != ProbeNotRunning || resolver.hits() != hits {
 			t.Fatal("stale worker probe was admitted")
 		}
-		calls := p.calls.Load()
-		probe := ProbeDNSForGeneration(generation, target, 3*time.Second)
-		if mode == "trusted" {
-			if probe.Outcome != ProbeOK || probe.Received <= 0 || dnsHits.Load() != hits+1 || p.calls.Load() <= calls {
-				t.Fatal("missing protected DNS delivery", probe.Outcome, probe.Received)
-			}
-		} else if probe.Outcome != ProbeUnreachable || probe.Received != 0 || dnsHits.Load() != hits {
-			t.Fatal("refused worker reached DNS", probe.Outcome)
-		}
+		resolver.check(t, generation, p, mode == "trusted")
 		previous = generation
 		if err := Stop(); err != nil || Running() || worker.Running() {
 			t.Fatal("real worker stop not confirmed", err)
 		}
-		if ProbeDNSForGeneration(generation, target, time.Second).Outcome != ProbeNotRunning {
+		hits = resolver.hits()
+		if ProbeDNSForGeneration(generation, target, time.Second).Outcome != ProbeNotRunning || resolver.hits() != hits {
 			t.Fatal("stopped worker still admits DNS")
 		}
 		if _, _, ok := Traffic(); ok {
@@ -196,17 +190,103 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 		}
 	}
 	if mode == "trusted" {
-		for _, baseline := range []bool{false,true} {
+		for _, baseline := range []bool{false, true} {
 			checkRealTunAdmission(t, ctx, p, worker, payload, baseline, server, tcp, udp)
 		}
 	}
 }
 
-func fixtureXrayConfig(inbound string, server xnet.Port) []byte {
+func fixtureXrayConfig(inbound string, server xnet.Destination) []byte {
 	// Only the fixture uses the process-local CA instead of Xray's
 	// built-in roots. Keep certificate and hostname checks enabled.
 	proxy := fmt.Sprintf(`"protocol":"vmess",
-		"settings":{"address":"127.0.0.1","port":%d,"id":"00000000-0000-4000-8000-000000000001","security":"aes-128-gcm"},
-		"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.test","useSystemCA":true}}`, server)
+		"settings":{"address":%q,"port":%d,"id":"00000000-0000-4000-8000-000000000001","security":"aes-128-gcm"},
+		"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.test","useSystemCA":true}}`, server.Address.IP().String(), server.Port)
 	return bytes.Replace(cfg(inbound), []byte(`"protocol": "freedom"`), []byte(proxy), 1)
+}
+
+// Both transports listen at the same endpoint. An implicit TCP retry
+// on TC, or an extra UDP query, changes the expected delivery counts.
+type fixtureResolver struct {
+	addr                  string
+	udp, tcp              atomic.Int32
+	truncated, incomplete atomic.Bool
+}
+
+func newFixtureResolver(t *testing.T, host string) *fixtureResolver {
+	t.Helper()
+	for range 5 {
+		tcp, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		udp, err := net.ListenPacket("udp", tcp.Addr().String())
+		if err != nil {
+			_ = tcp.Close()
+			if !errors.Is(err, syscall.EADDRINUSE) {
+				t.Fatal(err)
+			}
+			continue
+		}
+		r := &fixtureResolver{addr: tcp.Addr().String()}
+		reply := func(count *atomic.Int32) func([]byte) []byte {
+			return func(q []byte) []byte {
+				count.Add(1)
+				if len(q) != 17 {
+					return nil
+				}
+				a := answerTo(q)
+				if r.truncated.Load() {
+					a[2] |= 2
+				}
+				if r.incomplete.Load() {
+					a[7] = 1 // ANCOUNT=1 but no resource record follows.
+				}
+				return a
+			}
+		}
+		serveProbeTCP(t, tcp, reply(&r.tcp))
+		serveProbeUDP(t, udp, reply(&r.udp))
+		return r
+	}
+	t.Fatal("could not bind TCP and UDP at one DNS endpoint")
+	return nil
+}
+
+func (r *fixtureResolver) hits() [2]int32 {
+	return [2]int32{r.udp.Load(), r.tcp.Load()}
+}
+
+func (r *fixtureResolver) check(t *testing.T, generation int64, p *realWorkerProtector, allowed bool) {
+	t.Helper()
+	check := func(scheme string, tc, incomplete bool) {
+		t.Helper()
+		r.truncated.Store(tc)
+		r.incomplete.Store(incomplete)
+		want := ProbeUnreachable
+		hits := r.hits()
+		if allowed {
+			want = ProbeOK
+			if incomplete {
+				want = ProbeBadAnswer
+			}
+			if scheme == "udp" {
+				hits[0]++
+			} else {
+				hits[1]++
+			}
+		}
+		calls := p.calls.Load()
+		result := ProbeDNSForGeneration(generation, scheme+"://"+r.addr, 3*time.Second)
+		if result.Outcome != want || (result.Received > 0) != allowed || r.hits() != hits || (allowed && p.calls.Load() <= calls) {
+			t.Fatalf("DNS %s tc=%t incomplete=%t: got %v, hits %v, want %d %v", scheme, tc, incomplete, result, r.hits(), want, hits)
+		}
+	}
+	check("udp", false, false)
+	if allowed {
+		check("udp", true, false)
+		check("udp", true, true)
+		check("tcp", false, true)
+	}
+	check("tcp", false, false)
 }

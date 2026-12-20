@@ -25,6 +25,7 @@ import (
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/core"
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 // Проверка здоровья по полезной нагрузке (D-15, D-32): один запрос DNS к
@@ -370,8 +371,19 @@ func checkAnswer(m []byte, id uint16) error {
 		return badAnswer("ответ DNS с чужим id")
 	case m[2]&0x80 == 0:
 		return badAnswer("пришёл не ответ DNS (нет флага QR)")
+	case m[2]&0x78 != 0:
+		return badAnswer("ответ DNS на другую операцию")
 	case binary.BigEndian.Uint16(m[4:6]) != 1 || !bytes.Equal(m[12:17], []byte{0, 0, 2, 0, 1}):
 		return badAnswer("ответ DNS не на наш вопрос")
+	}
+	// D-32 проверяет доставку одного ответа. TC допускает отсутствие
+	// части записей в ответе, но все объявленные записи должны поместиться
+	// в сообщение. Не выделяем память под указанные сервером количества
+	// и не повторяем запрос по другому транспорту.
+	var parser dnsmessage.Parser
+	if _, err := parser.Start(m); err != nil || parser.SkipAllQuestions() != nil ||
+		parser.SkipAllAnswers() != nil || parser.SkipAllAuthorities() != nil || parser.SkipAllAdditionals() != nil {
+		return badAnswer("неполные секции ответа DNS")
 	}
 	return nil
 }

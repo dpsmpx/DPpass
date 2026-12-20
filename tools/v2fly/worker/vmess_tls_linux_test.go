@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -76,11 +77,7 @@ func TestVMessTLSLauncher(t *testing.T) {
 	}
 }
 
-func loopbackAddr() *net.TCPAddr {
-	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}
-}
-
-func vmessTLSServer(t *testing.T) (int, string, string) {
+func vmessTLSServer(t *testing.T, host net.IP) (int, string, string) {
 	t.Helper()
 	ca, err := cert.Generate(nil, cert.Authority(true), cert.KeyUsage(x509.KeyUsageCertSign))
 	if err != nil { t.Fatal(err) }
@@ -97,7 +94,7 @@ func vmessTLSServer(t *testing.T) (int, string, string) {
 	// The pinned core requires a concrete inbound port. Retry the
 	// short bind/start interval if another process acquires it.
 	for attempt := 0; attempt < 5; attempt++ {
-		reservation, err := net.ListenTCP("tcp4", loopbackAddr())
+		reservation, err := net.ListenTCP("tcp", &net.TCPAddr{IP: host})
 		if err != nil { t.Fatal(err) }
 		port := reservation.Addr().(*net.TCPAddr).Port
 		_ = reservation.Close()
@@ -113,7 +110,7 @@ func vmessTLSServer(t *testing.T) (int, string, string) {
 			},
 			Inbound: []*core.InboundHandlerConfig{{
 				ReceiverSettings: serial.ToTypedMessage(&proxyman.ReceiverConfig{
-					Listen: vnet.NewIPOrDomain(vnet.LocalHostIP),
+					Listen: vnet.NewIPOrDomain(vnet.IPAddress(host)),
 					PortRange: vnet.SinglePortRange(vnet.Port(port)),
 					StreamSettings: &internet.StreamConfig{
 						ProtocolName: "tcp",
@@ -149,9 +146,9 @@ func transformEcho(data []byte) {
 	for i := range data { data[i] ^= 0x5a }
 }
 
-func tcpEchoFixture(t *testing.T, payloadLen int, hits *atomic.Int32) netip.AddrPort {
+func tcpEchoFixture(t *testing.T, host net.IP, payloadLen int, hits *atomic.Int32) netip.AddrPort {
 	t.Helper()
-	l, err := net.ListenTCP("tcp4", loopbackAddr())
+	l, err := net.ListenTCP("tcp", &net.TCPAddr{IP: host})
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func(){ _ = l.Close() })
 	go func(){
@@ -173,14 +170,42 @@ func tcpEchoFixture(t *testing.T, payloadLen int, hits *atomic.Int32) netip.Addr
 	return netip.AddrPortFrom(a.Addr().Unmap(),a.Port())
 }
 
-func udpEchoFixture(t *testing.T, hits *atomic.Int32) netip.AddrPort {
-	return taggedUDPEchoFixture(t, hits, 0x5a)
+func udpEchoFixture(t *testing.T, host net.IP, hits *atomic.Int32, mask byte) netip.AddrPort {
+	t.Helper()
+	l, err := net.ListenUDP("udp", &net.UDPAddr{IP: host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return serveUDPEcho(t, l, hits, mask)
 }
 
-func taggedUDPEchoFixture(t *testing.T, hits *atomic.Int32, mask byte) netip.AddrPort {
+// Share a port number across families. Blocking one destination must
+// preserve the other, even when both use the same TUN input and port.
+func dualUDPEchoFixture(t *testing.T, host, opposite net.IP, hits, mixedHits *atomic.Int32) netip.AddrPort {
 	t.Helper()
-	l, err := net.ListenUDP("udp4", &net.UDPAddr{IP:net.IPv4(127,0,0,1)})
-	if err != nil { t.Fatal(err) }
+	for attempt := 0; attempt < 5; attempt++ {
+		first, err := net.ListenUDP("udp", &net.UDPAddr{IP: host})
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := first.LocalAddr().(*net.UDPAddr).Port
+		mixed, err := net.ListenUDP("udp", &net.UDPAddr{IP: opposite, Port: port})
+		if err != nil {
+			_ = first.Close()
+			if !errors.Is(err, syscall.EADDRINUSE) {
+				t.Fatal(err)
+			}
+			continue
+		}
+		serveUDPEcho(t, mixed, mixedHits, 0x24)
+		return serveUDPEcho(t, first, hits, 0x5a)
+	}
+	t.Fatal("no shared loopback UDP port available")
+	return netip.AddrPort{}
+}
+
+func serveUDPEcho(t *testing.T, l *net.UDPConn, hits *atomic.Int32, mask byte) netip.AddrPort {
+	t.Helper()
 	t.Cleanup(func(){ _ = l.Close() })
 	go func(){
 		data := make([]byte, 65535)
@@ -251,11 +276,12 @@ func tlsClose(t *testing.T,ctx context.Context,c *workerproc.DataChannel,id uint
 func TestVMessTLSWorkerEcho(t *testing.T) {
 	exe := os.Getenv("DPPASS_V2FLY_WORKER")
 	if exe == "" { t.Fatal("candidate binary not provided") }
-	port,ca,empty := vmessTLSServer(t)
+	host := net.IPv4(127, 0, 0, 1)
+	port,ca,empty := vmessTLSServer(t, host)
 	var tcpHits, udpHits atomic.Int32
 	payload := bytes.Repeat([]byte{0x19,0x88,0x37,0x42}, 257)
-	tcp := tcpEchoFixture(t,len(payload),&tcpHits)
-	udp := udpEchoFixture(t,&udpHits)
+	tcp := tcpEchoFixture(t, host, len(payload), &tcpHits)
+	udp := udpEchoFixture(t, host, &udpHits, 0x5a)
 	t.Run("trusted",func(t *testing.T){
 		ctx,cancel := context.WithTimeout(context.Background(),15*time.Second)
 		defer cancel()
@@ -335,33 +361,41 @@ func TestXrayToRealV2Fly(t *testing.T) {
 	if exe == "" || bridge == "" {
 		t.Fatal("separate fixture binaries not provided")
 	}
-	port, ca, empty := vmessTLSServer(t)
-	var tcpHits, udpHits atomic.Int32
-	tcp := tcpEchoFixture(t, 1028, &tcpHits)
-	udp := udpEchoFixture(t, &udpHits)
-	var otherHits atomic.Int32
-	other := taggedUDPEchoFixture(t, &otherHits, 0x37)
+	v4, v6 := net.IPv4(127, 0, 0, 1), net.IPv6loopback
+	t.Run("ipv4", func(t *testing.T) { checkRealEngines(t, exe, bridge, v4, v6) })
+	t.Run("ipv6", func(t *testing.T) { checkRealEngines(t, exe, bridge, v6, v4) })
+}
+
+func checkRealEngines(t *testing.T, exe, bridge string, host, opposite net.IP) {
+	t.Helper()
+	port, ca, empty := vmessTLSServer(t, host)
+	var tcpHits, udpHits, otherHits, mixedHits atomic.Int32
+	tcp := tcpEchoFixture(t, host, 1028, &tcpHits)
+	udp := dualUDPEchoFixture(t, host, opposite, &udpHits, &mixedHits)
+	other := udpEchoFixture(t, host, &otherHits, 0x37)
 	launcher := xrayFixtureLauncher(t, exe, ca, empty)
 	for _, tc := range []struct {
-		mode, worker string
-		tcpDelta, udpDelta, otherDelta int32
+		mode, worker                               string
+		tcpDelta, udpDelta, otherDelta, mixedDelta int32
 	}{
 		// Three ordinary generations plus one TCP and one UDP delivery
 		// per engine after clearing the TUN dispatcher block.
 		// A shared V2Fly TUN socket also reaches each UDP server twice.
-		{"trusted", launcher, 5, 13, 2},
-		{"denied", launcher, 0, 0, 0},
-		{"untrusted", exe, 0, 0, 0},
-		{"xray-denied", exe, 0, 0, 0},
-		{"xray-untrusted", exe, 0, 0, 0},
+		{"trusted", launcher, 5, 13, 2, 2},
+		{"denied", launcher, 0, 0, 0, 0},
+		{"untrusted", exe, 0, 0, 0, 0},
+		{"xray-denied", exe, 0, 0, 0, 0},
+		{"xray-untrusted", exe, 0, 0, 0, 0},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 			defer cancel()
 			beforeTCP, beforeUDP, beforeOther := tcpHits.Load(), udpHits.Load(), otherHits.Load()
+			beforeMixed := mixedHits.Load()
 			cmd := exec.CommandContext(ctx, bridge, "-test.v", "-test.run=^TestWorkerOutboundRealV2Fly$", "-test.timeout=30s")
 			cmd.Env = []string{
 				"DPPASS_FIXTURE_WORKER=" + tc.worker,
+				"DPPASS_FIXTURE_SERVER_IP=" + host.String(),
 				"DPPASS_FIXTURE_MODE=" + tc.mode,
 				"DPPASS_FIXTURE_TCP_PORT=" + strconv.Itoa(int(tcp.Port())),
 				"DPPASS_FIXTURE_UDP_PORT=" + strconv.Itoa(int(udp.Port())),
@@ -377,8 +411,10 @@ func TestXrayToRealV2Fly(t *testing.T) {
 			if err != nil {
 				t.Fatal("separate Xray fixture failed", err)
 			}
-			if tcpHits.Load()-beforeTCP != tc.tcpDelta || udpHits.Load()-beforeUDP != tc.udpDelta || otherHits.Load()-beforeOther != tc.otherDelta {
-				t.Fatal("unexpected real target traffic", tcpHits.Load()-beforeTCP, udpHits.Load()-beforeUDP, otherHits.Load()-beforeOther)
+			got := [4]int32{tcpHits.Load() - beforeTCP, udpHits.Load() - beforeUDP, otherHits.Load() - beforeOther, mixedHits.Load() - beforeMixed}
+			want := [4]int32{tc.tcpDelta, tc.udpDelta, tc.otherDelta, tc.mixedDelta}
+			if got != want {
+				t.Fatalf("unexpected real target traffic (TCP, UDP, other port, other family): got %v want %v", got, want)
 			}
 		})
 	}
