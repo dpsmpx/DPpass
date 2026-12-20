@@ -36,4 +36,21 @@ class HttpsProxyImportTest {
         assertFalse(ShareLinkParser.parse("$uri&security=none", "s").isSuccess)
         assertFalse(ShareLinkParser.parse(uri.replace("https-proxy", "socks5"), "s").isSuccess)
     }
+
+    @Test
+    fun httpsAlpnPreservesOrderAndRejectsUnsupportedOffers() {
+        val uri = "https-proxy://user:pass@192.0.2.10:443?alpn="
+        for (value in listOf("h2", "http/1.1", "h2,http/1.1", "http/1.1,h2")) {
+            val p = ShareLinkParser.parse(uri + value, "s").valueOrNull()!!
+            assertEquals(value.split(','), assertIs<SecuritySpec.Tls>(p.security).alpn)
+        }
+        for (bad in listOf("", "h3", "h2,", "h2,h2", "h2,http/1.0", "h2&alpn=h2", "h2&allowInsecure=true")) {
+            assertFalse(ShareLinkParser.parse(uri + bad, "s").isSuccess)
+        }
+        val clash = """{"proxies":[{"type":"http","server":"example.com","port":443,"alpn":["h2"]}]}"""
+        val sing = """{"outbounds":[{"type":"http","server":"example.com","server_port":443,"tls":{"enabled":false,"alpn":["h2"]}}]}"""
+        for (bad in listOf(clash, sing)) {
+            assertTrue(PayloadDecoder.decode(bad.toByteArray(), "s", 10).valueOrNull()?.profiles.isNullOrEmpty())
+        }
+    }
 }

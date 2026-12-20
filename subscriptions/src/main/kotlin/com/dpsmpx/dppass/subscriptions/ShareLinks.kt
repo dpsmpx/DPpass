@@ -258,7 +258,7 @@ object ShareLinkParser {
         val password = percentDecode(rawUserInfo.substring(delimiter + 1)) ?: return unsupported("HTTPS CONNECT: password")
         val parts = split(rest) ?: return unsupported("HTTPS CONNECT URI")
         val q = parts.query
-        if (q.keys.any { it !in setOf("sni", "security", "type", "insecure", "allowinsecure") }) return unsupported("HTTPS CONNECT: параметры")
+        if (q.keys.any { it !in setOf("sni", "security", "type", "insecure", "allowinsecure", "alpn") }) return unsupported("HTTPS CONNECT: параметры")
         if (q["security"] !in setOf(null, "tls") || q["type"] !in setOf(null, "tcp", "raw")) return unsupported("HTTPS CONNECT: только TCP/TLS")
         if (listOf(q["insecure"], q["allowinsecure"]).any { it !in setOf(null, "0", "false") }) {
             return Outcome.failure(DiagCode.INSECURE_TLS_REJECTED, "HTTPS CONNECT требует проверки TLS")
@@ -272,7 +272,11 @@ object ShareLinkParser {
         val host = Host.parse(parts.host) ?: return unsupported("HTTPS CONNECT: адрес")
         val port = parts.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return unsupported("HTTPS CONNECT: порт")
         val protocol = ProtocolSpec.HttpsProxy(Secret(user), Secret(password))
-        val security = SecuritySpec.Tls(domainParam(q["sni"]), emptyList(), null)
+        val alpn = q["alpn"]?.split(',') ?: emptyList()
+        if (alpn.size > 2 || alpn.distinct().size != alpn.size || alpn.any { it != "http/1.1" && it != "h2" }) {
+            return unsupported("HTTPS CONNECT: ALPN")
+        }
+        val security = SecuritySpec.Tls(domainParam(q["sni"]), alpn, null)
         return Outcome.Success(profile(text, parts, Endpoint(host, port), prefix, protocol, TransportSpec.Tcp, security))
     }
 

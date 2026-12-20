@@ -409,9 +409,11 @@ internal object ExternalOutbounds {
         require(stream.string("network") in setOf(null, "tcp", "raw"))
         if (protocol == "http" && stream.string("security") == "tls") {
             val tls = stream.optionalObject("tlsSettings")
-            tls.only("serverName", "allowInsecure")
+            tls.only("serverName", "allowInsecure", "alpn")
             require(tls["allowInsecure"] in setOf(null, JsonBool(false)))
-            return proxyLink("https-proxy", account.required("user"), account.required("pass"), host, port, tag, tls.string("serverName"))
+            return proxyLink(
+                "https-proxy", account.required("user"), account.required("pass"), host, port, tag, tls.string("serverName"), tls.alpn(),
+            )
         }
         require(stream.string("security") in setOf(null, "none") && stream["tlsSettings"] == null)
         val scheme = if (protocol == "socks") "socks5" else "http-proxy"
@@ -422,16 +424,16 @@ internal object ExternalOutbounds {
         val protocol = item.required("type")
         val common = arrayOf("type", "name", "server", "port", "udp")
         if (protocol == "http") {
-            item.only(*common, "username", "password", "tls", "sni", "skip-cert-verify")
+            item.only(*common, "username", "password", "tls", "sni", "skip-cert-verify", "alpn")
             require(item["skip-cert-verify"] in setOf(null, JsonBool(false)))
             require(item["udp"] in setOf(null, JsonBool(false)))
             if (item["tls"] == JsonBool(true)) {
                 return proxyLink(
                     "https-proxy", item.required("username"), item.required("password"), item.required("server"), item.clashPort(),
-                    item.string("name"), item.string("sni"),
+                    item.string("name"), item.string("sni"), item.alpn(),
                 )
             }
-            require(item["tls"] in setOf(null, JsonBool(false)) && item["sni"] == null)
+            require(item["tls"] in setOf(null, JsonBool(false)) && item["sni"] == null && item["alpn"] == null)
             return proxyLink("http-proxy", item.string("username"), item.string("password"), item.required("server"), item.clashPort(), item.string("name"))
         }
         if (protocol == "socks5") {
@@ -535,15 +537,15 @@ internal object ExternalOutbounds {
         if (type == "http") {
             item.only(*common, "username", "password", "tls")
             val tls = item.optionalObject("tls")
-            tls.only("enabled", "server_name", "insecure")
+            tls.only("enabled", "server_name", "insecure", "alpn")
             if (tls["enabled"] == JsonBool(true)) {
                 require(tls["insecure"] in setOf(null, JsonBool(false)))
                 return proxyLink(
                     "https-proxy", item.required("username"), item.required("password"), item.required("server"), item.port("server_port"),
-                    item.string("tag"), tls.string("server_name"),
+                    item.string("tag"), tls.string("server_name"), tls.alpn(),
                 )
             }
-            require(tls["enabled"] in setOf(null, JsonBool(false)) && tls["server_name"] == null && tls["insecure"] == null)
+            require(tls["enabled"] in setOf(null, JsonBool(false)) && tls["server_name"] == null && tls["insecure"] == null && tls["alpn"] == null)
             return proxyLink(
                 "http-proxy", item.string("username"), item.string("password"), item.required("server"), item.port("server_port"), item.string("tag"),
             )
@@ -677,13 +679,17 @@ internal object ExternalOutbounds {
         return "$scheme://$credentials$address:$port" + (tag?.let { "#${encode(it)}" } ?: "")
     }
 
-    private fun proxyLink(scheme: String, user: String?, password: String?, host: String, port: Int, tag: String?, sni: String? = null): String {
+    private fun proxyLink(
+        scheme: String, user: String?, password: String?, host: String, port: Int, tag: String?,
+        sni: String? = null, alpn: String? = null,
+    ): String {
         require(Host.parse(host) != null && host.none { it in "@/?#%" || it.isWhitespace() })
         require((user == null) == (password == null))
         val credentials = if (user == null) "" else "${encode(user)}:${encode(requireNotNull(password))}@"
         val address = if (':' in host && !host.startsWith("[")) "[$host]" else host
+        val query = listOfNotNull(sni?.let { "sni=${encode(it)}" }, alpn?.let { "alpn=${encode(it)}" }).joinToString("&")
         return "$scheme://$credentials$address:$port" +
-            (sni?.let { "?sni=${encode(it)}" } ?: "") + (tag?.let { "#${encode(it)}" } ?: "")
+            (if (query.isEmpty()) "" else "?$query") + (tag?.let { "#${encode(it)}" } ?: "")
     }
 
     private fun link(protocol: String, secret: String, host: String, port: Int, q: Map<String, String>, tag: String?): String {
