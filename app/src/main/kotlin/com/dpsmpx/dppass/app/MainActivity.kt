@@ -44,6 +44,7 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe
+import com.dpsmpx.dppass.engine.AndroidWorkerPackage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -84,6 +85,7 @@ class MainActivity : Activity(), Host {
     private var tab = Host.TAB_CONNECT
     private var askedNotifications = false
     private var pendingVpnReconnect = false
+    private var pendingCandidate: String? = null
     private var pendingPersonalClient: PersonalVpnClientStartTickets.Confirmation? = null
     private var pendingPersonalClientCancelled = false
     private var pendingImport: String? = null
@@ -480,7 +482,7 @@ class MainActivity : Activity(), Host {
             pendingPersonalClient = confirmed
             try {
                 @Suppress("DEPRECATION")
-                startActivityForResult(consent, REQUEST_PERSONAL_CLIENT)
+                startActivityForResult(consent, ActivityRequest.PERSONAL_CLIENT.code)
             } catch (_: Exception) {
                 pendingPersonalClient = null
                 toast(getString(R.string.personal_vpn_client_start_failed))
@@ -488,9 +490,33 @@ class MainActivity : Activity(), Host {
         }
     }
 
+    private fun connectCandidate() {
+        if (pendingCandidate != null) return
+        val nonce = DPpassVpnService.prepareCandidate(this)
+        if (nonce == null) {
+            toast(getString(R.string.v2fly_start_changed))
+            return
+        }
+        try {
+            val consent = VpnService.prepare(this)
+            if (consent == null) {
+                if (!DPpassVpnService.dispatchCandidate(this, nonce)) toast(getString(R.string.v2fly_start_changed))
+                return
+            }
+            pendingCandidate = nonce
+            @Suppress("DEPRECATION")
+            startActivityForResult(consent, ActivityRequest.CANDIDATE.code)
+        } catch (_: RuntimeException) {
+            pendingCandidate = null
+            DPpassVpnService.discardCandidate(nonce)
+            toast(getString(R.string.v2fly_start_changed))
+        }
+    }
+
     override fun connect() {
         if (AppGraph.storageRecovery.blocked()) return
         askNotifications()
+        if (packageName == AndroidWorkerPackage.V2FLY.packageId) return connectCandidate()
         val backend = prefs.zapret2Backend
         // ROOT-исполнители запускаются без разрешения на Android TUN.
         if (backend.rooted) {
@@ -505,7 +531,7 @@ class MainActivity : Activity(), Host {
         val consent = VpnService.prepare(this)
         if (consent != null) {
             @Suppress("DEPRECATION") // Activity Result API есть только в AndroidX, а его нет (D-34)
-            startActivityForResult(consent, REQUEST_VPN)
+            startActivityForResult(consent, ActivityRequest.VPN.code)
         } else {
             DPpassVpnService.start(this)
         }
@@ -528,7 +554,7 @@ class MainActivity : Activity(), Host {
             if (consent != null) {
                 pendingVpnReconnect = true
                 @Suppress("DEPRECATION")
-                startActivityForResult(consent, REQUEST_VPN)
+                startActivityForResult(consent, ActivityRequest.VPN.code)
                 return
             }
         }
@@ -545,7 +571,7 @@ class MainActivity : Activity(), Host {
             .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "application/json", "application/octet-stream"))
         try {
             @Suppress("DEPRECATION") // Activity Result API есть только в AndroidX, а его нет (D-34)
-            startActivityForResult(intent, REQUEST_FILE)
+            startActivityForResult(intent, ActivityRequest.FILE.code)
         } catch (e: android.content.ActivityNotFoundException) {
             toast(getString(R.string.no_system_screen))
         }
@@ -573,7 +599,7 @@ class MainActivity : Activity(), Host {
             .setType("*/*")
         try {
             @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQUEST_DPTS_FILE)
+            startActivityForResult(intent, ActivityRequest.DPTS_FILE.code)
         } catch (_: android.content.ActivityNotFoundException) {
             pendingDptsImport = null
             toast(getString(R.string.no_system_screen))
@@ -636,7 +662,7 @@ class MainActivity : Activity(), Host {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
         try {
             @Suppress("DEPRECATION") // Activity Result API есть только в AndroidX, а его нет (D-34)
-            startActivityForResult(intent, REQUEST_QR)
+            startActivityForResult(intent, ActivityRequest.QR.code)
         } catch (e: android.content.ActivityNotFoundException) {
             toast(getString(R.string.no_system_screen))
         }
@@ -648,7 +674,7 @@ class MainActivity : Activity(), Host {
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             push(QrCameraScreen(this, choice))
         } else {
-            requestPermissions(arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA)
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), ActivityRequest.CAMERA.code)
         }
     }
 
@@ -669,7 +695,7 @@ class MainActivity : Activity(), Host {
             .putExtra(Intent.EXTRA_TITLE, name)
         try {
             @Suppress("DEPRECATION") // Activity Result API есть только в AndroidX, а его нет (D-34)
-            startActivityForResult(intent, REQUEST_EXPORT)
+            startActivityForResult(intent, ActivityRequest.EXPORT.code)
         } catch (e: android.content.ActivityNotFoundException) {
             pendingExport.clear()
             toast(getString(R.string.no_system_screen))
@@ -728,15 +754,15 @@ class MainActivity : Activity(), Host {
         if (askedNotifications || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
         askedNotifications = true
-        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), ActivityRequest.NOTIFICATIONS.code)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_NOTIFICATIONS && grantResults.firstOrNull() == PackageManager.PERMISSION_DENIED) {
+        if (requestCode == ActivityRequest.NOTIFICATIONS.code && grantResults.firstOrNull() == PackageManager.PERMISSION_DENIED) {
             toast(getString(R.string.notification_permission_note))
         }
-        if (requestCode == REQUEST_CAMERA) {
+        if (requestCode == ActivityRequest.CAMERA.code) {
             // Отказ — подсказка: QR с картинки работает без разрешений (D-65, D-71).
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) scanQr() else toast(getString(R.string.qr_camera_denied))
         }
@@ -746,7 +772,18 @@ class MainActivity : Activity(), Host {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_PERSONAL_CLIENT) {
+        if (requestCode == ActivityRequest.CANDIDATE.code) {
+            val nonce = pendingCandidate ?: return
+            pendingCandidate = null
+            if (resultCode != RESULT_OK) {
+                DPpassVpnService.discardCandidate(nonce)
+                vpnConsentRefused()
+            } else if (!DPpassVpnService.dispatchCandidate(this, nonce)) {
+                toast(getString(R.string.v2fly_start_changed))
+            }
+            return
+        }
+        if (requestCode == ActivityRequest.PERSONAL_CLIENT.code) {
             val expected = pendingPersonalClient
             val cancelled = pendingPersonalClientCancelled
             pendingPersonalClient = null
@@ -759,28 +796,32 @@ class MainActivity : Activity(), Host {
             }
             return
         }
-        if (requestCode == PortableArchiveFlow.IMPORT || requestCode == PortableArchiveFlow.EXPORT) {
+        if (requestCode == ActivityRequest.ARCHIVE_IMPORT.code || requestCode == ActivityRequest.ARCHIVE_EXPORT.code) {
             portableArchive.result(requestCode, resultCode == RESULT_OK, data?.data)
             return
         }
         if (AppGraph.storageRecovery.blocked()) {
-            if (requestCode == REQUEST_EXPORT) pendingExport.clear()
-            if (requestCode == REQUEST_DPTS_FILE) pendingDptsImport = null
+            if (requestCode == ActivityRequest.EXPORT.code) pendingExport.clear()
+            if (requestCode == ActivityRequest.DPTS_FILE.code) pendingDptsImport = null
             return
         }
         when {
-            requestCode == REQUEST_VPN && resultCode == RESULT_OK -> {
+            requestCode == ActivityRequest.VPN.code && resultCode == RESULT_OK -> {
                 val reconnect = pendingVpnReconnect
                 pendingVpnReconnect = false
-                if (reconnect) DPpassVpnService.reconnect(this, byUser = true) else DPpassVpnService.start(this)
+                if (reconnect) {
+                    DPpassVpnService.reconnect(this, byUser = true)
+                } else if (packageName != AndroidWorkerPackage.V2FLY.packageId) {
+                    DPpassVpnService.start(this)
+                }
             }
-            requestCode == REQUEST_VPN -> {
+            requestCode == ActivityRequest.VPN.code -> {
                 pendingVpnReconnect = false
                 vpnConsentRefused()
             }
-            requestCode == REQUEST_FILE && resultCode == RESULT_OK ->
+            requestCode == ActivityRequest.FILE.code && resultCode == RESULT_OK ->
                 data?.data?.let(::readFile) ?: toast(getString(R.string.import_file_failed))
-            requestCode == REQUEST_DPTS_FILE -> {
+            requestCode == ActivityRequest.DPTS_FILE.code -> {
                 val uri = data?.data
                 if (resultCode == RESULT_OK && uri != null) {
                     readDptsFile(uri)
@@ -790,8 +831,8 @@ class MainActivity : Activity(), Host {
                     if (resultCode == RESULT_OK) toast(getString(error))
                 }
             }
-            requestCode == REQUEST_QR && resultCode == RESULT_OK -> data?.data?.let(::readQr)
-            requestCode == REQUEST_EXPORT -> {
+            requestCode == ActivityRequest.QR.code && resultCode == RESULT_OK -> data?.data?.let(::readQr)
+            requestCode == ActivityRequest.EXPORT.code -> {
                 val uri = data?.data
                 if (resultCode == RESULT_OK && uri != null) {
                     writeExport(uri)
@@ -847,6 +888,8 @@ class MainActivity : Activity(), Host {
     }
 
     override fun onDestroy() {
+        pendingCandidate?.let { DPpassVpnService.discardCandidate(it) }
+        pendingCandidate = null
         pendingPersonalClient = null
         firstFrameObserver?.close()
         firstFrameObserver = null
@@ -860,14 +903,6 @@ class MainActivity : Activity(), Host {
     }
 
     private companion object {
-        const val REQUEST_VPN = 1
-        const val REQUEST_NOTIFICATIONS = 2
-        const val REQUEST_FILE = 3
-        const val REQUEST_QR = 4
-        const val REQUEST_EXPORT = 5
-        const val REQUEST_CAMERA = 6
-        const val REQUEST_DPTS_FILE = 7
-        const val REQUEST_PERSONAL_CLIENT = 8
         const val TRANSITION_MILLIS = 180L
     }
 }

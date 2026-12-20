@@ -280,7 +280,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
                             .addCategory(Intent.CATEGORY_OPENABLE)
                             .setType("application/octet-stream")
                             .putExtra(Intent.EXTRA_TITLE, "dppass-subscriptions.dppsub")
-                        if (!launchPicker(intent, EXPORT)) clearExport()
+                        if (!launchPicker(intent, ActivityRequest.ARCHIVE_EXPORT.code)) clearExport()
                     }
                 }
             } finally {
@@ -303,14 +303,15 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         if (busy || closed || AppGraph.storageRecovery.blocked()) return
         busy = true
         pickingImport = true
-        if (!launchPicker(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT)) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        if (!launchPicker(intent, ActivityRequest.ARCHIVE_IMPORT.code)) {
             pickingImport = false
             busy = false
         }
     }
 
     fun result(request: Int, ok: Boolean, uri: Uri?) {
-        if (request == EXPORT) {
+        if (request == ActivityRequest.ARCHIVE_EXPORT.code) {
             val bytes = pendingExport
             pendingExport = null
             if (!ok || uri == null || bytes == null || closed || AppGraph.storageRecovery.blocked()) {
@@ -340,7 +341,7 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
                     busy = false
                 }
             }
-        } else if (request == IMPORT) {
+        } else if (request == ActivityRequest.ARCHIVE_IMPORT.code) {
             val expected = pickingImport
             pickingImport = false
             if (!expected || !ok || uri == null || closed || AppGraph.storageRecovery.blocked()) {
@@ -805,10 +806,5 @@ internal class PortableArchiveFlow(private val host: MainActivity) {
         dialog = null
         pickingImport = false
         clearExport()
-    }
-
-    companion object {
-        const val EXPORT = 8
-        const val IMPORT = 9
     }
 }

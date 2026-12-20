@@ -46,6 +46,7 @@ import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe
+import com.dpsmpx.dppass.engine.AndroidWorkerPackage
 import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.DesyncTrick
 import com.dpsmpx.dppass.engine.EngineSession
@@ -55,6 +56,7 @@ import com.dpsmpx.dppass.engine.ServerlessPlan
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.Zapret2Stages
+import com.dpsmpx.dppass.engine.v2fly.V2FlyStartTickets
 import com.dpsmpx.dppass.engine.xray.JniXrayRuntime
 import com.dpsmpx.dppass.engine.xray.XrayProxyEngine
 import com.dpsmpx.dppass.engine.xray.XrayResult
@@ -242,6 +244,7 @@ class DPpassVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!recoveryPermit) {
+            candidateTickets.discard(intent?.getStringExtra(EXTRA_CANDIDATE))
             val slot = if (PersonalVpnAndroidService.enabled(this)) personalCleanup else xrayCleanup
             val pending = if (intent?.action == ACTION_STOP) slot.pending() else null
             if (pending != null) {
@@ -265,8 +268,8 @@ class DPpassVpnService : VpnService() {
             }
             return personalClientCommand(intent, freshRequest, startId)
         }
-        if (packageName == "com.dpsmpx.dppass.v2fly") {
-            return candidateCommand(intent?.action, freshRequest, startId)
+        if (packageName == AndroidWorkerPackage.V2FLY.packageId) {
+            return candidateCommand(intent, freshRequest, startId)
         }
         val comparisonId = intent?.getStringExtra(EXTRA_COMPARISON_OWNER)
         val comparisonStart = intent?.action == ACTION_COMPARISON_START
@@ -1219,21 +1222,29 @@ class DPpassVpnService : VpnService() {
         }
     }
 
-    private fun candidateCommand(action: String?, fresh: Boolean, startId: Int): Int {
-        if (action == ACTION_STOP) {
+    private fun candidateCommand(intent: Intent?, fresh: Boolean, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
             stopCandidateCommand()
-        } else if (action == ACTION_START && fresh && !xrayTunnel.revoked && !TunnelState.status.value.busy &&
-            TunnelState.status.value != TunnelStatus.Stopping && processCandidateOwner == null
-        ) {
+            return START_NOT_STICKY
+        }
+        val before = TunnelState.snapshot()
+        val nonce = intent?.getStringExtra(EXTRA_CANDIDATE)
+        val selection = if (intent?.action == ACTION_START && fresh && !xrayTunnel.revoked && candidateAvailable(before)) {
+            candidateTickets.take(nonce, before.revision, AppGraph.core(this).activation.state.activeConfig, AppPrefs(this).selectedServer)
+        } else {
+            candidateTickets.discard(nonce)
+            null
+        }
+        if (selection != null) {
             if (!startInForeground(TunnelStatus.Connecting(null))) return START_NOT_STICKY
-            val start = TunnelState.replaceIfCurrent(TunnelState.snapshot(), TunnelStatus.Connecting(null))
+            val start = TunnelState.replaceIfCurrent(before, TunnelStatus.Connecting(null))
                 ?: return START_NOT_STICKY
             announce()
             scope.launch {
                 candidateLifecycle.withLock {
                     if (xrayTunnel.revoked || TunnelState.snapshot() != start) return@withLock
                     try {
-                        connectCandidate(start)
+                        connectCandidate(start, selection)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -1244,13 +1255,14 @@ class DPpassVpnService : VpnService() {
                     }
                 }
             }
-        } else if (!TunnelState.status.value.busy && processCandidateOwner == null) {
+        } else if (TunnelState.snapshot() == before && !before.status.busy && before.status != TunnelStatus.Stopping && processCandidateOwner == null) {
             stopSelf(startId)
         }
         return START_NOT_STICKY
     }
 
     private fun stopCandidateCommand() {
+        candidateTickets.clear()
         val stopping = TunnelState.replaceIfCurrent(TunnelState.snapshot(), TunnelStatus.Stopping) ?: return
         announce()
         scope.launch {
@@ -1270,7 +1282,7 @@ class DPpassVpnService : VpnService() {
         }
     }
 
-    private suspend fun connectCandidate(start: TunnelState.StatusSnapshot) {
+    private suspend fun connectCandidate(start: TunnelState.StatusSnapshot, selection: V2FlyStartTickets.Selection<ConfigIr>) {
         if (processCandidateOwner != null || (
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                     (isAlwaysOn || isLockdownEnabled)
@@ -1282,10 +1294,10 @@ class DPpassVpnService : VpnService() {
         val graph = AppGraph.graph(this)
         val core = graph.core
         val prefs = AppPrefs(this)
-        if (core.activation.state.activeConfig == null) core.restoreAwaitingActivation()
-        val ir = core.activation.state.activeConfig
-        val profile = ir?.profiles?.firstOrNull { it.id == prefs.selectedServer }
-        if (ir == null || profile == null || prefs.zapret2Backend != Zapret2Backend.OFF ||
+        fun stillSelected() = selection.matches(core.activation.state.activeConfig, prefs.selectedServer)
+        val ir = selection.config
+        val profile = ir.profiles.firstOrNull { it.id == selection.profile }
+        if (!stillSelected() || profile == null || prefs.zapret2Backend != Zapret2Backend.OFF ||
             prefs.selectedRelay != null || core.localProxy.current().valueOrNull()?.enabled != false ||
             core.share.current().valueOrNull()?.enabled != false || !prefs.splitSites().isEmpty
         ) {
@@ -1316,6 +1328,10 @@ class DPpassVpnService : VpnService() {
         val network = V2FlyNetworkGuard(underlying.networkHandle) {
             NetworkCheck.underlying(this).network?.networkHandle
         }
+        if (!stillSelected()) {
+            candidateFailure(start, getString(R.string.v2fly_start_changed))
+            return
+        }
         val lease = graph.engine.reserveV2FlyCandidate()
         if (lease == null) {
             candidateFailure(start, "V2Fly: движок занят")
@@ -1332,14 +1348,14 @@ class DPpassVpnService : VpnService() {
             owner.attach(handle)
             if (xrayTunnel.revoked || TunnelState.snapshot() != start) return@withContext false
             network.startAndProbe(
-                start = { lease.start(ir, CompilePlan(profile.id, true), artifact, handle.toTunInput()).isSuccess },
-                probe = { !xrayTunnel.revoked && TunnelState.snapshot() == start && lease.probe().isSuccess },
+                start = { stillSelected() && lease.start(ir, CompilePlan(profile.id, true), artifact, handle.toTunInput()).isSuccess },
+                probe = { !xrayTunnel.revoked && TunnelState.snapshot() == start && stillSelected() && lease.probe().isSuccess },
             )
         }
         currentCoroutineContext().ensureActive()
         // Stop/revoke has already queued cleanup of this exact owner.
         if (xrayTunnel.revoked || TunnelState.snapshot() != start) return
-        if (!started || !network.matches()) {
+        if (!started || !network.matches() || !stillSelected()) {
             if (stopCandidate(owner)) {
                 candidateFailure(start, "V2Fly: запуск или DNS-проба отклонены")
             } else {
@@ -2898,7 +2914,7 @@ class DPpassVpnService : VpnService() {
             personalClientTickets.clear()
             TunnelState.set(TunnelStatus.Stopping)
         }
-        if (packageName == "com.dpsmpx.dppass.v2fly") {
+        if (packageName == AndroidWorkerPackage.V2FLY.packageId) {
             xrayTunnel.revoke()
             stopCandidateCommand()
             return
@@ -2929,13 +2945,14 @@ class DPpassVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        candidateTickets.clear()
         personalStopping = true
         if (!recoveryPermit) {
             scope.cancel()
             super.onDestroy()
             return
         }
-        if (packageName == "com.dpsmpx.dppass.v2fly") {
+        if (packageName == AndroidWorkerPackage.V2FLY.packageId) {
             xrayTunnel.revoke()
             val previous = TunnelState.snapshot()
             var expected = previous
@@ -3090,6 +3107,8 @@ class DPpassVpnService : VpnService() {
 
     companion object {
         private val candidateLifecycle = Mutex()
+        private val candidateTickets = V2FlyStartTickets<ConfigIr>(Clock.MONOTONIC::nowMillis)
+        private const val EXTRA_CANDIDATE = "v2fly_start_ticket"
 
         @Volatile private var processCandidateOwner: V2FlyTunOwner? = null
         private val personalCleanup = PersonalVpnClientCleanupSlot()
@@ -3145,7 +3164,41 @@ class DPpassVpnService : VpnService() {
             }
         }
 
+        private fun candidateAvailable(snapshot: TunnelState.StatusSnapshot): Boolean =
+            !snapshot.status.busy && snapshot.status != TunnelStatus.Stopping && processCandidateOwner == null &&
+                xrayCleanup.pending() == null && !AppGraph.storageRecovery.blocked()
+
+        internal fun prepareCandidate(context: Context): String? {
+            val before = TunnelState.snapshot()
+            if (context.packageName != AndroidWorkerPackage.V2FLY.packageId || !candidateAvailable(before)) return null
+            val config = AppGraph.core(context).activation.state.activeConfig ?: return null
+            val profile = AppPrefs(context).selectedServer ?: return null
+            return candidateTickets.issue(before.revision, config, profile)
+        }
+
+        internal fun discardCandidate(nonce: String) = candidateTickets.discard(nonce)
+
+        internal fun dispatchCandidate(context: Context, nonce: String): Boolean {
+            val before = TunnelState.snapshot()
+            if (context.packageName != AndroidWorkerPackage.V2FLY.packageId || !candidateAvailable(before) || VpnService.prepare(context) != null) {
+                discardCandidate(nonce)
+                return false
+            }
+            val config = AppGraph.core(context).activation.state.activeConfig
+            if (!candidateTickets.dispatch(nonce, before.revision, config, AppPrefs(context).selectedServer)) return false
+            return try {
+                val intent = Intent(context, DPpassVpnService::class.java).setAction(ACTION_START).putExtra(EXTRA_CANDIDATE, nonce)
+                context.startForegroundService(intent) != null
+            } catch (_: RuntimeException) {
+                false
+            }.also { if (!it) discardCandidate(nonce) }
+        }
+
         fun start(context: Context, rootBackend: Zapret2Backend? = null) {
+            if (context.packageName == AndroidWorkerPackage.V2FLY.packageId) {
+                prepareCandidate(context)?.let { dispatchCandidate(context, it) }
+                return
+            }
             if (AppGraph.storageRecovery.blocked()) return
             context.startForegroundService(
                 Intent(context, DPpassVpnService::class.java)
@@ -3154,6 +3207,7 @@ class DPpassVpnService : VpnService() {
         }
 
         fun stop(context: Context) {
+            candidateTickets.clear()
             val slot = if (PersonalVpnAndroidService.enabled(context)) personalCleanup else xrayCleanup
             val pending = slot.pending()
             if (pending != null) {
