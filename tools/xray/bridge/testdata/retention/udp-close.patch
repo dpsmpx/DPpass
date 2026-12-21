@@ -1,0 +1,22 @@
+Experimental change to XTLS/Xray-core v26.11.9, transport/internet/udp/dispatcher.go.
+Source https://github.com/XTLS/Xray-core/blob/676eaf66f8f05d4d558ee7a74b4736623d3feeb9/transport/internet/udp/dispatcher.go
+SPDX-License-Identifier: MPL-2.0
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+--- a/transport/internet/udp/dispatcher.go
++++ b/transport/internet/udp/dispatcher.go
+@@ -7,0 +8 @@
++	"sync/atomic"
+@@ -27 +28 @@
+-	closed bool
++	closed atomic.Bool
+@@ -36 +37 @@
+-	if c.closed {
++	if c.closed.Swap(true) {
+@@ -39 +39,0 @@
+-	c.closed = true
+@@ -80 +80 @@
+-		if v.conn.closed {
++		if v.conn.closed.Load() {

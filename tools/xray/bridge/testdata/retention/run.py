@@ -1,9 +1,10 @@
 """Measure Xray client retention in isolated Linux test processes only.
 
 Run from the repository root with Python 3 and the Go version in tools/xray.
-See docs/research/TRANSPORT_RETENTION.md for controls and interpretation.
+See docs/research/TRANSPORT_RETENTION.md and UDP_DISPATCHER_RACE.md.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,13 +17,45 @@ HERE = Path(__file__).resolve().parent
 MODULE = HERE.parents[2]
 XRAY = "github.com/xtls/xray-core"
 PIN = "v1.260327.1-0.20261109052709-676eaf66f8f0"
+UDP_SOURCE = "76bdf02b75c5c71c424bc177c4f6284d15b4b23c271b2b5653de0ced61b86dfe"
+UDP_PATCHED = "1c422d1454f4c287796aba050326dc40e8dc99fdddc5291e4f1464df917ece94"
+
+
+def udp_experiment(core, patch, probe, env):
+    """Run only against the pinned source copied to the private workspace."""
+    udp = core / "transport/internet/udp"
+    source = udp / "dispatcher.go"
+    if hashlib.sha256(source.read_bytes()).hexdigest() != UDP_SOURCE:
+        sys.exit("Unexpected UDP dispatcher source")
+    if patch:
+        print("EXPERIMENTAL atomic UDP close patch in temporary copy", flush=True)
+        udp.chmod(0o700)
+        source.chmod(0o600)
+        subprocess.run(
+            ["git", "apply", "--unidiff-zero", HERE / "udp-close.patch"],
+            cwd=core, check=True)
+        if hashlib.sha256(source.read_bytes()).hexdigest() != UDP_PATCHED:
+            sys.exit("Unexpected patched UDP dispatcher")
+    if probe:
+        directory = core.parent
+        shutil.copyfile(source, directory / "dispatcher.go")
+        shutil.copyfile(HERE / "udp_close_test.go.in", directory / "udp_close_test.go")
+        subprocess.run(
+            ["go", "test", "-race", "-count=100", directory / "dispatcher.go", directory / "udp_close_test.go"],
+            cwd=MODULE, env=env, check=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--race", action="store_true")
+    parser.add_argument("--udp-probe", action="store_true", help="Only test concurrent UDP termination and lookup")
+    parser.add_argument("--udp-close-patch", action="store_true", help="Try atomic UDP close in the temporary copy")
     parser.add_argument("--mode", choices=("raw", "grpc", "xhttp", "xhttp3"))
     args = parser.parse_args()
+    if args.udp_probe and args.mode:
+        parser.error("--udp-probe runs without a transport")
+    if args.udp_close_patch and not (args.race or args.udp_probe):
+        parser.error("Use --race or --udp-probe with the UDP experiment")
     if sys.platform != "linux":
         parser.error("Linux with /proc is required")
     env = dict(os.environ, GOWORK="off")
@@ -35,6 +68,10 @@ def main():
         # Never overlay or modify files in the Go module cache.
         core = Path(tmp) / "core"
         shutil.copytree(info["Dir"], core)
+        if args.udp_probe or args.udp_close_patch:
+            udp_experiment(core, args.udp_close_patch, args.udp_probe, env)
+            if args.udp_probe:
+                return
         transport = core / "transport/internet"
         subprocess.run(["go", "work", "init", MODULE, core], cwd=tmp, env=env, check=True)
         env["GOWORK"] = str(Path(tmp) / "go.work")
