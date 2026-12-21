@@ -1,0 +1,22 @@
+// Laboratory overlay for Xray 26.11.9, never linked into the product.
+package splithttp
+
+import "github.com/xtls/xray-core/transport/internet"
+
+func LabDialers(retire func(*internet.MemoryStreamConfig) bool) int {
+    globalDialerAccess.Lock()
+    var retired []*XmuxClient
+    for key, manager := range globalDialerMap {
+        if retire(key.MemoryStreamConfig) {
+            delete(globalDialerMap, key)
+            retired = append(retired, manager.xmuxClients...)
+        }
+    }
+    remaining := len(globalDialerMap)
+    globalDialerAccess.Unlock()
+    for _, client := range retired {
+        client.NotUsed.Store(true)
+        client.maybeClose()
+    }
+    return remaining
+}
