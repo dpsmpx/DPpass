@@ -206,4 +206,25 @@ class DptsLocalSuiteTest {
             file.delete()
         }
     }
+
+    @Test
+    fun timingEvidenceMustFitTheSameSequentialWindowAsTheRunner() {
+        for (suite in DptsLocalSuite.entries) {
+            val rows = suite.cases.map { row(it).copy(elapsedMillis = 0) }
+            fun timed(first: Long, last: Long) = rows.toMutableList().apply {
+                this[0] = first().copy(elapsedMillis = first)
+                this[lastIndex] = last().copy(elapsedMillis = last)
+            }
+            val valid = timed(suite.budgetMs - 1, 5000)
+            assertTrue(suite.report(valid).contains("ACCEPTANCE: PASS"))
+            assertTrue(csvRows(suite.csv(valid)).all { it["acceptance"] == "PASS" })
+            for (bad in listOf(timed(suite.budgetMs, 0), timed(suite.budgetMs - 1, 5001), timed(1, Long.MAX_VALUE))) {
+                val text = suite.report(bad)
+                assertTrue(text.contains("reason=budget_expired"))
+                assertTrue(text.contains("ACCEPTANCE: NOT_VERIFIED"))
+                assertTrue(csvRows(suite.csv(bad)).all { it["interruption"] == "budget_expired" && it["acceptance"] == "NOT_VERIFIED" })
+                assertTrue(suite.report(bad, DptsInterruption.USER_STOP).contains("reason=user_stop"))
+            }
+        }
+    }
 }

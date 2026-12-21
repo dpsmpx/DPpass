@@ -120,7 +120,11 @@ object DptsLearning {
                         actionUnverifiedPairs++
                         continue
                     }
-                    if (baseline.any { (_, r) -> r.elapsedMillis < 0L } ||
+                    // The native clock starts before the request deadline is armed.
+                    // An early transport timeout does not prove a full control trial.
+                    if (baseline.any { (spec, r) ->
+                            r.elapsedMillis !in spec.timeoutMs.toLong() until Zapret2SiteSearch.TTL_MS
+                        } ||
                         candidate.any { (spec, r) -> r.elapsedMillis !in 0L..spec.timeoutMs.toLong() }
                     ) {
                         elapsedInvalidPairs++

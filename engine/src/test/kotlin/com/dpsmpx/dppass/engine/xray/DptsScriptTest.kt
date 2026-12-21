@@ -271,12 +271,13 @@ class DptsScriptTest {
     }
 
     @Test fun allBundledPresetsCompileToBoundedPublicTargets() {
-        assertEquals(26, DptsPresets.scripts.size)
+        assertEquals(27, DptsPresets.scripts.size)
         for ((name, script) in DptsPresets.scripts) {
             val plan = DptsScript.compile(script)
             assertEquals(name.isNotBlank(), plan.title.isNotBlank())
             assertTrue(plan.suite != null || plan.probes.size in 1..DptsScript.MAX_PROBES)
             assertTrue(plan.budgetMs <= DptsScript.MAX_BUDGET_MS)
+            if (plan.suite == DptsScript.LOCAL_AUTO_STATUS) assertEquals(0L, plan.budgetMs)
             if (plan.suite == null) assertTrue(DptsScript.probePlanValid(plan), name)
             assertEquals(plan.host, Zapret2SiteSearch.normalizedHost(plan.host))
             for (probe in plan.probes) {
@@ -438,6 +439,7 @@ class DptsScriptTest {
             val host = when (id) {
                 "google_youtube" -> "www.google.com"
                 "local_http_hostcase", "local_http_combined", "local_tls", "local_tls_chain", "local_acceptance" -> "example.com"
+                DptsScript.LOCAL_AUTO_STATUS -> "example.com"
                 "site_https", "site_quic" -> "example.org"
                 else -> "youtubei.googleapis.com"
             }
@@ -458,6 +460,8 @@ class DptsScriptTest {
             "dpts 1\nhost www.youtube.com\nsuite site_https\nhttps",
             "dpts 1\nhost www.youtube.com\nhttps\nsuite site_https",
             "dpts 1\nhost youtubei.googleapis.com\nsuite tls_versions\nsuite tls_versions",
+            "dpts 1\nhost example.com\nlearn observe\nsuite ${DptsScript.LOCAL_AUTO_STATUS}",
+            "dpts 1\nhost example.com\nsuite ${DptsScript.LOCAL_AUTO_STATUS}\nhttps",
         )) {
             assertFailsWith<DptsCompileException>(script) {
                 DptsScript.compile(script)

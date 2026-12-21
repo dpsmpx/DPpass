@@ -1,6 +1,7 @@
 package com.dpsmpx.dppass.connection
 
 import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import kotlinx.coroutines.runBlocking
 import java.io.InputStream
@@ -41,6 +42,7 @@ class PairingTest {
         issued: AtomicInteger = AtomicInteger(),
         host: Side = Side(),
         guest: Side = Side(),
+        issue: () -> Outcome<Pairing.Offer> = { Outcome.Success(OFFER) },
     ): Pair<Outcome<Unit>, Outcome<Pairing.Offer>> {
         val toHost = Pipe()
         val toGuest = Pipe()
@@ -50,7 +52,7 @@ class PairingTest {
                 runBlocking {
                     Pairing.host(toHost.input, toGuest.output, random, { c -> host.code.set(c); hostSays }) {
                         issued.incrementAndGet()
-                        Outcome.Success(OFFER)
+                        issue()
                     }
                 },
             )
@@ -85,6 +87,23 @@ class PairingTest {
             assertEquals(DiagCode.PAIRING_REFUSED, (g as Outcome.Failure).errors.single().code)
             assertEquals(DiagCode.PAIRING_REFUSED, (h as Outcome.Failure).errors.single().code)
         }
+    }
+
+    @Test
+    fun failedStorageVerificationSendsRefusalInsteadOfAnOffer() {
+        val (host, guest) = pair { Outcome.failure(DiagCode.STORAGE_READ_FAILED, "test") }
+        assertEquals(DiagCode.STORAGE_READ_FAILED, host.errors.single().code)
+        assertEquals(DiagCode.PAIRING_REFUSED, guest.errors.single().code)
+    }
+
+    @Test
+    fun verifiedWriteWarningStaysOnTheHost() {
+        val warning = Diagnostic.warning(DiagCode.STORAGE_WRITE_FAILED, "test")
+        val (host, guest) = pair { Outcome.Success(OFFER, listOf(warning)) }
+        assertTrue(host.isSuccess)
+        assertEquals(listOf(warning), host.diagnostics)
+        assertEquals(OFFER, guest.valueOrNull())
+        assertTrue(guest.diagnostics.isEmpty())
     }
 
     @Test

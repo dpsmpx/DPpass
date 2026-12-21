@@ -17,6 +17,7 @@ import java.io.File
 object RootHotspotDeviceTests : DeviceSuite {
     override val name = "RootHotspotManual"
     override val cases = listOf(
+        DeviceCase("foregroundSyntheticLifecycle", ::foregroundSyntheticLifecycle),
         DeviceCase("zenfoneOffloadVeto") { _ ->
             expect(android.os.Build.MODEL == "Zenfone Max Pro M1") { "Тест предназначен для Zenfone" }
             val snapshot = com.dpsmpx.dppass.app.RootHotspotRootAccess().offload().stable()
@@ -52,6 +53,71 @@ object RootHotspotDeviceTests : DeviceSuite {
         DeviceCase("clientThroughVpn") { device -> withAccessPoint(device, false, client = true, egress = true, vpn = true) },
         DeviceCase("receiveTun", ::receiveTun),
     )
+
+    /** Debug service lifecycle only: no ROOT, AP, TUN or actual traffic. */
+    private fun foregroundSyntheticLifecycle(device: Device) {
+        val activity = device.launch()
+        val host = com.dpsmpx.dppass.app.RootHotspotProcessHost
+        val owner = com.dpsmpx.dppass.app.RootHotspotServiceOwner.State.IDLE
+        expect(host.snapshot().state == owner) { "Existing experimental session" }
+        val mode = com.dpsmpx.dppass.app.RootHotspotAdmission.Mode.VPN
+        val stopped = java.util.concurrent.atomic.AtomicBoolean()
+        val serviceIntent = android.content.Intent(activity, com.dpsmpx.dppass.app.RootHotspotAndroidService::class.java)
+        try {
+            expect(
+                device.main {
+                    com.dpsmpx.dppass.app.RootHotspotAndroidService.launch(
+                        activity,
+                        com.dpsmpx.dppass.app.RootHotspotServiceLaunch.Command(mode) { request ->
+                            object : com.dpsmpx.dppass.app.RootHotspotServiceOwner.Runtime {
+                                private var ready = false
+                                override fun start(): com.dpsmpx.dppass.app.RootHotspotLifecycle.StartResult {
+                                    ready = true
+                                    return com.dpsmpx.dppass.app.RootHotspotLifecycle.StartResult.READY
+                                }
+                                override fun snapshot() = com.dpsmpx.dppass.app.RootHotspotLifecycle.Snapshot(
+                                    if (ready) {
+                                        com.dpsmpx.dppass.app.RootHotspotLifecycle.State.READY
+                                    } else {
+                                        com.dpsmpx.dppass.app.RootHotspotLifecycle.State.IDLE
+                                    },
+                                    if (ready) com.dpsmpx.dppass.app.RootHotspotAdmission.Session(request.generation, 1, mode) else null,
+                                )
+                                override fun verifyReady() = ready
+                                override fun stop(): com.dpsmpx.dppass.app.RootHotspotLifecycle.StopResult {
+                                    ready = false
+                                    stopped.set(true)
+                                    return com.dpsmpx.dppass.app.RootHotspotLifecycle.StopResult.STOPPED
+                                }
+                            }
+                        },
+                    )
+                },
+            ) { "Debug service launch refused" }
+            device.waitUntil("synthetic READY", 15_000) {
+                host.status.value.state == com.dpsmpx.dppass.app.RootHotspotServiceOwner.State.READY
+            }
+            val gate = com.dpsmpx.dppass.app.AppGraph.storageRecovery
+            // No real tunnel start: exercise the exact shared admission in
+            // the running Android process, rather than a detached fixture.
+            val unexpected = gate.acquireTunnel()
+            if (unexpected) gate.releaseTunnel()
+            expect(!unexpected) { "Ordinary tunnel admitted while hotspot owns runtime" }
+            val unexpectedArchive = gate.acquireArchiveImport(com.dpsmpx.dppass.app.TunnelStatus.Idle)
+            if (unexpectedArchive) gate.releaseArchiveImport()
+            expect(!unexpectedArchive) { "Archive import admitted during hotspot ownership" }
+            device.main { activity.stopService(serviceIntent) }
+            device.waitUntil("exact synthetic cleanup", 15_000) {
+                stopped.get() && host.snapshot().state == owner
+            }
+            val released = gate.acquireTunnel()
+            if (released) gate.releaseTunnel()
+            expect(released) { "Tunnel permit not released after confirmed hotspot cleanup" }
+        } finally {
+            device.main { activity.stopService(serviceIntent) }
+            host.snapshot().request?.let { host.coordinator.stop(it) }
+        }
+    }
 
     /**
      * Стенд D-120 с реальным клиентом: TUN приходит из основного namespace, выход —

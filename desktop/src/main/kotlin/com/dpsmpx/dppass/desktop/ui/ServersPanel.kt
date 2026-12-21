@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.desktop.ui
 
+import com.dpsmpx.dppass.config.PlainProxyKind
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.core.Clock
@@ -7,6 +8,8 @@ import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.desktop.DesktopGraph
 import com.dpsmpx.dppass.desktop.DesktopPrefs
 import com.dpsmpx.dppass.desktop.SessionStatus
+import com.dpsmpx.dppass.engine.ProtocolSupportCatalog
+import com.dpsmpx.dppass.engine.XrayUdpMode
 import com.dpsmpx.dppass.network.LatencyResult
 import com.dpsmpx.dppass.network.TcpLatencyProbe
 import kotlinx.coroutines.CoroutineScope
@@ -92,12 +95,12 @@ class ServersPanel(
         if (keep in 0 until model.size()) list.selectedIndex = keep
         note.text = when {
             profiles.isEmpty() -> "Серверов нет: добавьте подписку или импортируйте ссылки из буфера обмена."
-            s is SessionStatus.Connected || s is SessionStatus.Connecting || s is SessionStatus.Blocked ->
+            s !is SessionStatus.Disconnected && s !is SessionStatus.Failed ->
                 "Задержка мерится без туннеля: отключитесь, чтобы проверить."
             else -> "Двойной щелчок или «Подключаться к выбранному» — этот сервер будет первым при подключении."
         }
-        measureButton.isEnabled = profiles.isNotEmpty() && measuring?.isActive != true && s !is SessionStatus.Connected &&
-            s !is SessionStatus.Connecting && s !is SessionStatus.Blocked
+        measureButton.isEnabled = profiles.isNotEmpty() && measuring?.isActive != true &&
+            (s is SessionStatus.Disconnected || s is SessionStatus.Failed)
     }
 
     /** Выбор сервера — и отказ от устройства раздачи (D-55, D-85): через него подключён — переподключение к серверам. */
@@ -135,13 +138,27 @@ class ServersPanel(
     }
 
     private fun summary(p: ServerProfile): String {
-        val protocol = when (p.protocol) {
+        val protocol = when (val spec = p.protocol) {
             is ProtocolSpec.Vless -> "VLESS"
             is ProtocolSpec.Trojan -> "Trojan"
-            is ProtocolSpec.Shadowsocks -> "Shadowsocks"
+            is ProtocolSpec.Shadowsocks -> if (spec.method.keyBytes == null) "Shadowsocks AEAD" else "Shadowsocks 2022"
+            is ProtocolSpec.PlainProxy -> when (spec.variant) {
+                PlainProxyKind.SOCKS4 -> "SOCKS4 (TCP, без TLS)"
+                PlainProxyKind.SOCKS4A -> "SOCKS4a (TCP, без TLS)"
+                PlainProxyKind.SOCKS5 -> "SOCKS5 (без TLS)"
+                PlainProxyKind.HTTP_CONNECT -> "HTTP CONNECT (без TLS)"
+            }
             else -> p.protocol::class.simpleName ?: "?"
         }
-        return "$protocol · ${p.transport::class.simpleName?.lowercase()} · ${p.security::class.simpleName?.lowercase()}"
+        val udp = when (ProtocolSupportCatalog.xrayUdp(p.protocol)) {
+            XrayUdpMode.SERVER_DEPENDENT -> "UDP зависит от сервера"
+            XrayUdpMode.SOCKS_ASSOCIATE -> "Для UDP нужен SOCKS5 ASSOCIATE"
+            XrayUdpMode.TCP_ONLY -> "Только TCP, без UDP"
+            XrayUdpMode.VISION_NO_443 -> "Vision блокирует UDP/443"
+            XrayUdpMode.VISION_ALLOW_443 -> "Vision разрешает UDP/443 при поддержке сервера"
+            XrayUdpMode.UNAVAILABLE -> "UDP недоступен"
+        }
+        return "$protocol · ${p.transport::class.simpleName?.lowercase()} · ${p.security::class.simpleName?.lowercase()} · $udp"
     }
 
     private inner class Renderer : DefaultListCellRenderer() {

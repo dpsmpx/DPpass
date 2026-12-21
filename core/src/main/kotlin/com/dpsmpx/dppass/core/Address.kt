@@ -53,31 +53,32 @@ class IpAddress private constructor(private val bytes: ByteArray) {
             val doubleColon = text.indexOf("::")
             if (doubleColon >= 0 && text.indexOf("::", doubleColon + 1) >= 0) return null
 
-            fun groups(part: String): List<Int>? {
+            fun groups(part: String, allowIpv4Tail: Boolean): List<Int>? {
                 if (part.isEmpty()) return emptyList()
                 val out = mutableListOf<Int>()
                 val items = part.split(':')
                 for ((i, g) in items.withIndex()) {
-                    if (i == items.lastIndex && '.' in g) {
+                    // Десятичная запись занимает последние 32 бита всего адреса (RFC 4291 §2.2).
+                    if (allowIpv4Tail && i == items.lastIndex && '.' in g) {
                         val v4 = parseV4(g)?.toBytes() ?: return null
                         out += ((v4[0].toInt() and 0xff) shl 8) or (v4[1].toInt() and 0xff)
                         out += ((v4[2].toInt() and 0xff) shl 8) or (v4[3].toInt() and 0xff)
                         continue
                     }
-                    if (g.isEmpty() || g.length > 4 || !g.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) return null
+                    if (g.isEmpty() || g.length > 4 || !g.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
                     out += g.toInt(16)
                 }
                 return out
             }
 
             val values: List<Int> = if (doubleColon >= 0) {
-                val head = groups(text.substring(0, doubleColon)) ?: return null
-                val tail = groups(text.substring(doubleColon + 2)) ?: return null
+                val head = groups(text.substring(0, doubleColon), allowIpv4Tail = false) ?: return null
+                val tail = groups(text.substring(doubleColon + 2), allowIpv4Tail = true) ?: return null
                 val missing = 8 - head.size - tail.size
                 if (missing < 1) return null
                 head + List(missing) { 0 } + tail
             } else {
-                groups(text) ?: return null
+                groups(text, allowIpv4Tail = true) ?: return null
             }
             if (values.size != 8) return null
             val out = ByteArray(16)

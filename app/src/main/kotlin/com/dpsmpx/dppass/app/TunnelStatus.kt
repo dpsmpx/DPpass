@@ -2,11 +2,13 @@ package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.connection.AttemptRecord
 import com.dpsmpx.dppass.connection.Exclusion
+import com.dpsmpx.dppass.connection.Zapret2Backend
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.engine.LocalProxySpec
 import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.TrafficStats
+import com.dpsmpx.dppass.engine.v2fly.ComparisonEngine
 import com.dpsmpx.dppass.engine.xray.Ipv6Egress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +20,17 @@ import kotlinx.coroutines.flow.asStateFlow
  * переходы проверяются на хосте.
  */
 sealed interface TunnelStatus {
+    enum class Path(val comparison: ComparisonEngine? = null) {
+        XRAY_TUN,
+        XRAY_RELAY,
+        XRAY_LOCAL_PROXY,
+        PERSONAL_DIRECT,
+        PERSONAL_RELAY,
+        V2FLY(ComparisonEngine.V2FLY),
+        XRAY_COMPARISON(ComparisonEngine.XRAY),
+        UNKNOWN,
+    }
+
     /** Туннеля нет и не было отказа с прошлого запуска. */
     data object Idle : TunnelStatus
 
@@ -25,7 +38,12 @@ sealed interface TunnelStatus {
     data class Connecting(val profileName: String?) : TunnelStatus
 
     /** [sinceMillis] — время суток подключения (для уведомления); [sinceMonotonic] — для длительности. */
-    data class Connected(val profileId: ProfileId, val profileName: String, val sinceMillis: Long, val sinceMonotonic: Long = 0) : TunnelStatus
+    data class Connected(
+        val profileId: ProfileId, val profileName: String, val sinceMillis: Long, val sinceMonotonic: Long = 0,
+        val localBackend: Zapret2Backend? = null,
+        val rootSocketLifecycle: String? = null,
+        val path: Path = Path.UNKNOWN,
+    ) : TunnelStatus
 
     data object Stopping : TunnelStatus
 
@@ -36,10 +54,38 @@ sealed interface TunnelStatus {
         val reason: Diagnostic,
         val trafficBlocked: Boolean = false,
         val rootCleanupPending: Boolean = false,
+        val personalCleanup: PersonalCleanup = PersonalCleanup.NONE,
+        val xrayCleanupPending: Boolean = false,
     ) : TunnelStatus
 
     /** Туннель есть или поднимается: кнопка экрана — «Отключить», выбор сервера — переподключение. */
-    val busy: Boolean get() = this is Connecting || this is Connected || (this is Failed && (trafficBlocked || rootCleanupPending))
+    val busy: Boolean get() = when (this) {
+        is Connecting, is Connected -> true
+        is Failed -> trafficBlocked || rootCleanupPending || xrayCleanupPending || personalCleanup != PersonalCleanup.NONE
+        else -> false
+    }
+}
+
+/** Distinguish retained ownership from a verified traffic block. */
+enum class PersonalCleanup { NONE, RETRY, RESTART_REQUIRED }
+
+internal fun personalCleanupState(engineRetained: Boolean, restartRequired: Boolean, stopFailed: Boolean): PersonalCleanup = when {
+    restartRequired -> PersonalCleanup.RESTART_REQUIRED
+    engineRetained || stopFailed -> PersonalCleanup.RETRY
+    else -> PersonalCleanup.NONE
+}
+
+/** Personal client UI uses the actual service state, not the draft state.
+ * Failed requires explicit stop even when no TUN block was reported. */
+internal data class PersonalVpnClientControls(val canConnect: Boolean, val canDisconnect: Boolean) {
+    companion object {
+        fun forStatus(status: TunnelStatus) = PersonalVpnClientControls(
+            canConnect = status == TunnelStatus.Idle,
+            canDisconnect = status is TunnelStatus.Connecting ||
+                status is TunnelStatus.Connected ||
+                (status is TunnelStatus.Failed && status.personalCleanup != PersonalCleanup.RESTART_REQUIRED),
+        )
+    }
 }
 
 /** Destruction only publishes a final state after its cleanup result is known. */
@@ -54,6 +100,7 @@ internal fun statusAfterServiceDestruction(
     // A destroyed instance that did not own ROOT cannot clear an inherited
     // pending-cleanup status merely because its own shutdown succeeded.
     if (previous.rootCleanupPending && ownedRoot) return TunnelStatus.Idle
+    if (previous.personalCleanup != PersonalCleanup.NONE) return previous
     return previous.copy(trafficBlocked = false)
 }
 
@@ -166,6 +213,7 @@ object TunnelState {
     private val planFlow = MutableStateFlow<PlanSnapshot?>(null)
     private val ipv6Flow = MutableStateFlow<Ipv6Note?>(null)
     private val localProxyFlow = MutableStateFlow<LocalProxySpec?>(null)
+    private val localAutoFlow = MutableStateFlow<LocalAutoSnapshot?>(null)
 
     val status: StateFlow<TunnelStatus> = flow.asStateFlow()
 
@@ -183,27 +231,93 @@ object TunnelState {
 
     internal data class StatusSnapshot(val status: TunnelStatus, val revision: Long)
     private var statusRevision = 0L
+    private var ipv6Revision = 0L
 
     @Synchronized
     internal fun snapshot(): StatusSnapshot = StatusSnapshot(flow.value, statusRevision)
 
+    internal val localAuto: StateFlow<LocalAutoSnapshot?> = localAutoFlow.asStateFlow()
+
     @Synchronized
-    internal fun setIfCurrent(snapshot: StatusSnapshot, next: TunnelStatus): Boolean {
-        if (snapshot.revision != statusRevision) return false
+    internal fun localAutoFor(owner: TunnelStatus.Connected): LocalAutoSnapshot? =
+        localAutoFlow.value.takeIf { flow.value === owner }
+
+    @Synchronized
+    internal fun publishLocalAuto(owner: TunnelStatus.Connected, evidence: LocalAutoSnapshot?) {
+        if (flow.value !== owner || (evidence != null && evidence.executor.backend != owner.localBackend)) return
+        localAutoFlow.value = evidence
+    }
+
+    internal fun setIfCurrent(snapshot: StatusSnapshot, next: TunnelStatus): Boolean = replaceIfCurrent(snapshot, next) != null
+
+    /** Вернуть ровно свою ревизию, не захватив чужой статус между записью и чтением. */
+    @Synchronized
+    internal fun replaceIfCurrent(expected: StatusSnapshot, next: TunnelStatus): StatusSnapshot? {
+        if (expected.revision != statusRevision) return null
         set(next)
+        return snapshot()
+    }
+
+    /** Exact revision, not value equality: old route evidence must not
+     * become visible after Stop or a replacement connection. */
+    @Synchronized
+    internal fun publishPersonalConnected(expected: StatusSnapshot, next: TunnelStatus.Connected): StatusSnapshot? {
+        if (expected.revision != statusRevision || flow.value !is TunnelStatus.Connecting) return null
+        trafficFlow.value = Traffic.ZERO
+        set(next)
+        return snapshot()
+    }
+
+    @Synchronized
+    internal fun beginPersonalRecovery(expected: StatusSnapshot, next: TunnelStatus.Connecting): StatusSnapshot? {
+        if (expected.revision != statusRevision || flow.value !is TunnelStatus.Connected) return null
+        trafficFlow.value = Traffic.ZERO
+        set(next)
+        return snapshot()
+    }
+
+    @Synchronized
+    internal fun failPersonal(expected: StatusSnapshot, next: TunnelStatus.Failed): Boolean {
+        if (expected.revision != statusRevision ||
+            (flow.value !is TunnelStatus.Connecting && flow.value !is TunnelStatus.Connected)
+        ) {
+            return false
+        }
+        trafficFlow.value = Traffic.ZERO
+        set(next)
+        return true
+    }
+
+    @Synchronized
+    internal fun beginPersonalFailure(expected: StatusSnapshot, next: TunnelStatus.Failed): StatusSnapshot? =
+        if (failPersonal(expected, next)) snapshot() else null
+
+    @Synchronized
+    internal fun finishPersonalFailure(expected: StatusSnapshot, next: TunnelStatus.Failed): Boolean {
+        if (expected.revision != statusRevision || flow.value !is TunnelStatus.Failed) return false
+        trafficFlow.value = Traffic.ZERO
+        set(next)
+        return true
+    }
+
+    @Synchronized
+    internal fun personalTraffic(expected: StatusSnapshot, next: Traffic): Boolean {
+        if (expected.revision != statusRevision || flow.value !is TunnelStatus.Connected) return false
+        trafficFlow.value = next
         return true
     }
 
     @Synchronized
     fun set(next: TunnelStatus) {
         statusRevision++
+        clearIpv6()
+        if (flow.value !== next) localAutoFlow.value = null
         flow.value = next
         if (!next.busy) {
             trafficFlow.value = Traffic.ZERO
             shareFlow.value = emptyList()
             shareRefusedFlow.value = false
             offerFlow.value = null
-            ipv6Flow.value = null
             localProxyFlow.value = null
         }
     }
@@ -218,8 +332,33 @@ object TunnelState {
     /** Выпускает ли сервер сессии IPv6 (D-66); без туннеля, до пробы и после смены сервера — null. */
     val ipv6: StateFlow<Ipv6Note?> = ipv6Flow.asStateFlow()
 
-    fun ipv6(next: Ipv6Note?) {
-        ipv6Flow.value = next
+    /** A probe belongs to one connected revision and one evidence generation.
+     * Clearing evidence on a network change invalidates even a probe in flight. */
+    internal data class Ipv6ProbeStamp(val statusRevision: Long, val evidenceRevision: Long, val profileId: ProfileId)
+
+    @Synchronized
+    internal fun captureIpv6Probe(profileId: ProfileId): Ipv6ProbeStamp? {
+        val connected = flow.value as? TunnelStatus.Connected ?: return null
+        if (connected.profileId != profileId) return null
+        return Ipv6ProbeStamp(statusRevision, ipv6Revision, profileId)
+    }
+
+    @Synchronized
+    internal fun clearIpv6() {
+        ipv6Revision++
+        ipv6Flow.value = null
+    }
+
+    @Synchronized
+    internal fun publishIpv6(stamp: Ipv6ProbeStamp, note: Ipv6Note): Boolean {
+        val connected = flow.value as? TunnelStatus.Connected ?: return false
+        if (stamp.statusRevision != statusRevision || stamp.evidenceRevision != ipv6Revision ||
+            stamp.profileId != connected.profileId || note.profileId != connected.profileId
+        ) {
+            return false
+        }
+        ipv6Flow.value = note
+        return true
     }
 
     fun offer(next: ServerOffer?) {

@@ -104,8 +104,42 @@ HOST_MACHINES = {"x86_64": 62, "aarch64": 183}
 # стандартной библиотеки запрещает. Править модуль нельзя (replace запрещён,
 # check_dependencies.py), поэтому запрет снят только для сборки под Android;
 # сама ссылка проверяется компоновщиком (нет символа — сборка падает).
-LDFLAGS_ANDROID = f"-s -w -buildid= -checklinkname=0 -extldflags=-Wl,-z,max-page-size={PAGE_16K}"
+# APS2 поддерживается загрузчиком начиная с API 23, наш minSdk — 26 (D-135).
+ANDROID_ELF_FLAGS = f"-Wl,-z,max-page-size={PAGE_16K},--pack-dyn-relocs=android"
+LDFLAGS_ANDROID = f"-s -w -buildid= -checklinkname=0 -extldflags={ANDROID_ELF_FLAGS}"
 BUILD_FLAGS = ["-buildmode=c-shared", "-trimpath", "-buildvcs=false"]
+
+
+WORKERS = {"v2fly": "libdppassv2fly.so", "personal-vpn": "libdppasspersonalvpn.so"}
+
+
+def check_worker_layout(names, backend=None):
+    """Enforce experiment isolation on final ZIP entries, including split APKs."""
+    paths = set(names)
+    if len(paths) != len(names):
+        raise ValueError("duplicate APK entry")
+    if any("\\" in path or path.startswith("/") or
+           any(part in ("", ".", "..") for part in path.rstrip("/").split("/")) for path in paths):
+        raise ValueError("noncanonical APK entry")
+    files = {path for path in paths if not path.endswith("/")}
+    prefixes = tuple(f"assets/{key}/" for key in WORKERS)
+    worker_assets = {path for path in files if path.startswith(prefixes)}
+    binaries = {path for path in files if path.rsplit("/", 1)[-1] in WORKERS.values()}
+    if backend is None:
+        if worker_assets or binaries:
+            raise ValueError("experimental worker in ordinary APK")
+        return set()
+    expected_assets = {f"assets/{backend}/manifest.json"}
+    if backend == "v2fly":
+        expected_assets.add("assets/v2fly/NOTICES.txt")
+    if backend not in WORKERS or worker_assets != expected_assets:
+        raise ValueError("missing or mixed worker assets")
+    abis = {abi for abi in ABIS if f"lib/{abi}/{LIBRARY}" in files}
+    expected = {f"lib/{abi}/{WORKERS[backend]}" for abi in abis}
+    libraries = {path for path in files if path.startswith("lib/")}
+    if not abis or binaries != expected or libraries != expected | {f"lib/{abi}/{LIBRARY}" for abi in abis}:
+        raise ValueError("unexpected worker or native ABI set")
+    return abis
 
 
 class Missing(Exception):
@@ -139,7 +173,7 @@ def run(cmd, env, what):
 
 # Локальные пакеты, из которых собирается библиотека: их и только их видит
 # задача Gradle xrayNative<Вариант> (app/build.gradle.kts, входы).
-LIBRARY_PACKAGES = {"jni", "bridge", "zapret2", "localdpi"}
+LIBRARY_PACKAGES = {"jni", "bridge", "zapret2", "localdpi", "workerproc"}
 
 
 def check_library_packages(env, experimental_native=False):
@@ -412,7 +446,7 @@ def windows(out_dir, require_tests):
     if wine is None and require_tests:
         raise Missing("нет wine64 — тесты моста для Windows не выполнить (собраны: go test -c)")
     if wine:
-        wenv = dict(os.environ, WINEPREFIX=os.path.join(WINDOWS_OUT, "wine"), WINEDEBUG="-all")
+        wenv = dict(os.environ, WINEPREFIX=os.path.join(WINDOWS_OUT, "wine"), WINEDEBUG="-all", DPPASS_TEST_UNDER_WINE="1")
         r = subprocess.run([wine, test_exe, "-test.count=1"], cwd=TOOL, env=wenv, capture_output=True, text=True, timeout=600)
         if r.returncode != 0 or "PASS" not in r.stdout:
             tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-30:])
@@ -543,7 +577,7 @@ def root_helper_assets(out_dir, abis, kind):
             target.mkdir()
             binary = target / "helper.bin"
             env = dict(env0, GOOS="android", GOARCH=goarch, CC=str(cc), **extra)
-            flags = f"-s -w -buildid= -linkmode external -extldflags=-Wl,-z,max-page-size={PAGE_16K}"
+            flags = f"-s -w -buildid= -linkmode external -extldflags={ANDROID_ELF_FLAGS}"
             run(["go", "build", "-buildmode=pie", "-trimpath", "-buildvcs=false", f"-ldflags={flags}",
                  "-o", str(binary), f"./cmd/dppass-root-{kind}"], env, f"ROOT {kind} {abi}")
             if binary.stat().st_size > ROOT_HELPER_MAX_BYTES:

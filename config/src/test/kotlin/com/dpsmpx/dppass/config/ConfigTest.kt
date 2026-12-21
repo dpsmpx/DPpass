@@ -377,6 +377,23 @@ class ConfigFormatV2Test {
     }
 
     @Test
+    fun format9KeepsLegacyHysteriaOnXrayAndRoundTripsUpstream() {
+        val v8 = """{"format":"dppass.config","format_version":8,"profiles":[{
+            "id":"hy2","name":"H","server":"192.0.2.30","port":443,
+            "protocol":{"type":"hysteria2","password":"test-password-2"},
+            "transport":{"type":"native"},"security":{"type":"tls","server_name":"hy2.example.test"}}],
+            "dns":{"default":"system","servers":[{"id":"system","type":"system","route":"direct"}]}}"""
+        val old = assertNotNull(loader.load(v8).valueOrNull())
+        assertEquals(8, old.sourceVersion)
+        assertEquals(Hysteria2Backend.XRAY, (old.ir.profiles.single().protocol as ProtocolSpec.Hysteria2).backend)
+        val v9 = v8.replace("\"format_version\":8", "\"format_version\":9")
+            .replace("\"type\":\"hysteria2\"", "\"type\":\"hysteria2\",\"backend\":\"upstream\"")
+        val upstream = assertNotNull(loader.load(v9).valueOrNull()).ir
+        assertEquals(Hysteria2Backend.UPSTREAM, (upstream.profiles.single().protocol as ProtocolSpec.Hysteria2).backend)
+        assertEquals(upstream, loader.load(ConfigWriter.write(upstream, ConfigWriter.Mode.FULL)).valueOrNull()?.ir)
+    }
+
+    @Test
     fun badRangesAndConflictingXmuxAreRejectedWithPaths() {
         val base = Fixtures.text("configs/valid-format-v2.json")
         fun codesAt(text: String) = loader.load(text).errors.map { it.code to it.path }

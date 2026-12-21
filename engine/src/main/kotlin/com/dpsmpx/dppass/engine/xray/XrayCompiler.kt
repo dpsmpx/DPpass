@@ -1,10 +1,13 @@
 package com.dpsmpx.dppass.engine.xray
 
 import com.dpsmpx.dppass.config.ConfigIr
+import com.dpsmpx.dppass.config.ConfigValidator
 import com.dpsmpx.dppass.config.CountRange
 import com.dpsmpx.dppass.config.HopMode
+import com.dpsmpx.dppass.config.Hysteria2Backend
 import com.dpsmpx.dppass.config.Hysteria2Hop
 import com.dpsmpx.dppass.config.Hysteria2Quic
+import com.dpsmpx.dppass.config.PlainProxyKind
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.SecuritySpec
 import com.dpsmpx.dppass.config.ServerProfile
@@ -12,7 +15,6 @@ import com.dpsmpx.dppass.config.TransportSpec
 import com.dpsmpx.dppass.config.VlessFlow
 import com.dpsmpx.dppass.config.XHttpExtra
 import com.dpsmpx.dppass.core.Checksums
-import com.dpsmpx.dppass.core.Cidr
 import com.dpsmpx.dppass.core.Host
 import com.dpsmpx.dppass.core.Json
 import com.dpsmpx.dppass.core.JsonBool
@@ -27,6 +29,7 @@ import com.dpsmpx.dppass.engine.BackendCompiler
 import com.dpsmpx.dppass.engine.CapabilityChecker
 import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.CompiledConfig
+import com.dpsmpx.dppass.engine.CompiledServiceCandidate
 import com.dpsmpx.dppass.engine.DesyncTrick
 import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.LocalProxySpec
@@ -35,22 +38,16 @@ import com.dpsmpx.dppass.engine.ShareSpec
 import com.dpsmpx.dppass.engine.SystemTun
 import com.dpsmpx.dppass.engine.Zapret2ProbeCatalog
 import com.dpsmpx.dppass.routing.AppLowering
-import com.dpsmpx.dppass.routing.Conditions
 import com.dpsmpx.dppass.routing.DnsPolicy
 import com.dpsmpx.dppass.routing.DnsRoute
-import com.dpsmpx.dppass.routing.DnsServer
 import com.dpsmpx.dppass.routing.DnsStrategy
-import com.dpsmpx.dppass.routing.DnsTransport
-import com.dpsmpx.dppass.routing.DomainMatcher
-import com.dpsmpx.dppass.routing.DomainResolution
+import com.dpsmpx.dppass.routing.DnsValidator
 import com.dpsmpx.dppass.routing.RouteAction
-import com.dpsmpx.dppass.routing.RouteEvaluator
 import com.dpsmpx.dppass.routing.RoutingPolicy
 import com.dpsmpx.dppass.routing.SplitSites
-import com.dpsmpx.dppass.routing.TransportProtocol
 
 /**
- * IR → JSON Xray 26.9.30 ([XrayBackend]; работа 2 этапа 2 `ROADMAP`).
+ * IR → JSON Xray 26.11.9 ([XrayBackend]; работа 2 этапа 2 `ROADMAP`).
  *
  * Обязан сохранить смысл IR или отказать с путём (D-05). Всё, что ниже
  * названо «отказ», — то, что Xray принял бы, но понял иначе или молча
@@ -101,27 +98,48 @@ class XrayCompiler(
     override val capabilities: EngineCapabilities = XrayBackend.CAPABILITIES,
     private val geodata: GeodataCodes = GeodataCodes.Unchecked,
     private val dnsHijackAnyAddress: Boolean = false,
+    // Настройка установки поступает из Android или Desktop. Документ её не задаёт.
+    private val blockAdult: () -> Boolean = { false },
 ) : BackendCompiler {
     override fun checkSplitSites(sites: SplitSites): List<Diagnostic> {
         val problems = mutableListOf<Diagnostic>()
-        Build(problems, geodata, dnsHijackAnyAddress).splitSiteRules(sites, withTun = true)
+        Build(problems, geodata, dnsHijackAnyAddress).routes.splitSiteRules(sites, withTun = true)
         return problems
     }
 
     override fun checkGeoCodes(geoSites: List<String>, geoIps: List<String>, path: String): List<Diagnostic> {
         val problems = mutableListOf<Diagnostic>()
-        Build(problems, geodata, dnsHijackAnyAddress).checkGeo(geoSites, geoIps, path)
+        Build(problems, geodata, dnsHijackAnyAddress).routes.checkGeo(geoSites, geoIps, path)
         return problems
     }
 
+    override fun eligibleServiceProbeCandidates(ir: ConfigIr, eligible: List<ProfileId>): List<ProfileId> =
+        eligible.distinct().filter { id -> ir.profiles.any { it.id == id && supportsServiceCandidate(it) } }
+            .take(MAX_SERVICE_CANDIDATES + 1)
+
     override fun compile(ir: ConfigIr, plan: CompilePlan): Outcome<CompiledConfig> {
         val problems = CapabilityChecker.check(ir, capabilities, plan).toMutableList()
+        problems += DnsValidator.validate(ir.dns).filter { it.isError }
         // Локальный прокси (D-95) — вместо VPN, а не рядом с ним: при TUN приложение вне
         // туннеля (D-38), узнав пароль, обошло бы через него выбор приложений.
         if (plan.local != null && plan.withTun) {
             problems += Diagnostic.error(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "локальный прокси — только без VPN (D-95), а в плане есть TUN", "$.inbounds")
         }
         if (plan.systemTun != null && !plan.withTun) problems += systemTunWithoutTun()
+        if (plan.serviceProbeCandidates.isNotEmpty() &&
+            (
+                plan.local == null || plan.withTun || plan.share != null || plan.systemTun != null ||
+                    plan.desync != null || plan.splitClientHello || !plan.splitSites.isEmpty ||
+                    plan.serviceProbeCandidates.size > MAX_SERVICE_CANDIDATES ||
+                    plan.profileId in plan.serviceProbeCandidates ||
+                    plan.serviceProbeCandidates.distinct().size != plan.serviceProbeCandidates.size
+                )
+        ) {
+            problems += Diagnostic.error(
+                DiagCode.CAPABILITY_FEATURE_UNSUPPORTED,
+                "изолированные кандидаты проб — только обычный локальный прокси без раздачи/разбиения", "$.outbounds",
+            )
+        }
         if (problems.any { it.isError }) return Outcome.Failure(problems)
         val index = ir.profiles.indexOfFirst { it.id == plan.profileId }
         val profile = ir.profiles[index]
@@ -160,8 +178,8 @@ class XrayCompiler(
                 else -> it
             }
         }
-        val dns = build.dns(ir.dns)
-        val routing = build.routing(ir, plan.withTun, plan.share, plan.splitSites)
+        val dns = build.dns.compile(ir.dns)
+        val routing = build.routes.routing(ir, plan.withTun, plan.share, plan.splitSites, blockAdult = blockAdult())
         if (problems.any { it.isError }) return Outcome.Failure(problems)
 
         val terminal = mapOf(
@@ -181,7 +199,28 @@ class XrayCompiler(
 
         val inbounds = listOfNotNull(tunInbound(plan.systemTun).takeIf { plan.withTun }, plan.local?.let(::localInbound)) +
             plan.share?.let(::shareInbounds).orEmpty()
-        return Outcome.Success(compiled(profile.id, document(dns, routing, inbounds, outbounds)), problems)
+        val probeOutbounds = mutableListOf<JsonObject>()
+        val probeCandidates = mutableListOf<CompiledServiceCandidate>()
+        for ((slot, id) in plan.serviceProbeCandidates.withIndex()) {
+            val candidateIndex = ir.profiles.indexOfFirst { it.id == id }
+            val candidate = ir.profiles.getOrNull(candidateIndex)
+            // Restrict initial implementation to lazy dial-only proxy protocols.
+            // No WireGuard keepalive, Hysteria worker or relay side effects.
+            if (candidate == null || !supportsServiceCandidate(candidate)) {
+                problems += Diagnostic.error(
+                    DiagCode.CAPABILITY_FEATURE_UNSUPPORTED,
+                    "кандидат пробы отсутствует или не поддерживается", "$.serviceProbeCandidates[$slot]",
+                )
+                continue
+            }
+            problems += CapabilityChecker.check(ir, capabilities, plan.copy(profileId = id, serviceProbeCandidates = emptyList()))
+            val normal = build.proxyOutbound(candidate, "$.profiles[$candidateIndex]")
+            val tag = "dppass:service-probe:$slot"
+            probeOutbounds += JsonObject(normal.fields + ("tag" to JsonString(tag)))
+            probeCandidates += CompiledServiceCandidate(id, tag, Checksums.sha256(Json.write(normal, pretty = true)))
+        }
+        if (problems.any { it.isError }) return Outcome.Failure(problems)
+        return Outcome.Success(compiled(profile.id, document(dns, routing, inbounds, outbounds + probeOutbounds), probeCandidates), problems)
     }
 
     /**
@@ -193,7 +232,8 @@ class XrayCompiler(
      * тоже `proxy`. Сервер DNS через туннель здесь не к кому вести — отказ.
      */
     override fun compileServerless(plan: ServerlessPlan): Outcome<CompiledConfig> {
-        val problems = mutableListOf<Diagnostic>()
+        val problems = DnsValidator.validate(plan.dns).filter { it.isError }.toMutableList()
+        if (problems.isNotEmpty()) return Outcome.Failure(problems)
         if (plan.systemTun != null && !plan.withTun) problems += systemTunWithoutTun()
         val build = Build(problems, geodata, dnsHijackAnyAddress)
         for ((i, server) in plan.dns.servers.withIndex()) {
@@ -210,9 +250,10 @@ class XrayCompiler(
             build.reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "invalid local ByeDPI plan", "$.serverless.byedpi")
         }
         val ir = ConfigIr(name = null, profiles = emptyList(), routing = RoutingPolicy(defaultAction = RouteAction.DIRECT), dns = plan.dns)
-        val dns = build.dns(plan.dns)
-        val routing = build.routing(
+        val dns = build.dns.compile(plan.dns)
+        val routing = build.routes.routing(
             ir, plan.withTun, splitSites = plan.splitSites, splitTag = XrayBackend.TAG_PROXY,
+            blockAdult = blockAdult(),
             // Force-TCP is a separate user switch. When it is OFF, a
             // non-fake TCP strategy must not silently blackhole QUIC for the
             // hostlist: forward QUIC directly. Only fake-ttl has UDP decoys.
@@ -355,60 +396,31 @@ class XrayCompiler(
         ),
     )
 
-    private fun compiled(profileId: ProfileId, doc: JsonObject): CompiledConfig {
+    private fun compiled(profileId: ProfileId, doc: JsonObject, candidates: List<CompiledServiceCandidate> = emptyList()): CompiledConfig {
         val payload = Json.write(doc, pretty = true) + "\n"
-        return CompiledConfig(capabilities.backendId, capabilities.backendVersion, profileId, payload, Checksums.sha256(payload))
+        return CompiledConfig(capabilities.backendId, capabilities.backendVersion, profileId, payload, Checksums.sha256(payload), candidates.toList())
     }
+
+    private fun supportsServiceCandidate(profile: ServerProfile): Boolean =
+        profile.transport is TransportSpec.Tcp && when (val proto = profile.protocol) {
+            is ProtocolSpec.Vless, is ProtocolSpec.Vmess, is ProtocolSpec.Trojan,
+            is ProtocolSpec.Shadowsocks, is ProtocolSpec.HttpsProxy,
+            -> true
+            is ProtocolSpec.PlainProxy -> !proto.variant.legacySocks
+            else -> false
+        }
 
     /** Одна компиляция: находки копятся в [problems] — отказ виден весь, а не первой ошибкой. */
     private class Build(
         private val problems: MutableList<Diagnostic>,
-        private val geodata: GeodataCodes,
-        private val dnsHijackAnyAddress: Boolean,
+        geodata: GeodataCodes,
+        dnsHijackAnyAddress: Boolean,
     ) {
+        val routes = XrayRouting(geodata, dnsHijackAnyAddress, ::reject)
+        val dns = XrayDns(routes, ::reject)
+
         fun reject(code: DiagCode, message: String, path: String) {
             problems += Diagnostic.error(code, "${XrayBackend.ID} ${XrayBackend.VERSION}: $message", path)
-        }
-
-        /** Коды geoip/geosite условия — против набора геоданных ядра (D-27). */
-        fun checkGeo(geoSites: List<String>, geoIps: List<String>, path: String) {
-            when (val g = geodata) {
-                GeodataCodes.Unchecked -> Unit
-                is GeodataCodes.Missing -> for ((field, codes) in listOf("geosite" to geoSites, "geoip" to geoIps)) {
-                    if (codes.isEmpty()) continue
-                    reject(DiagCode.GEODATA_UNAVAILABLE, "набора геоданных нет (${g.reason}) — условие $field не выполнить", "$path.$field")
-                }
-                is GeodataCodes.Installed -> {
-                    val m = g.manifest
-                    for (code in geoIps.filter { it !in m.geoIp }) {
-                        reject(DiagCode.GEO_CODE_UNKNOWN, "geoip:$code — такого кода нет в наборе геоданных (${m.summary})", "$path.geoip")
-                    }
-                    for (entry in geoSites) {
-                        val code = entry.substringBefore('@')
-                        val attrs = entry.split('@').drop(1)
-                        val known = m.siteAttributes(code)
-                        if (known == null) {
-                            reject(DiagCode.GEO_CODE_UNKNOWN, "geosite:$code — такого списка нет в наборе геоданных (${m.summary})", "$path.geosite")
-                            continue
-                        }
-                        // Xray берёт правила списка, у которых есть каждый из атрибутов сразу
-                        // (common/geodata, siteDecoder): атрибута нет в списке или нет правила
-                        // со всеми ними — условие молча пустое (D-05).
-                        val absent = attrs.filter { it !in known }
-                        for (a in absent) {
-                            reject(DiagCode.GEO_CODE_UNKNOWN, "geosite:$entry — у списка $code нет атрибута @$a (${m.summary})", "$path.geosite")
-                        }
-                        if (absent.isEmpty() && !m.siteHasRuleWithAll(code, attrs)) {
-                            reject(
-                                DiagCode.GEO_CODE_UNKNOWN,
-                                "geosite:$entry — в списке $code нет правила со всеми атрибутами ${attrs.distinct().joinToString("") { "@$it" }} " +
-                                    "сразу: ядро берёт только такие, и условие не сработало бы ни разу (${m.summary})",
-                                "$path.geosite",
-                            )
-                        }
-                    }
-                }
-            }
         }
 
         // ---- исходящий профиля ----
@@ -426,11 +438,84 @@ class XrayCompiler(
                         "id" to Json.str(proto.id.reveal().lowercase()),
                         // Без шифрования VLESS (его в IR нет) Xray требует явного "none".
                         "encryption" to Json.str("none"),
-                        // Vision: UDP/443 (QUIC) Xray отвергает — браузер уходит на TCP. Это
-                        // свойство самого flow; вариант -udp443 изменил бы поведение молча.
-                        "flow" to Json.str("xtls-rprx-vision").takeIf { proto.flow == VlessFlow.VISION },
+                        "flow" to when (proto.flow) {
+                            VlessFlow.NONE -> null
+                            VlessFlow.VISION -> Json.str("xtls-rprx-vision")
+                            VlessFlow.VISION_UDP443 -> Json.str("xtls-rprx-vision-udp443")
+                        },
                     ),
                     "streamSettings" to stream(p, path),
+                )
+                is ProtocolSpec.Vmess -> Json.obj(
+                    "tag" to Json.str(XrayBackend.TAG_PROXY),
+                    "protocol" to Json.str("vmess"),
+                    "settings" to Json.obj(
+                        "address" to address,
+                        "port" to port,
+                        "id" to Json.str(proto.id.reveal().lowercase()),
+                        "security" to Json.str(proto.cipher.wire),
+                    ),
+                    "streamSettings" to stream(p, path),
+                )
+                is ProtocolSpec.HttpsProxy -> Json.obj(
+                    "tag" to Json.str(XrayBackend.TAG_PROXY),
+                    "protocol" to Json.str("http"),
+                    "settings" to Json.obj(
+                        "address" to address,
+                        "port" to port,
+                        "user" to Json.str(proto.user.reveal()),
+                        "pass" to Json.str(proto.password.reveal()),
+                    ),
+                    "streamSettings" to stream(p, path),
+                )
+                is ProtocolSpec.PlainProxy -> {
+                    problems += ConfigValidator.validateProfile(p, path)
+                    if (proto.variant.legacySocks) {
+                        Json.obj(
+                            "tag" to Json.str(XrayBackend.TAG_PROXY),
+                            "protocol" to Json.str("dppass:socks4"),
+                            "settings" to Json.obj(
+                                "address" to address,
+                                "port" to port,
+                                "user_id" to Json.str(proto.user?.reveal().orEmpty()),
+                                "remote_dns" to Json.bool(proto.variant == PlainProxyKind.SOCKS4A),
+                            ),
+                        )
+                    } else {
+                        Json.obj(
+                            "tag" to Json.str(XrayBackend.TAG_PROXY),
+                            "protocol" to Json.str(if (proto.variant == PlainProxyKind.SOCKS5) "socks" else "http"),
+                            "settings" to Json.obj(
+                                "address" to address,
+                                "port" to port,
+                                "user" to Json.str(proto.user?.reveal()),
+                                "pass" to Json.str(proto.password?.reveal()),
+                            ),
+                            "streamSettings" to stream(p, path),
+                        )
+                    }
+                }
+                is ProtocolSpec.WireGuard -> Json.obj(
+                    "tag" to Json.str(XrayBackend.TAG_PROXY),
+                    "protocol" to Json.str("wireguard"),
+                    "settings" to Json.obj(
+                        "secretKey" to Json.str(com.dpsmpx.dppass.config.WireGuardKeys.canonical(proto.privateKey.reveal())),
+                        "address" to Json.strings(proto.addresses),
+                        "mtu" to Json.num(proto.mtu),
+                        "noKernelTun" to Json.bool(true),
+                        "remoteDNS" to proto.remoteDns.takeIf { it.isNotEmpty() }?.let(Json::strings),
+                        "peers" to Json.arr(
+                            listOf(
+                                Json.obj(
+                                    "publicKey" to Json.str(com.dpsmpx.dppass.config.WireGuardKeys.canonical(proto.publicKey.reveal())),
+                                    "preSharedKey" to Json.str(proto.presharedKey?.let { com.dpsmpx.dppass.config.WireGuardKeys.canonical(it.reveal()) }),
+                                    "endpoint" to Json.str(p.endpoint.toString()),
+                                    "allowedIPs" to Json.strings(proto.allowedIps),
+                                    "keepAlive" to Json.num(proto.keepalive),
+                                ),
+                            ),
+                        ),
+                    ),
                 )
                 is ProtocolSpec.Trojan -> Json.obj(
                     "tag" to Json.str(XrayBackend.TAG_PROXY),
@@ -445,7 +530,7 @@ class XrayCompiler(
                         "address" to address,
                         "port" to port,
                         "method" to Json.str(proto.method.wire),
-                        "password" to Json.str(ssKey(proto, path)),
+                        "password" to Json.str(if (proto.method.keyBytes == null) proto.password.reveal() else ssKey(proto, path)),
                     ),
                     "streamSettings" to stream(p, path),
                 )
@@ -500,6 +585,19 @@ class XrayCompiler(
                 if (tls.fingerprint != null) {
                     reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "у Hysteria2 нет отпечатка TLS — fingerprint не применится", "$path.security.fingerprint")
                 }
+            }
+            if (proto.backend == Hysteria2Backend.UPSTREAM) {
+                problems += ConfigValidator.validateProfile(p, path)
+                return Json.obj(
+                    "tag" to Json.str(XrayBackend.TAG_PROXY),
+                    "protocol" to Json.str("dppass:upstream-hysteria2"),
+                    "settings" to Json.obj(
+                        "address" to address,
+                        "port" to port,
+                        "auth" to Json.str(proto.password.reveal()),
+                        "server_name" to Json.str(tls?.serverName),
+                    ),
+                )
             }
             val obfs = proto.obfsPassword?.reveal()
             // Salamander требует ключ не короче 4 байт; Xray проверяет это только при соединении.
@@ -568,7 +666,7 @@ class XrayCompiler(
         }
 
         private fun stream(p: ServerProfile, path: String): JsonObject {
-            val vision = (p.protocol as? ProtocolSpec.Vless)?.flow == VlessFlow.VISION
+            val vision = (p.protocol as? ProtocolSpec.Vless)?.flow?.let { it != VlessFlow.NONE } == true
             // Xray проверяет это только в работе (proxy/vless/outbound): -test такое пропускает.
             if (vision && (p.transport !is TransportSpec.Tcp || p.security is SecuritySpec.None)) {
                 reject(DiagCode.FLOW_REQUIRES_TCP_TLS, "flow vision — только поверх tcp с TLS или REALITY", "$path.protocol.flow")
@@ -598,7 +696,7 @@ class XrayCompiler(
             }
             when (val s = p.security) {
                 SecuritySpec.None -> out["security"] = JsonString("none")
-                // Проверку сертификата не отключить: allowInsecure в 26.9.30 — ошибка
+                // Проверку сертификата не отключить: allowInsecure в 26.11.9 — ошибка
                 // сборки, а пиннинга в IR нет; поля, выключающие проверку, не пишутся (D-11, T5).
                 is SecuritySpec.Tls -> {
                     out["security"] = JsonString("tls")
@@ -647,309 +745,6 @@ class XrayCompiler(
                     )
                 },
             )
-        }
-
-        // ---- маршрутизация ----
-
-        fun routing(
-            ir: ConfigIr,
-            withTun: Boolean,
-            share: ShareSpec? = null,
-            splitSites: SplitSites = SplitSites.NONE,
-            splitTag: String = XrayBackend.TAG_DIRECT_SPLIT,
-            splitQuicTag: String = XrayBackend.TAG_BLOCK,
-            forceQuicTcp: Boolean = false,
-            catchAllHttps: Boolean = false,
-            catchAllQuic: Boolean = false,
-        ): JsonObject {
-            val lowered = AppLowering.lower(ir.routing)
-            val rules = mutableListOf<JsonValue>()
-            if (share != null) {
-                // Раздача (D-51) — только другим устройствам: на входы раздачи пускаются
-                // лишь клиенты из подсетей раздачи. Адрес самого телефона и всё вне
-                // этих подсетей — приложение телефона (оно может привязать сокет к
-                // любому своему адресу); ему отказ, иначе оно обошло бы через прокси
-                // политику приложений (D-38).
-                rules += Json.obj(
-                    "ruleTag" to Json.str("${XrayBackend.SYSTEM_PREFIX}share-guard"),
-                    "inboundTag" to Json.strings(shareTags(share)),
-                    "source" to Json.strings(shareRefused(share).map { it.toString() }),
-                    "outboundTag" to Json.str(XrayBackend.TAG_BLOCK),
-                )
-            }
-            if (withTun) {
-                // Приложения в туннеле спрашивают DNS у адреса TUN (на Linux — у любого
-                // адреса, см. KDoc класса); ответ — по DnsPolicy.
-                rules += Json.obj(
-                    "ruleTag" to Json.str("${XrayBackend.SYSTEM_PREFIX}dns-hijack"),
-                    "inboundTag" to Json.strings(listOf(XrayBackend.TAG_TUN_IN)),
-                    "ip" to Json.strings(listOf(XrayBackend.TUN_DNS4)).takeUnless { dnsHijackAnyAddress },
-                    "port" to Json.str("53"),
-                    "outboundTag" to Json.str(XrayBackend.TAG_DNS_OUT),
-                )
-            }
-            // Запросы DNS-серверов, которые идут через диспетчер ядра, — до правил
-            // пользователя: иначе правило direct увело бы имена мимо туннеля (T4).
-            for (s in ir.dns.servers.distinctBy { it.id }) {
-                if (!viaDispatcher(s)) continue
-                rules += Json.obj(
-                    "ruleTag" to Json.str("${XrayBackend.SYSTEM_PREFIX}dns:${s.id}"),
-                    "inboundTag" to Json.strings(listOf(XrayBackend.dnsTag(s.id))),
-                    "outboundTag" to Json.str(if (s.route == DnsRoute.TUNNEL) XrayBackend.TAG_PROXY else XrayBackend.TAG_DIRECT),
-                )
-            }
-            // Только локальный Zapret2 VPN: при сбоях QUIC принудить HTTP/2 по TCP.
-            // Срабатывает до domain/QUIC-sniffing: имена CDN и IP могут быть неизвестны.
-            // DNS (53) и весь прочий UDP пропускаем, обычные подписки не затронуты.
-            if (forceQuicTcp && withTun) {
-                rules += Json.obj(
-                    "ruleTag" to Json.str("${XrayBackend.SYSTEM_PREFIX}zapret2-quic-tcp"),
-                    "inboundTag" to Json.strings(listOf(XrayBackend.TAG_TUN_IN)),
-                    "port" to Json.str("443"),
-                    "network" to Json.str("udp"),
-                    "outboundTag" to Json.str(XrayBackend.TAG_BLOCK),
-                )
-            }
-            rules += splitSiteRules(splitSites, withTun, splitTag, splitQuicTag)
-            // Unknown IP/SNI and ECH routes cannot reliably match the domain
-            // allowlist. Opt-in Android Zapret2 fallback: send all TCP/443
-            // through the same local desync dialer (never a remote proxy).
-            // DNS and all other ports remain governed by their usual rules.
-            if (catchAllHttps && withTun) {
-                rules += Json.obj(
-                    "ruleTag" to Json.str("${XrayBackend.SYSTEM_PREFIX}zapret2-https-unmatched"),
-                    "inboundTag" to Json.strings(listOf(XrayBackend.TAG_TUN_IN)),
-                    "port" to Json.str("443"),
-                    "network" to Json.str("tcp"),
-                    "outboundTag" to Json.str(XrayBackend.TAG_PROXY),
-                )
-            }
-            // QUIC Initial may not expose a domain to the sniffer. With
-            // the opt-in IP/ECH fallback, try the same local fake UDP
-            // dialer for unidentified UDP/443 as well. The dialer injects
-            // decoys only for recognized QUIC Initial; other UDP is intact.
-            if (catchAllQuic && withTun) {
-                rules += Json.obj(
-                    "ruleTag" to Json.str("${XrayBackend.SYSTEM_PREFIX}zapret2-quic-unmatched"),
-                    "inboundTag" to Json.strings(listOf(XrayBackend.TAG_TUN_IN)),
-                    "port" to Json.str("443"),
-                    "network" to Json.str("udp"),
-                    "outboundTag" to Json.str(XrayBackend.TAG_PROXY),
-                )
-            }
-            val user = mutableListOf<JsonObject>()
-            for ((i, rule) in lowered.engineRules.withIndex()) {
-                val at = "$.routing.rules[${ir.routing.rules.indexOf(rule).takeIf { it >= 0 } ?: i}]"
-                user += userRule(rule.id.value, rule.conditions, XrayBackend.outboundTag(rule.action), at)
-            }
-            // Автоматический раздельный маршрут (D-45): отечественное — напрямую,
-            // ПОСЛЕ явных правил пользователя. geosite и geoip — отдельными
-            // правилами: в одном правиле Xray соединяет их через И (D-31), а
-            // смысл D-45 — ИЛИ (имя ИЛИ адрес отечественные). Коды сверяются с
-            // набором (D-27).
-            if (ir.routing.automaticDomestic) {
-                val site = RouteEvaluator.SITE_RU
-                val ip = RouteEvaluator.IP_RU
-                checkGeo(listOf(site), emptyList(), "$.routing.automatic_domestic")
-                checkGeo(emptyList(), listOf(ip), "$.routing.automatic_domestic")
-                user += userRule(
-                    "${XrayBackend.SYSTEM_PREFIX}auto-domestic-site",
-                    Conditions(geoSites = listOf(site)),
-                    XrayBackend.TAG_DIRECT,
-                    "$.routing.automatic_domestic",
-                )
-                user += userRule(
-                    "${XrayBackend.SYSTEM_PREFIX}auto-domestic-ip",
-                    Conditions(geoIps = listOf(ip)),
-                    XrayBackend.TAG_DIRECT,
-                    "$.routing.automatic_domestic",
-                )
-            }
-            // Раздача (D-51, T11): «напрямую» для её клиентов — через свой исходящий,
-            // закрытый для loopback телефона. Правила те же, что у телефона: перед
-            // каждым правилом direct — его копия только для входов раздачи (ruleTag у
-            // Xray не повторяется: `dppass:share:<id>`, в id пользователя двоеточий нет);
-            // действие по умолчанию direct — последним правилом для них же. Без
-            // раздачи конфигурация не меняется.
-            for (r in user) {
-                if (share != null && (r["outboundTag"] as? JsonString)?.value == XrayBackend.TAG_DIRECT) {
-                    rules += JsonObject(
-                        r.fields + mapOf(
-                            "ruleTag" to JsonString("${XrayBackend.SYSTEM_PREFIX}share:${(r["ruleTag"] as JsonString).value}"),
-                            "inboundTag" to Json.strings(shareTags(share)),
-                            "outboundTag" to JsonString(XrayBackend.TAG_DIRECT_SHARE),
-                        ),
-                    )
-                }
-                rules += r
-            }
-            if (share != null && ir.routing.defaultAction == RouteAction.DIRECT) {
-                rules += Json.obj(
-                    "ruleTag" to Json.str("${XrayBackend.SYSTEM_PREFIX}share-default"),
-                    "inboundTag" to Json.strings(shareTags(share)),
-                    "outboundTag" to Json.str(XrayBackend.TAG_DIRECT_SHARE),
-                )
-            }
-            return Json.obj(
-                "domainStrategy" to Json.str(domainStrategy(ir.routing.domainResolution, withTun)),
-                "rules" to Json.arr(rules),
-            )
-        }
-
-        /**
-         * Список «Напрямую с разбиением» (D-72) — после служебных правил (DNS
-         * — T4) и раньше правил документа: это выбор пользователя на телефоне,
-         * и он сильнее документа. UDP 443 — закрыт: в QUIC Initial имя идёт
-         * целиком, а `fragment` режет только TLS поверх TCP; приложения
-         * переходят на TCP. Только вход TUN: клиенты раздачи — без разбиения,
-         * как в D-68. Имя ядро знает из распознавания у входа TUN (`sniffing`).
-         * TCP — на [splitTag]: с сервером — `dppass:direct-split`, без сервера —
-         * `proxy` (D-73).
-         */
-        fun splitSiteRules(
-            sites: SplitSites, withTun: Boolean,
-            splitTag: String = XrayBackend.TAG_DIRECT_SPLIT,
-            splitQuicTag: String = XrayBackend.TAG_BLOCK,
-        ): List<JsonObject> {
-            if (sites.isEmpty) return emptyList()
-            checkGeo(sites.geoSites, emptyList(), SplitSites.PATH)
-            val names = sites.domains.map { "domain:$it" } + sites.geoSites.map { "geosite:$it" }
-            val inbound = if (withTun) Json.strings(listOf(XrayBackend.TAG_TUN_IN)) else null
-            return listOf(
-                Json.obj(
-                    "ruleTag" to Json.str(XrayBackend.RULE_SPLIT_QUIC),
-                    "inboundTag" to inbound,
-                    "domain" to Json.strings(names),
-                    "port" to Json.str("443"),
-                    "network" to Json.str("udp"),
-                    "outboundTag" to Json.str(splitQuicTag),
-                ),
-                Json.obj(
-                    "ruleTag" to Json.str(XrayBackend.RULE_SPLIT_SITES),
-                    "inboundTag" to inbound,
-                    "domain" to Json.strings(names),
-                    "network" to Json.str("tcp"),
-                    "outboundTag" to Json.str(splitTag),
-                ),
-            )
-        }
-
-        /**
-         * `if_no_domain_match`: повтор по IP, только когда у соединения нет
-         * адреса (`RouteEvaluator`). Из TUN адрес есть всегда, и смысл IR —
-         * один проход (`AsIs`). `IPIfNonMatch` Xray повторяет проход и при
-         * известном адресе, подменяя его адресами из своего DNS
-         * (`app/router/router.go`, `features/routing/dns/context.go`), —
-         * это изменило бы смысл молча.
-         */
-        private fun domainStrategy(r: DomainResolution, withTun: Boolean): String = when {
-            r == DomainResolution.NEVER || withTun -> "AsIs"
-            else -> "IPIfNonMatch"
-        }
-
-        private fun userRule(id: String, c: Conditions, outbound: String, path: String): JsonObject {
-            if (c.apps.isNotEmpty()) {
-                reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "правило с приложениями в ядре", "$path.apps")
-            }
-            if (c.networks.isNotEmpty()) {
-                reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "условие network", "$path.network")
-            }
-            checkGeo(c.geoSites, c.geoIps, path)
-            val names = c.domains.map(::domainRule) + c.geoSites.map { "geosite:$it" }
-            val ips = c.ipCidrs.map { it.toString() } + c.geoIps.map { "geoip:$it" }
-            val network = when (c.protocols) {
-                emptySet<TransportProtocol>() -> null
-                setOf(TransportProtocol.TCP) -> "tcp"
-                setOf(TransportProtocol.UDP) -> "udp"
-                else -> "tcp,udp"
-            }
-            return Json.obj(
-                "ruleTag" to Json.str(id),
-                "domain" to names.takeIf { it.isNotEmpty() }?.let(Json::strings),
-                "ip" to ips.takeIf { it.isNotEmpty() }?.let(Json::strings),
-                "port" to c.ports.takeIf { it.isNotEmpty() }?.let { ports -> Json.str(ports.joinToString(",")) },
-                "network" to Json.str(network),
-                "outboundTag" to Json.str(outbound),
-            )
-        }
-
-        // ---- DNS ----
-
-        /**
-         * Правила DNS IR — «первое сработавшее правило решает, других
-         * серверов имя не видит». В Xray так: на каждое правило — своя
-         * запись сервера с его именами, `finalQuery` (дальше не спрашивать)
-         * и `skipFallback` (не быть запасным для чужих имён), в порядке
-         * правил; сервер по умолчанию — единственный запасной
-         * (`app/dns/dns.go`, `sortClients`). Отказ сервера не уводит имя к
-         * другому серверу — в том числе мимо туннеля.
-         */
-        fun dns(policy: DnsPolicy): JsonObject {
-            val servers = mutableListOf<JsonValue>()
-            for ((i, rule) in policy.rules.withIndex()) {
-                checkGeo(rule.geoSites, emptyList(), "$.dns.rules[$i]")
-                val s = policy.server(rule.serverId) ?: continue
-                val names = rule.domains.map(::domainRule) + rule.geoSites.map { "geosite:$it" }
-                val base = dnsServer(s, "$.dns.servers[${policy.servers.indexOf(s)}]") ?: continue
-                servers += JsonObject(
-                    base.fields + mapOf(
-                        "domains" to Json.strings(names),
-                        "skipFallback" to Json.bool(true),
-                        "finalQuery" to Json.bool(true),
-                    ),
-                )
-            }
-            val default = policy.server(policy.defaultServerId)
-            if (default != null) {
-                dnsServer(default, "$.dns.servers[${policy.servers.indexOf(default)}]")?.let {
-                    servers += JsonObject(it.fields + mapOf("finalQuery" to Json.bool(true)))
-                }
-            }
-            return Json.obj(
-                "tag" to Json.str(XrayBackend.TAG_DNS_DEFAULT),
-                "servers" to Json.arr(servers),
-                "queryStrategy" to Json.str(queryStrategy(policy.strategy)),
-                "disableFallbackIfMatch" to Json.bool(true),
-            )
-        }
-
-        /** Сервер в форме Xray: адрес, порт, тег (по нему — маршрут запросов). */
-        private fun dnsServer(s: DnsServer, path: String): JsonObject? {
-            val tunnel = s.route == DnsRoute.TUNNEL
-            val (address, port) = when (val t = s.transport) {
-                // Классический UDP Xray всегда шлёт через диспетчер; напрямую — правилом на direct,
-                // а адрес по имени пришлось бы резолвить тем же DNS — только IP.
-                is DnsTransport.Udp -> {
-                    if (!tunnel && t.server.host !is Host.Ip) {
-                        reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "DNS-сервер UDP напрямую — только по IP-адресу", path)
-                        return null
-                    }
-                    t.server.host.toString() to t.server.port
-                }
-                is DnsTransport.Tcp -> "${if (tunnel) "tcp" else "tcp+local"}://${t.server}" to null
-                is DnsTransport.Https -> (if (tunnel) t.url else "https+local://" + t.url.removePrefix("https://")) to null
-                is DnsTransport.Tls -> {
-                    reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "DNS-over-TLS в Xray нет", path)
-                    return null
-                }
-                DnsTransport.System -> "localhost" to null
-            }
-            return Json.obj(
-                "address" to Json.str(address),
-                "port" to port?.let(Json::num),
-                "tag" to Json.str(XrayBackend.dnsTag(s.id)),
-            )
-        }
-
-        /**
-         * Стратегия адресов: приложения сами спрашивают A и AAAA, поэтому
-         * `prefer_*` отвечает на оба (`UseIP`), а предпочтение действует там,
-         * где адрес выбирает ядро (исходящий `direct`, [directOutbound]).
-         */
-        private fun queryStrategy(s: DnsStrategy): String = when (s) {
-            DnsStrategy.DUAL, DnsStrategy.PREFER_IPV4, DnsStrategy.PREFER_IPV6 -> "UseIP"
-            DnsStrategy.IPV4_ONLY -> "UseIPv4"
-            DnsStrategy.IPV6_ONLY -> "UseIPv6"
         }
 
         /**
@@ -1006,6 +801,8 @@ class XrayCompiler(
     }
 
     private companion object {
+        const val MAX_SERVICE_CANDIDATES = 4
+
         /**
          * Есть ли у сервера ClientHello, который идёт по TCP (D-68): TLS или
          * REALITY. У Hysteria2 и XHTTP только по h3 — QUIC (`fragment` Xray
@@ -1083,19 +880,6 @@ class XrayCompiler(
          * IPv6 (`::ffff:127.0.0.1`) Xray приводит к IPv4 (`common/net`, `IPAddress`).
          */
         val SHARE_CLOSED: List<String> = listOf("127.0.0.0/8", "0.0.0.0/8", "::1/128", "::/128")
-
-        fun domainRule(m: DomainMatcher): String = when (m) {
-            is DomainMatcher.Full -> "full:${m.name}"
-            is DomainMatcher.Suffix -> "domain:${m.suffix}"
-            is DomainMatcher.Keyword -> "keyword:${m.keyword}"
-        }
-
-        /** Классический UDP и «удалённые» TCP и DoH Xray шлёт через диспетчер; `+local` и система — мимо него. */
-        fun viaDispatcher(s: DnsServer): Boolean = when (s.transport) {
-            is DnsTransport.Udp -> true
-            is DnsTransport.Tcp, is DnsTransport.Https -> s.route == DnsRoute.TUNNEL
-            is DnsTransport.Tls, DnsTransport.System -> false
-        }
 
         fun blockOutbound(): JsonObject = Json.obj(
             "tag" to Json.str(XrayBackend.TAG_BLOCK),
@@ -1192,19 +976,6 @@ class XrayCompiler(
                 "routeOnly" to Json.bool(true),
             ),
         )
-
-        private fun shareTags(share: ShareSpec): List<String> = share.endpoints.indices.map { XrayBackend.SHARE_TAG_PREFIX + it }
-
-        /**
-         * Источники, которым вход раздачи закрыт (D-51): адреса самого телефона
-         * на интерфейсах раздачи, весь IPv4 вне подсетей раздачи и весь IPv6
-         * (входы слушают только IPv4). Правила Xray не умеют «кроме», поэтому
-         * «всё, кроме подсетей» — дополнение набором подсетей.
-         */
-        fun shareRefused(share: ShareSpec): List<Cidr> =
-            share.endpoints.map { Cidr.of(it.address, it.address.bitLength) } +
-                Cidr.complement(Cidr.ALL_V4, share.endpoints.map { it.subnet }) +
-                Cidr.ALL_V6
 
         fun tunInbound(system: SystemTun? = null): JsonObject = Json.obj(
             "tag" to Json.str(XrayBackend.TAG_TUN_IN),

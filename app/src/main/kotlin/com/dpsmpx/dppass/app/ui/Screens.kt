@@ -57,6 +57,8 @@ interface Host {
     /** Выбрать файл для импорта (D-42). */
     fun pickFile()
 
+    fun portableSubscriptions() { toast(activity.getString(R.string.no_system_screen)) }
+
     /** Open a DPTS text file, never a subscription import. */
     fun pickDptsFile() { toast(activity.getString(R.string.no_system_screen)) }
     fun pickDptsArchive() { toast(activity.getString(R.string.no_system_screen)) }

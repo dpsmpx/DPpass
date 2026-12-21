@@ -93,7 +93,7 @@ class FakeDevice:
         self.paths = [self.path] * 4
         self.digests = [hashlib.sha256(raw).hexdigest()] * 2
         self.digest_output = None
-        self.signer = "Signer #1 certificate SHA-256 digest: " + v.PIN
+        self.signer = "Number of signers: 1\nSigner #1 certificate SHA-256 digest: " + v.PIN
         self.badging = f"package: name='{v.PACKAGE}' versionCode='{code}' versionName='{version}'"
         self.size = len(raw)
         self.calls = []
@@ -126,6 +126,22 @@ class FakeDevice:
 
 
 class VerifyInstalledTest(unittest.TestCase):
+    def test_build_tools_36_and_37_require_one_pinned_signer(self):
+        count = "Number of signers: 1\n"
+        old = "Signer #1 certificate SHA-256 digest: " + v.PIN
+        new = "V3.0 Signer: certificate SHA-256 digest: " + v.PIN
+        for line in (old, new):
+            v.check_signer("Verifies\n" + count + line + "\n")
+        for invalid in (
+            new, count + count + new, "Number of signers: 2\n" + new,
+            count + old + "\n" + new, count + new + "\n" + new,
+            count + new[:-1], count + new.replace(v.PIN, "0" * 64),
+            count + new.replace("V3.0", "V3.1"), count + old.replace("#1", "#2"),
+            count + new.replace("certificate", "public key"),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(v.Mismatch, "signer_mismatch"):
+                v.check_signer(invalid)
+
     def test_exact_candidate_and_read_only_commands(self):
         raw, manifest = fixture()
         device = FakeDevice(raw)
@@ -226,6 +242,26 @@ class VerifyInstalledTest(unittest.TestCase):
             with self.assertRaisesRegex(v.Mismatch, "unexpected_case_rows"):
                 v.verify(manifest, "165\n0.8.3-rc.9\n", command=FakeDevice(raw), local_csv=bad)
 
+    def test_local_report_and_csv_enforce_the_same_sequential_deadline(self):
+        _, manifest = fixture()
+        version = "0.8.3-rc.9"
+        report = report_fixture(manifest)
+        matrix = csv_fixture(manifest)
+        for first, last, accepted in [(59999, 5000, True), (60000, 0, False),
+                                      (59999, 5001, False), (0, 99999999, False)]:
+            times = [first] + [0] * 10 + [last]
+            pieces = report.split("elapsed_ms=10")
+            text = pieces[0] + "".join(f"elapsed_ms={t}{tail}" for t, tail in zip(times, pieces[1:]))
+            local = change_csv(matrix, "elapsed_ms", "0")
+            local = change_csv(local, "elapsed_ms", str(first), row=1)
+            local = change_csv(local, "elapsed_ms", str(last), row=12)
+            if accepted:
+                v.check_reports(manifest, version, text, local)
+            else:
+                for evidence in (dict(report=text), dict(local_csv=local)):
+                    with self.subTest(first=first, last=last), self.assertRaisesRegex(v.Mismatch, "case_budget_expired"):
+                        v.check_reports(manifest, version, **evidence)
+
     def test_local_csv_rejects_mixed_metadata(self):
         raw, manifest = fixture()
         local = change_csv(csv_fixture(manifest), "version", "0.8.3", row=2)
@@ -241,8 +277,8 @@ class VerifyInstalledTest(unittest.TestCase):
             ("size", v.MAX_APK + 1, "apk_size_limit"),
             ("size", len(raw) + 1, "installed_apk_size_changed"),
             ("raw", b"x" * len(raw), "apk_digest_mismatch"),
-            ("signer", "Signer #1 certificate SHA-256 digest: " + "b" * 64, "signer_mismatch"),
-            ("signer", "Signer #1 certificate SHA-256 digest: " + v.PIN + "\nSigner #2 certificate SHA-256 digest: " + v.PIN, "signer_mismatch"),
+            ("signer", "Number of signers: 1\nSigner #1 certificate SHA-256 digest: " + "b" * 64, "signer_mismatch"),
+            ("signer", "Number of signers: 1\nSigner #1 certificate SHA-256 digest: " + v.PIN + "\nSigner #2 certificate SHA-256 digest: " + v.PIN, "signer_mismatch"),
             ("badging", "package: name='com.example.other' versionCode='165' versionName='0.8.3-rc.9'", "package_or_version_mismatch"),
         ]:
             with self.subTest(field=field, reason=reason):
@@ -362,7 +398,8 @@ class VerifyBundleTest(unittest.TestCase):
                              (165, "0.8.3-rc.9"))
             self.assertEqual([call[0] for call in device.calls], ["apksigner", "aapt"])
             for bad_report, bad_csv in [(report.replace("ACCEPTANCE: PASS", "ACCEPTANCE: NOT_VERIFIED"), matrix),
-                                        (report, change_csv(matrix, "version", "0.8.3"))]:
+                                        (report, change_csv(matrix, "version", "0.8.3")),
+                                        (report, change_csv(matrix, "elapsed_ms", "11", row=8))]:
                 path.write_bytes(archive_fixture(bad_report, bad_csv))
                 device = FakeDevice(raw)
                 with self.assertRaises(v.Mismatch):

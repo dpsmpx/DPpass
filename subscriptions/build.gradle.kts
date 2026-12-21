@@ -7,6 +7,7 @@ plugins {
 dependencies {
     api(project(":config"))
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.snakeyaml)
 }
 
 dependencies {

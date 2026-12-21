@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from read_dpts_archive import load as load_archive, extract as extract_record
@@ -25,6 +26,14 @@ VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:rc|alpha)\.[0-9]+)?")
 
 class Mismatch(Exception):
     """The evidence disagrees with the expected candidate."""
+
+
+@dataclass(frozen=True)
+class VerifiedBundle:
+    apk: Path
+    code: int
+    name: str
+    digest: str
 
 
 def require(condition, reason):
@@ -76,9 +85,15 @@ def hash_stream(stream, limit):
 
 
 def check_signer(output):
-    rows = [line for line in output.splitlines()
-            if re.match(r"Signer #[0-9]+ certificate SHA-256 digest:", line)]
-    require(rows == ["Signer #1 certificate SHA-256 digest: " + PIN], "signer_mismatch")
+    # Build Tools 36 and 37 label the same certificate differently.
+    # Require exactly one signer and one digest, even for mixed formats.
+    lines = output.splitlines()
+    counts = [line for line in lines if line.startswith("Number of signers:")]
+    rows = [line for line in lines if "certificate SHA-256 digest:" in line]
+    require(counts == ["Number of signers: 1"] and len(rows) == 1 and rows[0] in (
+        "Signer #1 certificate SHA-256 digest: " + PIN,
+        "V3.0 Signer: certificate SHA-256 digest: " + PIN,
+    ), "signer_mismatch")
 
 
 def check_badging(output, code, name):
@@ -109,7 +124,7 @@ def verify_apk(apk, m, code, name, apksigner, aapt, command=run):
         with archive.open(matches[0]) as stream:
             digest, total = hash_stream(stream, MAX_JNI)
         require(total == matches[0].file_size and digest == m["jni_sha256"], "jni_digest_mismatch")
-    check_signer(command([apksigner, "verify", "--print-certs", str(apk)]))
+    check_signer(command([apksigner, "verify", "--verbose", "--print-certs", str(apk)]))
     check_badging(command([aapt, "dump", "badging", str(apk)]), code, name)
 
     require(not apk.is_symlink() and apk.is_file(), "regular_apk_required")
@@ -127,16 +142,19 @@ def archive_evidence(path, record):
 
 
 def check_reports(manifest, name, report=None, local_csv=None):
+    text_times, csv_times = [], []
     if report is not None:
-        matched, reason = verify_report(manifest, report, expected_version=name)
+        matched, reason = verify_report(manifest, report, expected_version=name, timings=text_times)
         require(matched, reason)
     if local_csv is not None:
-        matched, reason = verify_csv(manifest, local_csv, expected_version=name)
+        matched, reason = verify_csv(manifest, local_csv, expected_version=name, timings=csv_times)
         require(matched, reason)
+    if report is not None and local_csv is not None:
+        require(text_times == csv_times, "case_timings_mismatch")
 
 
-def verify_bundle(directory, expected_commit, apksigner="apksigner", aapt="aapt",
-                  command=run, report=None, local_csv=None):
+def verified_bundle(directory, expected_commit, apksigner="apksigner", aapt="aapt",
+                    command=run, report=None, local_csv=None):
     """Check an extracted CI updater artifact before installing anything."""
     if not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
         raise ValueError("expected full commit SHA")
@@ -165,16 +183,18 @@ def verify_bundle(directory, expected_commit, apksigner="apksigner", aapt="aapt"
             cert[1:] == ["certificate-sha256: " + PIN, "package: " + PACKAGE, "label: DPpass"],
             "bundle_certificate_mismatch")
     check_reports(manifest, name, report, local_csv)
-    verify_apk(entries[filename], m, code, name, apksigner, aapt, command)
-    return code, name
+    apk = entries[filename]
+    verify_apk(apk, m, code, name, apksigner, aapt, command)
+    return VerifiedBundle(apk, code, name, m["apk_sha256"])
 
 
-def verify(manifest, version, adb="adb", apksigner="apksigner", aapt="aapt", serial=None, command=run,
-           report=None, local_csv=None, expected_commit=None):
-    m = manifest_fields(manifest)
-    check_commit(m, expected_commit)
-    code, name = parse_version(version)
-    check_reports(manifest, name, report, local_csv)
+def verify_bundle(directory, expected_commit, apksigner="apksigner", aapt="aapt",
+                  command=run, report=None, local_csv=None):
+    bundle = verified_bundle(directory, expected_commit, apksigner, aapt, command, report, local_csv)
+    return bundle.code, bundle.name
+
+
+def adb_device(adb, serial, command):
     # Resolve once: never let later adb calls silently select another device.
     if serial is None:
         serial = command([adb, "get-serialno"]).strip()
@@ -183,34 +203,45 @@ def verify(manifest, version, adb="adb", apksigner="apksigner", aapt="aapt", ser
     prefix = [adb, "-s", serial]
     if command(prefix + ["get-state"]).strip() != "device":
         raise ValueError("adb device unavailable")
+    return prefix
 
-    def installed_path():
-        return base_path(command(prefix + ["shell", "pm", "path", PACKAGE]))
 
-    path = installed_path()
+def installed_path(device, command, user=None):
+    scope = [] if user is None else ["--user", str(user)]
+    return base_path(command(device + ["shell", "pm", "path", *scope, PACKAGE]))
 
-    def installed_digest():
-        output = command(prefix + ["shell", "sha256sum", path], timeout=180)
-        # Toybox/GNU sha256sum: exactly one digest and the requested path.
-        rows = output.splitlines()
-        require(len(rows) == 1, "installed_apk_digest_unavailable")
-        match = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", rows[0])
-        require(match is not None and match.group(2) == path, "installed_apk_digest_unavailable")
-        return match.group(1)
 
+def installed_digest(device, path, command):
+    output = command(device + ["shell", "sha256sum", path], timeout=180)
+    # Toybox/GNU sha256sum: exactly one digest and the requested path.
+    rows = output.splitlines()
+    require(len(rows) == 1, "installed_apk_digest_unavailable")
+    match = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", rows[0])
+    require(match is not None and match.group(2) == path, "installed_apk_digest_unavailable")
+    return match.group(1)
+
+
+def verify(manifest, version, adb="adb", apksigner="apksigner", aapt="aapt", serial=None, command=run,
+           report=None, local_csv=None, expected_commit=None):
+    m = manifest_fields(manifest)
+    check_commit(m, expected_commit)
+    code, name = parse_version(version)
+    check_reports(manifest, name, report, local_csv)
+    prefix = adb_device(adb, serial, command)
+    path = installed_path(prefix, command)
     size = apk_size(command(prefix + ["shell", "stat", "-c", "%s", path]))
-    require(installed_digest() == m["apk_sha256"], "installed_apk_digest_mismatch")
+    require(installed_digest(prefix, path, command) == m["apk_sha256"], "installed_apk_digest_mismatch")
     with tempfile.TemporaryDirectory(prefix="dppass-candidate-") as directory:
         apk = Path(directory) / "candidate.apk"
         command(prefix + ["pull", path, str(apk)], timeout=180)
         require(apk.is_file() and apk.stat().st_size == size, "installed_apk_size_changed")
-        require(installed_path() == path, "installed_package_changed")
+        require(installed_path(prefix, command) == path, "installed_package_changed")
         verify_apk(apk, m, code, name, apksigner, aapt, command)
-        require(installed_path() == path, "installed_package_changed")
+        require(installed_path(prefix, command) == path, "installed_package_changed")
         require(apk_size(command(prefix + ["shell", "stat", "-c", "%s", path])) == size,
                 "installed_apk_size_changed")
-        require(installed_digest() == m["apk_sha256"], "installed_apk_changed_during_verification")
-        require(installed_path() == path, "installed_package_changed")
+        require(installed_digest(prefix, path, command) == m["apk_sha256"], "installed_apk_changed_during_verification")
+        require(installed_path(prefix, command) == path, "installed_package_changed")
     return code, name
 
 

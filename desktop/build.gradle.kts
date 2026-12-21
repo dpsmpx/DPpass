@@ -10,7 +10,7 @@ plugins {
 val addExports = "--add-exports=java.base/sun.nio.ch=ALL-UNNAMED"
 
 // Версия оболочки — своя (D-74): в имени пакета и в `User-Agent` подписки (D-33), из манифеста jar.
-version = "0.1.32-dev"
+version = "0.1.33-dev"
 
 tasks.jar { manifest { attributes("Implementation-Version" to project.version) } }
 
@@ -56,7 +56,7 @@ val xrayNative = tasks.register<Exec>("xrayNativeDesktop") {
     val out = layout.buildDirectory.dir("xray-native")
     inputs.files(
         xray.asFileTree.matching {
-            include("jni/**/*.go", "bridge/**/*.go", "zapret2/**/*.go", "localdpi/*.go", "go.mod", "go.sum", "native.py", "goenv.py")
+            include("jni/**/*.go", "bridge/**/*.go", "zapret2/**/*.go", "localdpi/*.go", "workerproc/*.go", "go.mod", "go.sum", "native.py", "goenv.py")
             exclude("**/*_test.go")
         },
         rootProject.layout.projectDirectory.file("engine/src/main/kotlin/com/dpsmpx/dppass/engine/xray/XrayRuntime.kt"),
@@ -89,6 +89,8 @@ val notices = tasks.register<LegalNoticesTask>("legalNoticesDesktop") {
         xray.file("go.mod"),
         xray.file("go.sum"),
         rootProject.layout.projectDirectory.file("tools/legal/notices.py"),
+        rootProject.layout.projectDirectory.file("tools/legal/notice_checks.py"),
+        rootProject.layout.projectDirectory.file("tools/legal/notice_sources.py"),
     )
     script.set(rootProject.layout.projectDirectory.file("tools/legal/notices.py"))
     jars.from(configurations.runtimeClasspath)

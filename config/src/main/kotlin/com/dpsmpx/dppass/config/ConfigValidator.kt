@@ -2,6 +2,8 @@ package com.dpsmpx.dppass.config
 
 import com.dpsmpx.dppass.core.Cidr
 import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.core.HostAddress
+import com.dpsmpx.dppass.core.IpAddress
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Secret
@@ -162,8 +164,80 @@ object ConfigValidator {
                 if (p.security is SecuritySpec.None) {
                     err(DiagCode.SECURITY_REQUIRED, "VLESS без TLS или REALITY передаёт данные открыто", "$path.security")
                 }
-                if (proto.flow == VlessFlow.VISION && (p.transport !is TransportSpec.Tcp || p.security is SecuritySpec.None)) {
+                if (proto.flow != VlessFlow.NONE && (p.transport !is TransportSpec.Tcp || p.security is SecuritySpec.None)) {
                     err(DiagCode.FLOW_REQUIRES_TCP_TLS, "flow vision работает только поверх TCP с TLS или REALITY", "$path.protocol.flow")
+                }
+            }
+            is ProtocolSpec.Vmess -> {
+                if (secretPresent(proto.id, "$path.protocol.id") && !UUID.matches(proto.id.reveal())) {
+                    err(DiagCode.UUID_INVALID, "id VMess должен быть UUID", "$path.protocol.id")
+                }
+                if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "VMess AEAD требует TLS", "$path.security")
+            }
+            is ProtocolSpec.HttpsProxy -> {
+                secretPresent(proto.user, "$path.protocol.user")
+                secretPresent(proto.password, "$path.protocol.password")
+                if (proto.user.reveal().any { it == ':' || it.isISOControl() } || proto.password.reveal().any { it.isISOControl() }) {
+                    err(DiagCode.PASSWORD_FORMAT_INVALID, "непригодные данные HTTP Basic", "$path.protocol")
+                }
+                if (p.transport !is TransportSpec.Tcp) err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "HTTPS CONNECT требует tcp", "$path.transport")
+                if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "HTTPS CONNECT требует TLS", "$path.security")
+            }
+            is ProtocolSpec.PlainProxy -> {
+                if (proto.variant.legacySocks) {
+                    if (proto.password != null) err(DiagCode.PASSWORD_FORMAT_INVALID, "SOCKS4 не поддерживает пароль", "$path.protocol.password")
+                    val ip = (p.endpoint.host as? Host.Ip)?.address
+                    if (ip == null || ip.toBytes().all { it == 0.toByte() } ||
+                        (ip.isV4 && (ip.toBytes()[0].toInt() and 0xf0) == 0xe0) ||
+                        (ip.isV6 && (ip.toBytes()[0].toInt() and 0xff) == 0xff)
+                    ) {
+                        err(DiagCode.HOST_INVALID, "SOCKS4 требует числовой unicast IP сервера", "$path.server")
+                    }
+                } else if ((proto.user == null) != (proto.password == null)) {
+                    err(DiagCode.PASSWORD_FORMAT_INVALID, "имя и пароль прокси задаются вместе", "$path.protocol")
+                }
+                for ((name, value) in listOf("user" to proto.user, "password" to proto.password)) {
+                    val at = "$path.protocol.$name"
+                    if (value == null || !secretPresent(value, at)) continue
+                    val text = value.reveal()
+                    val invalid = when (proto.variant) {
+                        PlainProxyKind.SOCKS4, PlainProxyKind.SOCKS4A -> text.length !in 1..255 || text.any { it.code !in 0x20..0x7e }
+                        PlainProxyKind.SOCKS5 -> text.toByteArray(Charsets.UTF_8).size !in 1..255
+                        PlainProxyKind.HTTP_CONNECT -> text.any { it.isISOControl() || (name == "user" && it == ':') }
+                    }
+                    if (invalid) {
+                        err(DiagCode.PASSWORD_FORMAT_INVALID, "значение не поддерживается аутентификацией прокси", at)
+                    }
+                }
+                if (p.transport !is TransportSpec.Tcp) {
+                    err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "внешний прокси требует tcp", "$path.transport")
+                }
+                if (p.security !is SecuritySpec.None) {
+                    err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "профиль открытого прокси требует security none", "$path.security")
+                }
+            }
+            is ProtocolSpec.WireGuard -> {
+                for ((name, key) in listOf("private_key" to proto.privateKey, "public_key" to proto.publicKey, "preshared_key" to proto.presharedKey)) {
+                    if (key != null && secretPresent(key, "$path.protocol.$name") && WireGuardKeys.canonical(key.reveal()) == null) {
+                        err(DiagCode.PASSWORD_FORMAT_INVALID, "WireGuard: нужен ненулевой ключ 32 байта", "$path.protocol.$name")
+                    }
+                }
+                val addresses = proto.addresses.map { HostAddress.parse(it)?.address ?: IpAddress.parse(it) }
+                val families = addresses.filterNotNull().map { it.isV4 }.toSet()
+                if (addresses.size !in 1..2 || families.size != addresses.size) {
+                    err(DiagCode.TRANSPORT_SETTING_INVALID, "WireGuard: один адрес каждой используемой семьи IP", "$path.protocol.addresses")
+                }
+                val expected = addresses.filterNotNull().map { if (it.isV4) Cidr.ALL_V4 else Cidr.ALL_V6 }.toSet()
+                val routes = proto.allowedIps.map { Cidr.parse(it) }
+                if (routes.any { it == null || it.hadHostBits } || routes.size != expected.size || routes.mapNotNull { it?.cidr }.toSet() != expected) {
+                    err(DiagCode.TRANSPORT_SETTING_INVALID, "WireGuard: только полные маршруты для настроенных семейств IP", "$path.protocol.allowed_ips")
+                }
+                val invalidDns = proto.remoteDns.size > 4 || proto.remoteDns.any { IpAddress.parse(it) == null }
+                if (proto.mtu !in 1280..9000 || proto.keepalive !in 0..65535 || invalidDns) {
+                    err(DiagCode.TRANSPORT_SETTING_INVALID, "WireGuard: MTU, keepalive или IP DNS вне допустимого диапазона", "$path.protocol")
+                }
+                if (p.transport !is TransportSpec.Native || p.security !is SecuritySpec.None) {
+                    err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "WireGuard использует собственное шифрование и native", "$path.transport")
                 }
             }
             is ProtocolSpec.Trojan -> {
@@ -171,8 +245,8 @@ object ConfigValidator {
                 if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "Trojan требует TLS", "$path.security")
             }
             is ProtocolSpec.Shadowsocks -> {
-                if (secretPresent(proto.password, "$path.protocol.password")) {
-                    val need = if (proto.method == ShadowsocksMethod.BLAKE3_AES_128_GCM) 16 else 32
+                val need = proto.method.keyBytes
+                if (secretPresent(proto.password, "$path.protocol.password") && need != null) {
                     val keys = proto.password.reveal().split(':')
                     if (keys.size !in 1..2 ||
                         (keys.size == 2 && proto.method == ShadowsocksMethod.BLAKE3_CHACHA20_POLY1305) ||
@@ -185,7 +259,7 @@ object ConfigValidator {
                     err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "Shadowsocks шифрует сам: security должно быть none", "$path.security")
                 }
                 if (p.transport !is TransportSpec.Tcp) {
-                    err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "Shadowsocks в IR v1 — только поверх tcp", "$path.transport")
+                    err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "Shadowsocks — только транспорт tcp", "$path.transport")
                 }
             }
             is ProtocolSpec.Hysteria2 -> {
@@ -196,6 +270,21 @@ object ConfigValidator {
                 }
                 if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "Hysteria2 требует TLS", "$path.security")
                 hysteria2(proto, "$path.protocol", ::err)
+                if (proto.backend == Hysteria2Backend.UPSTREAM) {
+                    if (p.endpoint.host !is Host.Ip) {
+                        err(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "клиент Hysteria 2 upstream требует IP-адрес сервера", "$path.server")
+                    }
+                    for ((key, value) in listOf(
+                        "obfs_password" to proto.obfsPassword,
+                        "congestion" to proto.congestion,
+                        "quic" to proto.quic?.takeUnless { it.isEmpty },
+                        "hop" to proto.hop,
+                    )) {
+                        if (value != null) {
+                            err(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "параметр доступен через Xray", "$path.protocol.$key")
+                        }
+                    }
+                }
             }
             is ProtocolSpec.Socks -> {
                 secretPresent(proto.user, "$path.protocol.user")
@@ -214,8 +303,8 @@ object ConfigValidator {
                 }
             }
         }
-        if (p.transport is TransportSpec.Native && p.protocol !is ProtocolSpec.Hysteria2) {
-            err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "transport native — только у Hysteria2", "$path.transport")
+        if (p.transport is TransportSpec.Native && p.protocol !is ProtocolSpec.Hysteria2 && p.protocol !is ProtocolSpec.WireGuard) {
+            err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "transport native — только у Hysteria2 и WireGuard", "$path.transport")
         }
         when (val sec = p.security) {
             is SecuritySpec.Reality -> {

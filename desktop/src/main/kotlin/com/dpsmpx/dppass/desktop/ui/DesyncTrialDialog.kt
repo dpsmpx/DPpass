@@ -132,7 +132,9 @@ class DesyncTrialDialog(
         val total = settings.variants().size * settings.attempts
         progress.text = "Попытка 0 из $total…"
         val timeout = (core.policy.healthTimeoutMillis - PROBE_MARGIN_MILLIS).toInt()
-        val checker = HealthChecker { _, _ -> withContext(Dispatchers.IO) { graph.engine.probeHealth(ir.dns, timeout) } }
+        val checker = HealthChecker { owner, _ ->
+            withContext(Dispatchers.IO) { graph.engine.probeHealth(owner, ir.dns, timeout) }
+        }
         val context = listOf<Pair<String, Any>>(
             "network" to (graph.host.network()?.type ?: NetworkType.NONE),
             "regime" to (graph.networkCheck.regime()?.restriction ?: RestrictionClass.UNKNOWN),

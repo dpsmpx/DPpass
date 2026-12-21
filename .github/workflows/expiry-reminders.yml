@@ -8,6 +8,9 @@ on:
       - 'app/src/test/kotlin/com/dpsmpx/dppass/app/SubscriptionJobOwnershipTest.kt'
       - 'subscriptions/src/main/kotlin/com/dpsmpx/dppass/subscriptions/Expiry*.kt'
       - 'subscriptions/src/test/kotlin/com/dpsmpx/dppass/subscriptions/Expiry*.kt'
+      - 'build-logic/settings.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'tools/ci/gradle-resolution-retry.sh'
       - '.github/workflows/expiry-reminders.yml'
 permissions:
   contents: read
@@ -17,10 +20,30 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - id: android-java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # Isolate the Android/JVM dependency set from partial caches of other jobs.
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            **/libs.versions.toml
+            gradle/verification-metadata.xml
+            .github/workflows/expiry-reminders.yml
+      # Reuse pinned dependencies from a successful JVM/Android cache.
+      - name: Seed empty Android Gradle cache
+        if: steps.android-java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: setup-java-Linux-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            dppass-gradle-full-seed-v1-
+            setup-java-Linux-x64-gradle-
       - name: Verify reminder and snooze ownership
         run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test --tests 'com.dpsmpx.dppass.subscriptions.Expiry*Test' :app:testDebugUnitTest --tests com.dpsmpx.dppass.app.SubscriptionJobOwnershipTest

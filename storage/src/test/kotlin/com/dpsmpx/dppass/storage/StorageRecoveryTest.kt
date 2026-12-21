@@ -249,6 +249,51 @@ class StorageRecoveryTest {
         assertFalse(provider.key().isSuccess)
     }
 
+    @Test fun changedEnvelopeDuringPlatformPreparationIsNotRemoved() {
+        seed()
+        val replacement = byteArrayOf(9, 8, 7)
+        val replacing = object : KeyWrapper by wrapper {
+            override fun prepareAfterReset() {
+                keys.write(WrappedKeyProvider.KEY, replacement)
+            }
+        }
+        val provider = WrappedKeyProvider(keys, replacing, data)
+        assertFalse(StorageReset(data, provider, clock).reset().isSuccess)
+        assertContentEquals(replacement, keys.read(WrappedKeyProvider.KEY).valueOrNull())
+        assertContentEquals(envelope, keys.read("lost/42/dek.wrapped").valueOrNull())
+        assertContentEquals(byteArrayOf(5), data.read("lost/42/activation/state").valueOrNull())
+    }
+
+    @Test fun acknowledgedEnvelopeDeletionMustActuallyRemoveIt() {
+        seed()
+        val faulty = object : BlobStore by keys {
+            override fun delete(key: String): Outcome<Unit> = Outcome.Success(Unit)
+        }
+        assertFalse(recovery(keyStore = faulty).reset().isSuccess)
+        assertContentEquals(envelope, keys.read(WrappedKeyProvider.KEY).valueOrNull())
+        assertContentEquals(envelope, keys.read("lost/42/dek.wrapped").valueOrNull())
+        assertContentEquals(byteArrayOf(6), data.read("lost/42/subscriptions/state").valueOrNull())
+    }
+
+    @Test fun failedDeletionReadbackCannotReportSuccessfulReset() {
+        seed()
+        var deleted = false
+        val faulty = object : BlobStore by keys {
+            override fun delete(key: String): Outcome<Unit> {
+                deleted = true
+                return keys.delete(key)
+            }
+
+            override fun read(key: String): Outcome<ByteArray?> =
+                if (deleted && key == WrappedKeyProvider.KEY) Outcome.failure(DiagCode.STORAGE_READ_FAILED, "test") else keys.read(key)
+        }
+        val failure = recovery(keyStore = faulty).reset().errors.single()
+        assertEquals(DiagCode.STORAGE_DATA_KEY_UNAVAILABLE, failure.code)
+        assertNull(keys.read(WrappedKeyProvider.KEY).valueOrNull())
+        assertContentEquals(envelope, keys.read("lost/42/dek.wrapped").valueOrNull())
+        assertContentEquals(byteArrayOf(5), data.read("lost/42/activation/state").valueOrNull())
+    }
+
     @Test fun incompleteArchiveNeverInvokesPlatformRecovery() {
         seed()
         var invoked = false

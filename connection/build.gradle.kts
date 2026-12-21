@@ -16,3 +16,11 @@ dependencies {
     testFixturesApi(testFixtures(project(":network")))
     testImplementation(libs.kotlinx.coroutines.test)
 }
+
+// Native fixture is a test-only input; regular host tests skip it explicitly.
+providers.environmentVariable("DPPASS_RELAY_FIXTURE_BINARY").orNull?.let { fixture ->
+    tasks.withType<Test>().configureEach {
+        inputs.file(fixture).withPropertyName("wireGuardRelayFixture")
+        environment("DPPASS_RELAY_FIXTURE_BINARY", fixture)
+    }
+}

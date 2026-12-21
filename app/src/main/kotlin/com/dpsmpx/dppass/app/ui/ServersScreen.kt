@@ -117,9 +117,12 @@ class ServersScreen(host: Host) : Screen(host) {
         val servers = context.resources.getQuantityString(R.plurals.servers_count, profiles.size, profiles.size)
         count.text = if (busy) context.getString(R.string.latency_progress, servers, measured, total) else servers
         // Выбрано устройство раздачи (D-55): выбор сервера здесь вернёт подключение к серверам.
-        val relay = host.prefs.selectedRelay?.let { id -> core?.relays?.find(id) }
-        relayNote.text = relay?.let { context.getString(R.string.servers_via_relay, it.name) }.orEmpty()
-        relayNote.visibility = if (relay != null) View.VISIBLE else View.GONE
+        val selectedRelay = host.prefs.selectedRelay
+        relayNote.text = selectedRelay?.let { id ->
+            core?.relays?.find(id)?.let { context.getString(R.string.servers_via_relay, it.name) }
+                ?: context.getString(R.string.relays_unavailable)
+        }.orEmpty()
+        relayNote.visibility = if (selectedRelay != null) View.VISIBLE else View.GONE
         scopeNote.visibility = if (profiles.isEmpty()) View.GONE else View.VISIBLE
         if (core == null || profiles.isEmpty()) return
         val connected = (status as? TunnelStatus.Connected)?.profileId
@@ -146,7 +149,8 @@ class ServersScreen(host: Host) : Screen(host) {
             list.addView(Ui.divider(context, 72))
             list.addView(
                 row(
-                    r.id, r.avatar, Avatar.stripFlag(r.name), r.summary, state(r), r.latency, r.selected, r.connected,
+                    r.id, r.avatar, Avatar.stripFlag(r.name), r.summary + "\n" + context.getString(r.udp.hintResource()),
+                    state(r), r.latency, r.selected, r.connected,
                     favorite = r.id in favorites,
                 ),
             )
@@ -209,7 +213,7 @@ class ServersScreen(host: Host) : Screen(host) {
                 ellipsize = TextUtils.TruncateAt.END
             },
         )
-        texts.addView(Ui.text(context, R.style.Text_DPpass_Caption, summary).apply { maxLines = 2 })
+        texts.addView(Ui.text(context, R.style.Text_DPpass_Caption, summary).apply { maxLines = 4 })
         val chips = Ui.row(context, 6)
         if (connected) chips.addView(Ui.chip(context, context.getString(R.string.server_connected), R.color.primary_container, R.color.on_primary_container))
         if (state != null) chips.addView(Ui.chip(context, state.first, state.second, state.third))

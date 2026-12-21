@@ -123,6 +123,23 @@ class RelayTest {
     }
 
     @Test
+    fun revokedLocalModeCannotPublishRelaySession() = runBlocking {
+        val engine = MockProxyEngine()
+        val core = DPpassCore(MockBackendCompiler(), engine, blobs, clock, "com.dpsmpx.dppass", PlatformTraits(true))
+        val device = core.relays.add(draft()).valueOrNull()!!
+        val listeners = PreparedListeners(core.localProxy.setEnabled(true).valueOrNull()!!, null, emptyList())
+        val probe = HealthChecker { _, _ ->
+            check(core.localProxy.setEnabled(false).isSuccess)
+            Outcome.Success(Unit)
+        }
+        val report = core.connectVia(device, GATEWAY, probe, null, listeners) {}
+        assertEquals(DiagCode.LOCAL_PROXY_UNAVAILABLE, assertIs<ConnectionReport.Failed>(report).reason.code)
+        assertEquals(1, engine.startedProfiles.size)
+        assertNull(engine.runningSession())
+        assertEquals(HealthState.UNKNOWN, core.health.of(device.profileId).state)
+    }
+
+    @Test
     fun connectViaUsesOnlyTheDeviceWithUsersRoutingAndKeepsActivation() = runBlocking {
         val core = DPpassCore(MockBackendCompiler(), MockProxyEngine(), blobs, clock, "com.dpsmpx.dppass", PlatformTraits(true))
         val device = core.relays.add(draft()).valueOrNull()!!

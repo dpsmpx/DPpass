@@ -3,11 +3,14 @@ package com.dpsmpx.dppass.app.paths
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Intent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
+import com.dpsmpx.dppass.app.DPpassVpnService
 import com.dpsmpx.dppass.app.DeviceLog
 import com.dpsmpx.dppass.app.device.Device
 import com.dpsmpx.dppass.app.device.expect
@@ -18,6 +21,8 @@ import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.subscriptions.FetchedPayload
 import com.dpsmpx.dppass.subscriptions.SubscriptionFetcher
 import kotlinx.coroutines.runBlocking
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 
@@ -129,6 +134,20 @@ class Act : AutoCloseable {
 
     fun clipboard(text: String) = d.main {
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", text))
+    }
+
+    /** Запись режима на IO может завершиться раньше отправки START на главном потоке (D-95). */
+    fun awaitTunnelStart(): Intent {
+        val app = RuntimeEnvironment.getApplication()
+        var first: Intent? = null
+        d.waitUntil("запрос запуска сервиса туннеля") {
+            first = shadowOf(app).nextStartedService
+            first != null
+        }
+        val intent = checkNotNull(first)
+        expect(intent.component == ComponentName(app, DPpassVpnService::class.java)) { "запрошен другой сервис" }
+        expect(intent.action == "com.dpsmpx.dppass.action.START") { "первая команда сервису не START" }
+        return intent
     }
 
     fun toast(): String? = d.main { ShadowToast.getTextOfLatestToast() }

@@ -37,6 +37,12 @@ func udpDNS(t *testing.T, reply func(q []byte) []byte) int {
 	if err != nil {
 		t.Fatal(err)
 	}
+	serveProbeUDP(t, pc, reply)
+	return pc.LocalAddr().(*net.UDPAddr).Port
+}
+
+func serveProbeUDP(t *testing.T, pc net.PacketConn, reply func([]byte) []byte) {
+	t.Helper()
 	t.Cleanup(func() { _ = pc.Close() })
 	go func() {
 		buf := make([]byte, 2048)
@@ -50,15 +56,25 @@ func udpDNS(t *testing.T, reply func(q []byte) []byte) int {
 			}
 		}
 	}()
-	return pc.LocalAddr().(*net.UDPAddr).Port
 }
 
 func tcpDNS(t *testing.T) int {
+	t.Helper()
+	return tcpDNSReply(t, answerTo)
+}
+
+func tcpDNSReply(t *testing.T, reply func([]byte) []byte) int {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	serveProbeTCP(t, l, reply)
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func serveProbeTCP(t *testing.T, l net.Listener, reply func([]byte) []byte) {
+	t.Helper()
 	t.Cleanup(func() { _ = l.Close() })
 	go func() {
 		for {
@@ -68,6 +84,7 @@ func tcpDNS(t *testing.T) int {
 			}
 			go func() {
 				defer c.Close()
+				c.SetDeadline(time.Now().Add(5 * time.Second))
 				var n uint16
 				if binary.Read(c, binary.BigEndian, &n) != nil {
 					return
@@ -76,16 +93,20 @@ func tcpDNS(t *testing.T) int {
 				if _, err := io.ReadFull(c, q); err != nil {
 					return
 				}
-				a := answerTo(q)
+				a := reply(q)
 				_, _ = c.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(a))), a...))
 			}()
 		}
 	}()
-	return l.Addr().(*net.TCPAddr).Port
 }
 
 // doh — сервер DoH на loopback с самоподписанным сертификатом; корни — его.
 func doh(t *testing.T, status int) (string, *x509.CertPool) {
+	t.Helper()
+	return dohReply(t, status, answerTo)
+}
+
+func dohReply(t *testing.T, status int, reply func([]byte) []byte) (string, *x509.CertPool) {
 	t.Helper()
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q, _ := io.ReadAll(r.Body)
@@ -98,7 +119,7 @@ func doh(t *testing.T, status int) (string, *x509.CertPool) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/dns-message")
-		_, _ = w.Write(answerTo(q))
+		_, _ = w.Write(reply(q))
 	}))
 	t.Cleanup(s.Close)
 	roots := x509.NewCertPool()
@@ -265,4 +286,60 @@ func freeTCPPort(t *testing.T) int {
 	}
 	defer l.Close()
 	return l.Addr().(*net.TCPAddr).Port
+}
+
+// D-32 measures delivery of one DNS reply, including REFUSED or a
+// correctly encoded TC response. A partial wire message is different.
+func TestProbeDNSReplyBoundaries(t *testing.T) {
+	q, id := dnsQuery()
+	for _, tc := range []struct {
+		name         string
+		flags, rcode byte
+	}{
+		{"complete", 0, 0}, {"refused", 0, 5}, {"truncation-signalled", 2, 0},
+	} {
+		a := answerTo(q)
+		a[2] |= tc.flags
+		a[3] |= tc.rcode
+		if err := checkAnswer(a, id); err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+	otherOpcode := answerTo(q)
+	otherOpcode[2] |= 1 << 3
+	if checkAnswer(otherOpcode, id) == nil {
+		t.Error("accepted a response for a different operation")
+	}
+	// NS record with a compressed owner name and a compressed label suffix.
+	rr := []byte{0xc0, 12, 0, 2, 0, 1, 0, 0, 0, 60, 0, 5, 2, 'n', 's', 0xc0, 12}
+	for _, count := range []int{7, 9, 11} {
+		a := answerTo(q)
+		a[count] = 1
+		a = append(a, rr...)
+		if err := checkAnswer(a, id); err != nil {
+			t.Errorf("section %d: %v", count, err)
+		}
+		for _, flags := range []byte{0, 2} {
+			a[2] |= flags
+			for i := len(q); i < len(a); i++ {
+				if checkAnswer(a[:i], id) == nil {
+					t.Errorf("accepted incomplete section %d, flags %d, length %d", count, flags, i)
+					break
+				}
+			}
+		}
+	}
+}
+
+func TestProbeRejectsMissingRecordsOverDoH(t *testing.T) {
+	target, roots := dohReply(t, http.StatusOK, func(q []byte) []byte {
+		a := answerTo(q)
+		a[7] = 1 // The HTTP body ends before the advertised answer.
+		return a
+	})
+	withRoots(t, roots)
+	startProxy(t)
+	if r := ProbeDNS(target, 3*time.Second); r.Outcome != ProbeBadAnswer || r.Received == 0 {
+		t.Fatalf("incomplete DNS message over HTTPS: %v", r)
+	}
 }

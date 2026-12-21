@@ -43,18 +43,25 @@ import sys
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(PROJ, "tools", "xray"))
 import goenv  # noqa: E402
+import notice_checks  # noqa: E402
+import notice_sources  # noqa: E402
 
 MATRIX = os.path.join(PROJ, "docs", "legal", "THIRD_PARTY_MATRIX.md")
 TOOL = os.path.join(PROJ, "tools", "xray")
 DEFAULT_OUT = os.path.join(PROJ, "build", "legal")
 SET_DIR = "notices"
 FILE = "NOTICES.txt"
-LICENSE_NAMES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "LICENCE", "COPYING", "LICENSE-APACHE")
 XRAY_SOURCE = "https://github.com/XTLS/Xray-core/tree/v{version}"
+MPL_SOURCE = {
+    "github.com/xtls/reality": "https://github.com/XTLS/REALITY/tree/{revision}",
+    "layeh.com/gopher-luar": "https://github.com/layeh/gopher-luar/tree/{version}",
+    "github.com/juju/ratelimit": "https://github.com/juju/ratelimit/tree/{version}",
+}
 # NOTICE библиотек Apache-2.0 (§4(d) лицензии): строки об авторских правах из
 # NOTICE проекта на теге той версии, что в каталоге (docs/PROVENANCE.md).
 # Версия сменилась — NOTICE сверяется заново, иначе уведомления не собираются.
 MAVEN_NOTICES = {
+    "org.yaml:snakeyaml": ("2.6", ("Copyright (c) 2008, SnakeYAML",)),
     "com.google.zxing:core": ("3.5.4", (
         "NOTICE ZXing (github.com/zxing/zxing, тег zxing-3.5.4):",
         "Barcode4J — Copyright 2002-2010 Jeremias Märki, Copyright 2005-2006 Dietmar Bürkle;",
@@ -130,12 +137,10 @@ def module_dir(module, version, env):
 
 
 def license_text(directory):
-    for n in LICENSE_NAMES:
-        p = os.path.join(directory, n)
-        if os.path.isfile(p):
-            with open(p, encoding="utf-8", errors="replace") as f:
-                return f.read().strip() + "\n"
-    return None
+    try:
+        return notice_sources.bundle(directory)
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"✗ notices: {directory}: {e}") from e
 
 
 def only_jars(items, jars):
@@ -149,6 +154,19 @@ def only_jars(items, jars):
     if stray:
         raise SystemExit(f"✗ notices: jar без строки в матрице лицензий (§1.1): {', '.join(stray)}")
     return [i for i in items if i[0] != "maven" or any(j.startswith(artifact(i[1]) + "-") for j in jars)]
+
+
+def expected_markers(items):
+    """Fixed attribution and source references required by the license register."""
+    markers = ["IP Geolocation by DB-IP", "CC BY 4.0"]
+    for kind, name, version, _ in items:
+        if kind == "maven" and name in MAVEN_NOTICES:
+            markers.extend(MAVEN_NOTICES[name][1])
+        elif kind == "xray":
+            markers.append(XRAY_SOURCE.format(version=version))
+        elif kind == "go" and name in MPL_SOURCE:
+            markers.append(MPL_SOURCE[name].format(version=version, revision=version.rsplit("-", 1)[-1]))
+    return markers
 
 
 def build(out_dir, jars=None):
@@ -177,14 +195,19 @@ def build(out_dir, jars=None):
         if kind == "xray":
             # Версия модуля ядра — из §1.7 (псевдоверсия для тега).
             mod_version = next(v for k, n, v, _ in items if k == "go" and n == module)
-        t = license_text(module_dir(module, mod_version, env))
-        if t is None:
+        bundle = license_text(module_dir(module, mod_version, env))
+        if bundle is None:
             raise SystemExit(f"✗ notices: у {module}@{mod_version} нет файла лицензии в архиве модуля")
-        if "Apache License" in t and "Version 2.0" in t and apache is None:
-            apache = t
+        primary, t = bundle
+        if "Apache License" in primary and "Version 2.0" in primary and apache is None:
+            apache = primary
         if kind == "xray":
             continue
-        entries.append((name, version, license_, number(t), None))
+        source = MPL_SOURCE.get(module)
+        note = None if source is None else "исходный код этой версии: " + source.format(
+            version=version, revision=version.rsplit("-", 1)[-1],
+        )
+        entries.append((name, version, license_, number(t), note))
     if apache is None:
         raise SystemExit("✗ notices: нет текста Apache-2.0 среди модулей Go — нечем снабдить библиотеки Kotlin")
 
@@ -200,22 +223,25 @@ def build(out_dir, jars=None):
             head.append((name, version, license_, number(apache) if "Apache-2.0" in license_ else None, note))
         elif kind == "xray":
             mod_version = next(v for k, n, v, _ in items if k == "go" and n == "github.com/xtls/xray-core")
-            t = license_text(module_dir("github.com/xtls/xray-core", mod_version, env))
-            head.append((name, version, license_, number(t), "исходный код этой версии: " + XRAY_SOURCE.format(version=version)))
+            bundle = license_text(module_dir("github.com/xtls/xray-core", mod_version, env))
+            if bundle is None:
+                raise SystemExit("✗ notices: нет лицензии Xray")
+            head.append((name, version, license_, number(bundle[1]), "исходный код этой версии: " + XRAY_SOURCE.format(version=version)))
     # Среда выполнения Go статически входит в библиотеку ядра (матрица, §1.5): её лицензия — тоже.
     goroot = subprocess.run(["go", "env", "GOROOT"], cwd=TOOL, env=env, capture_output=True, text=True).stdout.strip()
     goversion = subprocess.run(["go", "env", "GOVERSION"], cwd=TOOL, env=env, capture_output=True, text=True).stdout.strip()
     runtime_text = license_text(goroot) if goroot else None
     if runtime_text is None:
         raise SystemExit("✗ notices: нет LICENSE в GOROOT — лицензию среды выполнения Go не взять")
-    head.append(("Go (среда выполнения)", goversion, "BSD-3-Clause", number(runtime_text), None))
+    head.append(("Go (среда выполнения)", goversion, "BSD-3-Clause", number(runtime_text[1]), None))
     data = [(name, version, license_) for kind, name, version, license_ in items if kind == "data"]
 
     lines = [
         "DPpass — уведомления о сторонних компонентах",
         "",
-        "Собрано из docs/legal/THIRD_PARTY_MATRIX.md (D-43): всё, что входит в это приложение,",
-        "с лицензией и текстом лицензии. Тексты — из архивов модулей тех версий, что в сборке.",
+        "Собрано из docs/legal/THIRD_PARTY_MATRIX.md (D-43): реестр компонентов и лицензий.",
+        "Тексты Go — корневые LICENSE, NOTICE, COPYING, COPYRIGHT и PATENTS закреплённых модулей.",
+        "Реестр консервативный; точный состав и вложенные лицензии требуют отдельной проверки.",
         "",
         "== Приложение и ядро ==",
         "",
@@ -235,11 +261,15 @@ def build(out_dir, jars=None):
     ]
     for n, t in sorted(texts.values()):
         lines += [f"--- [{n}] ---", t]
+    rendered = "\n".join(lines)
+    problems = notice_checks.check_catalog(rendered, items, expected_markers(items))
+    if problems:
+        raise SystemExit("✗ notices: " + "; ".join(problems))
     target = os.path.join(out_dir, SET_DIR)
     os.makedirs(target, exist_ok=True)
     path = os.path.join(target, FILE)
     with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
+        f.write(rendered)
     print(f"✓ уведомления: {len(head) + len(entries)} компонентов, {len(data)} источника геоданных, {len(texts)} текстов лицензий — {os.path.relpath(path, PROJ)}")
 
 

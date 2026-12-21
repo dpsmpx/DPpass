@@ -155,18 +155,33 @@ with other steps in a single script.
 
 ### Opt-in neural training
 
-The **Train neural model from completed script** action trains the
-*existing* locally installed STRATEGY MLP, not a synthetic UI counter.
+The **Train neural model from completed script** action uses the local
+STRATEGY model. Automatic initialization requires a confirmed absent
+file. A damaged or unreadable file requires separate recovery.
 
+- The five-minute eligibility window starts before DNS preparation.
+  The editor source must still compile to the executed plan. A changed
+  tunnel revision, network handle, native generation, clock rollback or
+  expired window permanently retires the captured evidence. A new run
+  is required even if the previous network returns. The report remains
+  available for review.
 - The user must have executed a complete generic DPTS/1 script with
   `learn observe`, with the same current network and no partial
   execution, and must explicitly press Train once.
 - A stable training pair must be on the exact HTTPS
-  `www.youtube.com` fixed public homepage, HTTP/1.1, with
+  `www.youtube.com` fixed public homepage, HTTP/1.1 or HTTP/2, with
   independently certificate-verified HTTP 200–299 and at least
   128 bounded response bytes, **3/3 attempts on each of two public IP
   indices** for one implemented TCP candidate. Baseline `plain` must
-  have no such content-verified response on either IP in its own 3/3.
+  time out after ClientHello without a reply in all three attempts per
+  IP. Repeats must use the same HTTP protocol and matching timeouts.
+  A control timeout must last at least the declared timeout and less
+  than the five-minute lifetime of the prepared DNS set. Native timing
+  includes setup and scheduling. A successful candidate must finish
+  within the declared timeout. Inconsistent timing excludes the pair
+  from training and increments `elapsed_invalid_pairs` in the report.
+  The candidate must have one applied action with zero skips, and the
+  control must have neither applied nor skipped actions.
   Both candidate and baseline must have an exactly matching, complete,
   unique step per attempt; duplicated/missing/misaligned observations
   invalidate learning.
@@ -219,6 +234,8 @@ A matrix that stops after DNS preparation retains only the previously admitted r
 The fixed local HTTP and TLS suites also retain partial reports, with explicit interruption reason, executed/planned count and missing count. They use one executor and one verifier, with no training eligibility in either complete or partial reports. Both suites use a bounded 5-second-per-case execution budget plus 5 seconds total overhead, never resolve external hosts, and do not copy stale-session results. The HTTP/TLS case lists and native endpoints are unchanged.
 
 `host example.com`, `learn off`, `suite local_acceptance` runs twelve distinct local HTTP/TLS checks in one report: four HTTP cases (including composed Host), four TLS 1.2 and four TLS 1.3 cases (including the three-record chain). Each group has one plain control. The compiler and local runner declare 60 seconds of socket budget, with five seconds of scheduling margin in the runner. Per-group counts and overall ACCEPTANCE: PASS require complete successful results; missing, extra, interrupted or failed checks are NOT_VERIFIED. This is loopback integrity only, not physical network acceptance.
+
+Android and the offline verifier check the elapsed times of sequential local probes. Each probe must start before the declared budget expires. The final probe must finish before the end of the additional five-second margin. The sum of reported probe times gives a lower bound on wall time. Android also checks the monotonic clock to include scheduling and JNI overhead. When supplying both a text report and a CSV, use the same run. The two sets of case durations must agree. Agreement alone cannot authenticate an archive.
 
 Local HTTP/TLS acceptance reports include a BUILD line with the installed base APK SHA-256, split count, APK-contained ARM64 JNI SHA-256 (if unique), and version. Compare `base_apk_sha256` with `apk_sha256` and `apk_arm64_jni_sha256` with `jni_sha256` in NATIVE_CANDIDATE.txt for a single-APK installation. A split installation is explicitly labelled and its base digest is not a digest of the complete split set. Missing/ambiguous artifacts report unavailable, not a fabricated match. Hashing is streamed, cancellable between chunks and performed off the UI thread before starting the local probe budget. No paths or device identifiers are exported. A local PASS still verifies only the local fixtures; build identity and physical network acceptance are separate.
 
@@ -370,6 +387,24 @@ python3 tools/device/summarize_media_field.py report media-field.json \
 The report keeps the operator observations and archived transport results in
 separate sections. Paired counts use only decisive results in a confirmed
 context. A pair involving Zapret2 also requires a known QUIC to TCP setting.
+
+### Compare Android network modes
+
+Open **Compare network modes** from the DPTS screen while DPpass is
+disconnected. The run temporarily starts VpnService AUTO, optionally ROOT
+Socket AUTO, and a configured subscription VPN. It starts with the direct
+route and keeps the selected connection method. Tests require the same
+physical network and the expected Android route for the app UID. Each
+mode must stop cleanly before the next one starts.
+
+The report identifies DNS, TCP, TLS, HTTP and content outcomes for fixed
+Google Search and YouTube requests. A response without recognizable search
+results, feed entries or comment evidence remains inconclusive. A separate
+test of the embedded YouTube player records startup, 30 seconds of playback
+and seeking. The player runs muted on fixed public content. Results apply to
+the Android app route and this web player. They do not assess signed-in
+content, the native YouTube app or QUIC. The completed report is copied to
+the clipboard and remains visible on screen.
 The transport section reports the planned denominator even for an interrupted
 matrix. The tool uses local files. A valid partial report exits with status 0;
 invalid input exits with status 2. Verify the installed candidate separately

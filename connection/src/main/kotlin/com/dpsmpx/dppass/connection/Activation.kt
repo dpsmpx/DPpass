@@ -3,26 +3,18 @@ package com.dpsmpx.dppass.connection
 import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.config.ConfigLoader
 import com.dpsmpx.dppass.config.ConfigWriter
-import com.dpsmpx.dppass.core.Checksums
 import com.dpsmpx.dppass.core.Clock
-import com.dpsmpx.dppass.core.Json
-import com.dpsmpx.dppass.core.JsonArray
-import com.dpsmpx.dppass.core.JsonNumber
-import com.dpsmpx.dppass.core.JsonObject
-import com.dpsmpx.dppass.core.JsonParseException
-import com.dpsmpx.dppass.core.JsonString
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Logger
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.diagnostics.map
+import com.dpsmpx.dppass.engine.BackendBinding
 import com.dpsmpx.dppass.engine.BackendCompiler
-import com.dpsmpx.dppass.engine.CapabilityChecker
 import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.ProxyEngine
-import com.dpsmpx.dppass.storage.BlobStore
-import com.dpsmpx.dppass.storage.Quarantine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -70,7 +62,12 @@ sealed interface ActivationResult {
     val record: ActivationRecord
     val diagnostics: List<Diagnostic>
 
-    data class Activated(override val record: ActivationRecord, override val diagnostics: List<Diagnostic>) : ActivationResult
+    data class Activated(
+        override val record: ActivationRecord,
+        override val diagnostics: List<Diagnostic>,
+        /** D-205. При отказе отката подтверждена новая активация со старой книгой. */
+        val subscriptionPending: Boolean = false,
+    ) : ActivationResult
 
     /** Отвергнуто; действующая конфигурация не тронута. */
     data class Rejected(override val record: ActivationRecord, override val diagnostics: List<Diagnostic>) : ActivationResult
@@ -97,6 +94,7 @@ class ActivationService(
     performanceLog: Logger? = null,
     monotonic: Clock = Clock.MONOTONIC,
 ) {
+    private val backend = BackendBinding(compiler, engine)
     private val timing = ActivationTiming(performanceLog, monotonic)
     private val mutations = Mutex()
 
@@ -163,31 +161,89 @@ class ActivationService(
         expectedState: ActivationState? = null,
         relatedCommit: (() -> Outcome<Unit>)? = null,
         relatedBookBytes: ByteArray? = null,
+        allowPartial: Boolean = false,
     ): ActivationResult {
         val started = timing.now()
         val result = mutations.withLock {
             timing.record(ActivationTiming.Phase.WAIT_LOCK, started)
-            if (expectedState != null && state !== expectedState) {
-                // A background refresh must not replace a newer activation.
-                val reason = Diagnostic.error(
-                    DiagCode.ACTIVATION_REJECTED,
-                    "активная конфигурация изменилась во время фонового обновления; результат не применён",
-                )
-                return@withLock ActivationResult.Rejected(
-                    ActivationRecord(
-                        state.nextRevision, clock.nowMillis(), source, sourceChecksum, null,
-                        profileId?.value, ActivationStatus.REJECTED, ActivationStep.COMMIT, reason.message,
-                    ),
-                    listOf(reason),
-                )
-            }
-            activateLocked(ir, source, sourceChecksum, profileId, withTun, preCheck, relatedCommit, relatedBookBytes)
+            activateLocked(
+                ir, source, sourceChecksum, profileId, withTun, preCheck, relatedCommit, relatedBookBytes,
+                allowPartial = allowPartial, expectedState = expectedState,
+            )
         }
         timing.record(
             ActivationTiming.Phase.TOTAL, started,
             if (result is ActivationResult.Activated) ActivationTiming.Outcome.ACTIVATED else ActivationTiming.Outcome.REJECTED,
         )
         return result
+    }
+
+    /**
+     * Archive activation is intentionally more restrictive than normal
+     * activation: only an empty persisted state, no rejection history,
+     * no health/network check, no partial-success compensation.
+     * Caller holds the subscription mutations lock.
+     */
+    internal suspend fun restorePortable(
+        ir: ConfigIr,
+        source: String,
+        profileId: ProfileId?,
+        bookBytes: ByteArray,
+        relatedCommit: () -> Outcome<Unit>,
+    ): Outcome<ActivationRecord> = mutations.withLock {
+        val existing = store.loadForPortable()
+        if (existing is Outcome.Failure) return@withLock existing
+        if (existing.diagnostics.isNotEmpty() || existing.valueOrNull() != ActivationState.EMPTY ||
+            state != ActivationState.EMPTY
+        ) {
+            return@withLock Outcome.failure(DiagCode.ACTIVATION_REJECTED, "восстановление профилей требует пустой истории активации")
+        }
+        restored = true
+        unreadable = null
+        when (
+            val result = activateLocked(
+                ir, source, ActivationStore.checksumOf(ir), profileId,
+                relatedCommit = relatedCommit, relatedBytes = bookBytes,
+                portableRestore = true,
+            )
+        ) {
+            is ActivationResult.Activated -> Outcome.Success(result.record, result.diagnostics)
+            is ActivationResult.Rejected -> Outcome.Failure(result.diagnostics)
+        }
+    }
+
+    /** D-214. Под тем же замком решаем, нужна ли активация вместе с настройками. */
+    internal suspend fun changePolicy(
+        next: UserPolicy,
+        settings: PolicyStore,
+        build: (ConfigIr) -> Outcome<ConfigIr>,
+    ): Outcome<ActivationResult?> = mutations.withLock {
+        val readable = ensureReadable()
+        if (readable is Outcome.Failure) return@withLock readable
+        val config = state.activeConfig
+        val record = state.active
+        if (config == null || record == null || config.profiles.isEmpty()) {
+            return@withLock settings.save(next).map { null }
+        }
+        val ir = when (val built = build(config)) {
+            is Outcome.Failure -> return@withLock built
+            is Outcome.Success -> built.value
+        }
+        val bytes = settings.encode(next)
+        val result = try {
+            activateLocked(
+                ir, record.source, record.sourceChecksum,
+                relatedCommit = { settings.saveRelated(bytes) }, relatedBytes = bytes,
+                target = ActivationUndo.Target.POLICY,
+            )
+        } finally {
+            bytes.fill(0)
+        }
+        if (result is ActivationResult.Rejected && result.record.failedStep == ActivationStep.COMMIT) {
+            Outcome.Failure(result.diagnostics)
+        } else {
+            Outcome.Success(result, readable.diagnostics)
+        }
     }
 
     private suspend fun activateLocked(
@@ -198,9 +254,24 @@ class ActivationService(
         withTun: Boolean = true,
         preCheck: PreActivationCheck? = null,
         relatedCommit: (() -> Outcome<Unit>)? = null,
-        relatedBookBytes: ByteArray? = null,
+        relatedBytes: ByteArray? = null,
+        target: ActivationUndo.Target = ActivationUndo.Target.BOOK,
+        portableRestore: Boolean = false,
+        allowPartial: Boolean = false,
+        expectedState: ActivationState? = null,
     ): ActivationResult {
         val pid = profileId ?: ir.profiles.firstOrNull()?.id
+        fun stale(notes: List<Diagnostic>): ActivationResult.Rejected {
+            val reason = Diagnostic.error(DiagCode.ACTIVATION_REJECTED, "активная конфигурация изменилась во время обновления; результат не применён")
+            return ActivationResult.Rejected(
+                ActivationRecord(
+                    state.nextRevision, clock.nowMillis(), source, sourceChecksum, null,
+                    profileId?.value, ActivationStatus.REJECTED, ActivationStep.COMMIT, reason.message,
+                ),
+                notes + reason,
+            )
+        }
+        if (expectedState != null && state !== expectedState) return stale(emptyList())
         val readable = timing.measure(ActivationTiming.Phase.READ_STATE) { ensureReadable() }
         if (readable is Outcome.Failure) {
             val record = ActivationRecord(
@@ -209,6 +280,8 @@ class ActivationService(
             )
             return ActivationResult.Rejected(record, listOf(unreadableRejection("не активировано", readable.diagnostics)))
         }
+        // D-213. Восстановление журнала может изменить состояние даже под замком.
+        if (expectedState != null && state !== expectedState) return stale(readable.diagnostics)
         val restoreNotes = readable.diagnostics
         val revision = state.nextRevision
         fun reject(step: ActivationStep, diags: List<Diagnostic>, compiled: String? = null): ActivationResult.Rejected {
@@ -219,10 +292,19 @@ class ActivationService(
             )
             val top = Diagnostic.error(DiagCode.ACTIVATION_REJECTED, "конфигурация не активирована на шаге $step; действующая сохранена")
                 .copy(causes = diags.filter { it.isError })
-            timing.measure(ActivationTiming.Phase.REJECTION_HISTORY) {
+            val notes = listOf(top) + restoreNotes + diags.filter { !it.isError }
+            if (portableRestore) return ActivationResult.Rejected(record, notes)
+            val history = timing.measure(ActivationTiming.Phase.REJECTION_HISTORY) {
                 commit(state.copy(history = trim(state.history + record), nextRevision = revision + 1))
             }
-            return ActivationResult.Rejected(record, listOf(top) + restoreNotes + diags.filter { !it.isError })
+            val saved = when (history) {
+                is Outcome.Success -> history.diagnostics
+                is Outcome.Failure -> listOf(
+                    Diagnostic.warning(DiagCode.STORAGE_WRITE_FAILED, "запись отказа в историю не подтверждена")
+                        .copy(causes = history.diagnostics),
+                )
+            }
+            return ActivationResult.Rejected(record, notes + saved)
         }
 
         if (pid == null) return reject(ActivationStep.CAPABILITY, listOf(Diagnostic.error(DiagCode.PROFILES_EMPTY, "нет ни одного профиля")))
@@ -234,13 +316,13 @@ class ActivationService(
         }
         if (loadable is Outcome.Failure) return reject(ActivationStep.VALIDATION, loadable.diagnostics)
         val plan = CompilePlan(pid, withTun)
-        val caps = timing.measure(ActivationTiming.Phase.CAPABILITY) { CapabilityChecker.check(ir, compiler.capabilities, plan) }
+        val caps = timing.measure(ActivationTiming.Phase.CAPABILITY) { backend.check(ir, plan) }
         if (caps.any { it.isError }) return reject(ActivationStep.CAPABILITY, caps)
-        val compiled = when (val c = timing.measure(ActivationTiming.Phase.COMPILE) { compiler.compile(ir, plan) }) {
+        val compiled = when (val c = timing.measure(ActivationTiming.Phase.COMPILE) { backend.compile(ir, plan) }) {
             is Outcome.Failure -> return reject(ActivationStep.COMPILE, c.diagnostics)
             is Outcome.Success -> c
         }
-        val v = timing.measure(ActivationTiming.Phase.BACKEND_VALIDATION) { engine.validate(compiled.value) }
+        val v = timing.measure(ActivationTiming.Phase.BACKEND_VALIDATION) { backend.validate(compiled.value) }
         if (v is Outcome.Failure) return reject(ActivationStep.BACKEND_VALIDATION, v.diagnostics, compiled.value.checksum)
         // Находки проверки ядром (например, неполная проверка при работающем ядре, D-25) — не теряются.
         val notes = caps + compiled.diagnostics + v.diagnostics
@@ -261,12 +343,17 @@ class ActivationService(
             history = trim(state.history + listOfNotNull(superseded) + record),
             nextRevision = revision + 1,
         )
-        val saved = timing.measure(ActivationTiming.Phase.COMMIT) { commitWithRelated(next, relatedCommit, relatedBookBytes) }
+        val saved = timing.measure(ActivationTiming.Phase.COMMIT) {
+            commitWithRelated(next, relatedCommit, relatedBytes, target, strict = !allowPartial)
+        }
         if (saved is Outcome.Failure) {
             // Не удалось сохранить — значит, не активировано: состояние в памяти не меняется.
             return ActivationResult.Rejected(record.copy(status = ActivationStatus.REJECTED, failedStep = ActivationStep.COMMIT), saved.diagnostics)
         }
-        return ActivationResult.Activated(record, restoreNotes + notes + saved.diagnostics)
+        return ActivationResult.Activated(
+            record, restoreNotes + notes + saved.diagnostics,
+            subscriptionPending = saved.valueOrNull() == ActivationUndo.PairState.ACTIVATION_ONLY,
+        )
     }
 
     /**
@@ -300,235 +387,42 @@ class ActivationService(
             is Outcome.Failure -> s
             is Outcome.Success -> Outcome.Success(
                 restored,
-                listOf(Diagnostic.warning(DiagCode.ROLLED_BACK_TO_LAST_KNOWN_GOOD, "возврат к ревизии ${prev.revision}: ${reason.code}")),
+                listOf(Diagnostic.warning(DiagCode.ROLLED_BACK_TO_LAST_KNOWN_GOOD, "возврат к ревизии ${prev.revision}: ${reason.code}")) +
+                    readable.diagnostics + s.diagnostics,
             )
         }
     }
 
     /**
-     * Under the activation mutex: do not publish the new state until the
-     * related write succeeds. On an ordinary write failure restore the exact
-     * prior persisted state (including an empty state and rollback target).
-     * This is compensation, not a crash-atomic multi-key transaction.
+     * Под замком активации сохраняем журнал и обе записи. При отказе записи
+     * второй записи сверяем пару до отката. Публикация одной подтверждённой
+     * активации допустима только при обычном обновлении (D-205, D-212).
      */
-    private fun commitWithRelated(next: ActivationState, related: (() -> Outcome<Unit>)?, bookBytes: ByteArray?): Outcome<Unit> {
-        if (related == null) return commit(next)
-        if (bookBytes == null) return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "нет снимка связанной записи")
-        val prepared = store.prepareRelated(next, bookBytes)
-        if (prepared is Outcome.Failure) return prepared
-        val written = store.saveRelated(next)
-        if (written is Outcome.Failure) {
-            store.recoverRelated()
-            return written
-        }
-        val saved = try {
-            related()
-        } catch (_: Exception) {
-            Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "связанная запись не сохранена")
-        }
-        if (saved is Outcome.Success) {
-            state = next
-            val cleaned = store.finishRelated()
-            return if (cleaned is Outcome.Success) {
-                saved
-            } else {
-                Outcome.Success(
-                    Unit,
-                    saved.diagnostics + Diagnostic.warning(
-                        DiagCode.STORAGE_WRITE_FAILED, "записи сохранены; журнал требует восстановления при перезапуске",
-                    ).copy(causes = cleaned.diagnostics),
-                )
-            }
-        }
-        val restored = store.recoverRelated()
-        if (restored is Outcome.Success) return saved
-        // Both writes failed: the first activation is still on disk.
-        // Report the actual active configuration, never pretend it was restored.
-        state = next
-        return Outcome.Success(
-            Unit,
-            listOf(
-                Diagnostic.warning(
-                    DiagCode.STORAGE_WRITE_FAILED, "конфигурация сохранена, но связанная запись и восстановление прежней конфигурации не удались",
-                ).copy(causes = saved.diagnostics + restored.diagnostics),
-            ),
-        )
+    private fun commitWithRelated(
+        next: ActivationState,
+        related: (() -> Outcome<Unit>)?,
+        relatedBytes: ByteArray?,
+        target: ActivationUndo.Target,
+        strict: Boolean,
+    ): Outcome<ActivationUndo.PairState> {
+        if (related == null) return commit(next).map { ActivationUndo.PairState.NEW }
+        if (relatedBytes == null) return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "нет снимка связанной записи")
+        return publish(next, store.commitRelated(next, relatedBytes, related, target, strict))
     }
 
     private fun trim(h: List<ActivationRecord>): List<ActivationRecord> = h.takeLast(historyLimit)
 
-    private fun commit(next: ActivationState): Outcome<Unit> {
-        val r = store.save(next)
-        if (r is Outcome.Success) state = next
-        return r
-    }
-}
+    private fun commit(next: ActivationState): Outcome<Unit> = publish(next, store.save(next))
 
-/**
- * Хранение состояния активации одной записью (атомарность — от
- * [BlobStore]). Конфигурации внутри — документом DPpass с секретами:
- * на Android хранилище шифрованное (D-19).
- */
-class ActivationStore(private val blobs: BlobStore, private val quarantine: Quarantine) {
-    private val journal = SubscriptionCommitJournal(blobs)
-
-    fun save(s: ActivationState): Outcome<Unit> {
-        val ready = journal.requireClear()
-        if (ready is Outcome.Failure) return ready
-        return saveRelated(s)
-    }
-
-    internal fun prepareRelated(s: ActivationState, bookBytes: ByteArray): Outcome<Unit> =
-        journal.prepare(encode(s), bookBytes)
-
-    internal fun saveRelated(s: ActivationState): Outcome<Unit> = blobs.write(KEY, encode(s))
-
-    internal fun recoverRelated(): Outcome<Unit> = journal.recover()
-
-    internal fun finishRelated(): Outcome<Unit> = journal.finish()
-
-    private fun encode(s: ActivationState): ByteArray {
-        val doc = Json.obj(
-            "format" to Json.str("dppass.activation"),
-            "format_version" to Json.num(1),
-            "next_revision" to Json.num(s.nextRevision),
-            "active" to s.active?.let(::record),
-            "active_config" to s.activeConfig?.let { ConfigWriter.toJson(it, ConfigWriter.Mode.FULL) },
-            "previous" to s.previous?.let(::record),
-            "previous_config" to s.previousConfig?.let { ConfigWriter.toJson(it, ConfigWriter.Mode.FULL) },
-            "history" to Json.arr(s.history.map(::record)),
-        )
-        return Json.write(doc, pretty = false).toByteArray(Charsets.UTF_8)
-    }
-
-    fun load(): Outcome<ActivationState> {
-        val recovered = journal.recover()
-        if (recovered is Outcome.Failure) return recovered
-        val bytes = when (val r = blobs.read(KEY)) {
-            is Outcome.Failure -> return r
-            is Outcome.Success -> r.value ?: return Outcome.Success(ActivationState.EMPTY, recovered.diagnostics)
-        }
-        val parsed = parse(String(bytes, Charsets.UTF_8))
-        if (parsed is Outcome.Failure) {
-            val reason = parsed.errors.first()
-            // Начать с пустого можно, только когда исходник сохранён (D-06); не сохранился — читать нечего и писать нельзя.
-            val kept = quarantine.keep("activation", bytes, reason)
-            if (kept is Outcome.Failure) {
-                return Outcome.Failure(
-                    listOf(
-                        Diagnostic.error(DiagCode.STORAGE_CORRUPTED, "состояние активации не прочитано и не сохранено в карантин")
-                            .copy(causes = parsed.diagnostics + kept.diagnostics),
-                    ),
-                )
-            }
-            return Outcome.Success(
-                ActivationState.EMPTY,
-                listOf(
-                    Diagnostic.warning(DiagCode.STORAGE_CORRUPTED, "состояние активации не прочитано; исходник сохранён в карантин, начато с пустого")
-                        .copy(causes = parsed.diagnostics),
-                ),
-            )
-        }
-        return Outcome.Success(parsed.valueOrNull()!!, recovered.diagnostics + parsed.diagnostics)
-    }
-
-    private fun parse(text: String): Outcome<ActivationState> {
-        val root = try {
-            Json.parse(text) as? JsonObject
-        } catch (e: JsonParseException) {
-            null
-        } ?: return Outcome.failure(DiagCode.STORAGE_CORRUPTED, "не JSON-объект")
-        if ((root["format"] as? JsonString)?.value != "dppass.activation" || (root["format_version"] as? JsonNumber)?.toIntOrNull() != 1) {
-            return Outcome.failure(DiagCode.FORMAT_VERSION_UNSUPPORTED, "неизвестный формат состояния активации")
-        }
-        fun config(key: String): Outcome<ConfigIr?> {
-            val c = root[key] as? JsonObject ?: return Outcome.Success(null)
-            return when (val l = ConfigLoader().load(Json.write(c, pretty = false))) {
-                is Outcome.Failure -> Outcome.Failure(l.diagnostics)
-                is Outcome.Success -> Outcome.Success(l.value.ir, l.diagnostics)
+    /** D-212, D-216. Проверка могла прерваться после записи. До следующего изменения перечитываем хранилище. */
+    private fun <T> publish(next: ActivationState, result: Outcome<T>): Outcome<T> {
+        when (result) {
+            is Outcome.Success -> state = next
+            is Outcome.Failure -> {
+                unreadable = result.diagnostics
+                restored = false
             }
         }
-        val active = config("active_config")
-        if (active is Outcome.Failure) return active
-        val previous = config("previous_config")
-        if (previous is Outcome.Failure) return previous
-        // Запись об активной или предыдущей конфигурации есть, но не читается —
-        // состояние не цельное: отказ целиком (карантин, D-06), а не конфигурация
-        // без записи о ней. Отсутствие записи (null не пишется) — норма.
-        fun pinned(key: String): Outcome<ActivationRecord?> {
-            val v = root[key] ?: return Outcome.Success(null)
-            return (v as? JsonObject)?.let(::record)?.let { Outcome.Success(it) }
-                ?: Outcome.failure(DiagCode.STORAGE_CORRUPTED, "запись $key не читается", "$.$key")
-        }
-        val activeRecord = pinned("active")
-        if (activeRecord is Outcome.Failure) return activeRecord
-        val previousRecord = pinned("previous")
-        if (previousRecord is Outcome.Failure) return previousRecord
-        // История — справка: нечитаемая запись пропускается, но с находкой.
-        val found = mutableListOf<Diagnostic>()
-        val history = (root["history"] as? JsonArray)?.items.orEmpty().mapIndexedNotNull { i, item ->
-            val r = (item as? JsonObject)?.let(::record)
-            if (r == null) found += Diagnostic.warning(DiagCode.STORAGE_CORRUPTED, "запись истории активаций не читается — пропущена", "$.history[$i]")
-            r
-        }
-        // Номер ревизии не повторяется: без читаемого next_revision (или с меньшим,
-        // чем уже выданные) счёт продолжается после самой поздней записи, а не с 1.
-        val latest = listOfNotNull(activeRecord.valueOrNull(), previousRecord.valueOrNull()).plus(history).maxOfOrNull { it.revision } ?: 0
-        val stored = (root["next_revision"] as? JsonNumber)?.toLongOrNull()
-        val nextRevision = if (stored != null && stored > latest) {
-            stored
-        } else {
-            found += Diagnostic.warning(
-                DiagCode.STORAGE_CORRUPTED,
-                "next_revision ${if (stored == null) "не читается" else "не больше выданных ревизий"} — счёт продолжен с ${latest + 1}",
-                "$.next_revision",
-            )
-            latest + 1
-        }
-        return Outcome.Success(
-            ActivationState(
-                active = activeRecord.valueOrNull(),
-                activeConfig = active.valueOrNull(),
-                previous = previousRecord.valueOrNull(),
-                previousConfig = previous.valueOrNull(),
-                history = history,
-                nextRevision = nextRevision,
-            ),
-            found,
-        )
-    }
-
-    private fun record(r: ActivationRecord): JsonObject = Json.obj(
-        "revision" to Json.num(r.revision),
-        "timestamp" to Json.num(r.timestampMillis),
-        "source" to Json.str(r.source),
-        "source_checksum" to Json.str(r.sourceChecksum),
-        "compiled_checksum" to Json.str(r.compiledChecksum),
-        "profile" to Json.str(r.profileId),
-        "status" to Json.str(r.status.name),
-        "failed_step" to Json.str(r.failedStep?.name),
-        "failure" to Json.str(r.failure),
-    )
-
-    private fun record(o: JsonObject): ActivationRecord? {
-        fun s(k: String) = (o[k] as? JsonString)?.value
-        fun n(k: String) = (o[k] as? JsonNumber)?.toLongOrNull()
-        return ActivationRecord(
-            revision = n("revision") ?: return null,
-            timestampMillis = n("timestamp") ?: return null,
-            source = s("source") ?: return null,
-            sourceChecksum = s("source_checksum") ?: return null,
-            compiledChecksum = s("compiled_checksum"),
-            profileId = s("profile"),
-            status = s("status")?.let { v -> ActivationStatus.entries.firstOrNull { it.name == v } } ?: return null,
-            failedStep = s("failed_step")?.let { v -> ActivationStep.entries.firstOrNull { it.name == v } },
-            failure = s("failure"),
-        )
-    }
-
-    companion object {
-        const val KEY: String = "activation/state"
-
-        fun checksumOf(ir: ConfigIr): String = Checksums.sha256(ConfigWriter.write(ir, ConfigWriter.Mode.FULL))
+        return result
     }
 }

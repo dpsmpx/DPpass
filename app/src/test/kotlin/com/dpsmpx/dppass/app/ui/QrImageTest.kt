@@ -46,6 +46,19 @@ class QrImageTest {
     }
 
     @Test
+    fun cancellationPreservesTheInterruptAndTheNextDecodeWorks() {
+        val input = picture("sample")
+        try {
+            Thread.currentThread().interrupt()
+            assertIs<Outcome.Failure>(decode(input))
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+        assertEquals("sample", decode(input).valueOrNull())
+    }
+
+    @Test
     fun noCodeOrEmptyCodeIsNotFound() {
         val blank = Picture(IntArray(300 * 300) { WHITE }, 300, 300)
         val noise = Random(42).let { r -> Picture(IntArray(300 * 300) { if (r.nextBoolean()) BLACK else WHITE }, 300, 300) }

@@ -6,11 +6,13 @@ import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.text.InputType
 import com.dpsmpx.dppass.R
+import com.dpsmpx.dppass.app.PersonalVpnAndroidService
 import com.dpsmpx.dppass.app.TunnelState
 import com.dpsmpx.dppass.app.TunnelStatus
 import com.dpsmpx.dppass.connection.ActivationResult
 import com.dpsmpx.dppass.connection.ImportClassifier
 import com.dpsmpx.dppass.connection.ImportKind
+import com.dpsmpx.dppass.connection.PersonalVpnBundleText
 import com.dpsmpx.dppass.connection.RelayLink
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
@@ -66,12 +68,30 @@ internal object ImportFlow {
     /** Распознать и спросить. */
     fun handle(host: Host, text: String) {
         val c = host.activity
-        if (host.graph == null) {
+        val graph = host.graph
+        if (graph == null) {
             host.toast(c.getString(R.string.not_ready))
             return
         }
+        // Camera, image, clipboard and share use the same path. Never
+        // submit a personal VPN envelope to the subscription classifier.
+        if (PersonalVpnBundleText.candidate(text)) {
+            val wire = text.trim()
+            val role = PersonalVpnBundleText.role(wire)
+            if (role == null || !PersonalVpnAndroidService.enabled(c) ||
+                TunnelState.status.value != TunnelStatus.Idle
+            ) {
+                host.toast(c.getString(R.string.personal_vpn_bundle_failed))
+                return
+            }
+            when (role) {
+                PersonalVpnBundleText.Role.CLIENT -> host.push(PersonalVpnClientScreen(host, wire))
+                PersonalVpnBundleText.Role.SERVER -> host.push(PersonalVpnScreen(host, wire))
+            }
+            return
+        }
         host.scope.launch {
-            when (val kind = withContext(Dispatchers.Default) { ImportClassifier.classify(text) }) {
+            when (val kind = withContext(Dispatchers.Default) { ImportClassifier.classify(text, graph.core.profileFilter()) }) {
                 ImportKind.Empty -> host.toast(c.getString(R.string.clipboard_empty))
                 ImportKind.OwnDocument -> confirmDocument(host, text)
                 is ImportKind.SubscriptionUrl -> addSubscription(host, kind.url)
@@ -204,6 +224,14 @@ internal object ImportFlow {
 
     private fun confirmLinks(host: Host, text: String, kind: ImportKind.Links) {
         val c = host.activity
+        val counts = kind.counts
+        val checked = c.getString(
+            R.string.import_links_checked, counts.eligible, counts.invalid, counts.duplicates, counts.overLimit, counts.unsupported,
+        )
+        if (kind.usable > 0 && counts.eligible == 0) {
+            host.problem(c.getString(R.string.import_no_usable), Diagnostic.error(DiagCode.SUBSCRIPTION_NO_USABLE_SERVERS, checked))
+            return
+        }
         if (kind.usable == 0) {
             val first = kind.problems.firstOrNull()
                 ?: Diagnostic.error(DiagCode.SUBSCRIPTION_NO_USABLE_SERVERS, c.getString(R.string.import_no_usable))
@@ -213,13 +241,30 @@ internal object ImportFlow {
         val name = Ui.field(c, R.string.subs_name_hint).apply { setText(R.string.own_servers_default_name) }
         lateinit var sheet: Dialog
         val body = Ui.column(c, 12).apply {
-            addView(Ui.text(c, R.style.Text_DPpass_Body, c.resources.getQuantityString(R.plurals.import_links_summary, kind.total, kind.usable, kind.total)))
-            if (kind.usable < kind.total) {
+            val summary = if (kind.truncated) {
+                c.getString(R.string.import_links_limited_summary, kind.usable, kind.total)
+            } else {
+                c.resources.getQuantityString(R.plurals.import_links_summary, kind.total, kind.usable, kind.total)
+            }
+            addView(Ui.text(c, R.style.Text_DPpass_Body, summary))
+            if (kind.usable != counts.eligible) addView(Ui.text(c, R.style.Text_DPpass_Secondary, checked))
+            if (kind.skipped > 0) {
+                addView(Ui.text(c, R.style.Text_DPpass_Caption, c.getString(R.string.import_links_skipped_count, kind.skipped)))
+            }
+            if (kind.truncated) {
+                addView(Ui.text(c, R.style.Text_DPpass_Caption, c.getString(R.string.import_links_limit_note)))
+            }
+            if (kind.problems.isNotEmpty()) {
                 // Причины пропуска — по коду, без значений из ссылок (D-22). Они в глубине
                 // цепочки: запись → ссылка → схема или параметр (D-90: тест пути нашёл).
                 fun chain(d: Diagnostic): List<Diagnostic> = listOf(d) + d.causes.flatMap(::chain)
                 val reasons = kind.problems.flatMap(::chain)
-                    .filter { it.code == DiagCode.SHARE_LINK_PARAM_UNSUPPORTED || it.code == DiagCode.SHARE_LINK_SCHEME_UNSUPPORTED }
+                    .filter {
+                        it.code == DiagCode.SHARE_LINK_PARAM_UNSUPPORTED ||
+                            it.code == DiagCode.SHARE_LINK_SCHEME_UNSUPPORTED ||
+                            it.code == DiagCode.SUBSCRIPTION_DIRECTIVE_IGNORED ||
+                            it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED
+                    }
                     .map { it.message }
                     .distinct()
                     .take(4)

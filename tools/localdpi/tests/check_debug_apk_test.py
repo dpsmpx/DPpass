@@ -117,6 +117,33 @@ class CandidateCheck(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checker.check_apks(baseline, candidate, lambda *_: None)
 
+    def test_unified_package_admits_only_verified_helpers(self):
+        elf = bytearray(64)
+        elf[:6] = b"\x7fELF\x02\x01"
+        elf[16:20] = bytes([3, 0, 183, 0])
+        entries = {
+            checker.LIB: b"native",
+            checker.LICENSE: (checker.ROOT / "vendor/byedpi/LICENSE").read_bytes(),
+            checker.SOURCE: (checker.ROOT / "notice-assets/localdpi/SOURCE.txt").read_bytes(),
+        }
+        for folder in ("root-pidfd", "root-socket", "root-packet"):
+            base = f"assets/{folder}/arm64-v8a/helper"
+            entries[base + ".bin"] = bytes(elf)
+            entries[base + ".sha256"] = (hashlib.sha256(elf).hexdigest() + "\n").encode()
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "unified.apk"
+            for injected in (None, checker.REFERENCE[0], checker.REFERENCE[1], "assets/root-packet/arm64-v8a/helper.sha256"):
+                with ZipFile(apk, "w") as archive:
+                    for name, data in entries.items():
+                        archive.writestr(name, b"corrupt" if name == injected else data)
+                    if injected and injected not in entries:
+                        archive.writestr(injected, b"obsolete")
+                if injected is None:
+                    self.assertEqual(checker.check_unified_apk(apk, lambda *_: None), hashlib.sha256(b"native").hexdigest())
+                else:
+                    with self.subTest(injected=injected), self.assertRaises(ValueError):
+                        checker.check_unified_apk(apk, lambda *_: None)
+
 
 if __name__ == "__main__":
     unittest.main()

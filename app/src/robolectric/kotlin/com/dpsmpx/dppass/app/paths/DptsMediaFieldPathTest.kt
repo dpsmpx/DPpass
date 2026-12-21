@@ -34,21 +34,21 @@ class DptsMediaFieldPathTest {
         choose(act, activity, R.string.dpts_field_network, R.string.dpts_field_mobile)
         act.waitFor(activity, label(R.string.dpts_field_mobile))
 
-        act.tap(activity, label(R.string.dpts_field_byedpi))
+        choose(act, activity, R.string.dpts_field_mode, R.string.dpts_field_root_auto)
         choose(act, activity, R.string.dpts_field_video_30s, R.string.dpts_field_pass)
         assertEquals(label(R.string.dpts_field_requires_start), act.toast())
         choose(act, activity, R.string.dpts_field_video_start, R.string.dpts_field_pass)
         act.waitFor(activity, recorded(1))
         choose(act, activity, R.string.dpts_field_video_30s, R.string.dpts_field_pass)
         act.waitFor(activity, recorded(2))
-        act.tap(activity, label(R.string.dpts_field_direct))
+        choose(act, activity, R.string.dpts_field_mode, R.string.dpts_field_direct)
         choose(act, activity, R.string.dpts_field_google_page, R.string.dpts_field_fail)
         act.waitFor(activity, recorded(1))
 
         act.tap(activity, label(R.string.action_back))
         act.tap(activity, label(R.string.dpts_field_title))
         act.waitFor(activity, recorded(1))
-        act.tap(activity, label(R.string.dpts_field_byedpi))
+        choose(act, activity, R.string.dpts_field_mode, R.string.dpts_field_root_auto)
         act.waitFor(activity, recorded(2))
         act.tap(activity, label(R.string.dpts_field_reset))
         act.tap(activity, label(android.R.string.cancel))
@@ -66,7 +66,7 @@ class DptsMediaFieldPathTest {
         val journal = requireNotNull(DptsMediaField.decode(exported.readText()))
         assertEquals(DptsMediaField.Network.MOBILE, journal.context.network)
         assertEquals(
-            listOf(DptsMediaField.Mode.BYEDPI, DptsMediaField.Mode.DIRECT, DptsMediaField.Mode.ZAPRET2),
+            listOf(DptsMediaField.Mode.ROOT_AUTO, DptsMediaField.Mode.DIRECT, DptsMediaField.Mode.VPN_AUTO, DptsMediaField.Mode.SUBSCRIPTION),
             journal.runs.map { it.mode },
         )
         assertEquals(DptsMediaField.Status.PASS, journal.runs[0][DptsMediaField.Check.VIDEO_30S])

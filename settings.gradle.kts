@@ -5,6 +5,17 @@ pluginManagement {
     includeBuild("build-logic")
     repositories {
         google()
+        // D-50: GitHub-hosted CI prefers the Google-hosted Central mirror.
+        // An explicit override also supports local recovery. Pinning and
+        // dependency verification remain unchanged; Central is the fallback.
+        val hosted = System.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+        val preferMirror = System.getenv("DPPASS_CENTRAL_MIRROR") ?: hosted.toString()
+        if (preferMirror == "true") {
+            mavenCentral {
+                name = "DPpassCentralMirror"
+                url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+            }
+        }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -14,6 +25,17 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        // D-50: GitHub-hosted CI prefers the Google-hosted Central mirror.
+        // An explicit override also supports local recovery. Pinning and
+        // dependency verification remain unchanged; Central is the fallback.
+        val hosted = System.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+        val preferMirror = System.getenv("DPPASS_CENTRAL_MIRROR") ?: hosted.toString()
+        if (preferMirror == "true") {
+            mavenCentral {
+                name = "DPpassCentralMirror"
+                url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+            }
+        }
         mavenCentral()
     }
 }

@@ -25,6 +25,7 @@ import (
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/core"
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 // Проверка здоровья по полезной нагрузке (D-15, D-32): один запрос DNS к
@@ -86,6 +87,38 @@ func ProbeDNS(target string, timeout time.Duration) ProbeResult {
 	mu.Lock()
 	inst := current
 	mu.Unlock()
+	return probeDNS(inst, target, timeout)
+}
+
+// DNSProbeGeneration фиксирует запуск для обычной пробы, включая TUN.
+// Допуск к ServiceProbe по-прежнему проверяется отдельно.
+func DNSProbeGeneration() int64 {
+	mu.Lock()
+	defer mu.Unlock()
+	if current == nil || serviceProbeExhausted {
+		return 0
+	}
+	return serviceProbeGeneration
+}
+
+// ProbeDNSForGeneration выбирает экземпляр атомарно с проверкой поколения.
+// Сеть не удерживает mu и не блокирует Stop (D-209).
+func ProbeDNSForGeneration(generation int64, target string, timeout time.Duration) ProbeResult {
+	mu.Lock()
+	inst := current
+	valid := inst != nil && generation > 0 && !serviceProbeExhausted && generation == serviceProbeGeneration
+	mu.Unlock()
+	if !valid {
+		return ProbeResult{Outcome: ProbeNotRunning}
+	}
+	result := probeDNS(inst, target, timeout)
+	if DNSProbeGeneration() != generation {
+		return ProbeResult{Outcome: ProbeNotRunning}
+	}
+	return result
+}
+
+func probeDNS(inst *core.Instance, target string, timeout time.Duration) ProbeResult {
 	if inst == nil {
 		return ProbeResult{Outcome: ProbeNotRunning, Err: errors.New("ядро не запущено")}
 	}
@@ -338,8 +371,19 @@ func checkAnswer(m []byte, id uint16) error {
 		return badAnswer("ответ DNS с чужим id")
 	case m[2]&0x80 == 0:
 		return badAnswer("пришёл не ответ DNS (нет флага QR)")
+	case m[2]&0x78 != 0:
+		return badAnswer("ответ DNS на другую операцию")
 	case binary.BigEndian.Uint16(m[4:6]) != 1 || !bytes.Equal(m[12:17], []byte{0, 0, 2, 0, 1}):
 		return badAnswer("ответ DNS не на наш вопрос")
+	}
+	// D-32 проверяет доставку одного ответа. TC допускает отсутствие
+	// части записей в ответе, но все объявленные записи должны поместиться
+	// в сообщение. Не выделяем память под указанные сервером количества
+	// и не повторяем запрос по другому транспорту.
+	var parser dnsmessage.Parser
+	if _, err := parser.Start(m); err != nil || parser.SkipAllQuestions() != nil ||
+		parser.SkipAllAnswers() != nil || parser.SkipAllAuthorities() != nil || parser.SkipAllAdditionals() != nil {
+		return badAnswer("неполные секции ответа DNS")
 	}
 	return nil
 }

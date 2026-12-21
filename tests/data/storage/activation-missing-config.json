@@ -1,0 +1,13 @@
+{
+  "format": "dppass.activation",
+  "format_version": 1,
+  "next_revision": 2,
+  "active": {
+    "revision": 1,
+    "timestamp": 100,
+    "source": "synthetic",
+    "source_checksum": "test",
+    "status": "ACTIVE"
+  },
+  "history": []
+}

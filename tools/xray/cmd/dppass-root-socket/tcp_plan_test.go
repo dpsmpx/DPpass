@@ -262,7 +262,7 @@ func TestRootTCPPlannerExploresBothRankDirectionsIndependently(t *testing.T) {
 	// does not consume the first selection of the new generation.
 	old := j.begin()
 	publish(2, 0)
-	if !old.preferPass(localdpi.HTTP) {
+	if stale, err := p.decide(httpFixture, old); err != nil || stale.method != "pass" {
 		t.Fatal("stale flow did not use the direct baseline")
 	}
 	for n := 1; n <= 7; n++ {
@@ -271,7 +271,7 @@ func TestRootTCPPlannerExploresBothRankDirectionsIndependently(t *testing.T) {
 	}
 	check(httpFixture, "pass")
 	check(hello, "pass")
-	if !j.begin().preferPass(localdpi.QUIC) {
+	if policy := j.begin().autoPolicy(localdpi.QUIC); policy.Preferred != "pass" || policy.SampleAlternate {
 		t.Fatal("unsupported transport did not fail safely")
 	}
 }
