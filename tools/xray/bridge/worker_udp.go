@@ -49,6 +49,7 @@ type workerUDPSocket struct {
 	cancel  context.CancelFunc
 	d       *trackingDispatcher
 	idle    *time.Timer
+	expires time.Time // protected by mu
 	writer  buf.Writer
 	writeMu sync.Mutex
 	mu      sync.Mutex
@@ -57,12 +58,12 @@ type workerUDPSocket struct {
 }
 
 type workerUDPPeer struct {
-	socket *workerUDPSocket
-	ctx    context.Context
-	cancel context.CancelFunc
-	idle   *time.Timer
-	dest   xnet.Destination
-	queue  chan *buf.Buffer
+	socket  *workerUDPSocket
+	ctx     context.Context
+	cancel  context.CancelFunc
+	expires time.Time // protected by socket.mu
+	dest    xnet.Destination
+	queue   chan *buf.Buffer
 }
 
 // TimeoutWrapperReader does not forward Interrupt. In particular a TUN
@@ -97,7 +98,8 @@ func (d *trackingDispatcher) dispatchWorkerUDP(ctx context.Context, first xnet.D
 	retire := context.AfterFunc(router.ctx, cancel)
 	defer retire()
 	s := &workerUDPSocket{ctx: ctx, cancel: cancel, d: d, writer: link.Writer, peers: make(map[netip.AddrPort]*workerUDPPeer)}
-	s.idle = time.AfterFunc(workerUDPIdle, cancel)
+	s.expires = time.Now().Add(workerUDPIdle)
+	s.idle = time.AfterFunc(workerUDPIdle, s.expireIdle)
 	interrupted := make(chan struct{})
 	context.AfterFunc(ctx, func() {
 		interruptWorkerUDP(link)
@@ -107,7 +109,9 @@ func (d *trackingDispatcher) dispatchWorkerUDP(ctx context.Context, first xnet.D
 		cancel()
 		<-interrupted
 		s.wg.Wait()
+		s.mu.Lock()
 		s.idle.Stop()
+		s.mu.Unlock()
 	}()
 	for ctx.Err() == nil && router.ctx.Err() == nil {
 		mb, err := link.Reader.ReadMultiBuffer()
@@ -130,6 +134,50 @@ func (d *trackingDispatcher) dispatchWorkerUDP(ctx context.Context, first xnet.D
 	return nil
 }
 
+// A single timer reclaims all idle peers of one socket. Deadlines only
+// advance on traffic, so waking at the previous deadline is safe. A
+// delayed callback must never cancel a peer that has since been replaced.
+func (s *workerUDPSocket) expireIdle() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx.Err() != nil {
+		return
+	}
+	now := time.Now()
+	if !now.Before(s.expires) {
+		s.cancel()
+		return
+	}
+	s.idle.Reset(time.Until(s.reapLocked(now)))
+}
+
+func (s *workerUDPSocket) reapLocked(now time.Time) time.Time {
+	next := s.expires
+	for key, p := range s.peers {
+		if !p.liveLocked(now) {
+			delete(s.peers, key)
+		} else if p.expires.Before(next) {
+			next = p.expires
+		}
+	}
+	return next
+}
+
+// Expiration is determined at packet admission, even if the timer
+// callback is still waiting for CPU time or the socket lock.
+func (p *workerUDPPeer) liveLocked(now time.Time) bool {
+	if !now.Before(p.expires) {
+		p.cancel()
+		return false
+	}
+	return p.ctx.Err() == nil
+}
+
+func (p *workerUDPPeer) touchLocked(now time.Time) {
+	p.expires = now.Add(workerUDPIdle)
+	p.socket.expires = p.expires
+}
+
 // Never let a stalled, invalid or blocked peer consume another's queue.
 // No retries or alternate routes when a bound is reached.
 func (s *workerUDPSocket) enqueue(dest xnet.Destination, packet *buf.Buffer) bool {
@@ -144,15 +192,20 @@ func (s *workerUDPSocket) enqueue(dest xnet.Destination, packet *buf.Buffer) boo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := time.Now()
 	p := s.peers[key]
-	if p != nil && p.ctx.Err() != nil {
+	if p != nil && !p.liveLocked(now) {
 		// Revocation is synchronous, retirement of the old pump need not be.
 		delete(s.peers, key)
 		p = nil
 	}
 	if p == nil {
 		if len(s.peers) >= workerPeersPerSocket {
-			return false
+			// A delayed timer must not reserve a full socket for idle peers.
+			s.reapLocked(now)
+			if len(s.peers) >= workerPeersPerSocket {
+				return false
+			}
 		}
 		select {
 		case router.peers <- struct{}{}:
@@ -169,7 +222,6 @@ func (s *workerUDPSocket) enqueue(dest xnet.Destination, packet *buf.Buffer) boo
 			return false
 		}
 		p = &workerUDPPeer{socket: s, ctx: ctx, cancel: cancel, dest: dest, queue: make(chan *buf.Buffer, workerPeerQueue)}
-		p.idle = time.AfterFunc(workerUDPIdle, cancel)
 		s.peers[key] = p
 		s.wg.Add(1)
 		go p.run(key, flow)
@@ -181,8 +233,7 @@ func (s *workerUDPSocket) enqueue(dest xnet.Destination, packet *buf.Buffer) boo
 	packet.UDP = nil
 	select {
 	case p.queue <- packet:
-		p.idle.Reset(workerUDPIdle)
-		s.idle.Reset(workerUDPIdle)
+		p.touchLocked(now)
 		return true
 	default:
 		return false
@@ -217,7 +268,6 @@ func (p *workerUDPPeer) run(key netip.AddrPort, flow *serviceFlow) {
 	if s.peers[key] == p {
 		delete(s.peers, key)
 	}
-	p.idle.Stop()
 	for len(p.queue) > 0 {
 		(<-p.queue).Release()
 	}
@@ -235,7 +285,10 @@ func (p *workerUDPPeer) ReadMultiBuffer() (buf.MultiBuffer, error) {
 	case <-p.ctx.Done():
 		return nil, io.ErrClosedPipe
 	case packet := <-p.queue:
-		if p.ctx.Err() != nil {
+		p.socket.mu.Lock()
+		live := p.liveLocked(time.Now())
+		p.socket.mu.Unlock()
+		if !live {
 			packet.Release()
 			return nil, io.ErrClosedPipe
 		}
@@ -259,11 +312,20 @@ func (p *workerUDPPeer) WriteMultiBuffer(mb buf.MultiBuffer) error {
 		source := p.dest
 		packet.UDP = &source
 	}
+	// Serialize admission with replacement, but never block another
+	// destination's admission on a write to the TUN device.
+	s.mu.Lock()
+	now := time.Now()
+	if !p.liveLocked(now) {
+		s.mu.Unlock()
+		buf.ReleaseMulti(mb)
+		return io.ErrClosedPipe
+	}
+	p.touchLocked(now)
+	s.mu.Unlock()
 	if err := s.writer.WriteMultiBuffer(mb); err != nil {
 		s.cancel()
 		return err
 	}
-	p.idle.Reset(workerUDPIdle)
-	s.idle.Reset(workerUDPIdle)
 	return nil
 }

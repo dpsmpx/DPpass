@@ -24,8 +24,13 @@ import (
 
 func workerUDPFixture(t *testing.T, handler workerproc.WorkerHandler, policy string, extra ...string) (*trackingDispatcher, context.CancelFunc) {
 	t.Helper()
+	return workerUDPFixtureFor(t, handler, 4*time.Second, policy, extra...)
+}
+
+func workerUDPFixtureFor(t *testing.T, handler workerproc.WorkerHandler, lifetime time.Duration, policy string, extra ...string) (*trackingDispatcher, context.CancelFunc) {
+	t.Helper()
 	setup(t)
-	h, ctx := workerOutboundFixture(t, handler)
+	h, ctx := workerOutboundFixtureFor(t, handler, lifetime)
 	config, tun, err := build(bytes.Replace(cfg(tunIn, extra...), []byte(`"protocol": "freedom"`), []byte(`"protocol": "blackhole"`), 1))
 	if err != nil {
 		t.Fatal(err)
@@ -246,6 +251,104 @@ func TestWorkerOutboundTunUDPIdleAndWorkerExit(t *testing.T) {
 				if len(d.workerUDP.sockets) != 0 {
 					t.Fatal("blocked TUN reader retained after", event)
 				}
+				workerUDPStopped(t, d, done)
+			})
+		})
+	}
+}
+
+// Use the real dispatcher and IPC queues under a virtual clock. Only the
+// remote echo service is simulated. Both families share one local socket.
+func TestWorkerOutboundTunUDPPeerLifetime(t *testing.T) {
+	for _, event := range []string{"idle", "late-reply", "late-request", "full", "exit"} {
+		t.Run(event, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				opened := make(chan netip.AddrPort, workerPeersPerSocket+4)
+				d, retire := workerUDPFixtureFor(t, func(f *workerproc.WorkerFlow) {
+					opened <- f.Endpoint()
+					workerEcho(f)
+				}, 5*workerUDPIdle, "v1\t0\t1\ttun")
+				defer retire()
+				first := xnet.UDPDestination(xnet.LocalHostIP, 443)
+				active := xnet.UDPDestination(xnet.ParseAddress("::1"), 443)
+				send, recv, done := openWorkerUDPSocket(t, d, first)
+				exchange := func(dest xnet.Destination, id byte) {
+					t.Helper()
+					if err := send.WriteMultiBuffer(buf.MultiBuffer{servicePacket(&dest, id)}); err != nil {
+						t.Fatal(err)
+					}
+					workerUDPReply(t, recv, map[byte]xnet.Destination{id: dest})
+					synctest.Wait()
+				}
+				exchange(first, 1)
+				var old *workerUDPPeer
+				for f := range d.admission.live {
+					old = f.link.Writer.(*workerUDPPeer)
+				}
+				if old == nil {
+					t.Fatal("missing initial UDP flow")
+				}
+				rejectLateReply := func() {
+					t.Helper()
+					if err := old.WriteMultiBuffer(buf.MultiBuffer{servicePacket(&first, 3)}); err == nil {
+						t.Fatal("late UDP reply from expired association")
+					}
+				}
+				if event == "exit" {
+					exchange(active, 2)
+					retire()
+					workerUDPStopped(t, d, done)
+					rejectLateReply()
+					return
+				}
+				// Stop only the callback, simulating delayed scheduling.
+				// The packet path must still enforce the deadline.
+				if event != "idle" {
+					old.socket.idle.Stop()
+				}
+				if event == "full" {
+					for i := 1; i < workerPeersPerSocket; i++ {
+						exchange(xnet.UDPDestination(first.Address, xnet.Port(1000+i)), byte(i+1))
+					}
+					time.Sleep(workerUDPIdle)
+					exchange(active, 2)
+					old.socket.expireIdle()
+					synctest.Wait()
+					if len(opened) != workerPeersPerSocket+1 || len(d.workerUDP.peers) != 1 {
+						t.Fatal("stale peers occupied capacity")
+					}
+					rejectLateReply()
+					retire()
+					workerUDPStopped(t, d, done)
+					return
+				}
+				exchange(active, 2)
+				time.Sleep(workerUDPIdle - time.Second)
+				exchange(active, 4)
+				if len(opened) != 2 || len(d.workerUDP.peers) != 2 {
+					t.Fatal("premature retirement or redial")
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if event == "idle" && (len(d.workerUDP.peers) != 1 || len(d.workerUDP.sockets) != 1) {
+					t.Fatal("idle peer not reclaimed independently")
+				}
+				if event == "late-reply" {
+					rejectLateReply()
+				}
+				exchange(first, 5)
+				rejectLateReply()
+				if event != "idle" {
+					old.socket.expireIdle()
+				}
+				exchange(first, 6)
+				exchange(active, 7)
+				if len(opened) != 3 || <-opened != netip.MustParseAddrPort("127.0.0.1:443") ||
+					<-opened != netip.MustParseAddrPort("[::1]:443") || <-opened != netip.MustParseAddrPort("127.0.0.1:443") {
+					t.Fatal("expected only the idle peer to reopen")
+				}
+				time.Sleep(workerUDPIdle)
+				synctest.Wait()
 				workerUDPStopped(t, d, done)
 			})
 		})

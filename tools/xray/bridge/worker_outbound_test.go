@@ -27,7 +27,12 @@ func(c *workerTestCounter) Add(n int64)int64 { return c.n.Add(n)-n }
 
 func workerOutboundFixture(t *testing.T, handler workerproc.WorkerHandler)(*workerOutbound,context.Context) {
 	t.Helper()
-	ctx,cancel:=context.WithTimeout(context.Background(),4*time.Second)
+	return workerOutboundFixtureFor(t, handler, 4*time.Second)
+}
+
+func workerOutboundFixtureFor(t *testing.T, handler workerproc.WorkerHandler, lifetime time.Duration) (*workerOutbound, context.Context) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), lifetime)
 	a,b:=net.Pipe()
 	parent,err:=workerproc.NewDataChannel(a,workerproc.ParentSide)
 	if err!=nil { t.Fatal(err) }
