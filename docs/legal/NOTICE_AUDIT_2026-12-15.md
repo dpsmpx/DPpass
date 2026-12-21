@@ -50,6 +50,36 @@ PR #211 на 8ac7c81: [Desktop](https://github.com/dpsmpx/DPpass/actions/runs/49
 общая Apache-лицензия для Maven. Подкаталоги, исходники copyleft-компонентов
 и лицензии Alpine/V2Fly ещё не прошли полную проверку.
 
+## Уведомления V2Fly на 21 декабря 2026
+
+Для [исходного APK aa0a63d4](https://github.com/dpsmpx/DPpass/actions/runs/50707148844)
+сверены три ELF с отчётами по ABI и
+[закреплённым реестром](../../tools/v2fly/observed_modules.json).
+После нормализации пробелов пять полных текстов отсутствовали в общем
+каталоге. Вариант V2Fly теперь получает собственный каталог с указателями
+на каждый файл, включая совпадающие тексты. Результат проверки корневых
+лицензий относится к следующим 16 позициям реестра.
+
+| Текст в исходниках | Компоненты | Что сохранить |
+|---|---|---|
+| MIT | V2Fly, adrg/xdg, dgryski/go-metro, quic-go, seiflotfy/cuckoofilter | Тексты с уведомлениями правообладателей |
+| BSD-3-Clause | Go, golang/protobuf, miekg/dns, golang.org/x/{crypto,net,sys,text}, google.golang.org/protobuf | Условия и отказ от гарантий, отдельные COPYRIGHT и PATENTS при наличии |
+| Apache-2.0 | pires/go-proxyproto, riobard/go-bloom, v2fly/ss-bloomring | Полный текст лицензии и применимые уведомления |
+
+Предварительно на Linux с Go 1.27.1 проверены каталоги пакетов и их
+родители до корня каждого модуля для `GOOS=android CGO_ENABLED=1`,
+`go list -deps ./dppass-worker`. Варианты arm64 и arm включили по 358
+пакетов, amd64 — 359. Для пакетов Go из `src/vendor` использован их
+фактический путь в GOROOT. Тексты LICENSE и PATENTS в этих каталогах
+совпали с уже учтёнными по SHA-256. В `crypto/internal/boring/LICENSE`
+дополнительные условия относятся к объектам BoringSSL. У всех трёх
+вариантов выбраны `doc.go` и `notboring.go`, список SysoFiles пуст.
+
+Это предварительная сверка именованных файлов, без проверки каждого
+заголовка исходников и внешней линковки NDK. До допуска по D-18 проверить
+также происхождение кода MetroHash, упомянутого в лицензии go-metro,
+вложенные атрибуции и условия распространения. Статус `not-approved`.
+
 Локально: 6/6 unittest Python 3.13.5 на временных каталогах;
 Git blobs b943845918bd76ecfe964b70e8dfbf9eb373d790 и
 db566f99ca9bca0799146c895bee01b254e4f6f0 соответствуют проверенным файлам.

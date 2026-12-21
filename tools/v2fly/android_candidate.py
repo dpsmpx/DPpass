@@ -28,6 +28,7 @@ VERSION = "5.53.0"
 BINARY = native.WORKERS["v2fly"]
 MAX_BYTES = 64 << 20
 MANIFEST = "manifest.json"
+NOTICES = "NOTICES.txt"
 
 
 def check_elf(data, abi):
@@ -106,6 +107,8 @@ def verify(directory, abis):
     if json.dumps(actual, sort_keys=True) != json.dumps(expected, sort_keys=True):
         raise ValueError("manifest identity, ABI, size or digest mismatch")
     paths = {MANIFEST} | {entry["path"] for entry in expected["artifacts"].values()}
+    texts = license_inventory.candidate_texts(directory, expected)
+    paths.update(f"texts/{digest}.txt" for digest in texts)
     actual_paths = set()
     for path in directory.rglob("*"):
         if path.is_symlink():
@@ -138,6 +141,8 @@ def build(out, abis, audit_out=None):
         env.pop(key, None)
     with tempfile.TemporaryDirectory(prefix="v2fly-source-") as source, tempfile.TemporaryDirectory(dir=out.parent) as temp:
         src = Path(source)
+        if audit_out is None:
+            audit_out = Path(temp) / "audit"
         staged = Path(temp) / "candidate"
         staged.mkdir()
         run(["git", "init", "-q"], src)
@@ -168,15 +173,14 @@ def build(out, abis, audit_out=None):
                  f"-ldflags={flags}", "-o", str(path), "./dppass-worker"], src, target_env)
             read_binary(path, abi)
             path.chmod(0o555)
-            if audit_out is not None:
-                license_inventory.collect(path, abi, src, target_env, audit_out, REVISION)
+            license_inventory.collect(path, abi, src, target_env, audit_out, REVISION)
         run(["go", "mod", "verify"], src, env)
         run(["git", "diff", "--exit-code", "--", "go.mod", "go.sum"], src)
         (staged / MANIFEST).write_text(json.dumps(make_manifest(staged, abis), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        shutil.copytree(audit_out / "texts", staged / "texts", symlinks=True)
         manifest = verify(staged, abis)
-        if audit_out is not None:
-            license_inventory.write_review(audit_out, manifest)
-            license_inventory.verify_audit(audit_out, manifest, staged)
+        license_inventory.write_review(audit_out, manifest)
+        license_inventory.verify_audit(audit_out, manifest, staged)
         staged.rename(out)
     return verify(out, abis)
 
@@ -193,6 +197,7 @@ def select_abis(directory, out, abis):
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         target = Path(temp) / "subset"
         target.mkdir()
+        shutil.copytree(directory / "texts", target / "texts", symlinks=True)
         for abi in abis:
             entry = source["artifacts"][abi]
             data = read_binary(directory / entry["path"], abi)
@@ -228,6 +233,7 @@ def stage(directory, jni, assets, abis):
     asset = assets / "v2fly"
     asset.mkdir()
     (asset / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    (asset / NOTICES).write_bytes(license_inventory.apk_notices(directory, manifest))
     return manifest
 
 
@@ -236,6 +242,10 @@ def check_apk(apk_path, directory, abis):
     with ZipFile(apk_path) as apk:
         names = apk.namelist()
         native_abis = native.check_worker_layout(names, "v2fly")
+        notices = apk.getinfo("assets/v2fly/" + NOTICES)
+        expected = license_inventory.apk_notices(directory, manifest)
+        if notices.file_size != len(expected) or apk.read(notices) != expected:
+            raise ValueError("APK V2Fly notices mismatch")
         manifest_path = "assets/v2fly/" + MANIFEST
         if manifest_path not in names or apk.getinfo(manifest_path).file_size > 8192:
             raise ValueError("APK worker manifest missing or oversized")

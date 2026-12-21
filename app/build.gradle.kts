@@ -305,6 +305,7 @@ androidComponents {
                 sources.from(
                     repo.file("tools/v2fly/android_candidate.py"),
                     repo.file("tools/v2fly/license_inventory.py"),
+                    repo.file("tools/v2fly/observed_modules.json"),
                     repo.file("tools/xray/native.py"),
                     repo.file("tools/xray/goenv.py"),
                     repo.file("gradle/libs.versions.toml"),

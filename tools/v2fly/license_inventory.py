@@ -8,6 +8,7 @@ import subprocess
 
 NOTICE = re.compile(r"^(LICENSE|LICENCE|COPYING|NOTICE|PATENTS|COPYRIGHT)(?:[._-].*)?$", re.I)
 MAX_NOTICE = 4 << 20
+MAX_APK_NOTICES = 512 << 10
 CORE = "github.com/v2fly/v2ray-core/v5"
 BASELINE = Path(__file__).with_name("observed_modules.json")
 
@@ -62,17 +63,26 @@ def parse_buildinfo(raw):
 def notice_files(directory):
     if not directory.is_dir():
         return []
-    return sorted(p for p in directory.iterdir() if NOTICE.fullmatch(p.name) and p.is_file() and not p.is_symlink())
+    paths = sorted(p for p in directory.iterdir() if NOTICE.fullmatch(p.name))
+    if any(p.is_symlink() or not p.is_file() for p in paths):
+        raise ValueError("invalid root notice file")
+    return paths
+
+
+def notice_bytes(path):
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_NOTICE:
+        raise ValueError("invalid notice file")
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_NOTICE + 1)
+    if len(raw) > MAX_NOTICE or b"\x00" in raw or not raw.decode("utf-8-sig").strip():
+        raise ValueError("empty or invalid notice text")
+    return raw
 
 
 def store_notices(directory, out):
     files = []
     for path in notice_files(directory):
-        if not 0 < path.stat().st_size <= MAX_NOTICE:
-            raise ValueError("empty or oversized notice")
-        raw = path.read_bytes()
-        if not 0 < len(raw) <= MAX_NOTICE:
-            raise ValueError("invalid notice size")
+        raw = notice_bytes(path)
         digest = hashlib.sha256(raw).hexdigest()
         target = out / "texts" / (digest + ".txt")
         if not target.exists():
@@ -136,6 +146,66 @@ def write_review(out, manifest):
     (out / "REVIEW.md").write_bytes(review_bytes(manifest, modules))
 
 
+def verify_linked(directory, abi, artifact, revision, modules):
+    raw = subprocess.check_output(["go", "version", "-m", str(directory / artifact["path"])], text=True)
+    toolchain, deps = parse_buildinfo(raw)
+    linked = {name: (meta["version"], meta["sum"]) for name, meta in deps.items()}
+    linked[CORE] = (revision, None)
+    linked["Go runtime"] = (toolchain, None)
+    recorded = {m["module"]: (m["version"], m.get("sum")) for m in modules}
+    if len(recorded) != len(modules) or recorded != linked:
+        raise ValueError(f"{abi}: inventory differs from linked Go modules")
+    return toolchain
+
+
+def load_texts(directory, modules):
+    """Keep the exact bytes that passed validation, including copyright and patent notices."""
+    digests = {f["sha256"] for entry in modules for f in entry["notices"]}
+    if not digests or any(not re.fullmatch(r"[a-f0-9]{64}", digest) for digest in digests):
+        raise ValueError("invalid notice digest")
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("invalid notice directory")
+    if {p.name for p in directory.iterdir()} != {h + ".txt" for h in digests}:
+        raise ValueError("notice set mismatch")
+    texts = {}
+    for digest in sorted(digests):
+        data = notice_bytes(directory / (digest + ".txt"))
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("notice integrity mismatch")
+        texts[digest] = data
+    return texts
+
+
+def candidate_texts(directory, manifest):
+    modules = json.loads(BASELINE.read_bytes(), object_pairs_hook=unique_keys)
+    for abi, artifact in manifest["artifacts"].items():
+        verify_linked(directory, abi, artifact, manifest["revision"], modules)
+    return load_texts(directory / "texts", modules)
+
+
+def apk_notices(directory, manifest):
+    """Render a deterministic catalog from the pinned inventory, never from supplied labels."""
+    modules = json.loads(BASELINE.read_bytes(), object_pairs_hook=unique_keys)
+    texts = load_texts(directory / "texts", modules)
+    indices = {}
+    lines = [f"V2Fly {manifest['version']} · Android · not-approved",
+             f"https://github.com/v2fly/v2ray-core/tree/{manifest['revision']}", ""]
+    for entry in modules:
+        if not entry["notices"]:
+            raise ValueError("missing root notice")
+        refs = []
+        for notice in entry["notices"]:
+            index = indices.setdefault(notice["sha256"], len(indices) + 1)
+            refs.append(f"{notice['name']} [{index}]")
+        lines.append(f"* {entry['module']} {entry['version']} — " + ", ".join(refs))
+    for digest, index in indices.items():
+        lines.extend(["", f"--- [{index}] ---", texts[digest].decode("utf-8")])
+    document = ("\n".join(lines) + "\n").encode("utf-8")
+    if len(document) > MAX_APK_NOTICES:
+        raise ValueError("oversized APK notices")
+    return document
+
+
 def verify_audit(out, manifest, directory):
     # The caller already verified the binary hashes and paths against the manifest.
     baseline = json.loads(BASELINE.read_bytes(), object_pairs_hook=unique_keys)
@@ -144,7 +214,6 @@ def verify_audit(out, manifest, directory):
         raise ValueError("symlink in license inventory")
     if (out / "REVIEW.md").read_bytes() != review_bytes(manifest, baseline):
         raise ValueError("license review summary mismatch")
-    digests = set()
     for abi, artifact in manifest["artifacts"].items():
         name = abi + ".json"
         expected.add(name)
@@ -154,14 +223,8 @@ def verify_audit(out, manifest, directory):
                 or report.get("review_status") != "not-approved"):
             raise ValueError("license inventory identity mismatch")
         modules = report["modules"]
-        raw = subprocess.check_output(["go", "version", "-m", str(directory / artifact["path"])], text=True)
-        toolchain, deps = parse_buildinfo(raw)
-        linked = {name: (meta["version"], meta["sum"]) for name, meta in deps.items()}
-        linked[CORE] = (manifest["revision"], None)
-        linked["Go runtime"] = (toolchain, None)
-        recorded = {m["module"]: (m["version"], m.get("sum")) for m in modules}
-        if report.get("toolchain") != toolchain or len(recorded) != len(modules) or recorded != linked:
-            raise ValueError(f"{abi}: inventory differs from linked Go modules")
+        if report.get("toolchain") != verify_linked(directory, abi, artifact, manifest["revision"], modules):
+            raise ValueError(f"{abi}: inventory toolchain mismatch")
         if modules != baseline:
             raise ValueError(f"{abi}: compare inventory with observed_modules.json and repeat D-18 review")
         for entry in modules:
@@ -172,12 +235,6 @@ def verify_audit(out, manifest, directory):
                 digest = file["sha256"]
                 if not re.fullmatch(r"[a-f0-9]{64}", digest) or not NOTICE.fullmatch(file["name"]):
                     raise ValueError("invalid notice reference")
-                digests.add(digest)
     if {p.name for p in out.iterdir()} != expected:
         raise ValueError("unexpected audit entries")
-    if {p.name for p in (out / "texts").iterdir()} != {h + ".txt" for h in digests}:
-        raise ValueError("notice set mismatch")
-    for h in digests:
-        path = out / "texts" / (h + ".txt")
-        if path.is_symlink() or not 0 < path.stat().st_size <= MAX_NOTICE or hashlib.sha256(path.read_bytes()).hexdigest() != h:
-            raise ValueError("notice integrity mismatch")
+    load_texts(out / "texts", baseline)

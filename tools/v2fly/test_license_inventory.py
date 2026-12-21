@@ -33,6 +33,20 @@ class LicenseInventoryTest(unittest.TestCase):
             files = audit.store_notices(source, out)
             self.assertEqual(len(files), 2)
             self.assertEqual(len(list((out / "texts").iterdir())), 1)
+
+    def test_bad_notice_cannot_be_ignored_or_displayed(self):
+        source = self.out / "source"
+        source.mkdir()
+        path = source / "LICENSE"
+        for raw in (b"", b" ", b"\xef\xbb\xbf\n", b"before\x00after", b"\xff"):
+            path.write_bytes(raw)
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                audit.store_notices(source, self.out)
+        path.unlink()
+        path.symlink_to(self.text)
+        with self.assertRaises(ValueError):
+            audit.store_notices(source, self.out)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -77,6 +91,26 @@ class LicenseInventoryTest(unittest.TestCase):
         (self.out / "REVIEW.md").write_text("approved")
         with self.assertRaisesRegex(ValueError, "summary"):
             self.verify()
+
+    def test_apk_index_uses_each_text_once_and_preserves_bytes(self):
+        raw = "© Example\r\nAll rights reserved.\r\n".encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        (self.out / "texts" / (digest + ".txt")).write_bytes(raw)
+        self.modules[1]["notices"].append({"name": "COPYRIGHT", "sha256": digest})
+        self.baseline.write_text(json.dumps(self.modules))
+        data = audit.apk_notices(self.out, dict(self.manifest, version="test"))
+        self.assertIn(b"* Go runtime go1.27.1", data)
+        self.assertIn(b"LICENSE [1], COPYRIGHT [2]", data)
+        self.assertIn(b"not-approved", data)
+        self.assertEqual(1, data.count(b"--- [1] ---\nlicense"))
+        self.assertEqual(1, data.count(b"--- [2] ---\n" + raw))
+        with patch.object(audit, "MAX_APK_NOTICES", len(data) - 1), self.assertRaisesRegex(ValueError, "oversized"):
+            audit.apk_notices(self.out, dict(self.manifest, version="test"))
+
+    def test_candidate_metadata_must_match_text_inventory(self):
+        with patch.object(audit.subprocess, "check_output", side_effect=[self.raw, self.raw.replace("h1:abc", "h1:def")]):
+            with self.assertRaisesRegex(ValueError, "x86_64: inventory differs"):
+                audit.candidate_texts(self.out, self.manifest)
 
     def test_second_abi_missing_dependency(self):
         self.modules.pop(0)

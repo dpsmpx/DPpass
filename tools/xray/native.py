@@ -129,7 +129,10 @@ def check_worker_layout(names, backend=None):
         if worker_assets or binaries:
             raise ValueError("experimental worker in ordinary APK")
         return set()
-    if backend not in WORKERS or worker_assets != {f"assets/{backend}/manifest.json"}:
+    expected_assets = {f"assets/{backend}/manifest.json"}
+    if backend == "v2fly":
+        expected_assets.add("assets/v2fly/NOTICES.txt")
+    if backend not in WORKERS or worker_assets != expected_assets:
         raise ValueError("missing or mixed worker assets")
     abis = {abi for abi in ABIS if f"lib/{abi}/{LIBRARY}" in files}
     expected = {f"lib/{abi}/{WORKERS[backend]}" for abi in abis}

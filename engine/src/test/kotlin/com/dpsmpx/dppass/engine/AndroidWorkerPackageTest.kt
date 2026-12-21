@@ -15,8 +15,9 @@ class AndroidWorkerPackageTest {
     private val personal = AndroidWorkerPackage.PERSONAL
     private val manifest = """{"artifacts":{"arm64-v8a":{}}}"""
     private val asset = "assets/v2fly/manifest.json"
+    private val notice = "assets/v2fly/NOTICES.txt"
     private val lib = "lib/arm64-v8a/"
-    private val base = mapOf(asset to manifest, lib + v2fly.binary to "", lib + "libdppassxray.so" to "")
+    private val base = mapOf(asset to manifest, notice to "V2Fly", lib + v2fly.binary to "", lib + "libdppassxray.so" to "")
 
     private fun withApk(files: Map<String, String>, check: (File) -> Unit) {
         val apk = Files.createTempFile("worker", ".apk").toFile()
@@ -43,8 +44,11 @@ class AndroidWorkerPackageTest {
             assertFailsWith<IllegalArgumentException> { v2fly.readManifest(apk, v2fly.packageId, true, 1) }
             assertFailsWith<IllegalArgumentException> { personal.readManifest(apk, personal.packageId, true, 0) }
         }
-        val files = base - asset - (lib + v2fly.binary) + ("assets/personal-vpn/manifest.json" to manifest) + (lib + personal.binary to "")
+        val files = base - asset - notice - (lib + v2fly.binary) + ("assets/personal-vpn/manifest.json" to manifest) + (lib + personal.binary to "")
         withApk(files) { apk -> assertEquals(manifest, personal.readManifest(apk, personal.packageId, true, 0)) }
+        withApk(files + (notice to "V2Fly")) { apk ->
+            assertFailsWith<IllegalArgumentException> { personal.readManifest(apk, personal.packageId, true, 0) }
+        }
     }
 
     @Test
@@ -72,6 +76,7 @@ class AndroidWorkerPackageTest {
         )
         val invalid = listOf(
             base - asset, base - (lib + v2fly.binary), base - (lib + "libdppassxray.so"),
+            base - notice, base + (notice to ""), base + (notice to " ".repeat(524289)),
             base + (asset to " ".repeat(8193)), base + (asset to manifest.replace("arm64-v8a", "x86_64")),
         )
         for (files in invalid + extra.map { base + (it to "") }) {

@@ -21,6 +21,14 @@ class AboutNoticeCatalogTest {
     }
 
     @Test
+    fun v2flyShowsNoticesAndManifestWithReviewPending() {
+        val groups = AboutNoticeCatalog.installed { if (it == "v2fly") listOf("NOTICES.txt", "manifest.json") else emptyList() }
+        val worker = groups.single { it.directory == "v2fly" }
+        assertEquals(listOf("NOTICES.txt", "manifest.json"), worker.files)
+        assertTrue(worker.reviewPending)
+    }
+
+    @Test
     fun blankNoticeDoesNotPretendToContainLicenseText() {
         assertTrue(AboutNoticeCatalog.split("").isEmpty())
         assertTrue(AboutNoticeCatalog.split("  \n\t").isEmpty())

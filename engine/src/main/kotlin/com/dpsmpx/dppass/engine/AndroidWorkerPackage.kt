@@ -29,13 +29,18 @@ enum class AndroidWorkerPackage(val packageId: String, private val assets: Strin
             val seen = mutableSetOf<String>()
             val libraries = mutableSetOf<String>()
             val manifest = "${assets}manifest.json"
+            val notices = "${assets}NOTICES.txt"
             for (entry in zip.entries()) {
                 val path = entry.name
                 require(seen.add(path) && '\\' !in path)
                 require(path.removeSuffix("/").split('/').none { it.isEmpty() || it == "." || it == ".." })
                 if (entry.isDirectory) continue
-                if (entries.any { path.startsWith(it.assets) }) require(path == manifest)
+                if (entries.any { path.startsWith(it.assets) }) require(path == manifest || (this == V2FLY && path == notices))
                 if (path.startsWith("lib/") || entries.any { path.substringAfterLast('/') == it.binary }) libraries += path
+            }
+            if (this == V2FLY) {
+                val notice = requireNotNull(zip.getEntry(notices))
+                require(notice.size in 1L..512L * 1024L)
             }
             val entry = requireNotNull(zip.getEntry(manifest))
             require(entry.size in 1L..8192L)

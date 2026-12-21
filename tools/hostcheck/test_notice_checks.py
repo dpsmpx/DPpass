@@ -67,6 +67,14 @@ class NoticeChecksTest(unittest.TestCase):
         for directory in ("zapret2", "localdpi"):
             self.assertTrue(self.assets(GEO | {f"assets/{directory}/marker": "x"}))
 
+    def test_v2fly_manifest_alone_is_not_a_notice(self):
+        path = "assets/v2fly/NOTICES.txt"
+        for marker in ("assets/v2fly/manifest.json", "lib/arm64-v8a/libdppassv2fly.so"):
+            self.assertTrue(self.assets(GEO | {marker: "{}"}))
+            self.assertTrue(self.assets(GEO | {marker: "{}", path: "V2Fly Community"}))
+            valid = "V2Fly Community github.com/v2fly/v2ray-core/v5 Go runtime not-approved"
+            self.assertEqual([], self.assets(GEO | {marker: "{}", path: valid}))
+
     def test_corrupt_text(self):
         for bad in (b"\xff", b"", b"wrong copyright"):
             self.assertTrue(self.assets(GEO | BYE | {"assets/byedpi/LICENSE.txt": bad}))

@@ -88,8 +88,9 @@ def check_assets(apk):
         require("assets/alpine/NOTICE.txt", ("PRoot", "GPL-2.0"))
         require("assets/alpine/GPL-2.0.txt", ("GNU GENERAL PUBLIC LICENSE",))
         require("assets/alpine/PACKAGES.txt", ("Alpine installed packages",))
-    # Isolated workers are experimental, and their separate inventory is not
-    # a release approval. A manifest is not a license notice.
+    # The candidate verifier also compares every byte with the pinned inventory.
+    if present("v2fly", ("libdppassv2fly.so",)):
+        require("assets/v2fly/NOTICES.txt", ("github.com/v2fly/v2ray-core/v5", "V2Fly Community", "Go runtime", "not-approved"))
     return problems
 
 
