@@ -64,7 +64,7 @@ POST по QUIC поверх UDP приложений через диспетче
 
 ```sh
 (cd tools/xray && go test -count=1 -timeout=210s ./bridge ./workerproc)
-(cd tools/xray && go test -race -count=1 -timeout=180s -run '^(TestTransportSession|TestGRPCStreamShutdown|TestTLSTransportPayload|TestXHTTPPayload)' ./bridge)
+python3 tools/xray/bridge/testdata/retention/run.py --race-matrix --udp-close-patch
 bash tools/v2fly/check_candidate.sh
 ```
 
@@ -79,7 +79,9 @@ bash tools/v2fly/check_candidate.sh
 
 В длинном прогоне с Trojan найдена также [гонка диспетчера UDP](../../research/UDP_DISPATCHER_RACE.md).
 Она воспроизводится в исходном Xray при одновременном завершении записи
-и поиске канала. Стенд с пробным патчем запускается отдельно от CI.
+и поиске канала. В проверке с детектором гонок CI пробный патч применяется
+только на отдельном тестовом сервере. Клиент использует исходное ядро.
+Обычная матрица без детектора работает со штатным Xray на обеих сторонах.
 
 Для U7 тест `TestWorkerOutboundTunUDPPeerLifetime` использует виртуальные
 часы Go, диспетчер DPpass и каналы IPC в памяти с имитацией

@@ -45,17 +45,35 @@ def udp_experiment(core, patch, probe, env):
             cwd=MODULE, env=env, check=True)
 
 
+def race_matrix(tmp, server_env):
+    """Instrument both programs. Only the server uses the laboratory workspace."""
+    overlay = Path(tmp) / "peer.json"
+    peer = Path(tmp) / "peer.test"
+    files = {str(MODULE / "bridge/isolated_peer_test.go"): str(HERE / "peer_test.go.in")}
+    overlay.write_text(json.dumps({"Replace": files}), encoding="utf-8")
+    subprocess.run(["go", "test", "-race", "-c", "-overlay", str(overlay), "-o", peer, "./bridge"],
+                   cwd=MODULE, env=server_env, check=True)
+    client_env = dict(os.environ, GOWORK="off", DPPASS_TLS_TEST_PEER=str(peer))
+    print("Race matrix with pinned DPpass client and separate race-instrumented server", flush=True)
+    tests = "^(TestTransportSession|TestGRPCStreamShutdown|TestTLSTransportPayload|TestXHTTPPayload)"
+    subprocess.run(["go", "test", "-race", "-count=1", "-timeout=240s", "-run", tests, "-v", "./bridge"],
+                   cwd=MODULE, env=client_env, check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--race", action="store_true")
+    parser.add_argument("--race-matrix", action="store_true", help="Run the stock client against a separate server")
     parser.add_argument("--udp-probe", action="store_true", help="Only test concurrent UDP termination and lookup")
     parser.add_argument("--udp-close-patch", action="store_true", help="Try atomic UDP close in the temporary copy")
     parser.add_argument("--mode", choices=("raw", "grpc", "xhttp", "xhttp3"))
     args = parser.parse_args()
     if args.udp_probe and args.mode:
         parser.error("--udp-probe runs without a transport")
-    if args.udp_close_patch and not (args.race or args.udp_probe):
-        parser.error("Use --race or --udp-probe with the UDP experiment")
+    if args.race_matrix and (args.race or args.mode or args.udp_probe):
+        parser.error("--race-matrix runs the full transport suite independently of the retention test")
+    if args.udp_close_patch and not (args.race or args.udp_probe or args.race_matrix):
+        parser.error("Select a race test with the UDP experiment")
     if sys.platform != "linux":
         parser.error("Linux with /proc is required")
     env = dict(os.environ, GOWORK="off")
@@ -79,6 +97,9 @@ def main():
             ["go", "list", "-m", "-f", "{{.Dir}}", XRAY], cwd=MODULE, env=env, text=True)
         if Path(selected.strip()).resolve() != core.resolve():
             sys.exit("The laboratory workspace did not select its private copy of Xray")
+        if args.race_matrix:
+            race_matrix(tmp, env)
+            return
         overlay = Path(tmp) / "lab.json"
         binary = Path(tmp) / "transport.test"
         files = {

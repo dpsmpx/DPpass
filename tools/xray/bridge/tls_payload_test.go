@@ -259,7 +259,7 @@ func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeo
 	// Allocate the inbound last. DNS and echo listeners also request
 	// ephemeral ports and could otherwise claim the selected UDP port.
 	port := dualPayloadPort(t)
-	startTestXray(t, fmt.Sprintf(`{"log":{"loglevel":"none"},"inbounds":[{"listen":"127.0.0.1","port":%d,%s}],
+	startPayloadPeer(t, fmt.Sprintf(`{"log":{"loglevel":"none"},"inbounds":[{"listen":"127.0.0.1","port":%d,%s}],
        "routing":{"rules":[%s]},"outbounds":[%s]}`, port, inbound, strings.Join(rules, ","), strings.Join(outbounds, ",")))
 	return port, func(t *testing.T, config []byte, protect, ok bool) {
 		t.Helper()
