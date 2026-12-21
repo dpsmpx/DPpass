@@ -188,7 +188,7 @@ func parseDesyncTag(tag string) (desyncMode, bool, error) {
 // после хука защиты: хук регистрируется, пока набиратель стандартный.
 func installDesyncDialer() {
 	dialerOnce.Do(func() {
-		internet.UseAlternativeSystemDialer(&desyncDialer{base: &internet.DefaultSystemDialer{}})
+		internet.UseAlternativeSystemDialer(transportDialer{&desyncDialer{base: &internet.DefaultSystemDialer{}}})
 	})
 }
 

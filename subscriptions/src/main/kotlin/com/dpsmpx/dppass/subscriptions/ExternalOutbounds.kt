@@ -207,8 +207,12 @@ internal object ExternalOutbounds {
     }
 
     private fun xray(item: JsonObject): String {
-        item.only("protocol", "tag", "settings", "streamSettings")
+        item.only("protocol", "tag", "settings", "streamSettings", "mux")
         val protocol = item.required("protocol")
+        item["mux"]?.let {
+            require(protocol in setOf("vless", "vmess", "trojan"))
+            it.obj().disabledXrayMux()
+        }
         val settings = item["settings"].obj()
         val stream = item.optionalObject("streamSettings")
         val tag = item.string("tag")
@@ -298,15 +302,20 @@ internal object ExternalOutbounds {
                     ws.only("path", "host", "headers")
                     ws.string("path")?.let { q["path"] = it }
                     val headers = ws.optionalObject("headers")
-                    headers.only("Host")
-                    require(ws["host"] == null || headers["Host"] == null)
-                    (ws.string("host") ?: headers.string("Host"))?.let { q["host"] = it }
+                    require(headers.fields.size <= 1)
+                    val header = headers.fields.keys.singleOrNull()
+                    if (header != null) {
+                        require(header.lowercase() == "host" && ws["host"] == null)
+                        headers.string(header)?.let { q["host"] = it }
+                    } else {
+                        ws.string("host")?.let { q["host"] = it }
+                    }
                     q["type"] = "ws"
                 }
                 "grpc" -> {
                     require(stream["wsSettings"] == null)
                     val grpc = stream["grpcSettings"].obj()
-                    grpc.only("serviceName")
+                    grpc.defaultGrpcOptions()
                     q["type"] = "grpc"
                     q["servicename"] = grpc.required("serviceName")
                 }
@@ -456,8 +465,9 @@ internal object ExternalOutbounds {
                 item.only(
                     *common, *credentials,
                     "flow", "tls", "servername", "sni", "skip-cert-verify", "client-fingerprint", "alpn",
-                    "network", "ws-opts", "grpc-opts", "reality-opts",
+                    "network", "ws-opts", "grpc-opts", "reality-opts", "smux",
                 )
+                item["smux"]?.obj()?.disabledMultiplexing()
                 require(protocol == "vless" || item["flow"] == null)
                 if (protocol == "vmess") {
                     require(item["alterId"] in setOf(null, JsonNumber("0")))
@@ -570,13 +580,13 @@ internal object ExternalOutbounds {
         val q = linkedMapOf<String, String>()
         val password = when (type) {
             "vmess" -> {
-                item.only(*common, "uuid", "security", "alter_id", "tls", "transport")
+                item.only(*common, "uuid", "security", "alter_id", "tls", "transport", "multiplex")
                 require(item["alter_id"] in setOf(null, JsonNumber("0")))
                 q["encryption"] = item.string("security") ?: "auto"
                 item.required("uuid")
             }
             "vless" -> {
-                item.only(*common, "uuid", "flow", "tls", "transport")
+                item.only(*common, "uuid", "flow", "tls", "transport", "multiplex")
                 item.string("flow")?.let { flow ->
                     require(flow in setOf("", "none", "xtls-rprx-vision"))
                     q["flow"] = flow
@@ -584,7 +594,7 @@ internal object ExternalOutbounds {
                 item.required("uuid")
             }
             "trojan" -> {
-                item.only(*common, "password", "tls", "transport")
+                item.only(*common, "password", "tls", "transport", "multiplex")
                 item.required("password")
             }
             "shadowsocks" -> {
@@ -604,6 +614,7 @@ internal object ExternalOutbounds {
             }
             else -> throw IllegalArgumentException()
         }
+        item["multiplex"]?.obj()?.disabledMultiplexing()
         if (type != "shadowsocks") {
             val tls = item.optionalObject("tls")
             tls.only("enabled", "server_name", "insecure", "alpn", "utls", "reality")
@@ -708,6 +719,35 @@ internal object ExternalOutbounds {
 
     private fun JsonObject.only(vararg keys: String) {
         require(fields.keys.all { it in keys })
+    }
+
+    private fun JsonObject.disabledMultiplexing() {
+        only("enabled")
+        require(this["enabled"] == JsonBool(false))
+    }
+
+    // Xray ignores the concurrency and UDP/443 policy when mux is disabled.
+    // Still validate their wire types and ranges before dropping them.
+    private fun JsonObject.disabledXrayMux() {
+        only("enabled", "concurrency", "xudpConcurrency", "xudpProxyUDP443")
+        require(this["enabled"] == JsonBool(false))
+        for (key in listOf("concurrency", "xudpConcurrency")) {
+            val value = this[key] ?: continue
+            require(value is JsonNumber && value.text.toShortOrNull() != null)
+        }
+        require(string("xudpProxyUDP443") in setOf(null, "", "reject", "allow", "skip"))
+    }
+
+    private fun JsonObject.defaultGrpcOptions() {
+        only(
+            "serviceName", "multiMode", "authority", "idle_timeout", "health_check_timeout",
+            "initial_windows_size", "permit_without_stream", "user_agent",
+        )
+        for (key in listOf("multiMode", "permit_without_stream")) require(this[key] in setOf(null, JsonBool(false)))
+        for (key in listOf("authority", "user_agent")) require(this[key] in setOf(null, JsonString("")))
+        for (key in listOf("idle_timeout", "health_check_timeout", "initial_windows_size")) {
+            require(this[key] in setOf(null, JsonNumber("0")))
+        }
     }
 
     private fun JsonObject.string(key: String): String? =

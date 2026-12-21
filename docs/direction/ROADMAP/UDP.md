@@ -64,8 +64,18 @@ POST по QUIC поверх UDP приложений через диспетче
 
 ```sh
 (cd tools/xray && go test -count=1 -timeout=210s ./bridge ./workerproc)
+(cd tools/xray && go test -race -count=1 -timeout=180s -run '^(TestTransportSession|TestGRPCStreamShutdown|TestTLSTransportPayload|TestXHTTPPayload)' ./bridge)
 bash tools/v2fly/check_candidate.sh
 ```
+
+В проверках U4 через WebSocket, HTTPUpgrade, gRPC и XHTTP сервер
+принимает HTTP/3 по IPv4 и IPv6 внутри каждого из трёх профилей TLS.
+У XHTTP внешний канал может сам использовать QUIC. Для этого варианта
+проверяется закрытие UDP-сокета после Stop. На остальных вариантах
+внешний канал использует TCP. Детектор гонок проверяет также остановку
+сеанса с незавершённым подключением и запрет повторного подключения
+от имени прежнего сеанса. Отдельная [гонка Vision](../../research/VISION_RACE.md)
+остаётся открытой.
 
 Для U7 тест `TestWorkerOutboundTunUDPPeerLifetime` использует виртуальные
 часы Go, диспетчер DPpass и каналы IPC в памяти с имитацией

@@ -155,7 +155,8 @@ object ShareLinkParser {
             if (q["path"] !in setOf(null, "", "/")) inapplicable += "path"
         }
         if (type != "grpc" && !q["servicename"].isNullOrEmpty()) inapplicable += "serviceName"
-        if (type !in setOf("xhttp", "splithttp") && q["mode"] !in setOf(null, "", "auto")) inapplicable += "mode"
+        val grpcGun = type == "grpc" && q["mode"] == "gun"
+        if (!grpcGun && type !in setOf("xhttp", "splithttp") && q["mode"] !in setOf(null, "", "auto")) inapplicable += "mode"
         if (securityType != "reality") {
             for (key in listOf("pbk", "sid", "spx")) {
                 if (!q[key].isNullOrEmpty()) inapplicable += key
@@ -222,7 +223,16 @@ object ShareLinkParser {
         } else {
             ProtocolSpec.Trojan(secret)
         }
-        return Outcome.Success(profile(text, parts, endpoint, idPrefix, protocol, transport, security))
+        // A panel may start explicitly naming the default gRPC stream. Preserve
+        // the existing URI identity, including the order/encoding of other keys.
+        val identity = if (grpcGun) {
+            val query = text.substringBefore('#').substringAfter('?').split('&')
+                .filterNot { percentDecode(it.substringBefore('='))?.lowercase() == "mode" }
+            text.substringBefore('?') + "?" + query.joinToString("&")
+        } else {
+            text
+        }
+        return Outcome.Success(profile(identity, parts, endpoint, idPrefix, protocol, transport, security))
     }
 
     private fun plainProxy(text: String, prefix: String, kind: PlainProxyKind): Outcome<ServerProfile> {
@@ -281,7 +291,7 @@ object ShareLinkParser {
     }
 
     private fun vmessJson(text: String, prefix: String): Outcome<ServerProfile> {
-        val raw = decodeBase64(text.substringAfter("://")) ?: return unsupported("VMess JSON")
+        val raw = decodeBase64(text.substringAfter("://"), jsonWhitespace = true) ?: return unsupported("VMess JSON")
         val item = json(raw) ?: return unsupported("VMess JSON")
         fun str(key: String): String? = when (val value = item[key]) {
             null -> null
@@ -293,7 +303,7 @@ object ShareLinkParser {
             val vmessKeys = setOf("v", "ps", "add", "port", "id", "aid", "scy", "net", "type", "host", "path", "tls", "sni", "alpn", "fp")
             require(item.fields.keys.all { it in vmessKeys })
             require(str("v") in setOf(null, "2") && str("aid") in setOf(null, "0"))
-            require(str("tls") == "tls" && str("type") in setOf(null, "", "none"))
+            require(str("tls") == "tls")
             val host = requireNotNull(str("add"))
             require(Host.parse(host) != null && host.none { it in "@/?#%" || it.isWhitespace() })
             val port = requireNotNull(str("port")?.toIntOrNull()).also { require(it in 1..65535) }
@@ -301,6 +311,7 @@ object ShareLinkParser {
             require(id.matches(Regex("[0-9a-fA-F-]{36}")))
             val network = str("net") ?: "tcp"
             require(network in setOf("tcp", "ws", "grpc", "httpupgrade"))
+            require(str("type") in setOf(null, "", "none") || (network == "grpc" && str("type") == "gun"))
             val q = linkedMapOf("security" to "tls", "encryption" to (str("scy") ?: "auto"), "type" to network)
             for (key in listOf("host", "sni", "alpn", "fp")) str(key)?.takeIf { it.isNotEmpty() }?.let { q[key] = it }
             str("path")?.takeIf { it.isNotEmpty() }?.let { q[if (network == "grpc") "servicename" else "path"] = it }
@@ -683,14 +694,16 @@ object ShareLinkParser {
         return ServerProfile(ProfileId(id), name, endpoint, protocol, transport, security, CandidateHints())
     }
 
-    private fun decodeBase64(s: String): String? {
+    private fun decodeBase64(s: String, jsonWhitespace: Boolean = false): String? {
         val compact = s.trim().trimEnd('=')
         if (compact.isEmpty()) return null
         val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
         for (d in listOf(Base64.getDecoder(), Base64.getUrlDecoder())) {
             val bytes = runCatching { d.decode(padded) }.getOrNull() ?: continue
             val text = strictUtf8(bytes) ?: continue
-            if (text.none { it.code < 0x20 }) return text
+            // Pretty-printed VMess JSON is parsed strictly after decoding.
+            // SS credentials and authorities still reject all control bytes.
+            if (text.none { it.code < 0x20 && !(jsonWhitespace && it in "\t\r\n") }) return text
         }
         return null
     }

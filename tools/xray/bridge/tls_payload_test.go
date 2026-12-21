@@ -12,17 +12,51 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/routing"
+	"golang.org/x/sys/unix"
 )
 
 // Only the server knows the actual destinations. A direct dial to the
 // requested port cannot produce the expected, destination-specific reply.
 func TestTLSProxyPayload(t *testing.T) {
+	testTLSPayload(t, "raw", `"network":"raw"`, "")
+}
+
+func TestTLSTransportPayload(t *testing.T) {
+	for _, transport := range []struct{ name, config string }{
+		{"ws", `"network":"ws","wsSettings":{"host":"payload.example.test","path":"/payload"}`},
+		{"httpupgrade", `"network":"httpupgrade","httpupgradeSettings":{"host":"payload.example.test","path":"/payload"}`},
+		{"grpc", `"network":"grpc","grpcSettings":{"serviceName":"payload"}`},
+		{"xhttp", `"network":"xhttp","xhttpSettings":{"host":"payload.example.test","path":"/payload","mode":"stream-one"}`},
+	} {
+		t.Run(transport.name, func(t *testing.T) { testTLSPayload(t, transport.name, transport.config, "") })
+	}
+}
+
+// Include the specific HTTP/3 outer transport: the inner application
+// HTTP/3 exchanges alone do not prove ownership of the outer UDP socket.
+func TestXHTTPPayload(t *testing.T) {
+	for _, tc := range []struct{ version, mode string }{
+		{"h2", "auto"}, {"h2", "packet-up"}, {"h2", "stream-up"}, {"h3", "stream-one"},
+	} {
+		t.Run(tc.version+"-"+tc.mode, func(t *testing.T) {
+			stream := fmt.Sprintf(`"network":"xhttp","xhttpSettings":{"host":"payload.example.test","path":"/payload","mode":%q}`, tc.mode)
+			testTLSPayload(t, "xhttp", stream, tc.version)
+		})
+	}
+}
+
+func testTLSPayload(t *testing.T, network, transport, version string) {
+	alpn := ""
+	if version != "" {
+		alpn = fmt.Sprintf(`"alpn":[%q],`, version)
+	}
 	setup(t)
 	armSockets(nil)
 	t.Cleanup(disarmSockets)
@@ -40,8 +74,8 @@ func TestTLSProxyPayload(t *testing.T) {
 			}
 			const credential = "00000000-0000-4000-8000-000000000022"
 			port, check := startPayloadServer(t, fmt.Sprintf(`"protocol":%q,"settings":{"clients":[{%q:%q}]%s},
-     "streamSettings":{"network":"raw","security":"tls","tlsSettings":{"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}`, proto, field, credential, serverExtra, cert, key))
-			for _, tc := range []struct {
+     "streamSettings":{%s,"security":"tls","tlsSettings":{%s"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}`, proto, field, credential, serverExtra, transport, alpn, cert, key))
+			cases := []struct {
 				label, secret, sni string
 				protect, ok        bool
 			}{
@@ -49,7 +83,11 @@ func TestTLSProxyPayload(t *testing.T) {
 				{"protection-refused", credential, name, false, false},
 				{"wrong-credential", "00000000-0000-4000-8000-000000000033", name, true, false},
 				{"wrong-name", credential, "other.example.test", true, false},
-			} {
+			}
+			if version != "" || (network != "raw" && proto != "vless") {
+				cases = cases[:1]
+			}
+			for _, tc := range cases {
 				t.Run(tc.label, func(t *testing.T) {
 					extra := ""
 					if proto == "vmess" {
@@ -61,9 +99,31 @@ func TestTLSProxyPayload(t *testing.T) {
        "log":{"loglevel":"none"},"stats":{},
        "policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
        "outbounds":[{"tag":"proxy","protocol":%q,"settings":{"address":"127.0.0.1","port":%d,%q:%q%s},
-       "streamSettings":{"network":"raw","security":"tls","tlsSettings":{"serverName":%q,"certificates":[{"usage":"verify","certificateFile":%q}]}}}]
-     }`, proto, port, field, tc.secret, extra, tc.sni, cert))
+       "streamSettings":{%s,"security":"tls","tlsSettings":{%s"serverName":%q,"certificates":[{"usage":"verify","certificateFile":%q}]}}}]
+     }`, proto, port, field, tc.secret, extra, transport, alpn, tc.sni, cert))
+					var sockets []syscall.RawConn
+					// Registered first so the payload fixture stops the client
+					// before this assertion, leaving the server running.
+					t.Cleanup(func() {
+						for _, socket := range sockets {
+							if err := socket.Control(func(uintptr) {}); err == nil {
+								t.Error("outer transport socket still live after Stop")
+							}
+						}
+					})
 					check(t, config, tc.protect, tc.ok)
+					if network != "raw" {
+						owner := activeTransport.Load()
+						if owner == nil {
+							t.Fatal("missing transport owner")
+						}
+						if tc.ok {
+							sockets = snapshotTransportSockets(t, owner, version == "h3")
+							if len(sockets) == 0 && (network == "xhttp" || network == "grpc") {
+								t.Fatal("no pooled outer socket to check before Stop")
+							}
+						}
+					}
 				})
 			}
 		})
@@ -207,9 +267,21 @@ func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeo
 		if err := Start(config, NoTun, protector); err != nil {
 			t.Fatal(err)
 		}
+		managed := activeTransport.Load() != nil
 		t.Cleanup(func() {
 			if err := Stop(); err != nil {
 				t.Error(err)
+			}
+			if managed {
+				sockets := len(protector.fds)
+				for range sockets {
+					fd := <-protector.fds
+					if addr, err := unix.Getpeername(fd); err == nil {
+						if ip, ok := addr.(*unix.SockaddrInet4); ok && ip.Port == port {
+							t.Errorf("socket to test server still connected after Stop (fd=%d)", fd)
+						}
+					}
+				}
 			}
 			armSockets(nil)
 		})

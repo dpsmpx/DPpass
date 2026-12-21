@@ -350,6 +350,22 @@ REALITY (VLESS с Vision) в обоих JSON-диалектах, XHTTP Xray и H
 | HTTP CONNECT | `http-proxy` | частично | частично | частично |
 | SOCKS4/4a | частично | нет | частично | нет |
 
+Для VLESS, VMess AEAD и Trojan импорт учитывает явные значения по
+умолчанию. В Xray JSON допустим отключённый `mux` с проверенными
+полями параллелизма и политики UDP/443. В sing-box `multiplex` и
+Mihomo `smux` допустим только объект с единственным полем `enabled: false`.
+Работающий мультиплексор и неизвестные настройки приводят к пропуску
+записи с диагностикой. Режимы XHTTP и его `xmux` проверяются отдельно.
+
+Для обычного gRPC распознаются `mode=gun` в URI, `type=gun` при
+`net=grpc` в Base64 JSON VMess и явные нули, пустые строки и
+`false` в штатных полях Xray. Идентификатор профиля сохраняется
+при добавлении этих настроек. VMess допускает форматирование JSON
+пробелами, табуляцией и переносами строк между полями. Для WebSocket
+в Xray JSON допускается один заголовок Host в любом регистре или
+поле `host`. Два источника имени и дополнительные заголовки отклоняются.
+Проверки импорта и передачи описаны в [матрице движков](BACKEND_SUPPORT.md).
+
 Clash/Mihomo: блоковые и flow-записи proxies, Base64 YAML, JSON proxies,
 VLESS TCP/TLS/REALITY/Vision, Trojan TCP/WS/gRPC, SS-2022 и базовый
 Hysteria2 TLS/Salamander. Xray Hysteria2: version=2, auth и finalmask

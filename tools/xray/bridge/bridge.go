@@ -42,7 +42,6 @@ import (
 	_ "github.com/xtls/xray-core/app/proxyman/outbound"
 	_ "github.com/xtls/xray-core/app/router"
 	_ "github.com/xtls/xray-core/app/stats"
-	_ "github.com/xtls/xray-core/transport/internet/grpc"
 	_ "github.com/xtls/xray-core/transport/internet/httpupgrade"
 	_ "github.com/xtls/xray-core/transport/internet/reality"
 	_ "github.com/xtls/xray-core/transport/internet/splithttp"
@@ -222,6 +221,9 @@ func startCoreWithAdmission(config []byte, tun Tun, p Protector, next coreCompan
 	if err != nil {
 		return &Error{Kind: KindStart, Err: err}
 	}
+	if err := beginTransportSession(cfg); err != nil {
+		return rollbackCoreStart(nil, coreFD, tun, &Error{Kind: KindConfig, Err: err})
+	}
 	// Учёт соединений (D-106): обёртка диспетчера — всегда, учёт — по SetConnTracking.
 	var inst *core.Instance
 	if next == nil {
@@ -268,9 +270,9 @@ func rollbackCoreStart(inst *core.Instance, coreFD int, tun Tun, cause error) er
 		companion.retire()
 	}
 	retirePersonalRelay()
-	var closeErr error
+	closeErr := retireTransportSession()
 	if inst != nil {
-		closeErr = inst.Close()
+		closeErr = errors.Join(closeErr, inst.Close())
 	}
 	disarmSockets()
 	detachTun(coreFD, tun)
@@ -320,10 +322,10 @@ func Stop() error {
 		companion.retire()
 	}
 	retirePersonalRelay()
-	var err error
+	err := retireTransportSession()
 	if current != nil {
 		if serviceProbeCancel != nil { serviceProbeCancel() }
-		err = current.Close()
+		err = errors.Join(err, current.Close())
 		current, uplink, downlink = nil, nil, nil
 	}
 	// Deny new sockets before releasing the companion's ownership.

@@ -161,6 +161,9 @@ jobs:
         run: go test -race -count=2 ./workerproc
       - name: Build and test separate pinned V2Fly candidate
         run: bash tools/v2fly/check_candidate.sh
+      - name: Race-check Xray TLS transports and gRPC shutdown
+        working-directory: tools/xray
+        run: go test -race -count=1 -timeout=180s -run '^(TestTransportSession|TestGRPCStreamShutdown|TestTLSTransportPayload|TestXHTTPPayload)' ./bridge
       - name: Race-check connection analyzer privacy and lifecycle
         working-directory: tools/xray
         run: go test -race -count=3 -run '^(TestConnTracker|TestDispatchLinksEndTheConnection|TestDispatchFailureKeepsTheRoute|TestServiceAdmission|TestServiceCandidate|TestServiceProbe|TestServiceRoute)' ./bridge

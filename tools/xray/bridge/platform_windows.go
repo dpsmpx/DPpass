@@ -42,6 +42,12 @@ func detachTun(int, Tun) {}
 // Personal relay socket ownership exists only on Linux/Android.
 func retirePersonalRelay() {}
 
+// The Linux transport owner needs an alternative system dialer. Wintun
+// registers controllers on Xray's default dialer on every startup.
+func tagTransportSocket(*internet.StreamConfig, uint64) error { return nil }
+func activateTransportSession(uint64)                         {}
+func retireTransportSession() error                           { return nil }
+
 // hooks — длина internet.Controllers до запуска: её возвращает disarmSockets.
 // Под mu моста: Start и Stop идут под ней.
 var hooks = -1
