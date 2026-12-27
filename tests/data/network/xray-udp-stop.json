@@ -1,0 +1,21 @@
+{
+  "log": {"loglevel": "none"},
+  "stats": {},
+  "policy": {"system": {"statsOutboundUplink": true, "statsOutboundDownlink": true}},
+  "inbounds": [{
+    "tag": "dppass:local",
+    "protocol": "socks",
+    "listen": "127.0.0.1",
+    "port": 10808,
+    "settings": {
+      "auth": "password",
+      "accounts": [{"user": "test", "pass": "test"}],
+      "udp": true
+    }
+  }],
+  "dns": {
+    "queryStrategy": "UseIPv4",
+    "servers": [{"address": "127.0.0.1", "port": 10553, "timeoutMs": 1500}]
+  },
+  "outbounds": [{"tag": "proxy", "protocol": "freedom"}]
+}

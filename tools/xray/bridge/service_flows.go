@@ -37,6 +37,10 @@ type serviceFlow struct {
 // that has not yet returned its pipe.
 func (a *serviceAdmission) admit(ctx context.Context, dest xnet.Destination) (context.Context, *serviceFlow, error) {
 	if !a.covered(ctx) { return ctx, nil, nil }
+	return a.track(ctx, dest, false)
+}
+
+func (a *serviceAdmission) track(ctx context.Context, dest xnet.Destination, required bool) (context.Context, *serviceFlow, error) {
 	a.mu.Lock()
 	p := a.policy.Load()
 	if a.closed || p.blocksDestination(a.scope, dest) {
@@ -44,7 +48,7 @@ func (a *serviceAdmission) admit(ctx context.Context, dest xnet.Destination) (co
 		return ctx, nil, errServiceAdmission
 	}
 	if len(a.live) >= maxServiceLive {
-		if p != nil && len(p.rules) > 0 {
+		if required || (p != nil && len(p.rules) > 0) {
 			a.mu.Unlock()
 			return ctx, nil, errServiceAdmission
 		}

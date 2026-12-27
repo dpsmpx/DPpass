@@ -22,6 +22,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'tools/xray/bridge/**'
+      - 'tests/data/network/xray-udp-stop.json'
       - 'tools/xray/workerproc/**'
       - 'tools/v2fly/**'
       - 'tools/xray/zapret2/**'
@@ -163,6 +164,9 @@ jobs:
         run: bash tools/v2fly/check_candidate.sh
       - name: Race-check stock TLS client and separate test peer with experimental UDP close fix
         run: python3 tools/xray/bridge/testdata/retention/run.py --race-matrix --udp-close-patch
+      - name: Race-check UDP shutdown on stock Xray (local SOCKS5 and built-in DNS)
+        working-directory: tools/xray
+        run: go test -race -count=10 -timeout=90s -run '^TestUDPStop' ./bridge
       - name: Race-check connection analyzer privacy and lifecycle
         working-directory: tools/xray
         run: go test -race -count=3 -run '^(TestConnTracker|TestDispatchLinksEndTheConnection|TestDispatchFailureKeepsTheRoute|TestServiceAdmission|TestServiceCandidate|TestServiceProbe|TestServiceRoute)' ./bridge

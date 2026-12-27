@@ -36,6 +36,8 @@
 | Импорт (буфер, файл, «Поделиться») | 1 МиБ | `ImportClassifier.MAX_BYTES` | `ImportClassifierTest.plainHttpAndOversizedTextAreRefusedWithReason` |
 | Картинка с QR (D-65) | файл — 32 МиБ; после уменьшения — не больше 2048² пикселей (степень двойки, с запасом на округление) | `QrImage.MAX_FILE_BYTES`, `QrImage.sampleSize`, `QrPicture` | `QrImageTest.sampleSizeKeepsPixelsWithinTheLimit` (уменьшение; чтение файла с пределом — на устройстве) |
 | Приложения в политике | 1000 | `UserPolicy.MAX_APPS` | `LimitsTest.policyAppsUpTo1000` |
+| Остановка локального прокси и встроенного UDP DNS | до 2 с на ожидание завершения каждого из двух обработчиков | `localProxy.Close`, `sessionDNS.retire`. При тайм-ауте запуск блокируется по D-199 | `TestUDPStopTimeoutStaysUnconfirmed` |
+| Каналы встроенного UDP DNS в текущей сессии Xray | 8192, отдельно от правил приложений | `maxServiceLive`. При заполнении реестра новый канал отклоняется | `TestUDPStopResolverCapacity` |
 | Проверка задержки | по одному серверу, пауза 150 мс, тайм-аут 3 с, не больше 128 за прогон | `LatencyBook` (D-41) | `LatencyBookTest.measuresTcpOneByOneAndSkipsUdp` |
 | Обновление уведомления туннеля | раз в 2 с и только при включённом экране | `NotificationPace`, `DPpassVpnService` (D-40) | `TrafficMeterTest.notificationUpdatesEveryTwoSecondsOnlyWithScreenOn` (правило; что система показывает обновления с этой частотой — на устройстве) |
 | Опрос интерфейсов раздачи | раз в 5 с, только пока раздача включена и туннель поднят; новый интерфейс — после двух опросов подряд | `DPpassVpnService.SHARE_POLL_MILLIS`, `TetherInterfaces.shouldReconnect` (D-51) | `TetherInterfacesTest.goneInterfaceReconnectsAtOnceNewOneAfterTwoPolls` (решение; период — на устройстве) |

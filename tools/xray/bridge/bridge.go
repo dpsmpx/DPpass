@@ -270,7 +270,7 @@ func rollbackCoreStart(inst *core.Instance, coreFD int, tun Tun, cause error) er
 		companion.retire()
 	}
 	retirePersonalRelay()
-	closeErr := retireTransportSession()
+	closeErr := retireCoreSessions(inst)
 	if inst != nil {
 		closeErr = errors.Join(closeErr, inst.Close())
 	}
@@ -322,7 +322,7 @@ func Stop() error {
 		companion.retire()
 	}
 	retirePersonalRelay()
-	err := retireTransportSession()
+	err := retireCoreSessions(current)
 	if current != nil {
 		if serviceProbeCancel != nil { serviceProbeCancel() }
 		err = errors.Join(err, current.Close())

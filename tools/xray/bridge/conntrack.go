@@ -227,8 +227,10 @@ func (c *trackedConn) finish(failed bool) {
 
 // trackingDispatcher — диспетчер ядра с учётом соединений.
 type trackingDispatcher struct {
+	local *localProxy
 	workerUDP *workerUDPRouter
 	admission serviceAdmission
+	resolver *sessionDNS
 	inner     *dispatcher.DefaultDispatcher
 	outbounds outbound.Manager
 	router routing.Router
@@ -240,7 +242,8 @@ func init() {
 	common.Must(common.RegisterConfig((*dispatcher.SessionConfig)(nil), func(ctx context.Context, _ interface{}) (interface{}, error) {
 		d := &trackingDispatcher{inner: new(dispatcher.DefaultDispatcher)}
 		// Те же зависимости, что у фабрики Xray: и порядок готовности тот же.
-		if err := core.RequireFeatures(ctx, func(om outbound.Manager, router routing.Router, pm policy.Manager, sm stats.Manager, _ dns.Client) error {
+		if err := core.RequireFeatures(ctx, func(om outbound.Manager, router routing.Router, pm policy.Manager, sm stats.Manager, resolver dns.Client) error {
+			d.resolver, _ = resolver.(*sessionDNS)
 			d.outbounds = om
 			d.router = router
 			return d.inner.Init(&dispatcher.Config{}, om, &serviceRouteRouter{Router: router, dispatcher: d}, pm, sm)
@@ -251,10 +254,18 @@ func init() {
 	}))
 }
 
-// withConnTracking ставит обёртку вместо диспетчера ядра. Политика моста
-// проверила конфигурацию до этого: заменяется только `app.dispatcher.Config`.
+// Внутренние маркеры ставятся только в проверенной конфигурации.
+// JSON не выбирает фабрики диспетчера, локального прокси и DNS.
 func withConnTracking(cfg *core.Config) *core.Config {
+	for _, in := range cfg.Inbound {
+		if in.Tag == localTag && in.ProxySettings.Type == socksType {
+			in.ProxySettings = serial.ToTypedMessage(in.ProxySettings)
+		}
+	}
 	for i, app := range cfg.App {
+		if app.Type == "xray.app.dns.Config" {
+			cfg.App[i] = serial.ToTypedMessage(app)
+		}
 		if app.Type == serial.GetMessageType(&dispatcher.Config{}) {
 			cfg.App[i] = serial.ToTypedMessage(&dispatcher.SessionConfig{})
 		}
@@ -288,6 +299,13 @@ func (d *trackingDispatcher) forcedRoute(ctx context.Context) string {
 func (d *trackingDispatcher) Dispatch(ctx context.Context, dest xnet.Destination) (*transport.Link, error) {
 	ctx, flow, err := d.admission.admit(ctx, dest)
 	if err != nil { return nil, err }
+	// ClassicNameServer переиспользует UDP-канал вне контекста запроса.
+	// Отдельный реестр живёт до Stop, не входит в лимит пользовательских
+	// правил и не даёт старому резолверу открыть канал после Stop.
+	if flow == nil && dest.Network == xnet.Network_UDP && d.resolver != nil && d.resolver.IsOwnLink(ctx) {
+		ctx, flow, err = d.resolver.flows.track(ctx, dest, true)
+		if err != nil { return nil, err }
+	}
 	var c *trackedConn
 	if ctx.Value(serviceProbeContextKey{}) == nil {
 		ctx, c = tracker.open(ctx, dest, d.forcedRoute(ctx))
