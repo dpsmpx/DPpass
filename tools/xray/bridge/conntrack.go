@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/xtls/xray-core/app/dispatcher"
+	appdns "github.com/xtls/xray-core/app/dns"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
@@ -262,13 +263,20 @@ func withConnTracking(cfg *core.Config) *core.Config {
 			in.ProxySettings = serial.ToTypedMessage(in.ProxySettings)
 		}
 	}
+	hasDNS := false
 	for i, app := range cfg.App {
-		if app.Type == "xray.app.dns.Config" {
+		if app.Type == serial.GetMessageType(&appdns.Config{}) {
+			hasDNS = true
 			cfg.App[i] = serial.ToTypedMessage(app)
 		}
 		if app.Type == serial.GetMessageType(&dispatcher.Config{}) {
 			cfg.App[i] = serial.ToTypedMessage(&dispatcher.SessionConfig{})
 		}
+	}
+	if !hasDNS {
+		// Без раздела dns ядро добавляет localdns.Client. Сохраняем
+		// именно этот клиент, помечая его для учёта вызовов сессии.
+		cfg.App = append(cfg.App, serial.ToTypedMessage(serial.ToTypedMessage(&appdns.NameServer{})))
 	}
 	return cfg
 }

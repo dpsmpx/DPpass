@@ -59,8 +59,8 @@ func armSockets(p Protector) {
 	}
 }
 
-// disarmSockets — после остановки сокеты ядра не уходят никуда.
-func disarmSockets() { setGuard(denyAll{}); resetPassiveQuality(false) }
+// disarmSessionSockets — после остановки сокеты ядра не уходят никуда.
+func disarmSessionSockets(_ <-chan struct{}) { setGuard(denyAll{}); resetPassiveQuality(false) }
 
 func clearTunEnv() error { return os.Unsetenv(platform.TunFdKey) }
 

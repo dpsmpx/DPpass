@@ -10,6 +10,7 @@ import (
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/dns/localdns"
 	"github.com/xtls/xray-core/features/routing"
 	"github.com/xtls/xray-core/proxy/socks"
 )
@@ -27,6 +28,8 @@ func init() {
 			return newLocalProxy(ctx, cfg)
 		case *appdns.Config:
 			return newSessionDNS(ctx, cfg)
+		case *appdns.NameServer:
+			return &sessionDNS{Client: localdns.New(), drained: make(chan struct{})}, nil
 		default:
 			return nil, errors.New("мост: неизвестная конфигурация сессии")
 		}
@@ -35,17 +38,21 @@ func init() {
 
 // Входы у штатного Xray закрываются последними. Завершить резолвер
 // и локальный вход до разрыва транспортов и каналов диспетчера.
-func retireCoreSessions(inst *core.Instance) error {
+func retireCoreSessions(inst *core.Instance) (<-chan struct{}, error) {
+	var pendingDNS <-chan struct{}
 	var err error
 	if inst != nil {
 		if d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher); ok {
 			if d.resolver != nil {
 				err = d.resolver.retire()
+				if err != nil && d.resolver.MayUseSystemResolver() {
+					pendingDNS = d.resolver.drained
+				}
 			}
 			if d.local != nil {
 				err = errors.Join(err, d.local.Close())
 			}
 		}
 	}
-	return errors.Join(err, retireTransportSession())
+	return pendingDNS, errors.Join(err, retireTransportSession())
 }

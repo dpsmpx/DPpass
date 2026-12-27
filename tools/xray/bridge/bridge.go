@@ -270,11 +270,11 @@ func rollbackCoreStart(inst *core.Instance, coreFD int, tun Tun, cause error) er
 		companion.retire()
 	}
 	retirePersonalRelay()
-	closeErr := retireCoreSessions(inst)
+	pendingDNS, closeErr := retireCoreSessions(inst)
 	if inst != nil {
 		closeErr = errors.Join(closeErr, inst.Close())
 	}
-	disarmSockets()
+	disarmSessionSockets(pendingDNS)
 	detachTun(coreFD, tun)
 	unsetErr := clearTunEnv()
 	stopErr := stopCompanion()
@@ -322,14 +322,14 @@ func Stop() error {
 		companion.retire()
 	}
 	retirePersonalRelay()
-	err := retireCoreSessions(current)
+	pendingDNS, err := retireCoreSessions(current)
 	if current != nil {
 		if serviceProbeCancel != nil { serviceProbeCancel() }
 		err = errors.Join(err, current.Close())
 		current, uplink, downlink = nil, nil, nil
 	}
 	// Deny new sockets before releasing the companion's ownership.
-	disarmSockets()
+	disarmSessionSockets(pendingDNS)
 	unsetErr := clearTunEnv()
 	stopErr := stopCompanion()
 	if err != nil || unsetErr != nil {

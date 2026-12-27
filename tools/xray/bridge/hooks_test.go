@@ -4,6 +4,9 @@ package bridge
 
 import "testing"
 
+// На стендах без ядра нет запросов DNS сессии.
+func disarmSockets() { disarmSessionSockets(nil) }
+
 // Хуки, добавленные запуском, снимаются, а прежние и старый массив — нет
 // (D-97, platform_windows.go).
 func TestTrimHooksDropsOnlyAddedAndKeepsOldArray(t *testing.T) {

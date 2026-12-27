@@ -15,12 +15,11 @@ import (
 	"github.com/xtls/xray-core/features/dns"
 )
 
-// ClassicNameServer отправляет запросы через один UDP-канал с контекстом
-// Background. Сам DNS.Close у Xray этот канал не закрывает. Сначала
-// запрещаем новые LookupIP и отменяем текущие, затем прерываем канал.
-// Так getInboundRay успевает завершиться до вызова terminate при Stop.
+// ClassicNameServer оставляет UDP-канал открытым, а localdns.Client
+// не принимает отмену контекста Xray. Прекращаем приём LookupIP,
+// дожидаемся активных вызовов и только затем прерываем каналы.
 type sessionDNS struct {
-	*appdns.DNS
+	dns.Client
 	flows   serviceAdmission
 	cancel  context.CancelFunc
 	mu      sync.Mutex
@@ -29,6 +28,16 @@ type sessionDNS struct {
 	drained chan struct{}
 	once    sync.Once
 	err     error
+}
+
+func (s *sessionDNS) IsOwnLink(ctx context.Context) bool {
+	r, ok := s.Client.(*appdns.DNS)
+	return ok && r.IsOwnLink(ctx)
+}
+
+func (s *sessionDNS) MayUseSystemResolver() bool {
+	r, ok := s.Client.(*appdns.DNS)
+	return !ok || r.MayUseSystemResolver()
 }
 
 // XrayDns.compile создаёт отдельную запись на правило и один сервер
@@ -51,7 +60,11 @@ func singleDNSChoice(cfg *appdns.Config) bool {
 func newSessionDNS(ctx context.Context, cfg *appdns.Config) (dns.Client, error) {
 	// Фоновое обновление и параллельный поиск могут пережить LookupIP.
 	// Автопереназначение системного DNS запрещено до установки обёртки.
-	var udp, system bool
+	if cfg.EnableParallelQuery || cfg.ServeStale || cfg.Script != "" {
+		return appdns.New(ctx, cfg)
+	}
+	system := len(cfg.NameServer) == 0
+	var udp, other bool
 	for _, ns := range cfg.NameServer {
 		host := ns.GetAddress().GetAddress().GetDomain()
 		if ns.GetServeStale() {
@@ -61,9 +74,13 @@ func newSessionDNS(ctx context.Context, cfg *appdns.Config) (dns.Client, error) 
 			system = true
 		} else if ns.GetAddress().GetNetwork() == xnet.Network_UDP && !strings.Contains(host, "://") && !strings.EqualFold(host, "fakedns") {
 			udp = true
+		} else {
+			other = true
 		}
 	}
-	if !udp || cfg.EnableParallelQuery || cfg.ServeStale || (system && !singleDNSChoice(cfg)) {
+	// У пустого раздела dns Xray сам добавит localhost. Несколько
+	// серверов с системным поиском допускаем только без перебора.
+	if (!udp && other) || (system && len(cfg.NameServer) > 1 && !singleDNSChoice(cfg)) {
 		return appdns.New(ctx, cfg)
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -76,7 +93,7 @@ func newSessionDNS(ctx context.Context, cfg *appdns.Config) (dns.Client, error) 
 		cancel()
 		return nil, errors.New("мост: выбор системного резолвера не совпал с конфигурацией")
 	}
-	return &sessionDNS{DNS: resolver, cancel: cancel, drained: make(chan struct{})}, nil
+	return &sessionDNS{Client: resolver, cancel: cancel, drained: make(chan struct{})}, nil
 }
 
 func (s *sessionDNS) LookupIP(domain string, option dns.IPOption) ([]net.IP, uint32, error) {
@@ -87,7 +104,7 @@ func (s *sessionDNS) LookupIP(domain string, option dns.IPOption) ([]net.IP, uin
 	}
 	s.pending++
 	s.mu.Unlock()
-	ips, ttl, err := s.DNS.LookupIP(domain, option)
+	ips, ttl, err := s.Client.LookupIP(domain, option)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pending--
@@ -106,7 +123,9 @@ func (s *sessionDNS) retire() error {
 		s.closed = true
 		pending := s.pending
 		s.mu.Unlock()
-		s.cancel()
+		if s.cancel != nil {
+			s.cancel()
+		}
 		if pending != 0 {
 			select {
 			case <-s.drained:
@@ -120,5 +139,5 @@ func (s *sessionDNS) retire() error {
 }
 
 func (s *sessionDNS) Close() error {
-	return errors.Join(s.retire(), s.DNS.Close())
+	return errors.Join(s.retire(), s.Client.Close())
 }

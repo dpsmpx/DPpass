@@ -49,7 +49,7 @@ func activateTransportSession(uint64)                         {}
 func retireTransportSession() error                           { return nil }
 func guardStreamDial(dial streamDial) streamDial              { return dial }
 
-// hooks — длина internet.Controllers до запуска: её возвращает disarmSockets.
+// hooks — длина internet.Controllers до запуска: её возвращает disarmSessionSockets.
 // Под mu моста: Start и Stop идут под ней.
 var hooks = -1
 
@@ -59,14 +59,27 @@ func armSockets(Protector) {
 	internet.ControllersLock.Unlock()
 }
 
-func disarmSockets() {
+func disarmSessionSockets(pendingDNS <-chan struct{}) {
 	if hooks < 0 {
 		return
 	}
-	internet.ControllersLock.Lock()
-	internet.Controllers = trimHooks(internet.Controllers, hooks)
-	internet.ControllersLock.Unlock()
+	mark := hooks
 	hooks = -1
+	trim := func() {
+		internet.ControllersLock.Lock()
+		internet.Controllers = trimHooks(internet.Controllers, mark)
+		internet.ControllersLock.Unlock()
+	}
+	if pendingDNS == nil {
+		trim()
+		return
+	}
+	// localdns.Client читает список без ControllersLock. После тайм-аута
+	// D-199 новый запуск запрещён, но поиск ещё может открыть сокет.
+	go func() {
+		<-pendingDNS
+		trim()
+	}()
 }
 
 func clearTunEnv() error { return nil }

@@ -1,0 +1,7 @@
+{
+  "log": {"loglevel": "none"},
+  "stats": {},
+  "policy": {"system": {"statsOutboundUplink": true, "statsOutboundDownlink": true}},
+  "dns": {"servers": ["localhost"], "queryStrategy": "UseIPv4"},
+  "outbounds": [{"tag": "proxy", "protocol": "freedom"}]
+}

@@ -300,7 +300,9 @@ func TestUDPStopResolverScope(t *testing.T) {
 	setup(t)
 	for _, spec := range []string{
 		`"servers":["127.0.0.1","localhost"]`,
-		`"servers":["localhost"]`,
+		`"servers":["localhost"],"enableParallelQuery":true`,
+		`"servers":["localhost"],"serveStale":true`,
+		`"servers":["localhost","localhost"]`,
 		`"servers":["https://dns.example.org/dns-query","localhost"]`,
 		`"servers":[{"address":"127.0.0.1","finalQuery":true},{"address":"localhost","finalQuery":true}],"disableFallbackIfMatch":true`,
 		`"servers":["tcp://127.0.0.1"]`,
