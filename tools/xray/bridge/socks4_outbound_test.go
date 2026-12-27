@@ -4,9 +4,11 @@ package bridge
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -40,6 +42,20 @@ func TestSocks4BridgeProtectedExchange(t *testing.T) {
 
 func testSocks4BridgeProtectedExchange(t *testing.T, remoteDNS bool) {
 	setup(t)
+	data, err := os.ReadFile("../../../tests/data/network/socks4-echo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var echo struct {
+		Sizes        []int
+		PayloadBytes int64
+	}
+	if err := json.Unmarshal(data, &echo); err != nil {
+		t.Fatal(err)
+	}
+	if len(echo.Sizes) != 4 || echo.PayloadBytes != 3792 {
+		t.Fatal("неполный сценарий SOCKS4")
+	}
 	want := append([]byte{4, 1, 0, 80, 192, 0, 2, 1}, []byte("test\x00")...)
 	target := xnet.TCPDestination(xnet.ParseAddress("192.0.2.1"), 80)
 	if remoteDNS {
@@ -89,7 +105,8 @@ func testSocks4BridgeProtectedExchange(t *testing.T, remoteDNS bool) {
 			protector:=&recorder{allow:tc.allow,fds:make(chan int,8)}
 			if err:=Start(config,NoTun,protector);err!=nil { t.Fatal(err) }
 			defer func(){ if err:=Stop();err!=nil { t.Error(err) } }()
-			if err:=exchangeBridgeEcho(target); (err==nil)!=tc.allow { t.Fatalf("echo: %v",err) }
+			generation := DNSProbeGeneration()
+			if err:=exchangeBridgeEchoSizes(target, echo.Sizes); (err==nil)!=tc.allow { t.Fatalf("echo: %v",err) }
 			if len(protector.fds)==0 { t.Fatal("no protected dial") }
 			after:=accepted.Load()
 			if tc.allow && after!=before+1 || !tc.allow && after!=before { t.Fatal("unexpected proxy connections") }
@@ -105,10 +122,32 @@ func testSocks4BridgeProtectedExchange(t *testing.T, remoteDNS bool) {
 				if err:=exchangeBridgeEcho(target);err==nil { t.Fatal("unsupported target succeeded") }
 			}
 			if accepted.Load()!=after || len(protector.fds)!=protectedBefore { t.Fatal("unsupported target attempted protected dial") }
-			if up,down,_:=Traffic();tc.allow && (up!=3792 || down!=3792) {
-				t.Errorf("payload counters: %d / %d",up,down)
+			var payload int64
+			if tc.allow {
+				payload = echo.PayloadBytes
 			}
+			checkSocks4Traffic(t, generation, payload)
 		})
+	}
+}
+
+// В WriteAllBytes ядро прибавляет байты после Write. Эхо от loopback
+// может вернуться раньше. Повторяем только чтение статистики сеанса.
+func checkSocks4Traffic(t *testing.T, generation, want int64) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for {
+		up, down, ok := Traffic()
+		if !ok || generation == 0 || DNSProbeGeneration() != generation {
+			t.Fatal("сеанс SOCKS4 сменился при проверке трафика")
+		}
+		if up == want && down == want {
+			return
+		}
+		if up > want || down > want || !time.Now().Before(deadline) {
+			t.Fatalf("трафик SOCKS4 %d / %d, ожидалось по %d байт", up, down, want)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

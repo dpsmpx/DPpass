@@ -243,6 +243,10 @@ func runHysteriaTestClient(t *testing.T) {
 }
 
 func exchangeBridgeEcho(target xnet.Destination) error {
+	return exchangeBridgeEchoSizes(target, []int{32, 512, 1200, 2048})
+}
+
+func exchangeBridgeEchoSizes(target xnet.Destination, sizes []int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	conn, err := core.Dial(ctx, current, target)
@@ -253,7 +257,7 @@ func exchangeBridgeEcho(target xnet.Destination) error {
 	defer closeConn()
 	stop := context.AfterFunc(ctx, closeConn)
 	defer stop()
-	for _, size := range []int{32, 512, 1200, 2048} {
+	for _, size := range sizes {
 		msg := bytes.Repeat([]byte{byte(size%251 + 1)}, size)
 		if _, err := conn.Write(msg); err != nil {
 			return err

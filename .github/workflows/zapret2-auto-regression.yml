@@ -168,6 +168,9 @@ jobs:
         run: python3 tools/xray/bridge/testdata/retention/run.py --race-matrix --udp-close-patch
       - name: Check gRPC and XHTTP session isolation in a private copy of pinned Xray
         run: python3 tools/xray/bridge/testdata/retention/run.py --session-probe
+      - name: Repeat stock transport shutdown and SOCKS4 traffic counter checks
+        working-directory: tools/xray
+        run: go test -race -count=100 -timeout=90s -run '^(TestSocks4BridgeProtectedExchange$|TestTransportSession|TestGRPCStreamShutdown)' ./bridge
       - name: Race-check UDP shutdown on stock Xray (local SOCKS5 and built-in DNS)
         working-directory: tools/xray
         run: go test -race -count=10 -timeout=90s -run '^TestUDPStop' ./bridge

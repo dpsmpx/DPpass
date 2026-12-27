@@ -659,6 +659,10 @@ ktlintFormat patch (артефакт 16911115282): только перенос �
       Trojan, Shadowsocks, Hysteria 2, WireGuard, SOCKS4/5, HTTP(S);
       TCP/UDP/DNS/IPv4/IPv6 отдельно, отрицательный TLS/credentials.
       Не обещать все варианты протокола по одному успешному примеру.
+- [x] Проверить точный учёт полезных байтов SOCKS4/4a на Linux при
+      задержке обновления счётчика, отказе защиты и повторном запуске.
+      [Стенд моста](../../TESTING.md) прошёл 1000 повторов и ещё
+      100 повторов с детектором гонок.
 - [x] Проверить на стенде Linux WebSocket, gRPC, HTTPUpgrade и XHTTP
       поверх TLS у VLESS без flow, VMess AEAD и Trojan. Сверить путь
       от импорта до конфигурации Xray. Проверить доставку TCP, UDP,
