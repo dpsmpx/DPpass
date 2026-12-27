@@ -31,21 +31,39 @@ type sessionDNS struct {
 	err     error
 }
 
+// XrayDns.compile создаёт отдельную запись на правило и один сервер
+// по умолчанию. При смешанной политике нельзя допустить, чтобы отмена
+// запроса UDP запустила системный поиск как запасной вариант.
+func singleDNSChoice(cfg *appdns.Config) bool {
+	if !cfg.DisableFallbackIfMatch || cfg.DisableFallback {
+		return false
+	}
+	for i, ns := range cfg.NameServer {
+		rule := i < len(cfg.NameServer)-1
+		hasDomains := len(ns.GetDomain()) != 0
+		if !ns.GetFinalQuery() || ns.GetSkipFallback() != rule || hasDomains != rule {
+			return false
+		}
+	}
+	return true
+}
+
 func newSessionDNS(ctx context.Context, cfg *appdns.Config) (dns.Client, error) {
-	// Область компилятора DPpass. Фоновое обновление и параллельный
-	// поиск могут пережить LookupIP. Системный резолвер оставляем исходным:
-	// в TUN Xray проверяет конкретный тип *appdns.DNS для защиты от петли.
-	udp := false
+	// Фоновое обновление и параллельный поиск могут пережить LookupIP.
+	// Автопереназначение системного DNS запрещено до установки обёртки.
+	var udp, system bool
 	for _, ns := range cfg.NameServer {
 		host := ns.GetAddress().GetAddress().GetDomain()
-		if strings.EqualFold(host, "localhost") || ns.GetServeStale() {
+		if ns.GetServeStale() {
 			return appdns.New(ctx, cfg)
 		}
-		if ns.GetAddress().GetNetwork() == xnet.Network_UDP && !strings.Contains(host, "://") && !strings.EqualFold(host, "fakedns") {
+		if strings.EqualFold(host, "localhost") {
+			system = true
+		} else if ns.GetAddress().GetNetwork() == xnet.Network_UDP && !strings.Contains(host, "://") && !strings.EqualFold(host, "fakedns") {
 			udp = true
 		}
 	}
-	if !udp || cfg.EnableParallelQuery || cfg.ServeStale {
+	if !udp || cfg.EnableParallelQuery || cfg.ServeStale || (system && !singleDNSChoice(cfg)) {
 		return appdns.New(ctx, cfg)
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -54,9 +72,9 @@ func newSessionDNS(ctx context.Context, cfg *appdns.Config) (dns.Client, error) 
 		cancel()
 		return nil, err
 	}
-	if resolver.MayUseSystemResolver() {
+	if resolver.MayUseSystemResolver() != system {
 		cancel()
-		return nil, errors.New("мост: неожиданный системный резолвер")
+		return nil, errors.New("мост: выбор системного резолвера не совпал с конфигурацией")
 	}
 	return &sessionDNS{DNS: resolver, cancel: cancel, drained: make(chan struct{})}, nil
 }

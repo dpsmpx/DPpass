@@ -91,8 +91,6 @@ func checkTunFields(tag string, tc *tun.Config) error {
 		return fmt.Errorf("мост: вход TUN %q без привязки сокетов ядра к физическому интерфейсу (autoOutboundsInterface %q) — петля через свой TUN (D-97, D-102)", tag, tc.AutoOutboundsInterface)
 	case !hasRequiredWfpFilters(tc.AutoSystemWfpBlockLeak):
 		return fmt.Errorf("мост: вход TUN %q без полного набора фильтров WFP dns и misconfigtun — утечка DNS и IPv6 мимо TUN (D-97)", tag)
-	case tc.AutoSystemDnsToGateway:
-		return fmt.Errorf("мост: вход TUN %q с autoSystemDnsToGateway — это настройка Linux (D-97)", tag)
 	}
 	return nil
 }

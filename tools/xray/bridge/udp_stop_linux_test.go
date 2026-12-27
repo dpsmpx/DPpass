@@ -203,6 +203,11 @@ func TestUDPStopDuringBurst(t *testing.T) {
 
 func TestUDPStopResolver(t *testing.T) {
 	config, _, peer := udpStopFixture(t)
+	checkUDPStopResolver(t, config, peer, "stop.test.", "second.test.")
+}
+
+func checkUDPStopResolver(t *testing.T, config []byte, peer *net.UDPConn, name, second string) {
+	t.Helper()
 	start := func() xdns.Client {
 		t.Helper()
 		if err := Start(config, NoTun, nil); err != nil {
@@ -245,8 +250,8 @@ func TestUDPStopResolver(t *testing.T) {
 		}
 	}
 	first := start()
-	old, src, q := lookup(first, "stop.test.")
-	other, src2, q2 := lookup(first, "second.test.")
+	old, src, q := lookup(first, name)
+	other, src2, q2 := lookup(first, second)
 	if src.String() != src2.String() || q.Id == q2.Id {
 		t.Fatal("ожидались два запроса на одном UDP-канале")
 	}
@@ -269,7 +274,7 @@ func TestUDPStopResolver(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	next, src, q := lookup(start(), "stop.test.")
+	next, src, q := lookup(start(), name)
 	reply(src, q, 2)
 	if got := <-next; got.err != nil || len(got.ips) != 1 || !got.ips[0].Equal(net.IPv4(192, 0, 2, 2)) {
 		t.Fatalf("ответ нового резолвера: %v %v", got.ips, got.err)
@@ -284,17 +289,20 @@ func TestUDPStopResolver(t *testing.T) {
 			t.Fatal("запрос пережил Stop")
 		}
 	}
-	if ips, _, err := first.LookupIP("stop.test.", opt); len(ips) != 0 || !errors.Is(err, net.ErrClosed) {
+	if ips, _, err := first.LookupIP(name, opt); len(ips) != 0 || !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("старый резолвер доступен после перезапуска: %v %v", ips, err)
 	}
 }
 
-// Xray проверяет конкретный тип DNS при настройке системного TUN.
-// Не скрываем системный резолвер и не меняем область фоновых запросов.
+// Не меняем область фоновых запросов и конфигурации со свободным
+// перебором UDP и системного DNS, которые компилятор DPpass не создаёт.
 func TestUDPStopResolverScope(t *testing.T) {
 	setup(t)
 	for _, spec := range []string{
 		`"servers":["127.0.0.1","localhost"]`,
+		`"servers":["localhost"]`,
+		`"servers":["https://dns.example.org/dns-query","localhost"]`,
+		`"servers":[{"address":"127.0.0.1","finalQuery":true},{"address":"localhost","finalQuery":true}],"disableFallbackIfMatch":true`,
 		`"servers":["tcp://127.0.0.1"]`,
 		`"servers":["127.0.0.1"],"enableParallelQuery":true`,
 		`"servers":[{"address":"127.0.0.1","serveStale":true}]`,

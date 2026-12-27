@@ -80,6 +80,7 @@ func TestWindowsPolicyAcceptsOnlyCompilerSystemTun(t *testing.T) {
 		t.Fatalf("интерфейс сети устройства раздачи должен проходить: %v", err)
 	}
 	bad := map[string]string{
+		"перехват DNS":      good + `, "autoSystemDnsToGateway": true`,
 		"чужое имя":         strings.Replace(good, `"dppass0"`, `"other"`, 1),
 		"без маршрутов":     `"name": "dppass0", "mtu": 1500, "gateway": ["172.19.0.1/30"], "dns": ["172.19.0.2"]`,
 		"без фильтра DNS":   strings.Replace(good, `["dns", "misconfigtun"]`, `["misconfigtun"]`, 1),

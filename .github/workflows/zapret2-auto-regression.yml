@@ -23,6 +23,8 @@ on:
     paths:
       - 'tools/xray/bridge/**'
       - 'tests/data/network/xray-udp-stop.json'
+      - 'tests/data/dns/mixed-udp-system*.json'
+      - 'tests/data/xray/dns/mixed-udp-system/**'
       - 'tools/xray/workerproc/**'
       - 'tools/v2fly/**'
       - 'tools/xray/zapret2/**'
