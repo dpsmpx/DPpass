@@ -30,6 +30,27 @@ import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 /**
+ * D-39. У одной подписки могут различаться применённая и записанная
+ * ревизии (D-205). Правка политики меняет номер активации, но сохраняет
+ * источник и контрольную сумму. Сверяем именно их, в том числе для UI.
+ */
+fun SubscriptionsState.appliedRevision(activation: ActivationState): Subscription? {
+    val record = activation.active ?: return null
+    val sub = activeId?.let(::find) ?: return null
+    val accepted = sub.lastSuccessful ?: return null
+    return sub.takeIf {
+        activation.activeConfig != null && record.source == "subscription:${sub.id}#${accepted.number}" &&
+            record.sourceChecksum == accepted.checksum
+    }
+}
+
+/** В книге остался интервал, но сейчас действует другая конфигурация. */
+fun SubscriptionsState.pausedUpdateId(applied: SubscriptionId?): SubscriptionId? =
+    activeId?.takeIf { it != applied }?.let(::find)?.takeIf {
+        it.source is SubscriptionSource.Url && it.lastSuccessful != null && it.updatePolicy.intervalMinutes != null
+    }?.id
+
+/**
  * Записи последнего разобранного ответа поставщика, которые не стали
  * серверами (этап 4, «Объяснимость»): запись не разобрана
  * (`SUBSCRIPTION_ENTRY_SKIPPED`, причина — в `causes`) или ядро её не
@@ -435,11 +456,16 @@ class SubscriptionService(
         force: Boolean = false,
         binding: RoutingBinding? = null,
     ): Outcome<SubscriptionRun> {
+        // На холодном старте читаем журнал до выбора исходной ревизии.
+        // Сеть и разбор ответа не удерживают блокировку активации.
+        val restored = core.activation.restoreAwaitingActivation()
+        if (restored.any { it.isError }) return Outcome.Failure(restored)
+        val activation = core.activation.state
         val st = when (val s = state()) {
             is Outcome.Failure -> return s
             is Outcome.Success -> s.value
         }
-        return refreshSnapshot(st, id, fetcher, appVersion, force, binding)
+        return refreshSnapshot(st, id, fetcher, appVersion, force, binding, activation)
     }
 
     private suspend fun refreshSnapshot(
@@ -449,14 +475,14 @@ class SubscriptionService(
         appVersion: String,
         force: Boolean = false,
         binding: RoutingBinding? = null,
-        expectedActivation: ActivationState? = null,
+        expectedActivation: ActivationState,
     ): Outcome<SubscriptionRun> {
         val sub = st.find(id) ?: return Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "нет подписки $id")
         // The book can still point at a subscription after importing an own
         // document, rolling back, or a failed book write after activation.
         // An identical body is only a metadata update if that exact accepted
         // source revision is actually active, not merely recorded in the book.
-        val fetched = if (!force && acceptedRevisionActive(st, sub, core.activation.state)) {
+        val fetched = if (!force && st.appliedRevision(expectedActivation)?.id == id) {
             sub
         } else {
             sub.copy(lastSuccessful = null)
@@ -477,16 +503,10 @@ class SubscriptionService(
                     "подписки изменились во время загрузки: результат не применён, повторите обновление",
                 )
             }
-            if (expectedActivation != null && core.activation.state !== expectedActivation) {
+            if (core.activation.state !== expectedActivation) {
                 return@withLock Outcome.failure(
                     DiagCode.SUBSCRIPTION_FETCH_FAILED,
                     "активная конфигурация изменилась во время загрузки; результат не применён",
-                )
-            }
-            if (update is UpdateResult.Unchanged && !acceptedRevisionActive(latest, sub, core.activation.state)) {
-                return@withLock Outcome.failure(
-                    DiagCode.SUBSCRIPTION_FETCH_FAILED,
-                    "активная ревизия изменилась во время загрузки; повторите применение подписки",
                 )
             }
             currentCoroutineContext().ensureActive()
@@ -499,7 +519,7 @@ class SubscriptionService(
         sub: Subscription,
         update: UpdateResult,
         binding: RoutingBinding?,
-        expectedActivation: ActivationState? = null,
+        expectedActivation: ActivationState,
     ): Outcome<SubscriptionRun> {
         val id = sub.id
         core.subscriptionNotes(update)
@@ -579,7 +599,13 @@ class SubscriptionService(
         val restored = if (next.lastSuccessful == null) next.copy(lastSuccessful = sub.lastSuccessful) else next
         // Привязка (D-98) — только с активированной ревизией.
         val kept = if (binding != null) restored.copy(binding = sub.binding) else restored
-        val saved = commit(st.copy(items = st.items.map { if (it.id == id) kept else it }))
+        val nextBook = st.copy(items = st.items.map { if (it.id == id) kept else it })
+        val saved = if (activation == null) {
+            core.activation.commitSubscriptionCheck(expectedActivation) { commit(nextBook) }
+        } else {
+            // Отказ в активации уже записан в историю, снимок изменился.
+            commit(nextBook)
+        }
         if (saved is Outcome.Failure) return saved
         notes += saved.diagnostics
         notes.forEach(core.log::diagnostic)
@@ -676,21 +702,8 @@ class SubscriptionService(
         return UpdateSchedule.waitMillis(active, clock.nowMillis())
     }
 
-    private fun acceptedRevisionActive(st: SubscriptionsState, sub: Subscription, activation: ActivationState): Boolean {
-        val record = activation.active ?: return false
-        val accepted = sub.lastSuccessful ?: return false
-        return st.activeId == sub.id && activation.activeConfig != null &&
-            record.source == "subscription:${sub.id}#${accepted.number}" &&
-            record.sourceChecksum == accepted.checksum
-    }
-
-    private fun appliedUrl(st: SubscriptionsState, activation: ActivationState): Subscription? {
-        val source = activation.active?.source ?: return null
-        if (activation.activeConfig == null) return null
-        return st.activeId?.let(st::find)?.takeIf {
-            it.source is SubscriptionSource.Url && source.substringBefore('#') == "subscription:" + it.id
-        }
-    }
+    private fun appliedUrl(st: SubscriptionsState, activation: ActivationState): Subscription? =
+        st.appliedRevision(activation)?.takeIf { it.source is SubscriptionSource.Url }
 
     companion object {
         const val MAX_URL: Int = 2048

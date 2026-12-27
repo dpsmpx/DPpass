@@ -345,6 +345,28 @@ class PresentationTest {
     }
 
     @Test
+    fun pausedSubscriptionHasNoDeadlineAndRecoveryClearsTheVisibleFailure() {
+        val id = SubscriptionId("s1")
+        val last = SubscriptionRevision(2, "c2", fetchedAtMillis = 1_000, profileCount = 1)
+        val failure = FailedRevision(null, 2_000, Diagnostic.error(DiagCode.SUBSCRIPTION_DEVICE_LIMIT_REACHED, "лимит"))
+        val url = Subscription(
+            id, "S", SubscriptionSource.Url(Secret("https://a.example.net/s")),
+            lastSuccessful = last, lastFailed = failure, lastCheckedMillis = 3_000,
+        )
+        val state = SubscriptionsState(listOf(url), id)
+        val paused = SubscriptionList.rows(state, ConfigSource.None, 4_000).single()
+        assertTrue(paused.autoUpdatePaused)
+        assertFalse(paused.active)
+        assertNull(paused.nextUpdateInMillis)
+        assertNull(paused.failure)
+        val applied = SubscriptionList.rows(state, ConfigSource.FromSubscription(id), 4_000).single()
+        assertFalse(applied.autoUpdatePaused)
+        assertEquals(12 * 3_600_000L - 1_000, applied.nextUpdateInMillis)
+        val disabled = state.copy(items = listOf(url.copy(updatePolicy = UpdatePolicy(null))))
+        assertFalse(SubscriptionList.rows(disabled, ConfigSource.None, 4_000).single().autoUpdatePaused)
+    }
+
+    @Test
     fun nextAutoUpdateIsShownOnlyForTheAppliedUrlSubscription() {
         val hour = 3_600_000L
         val url = Subscription(SubscriptionId("s1"), "S", SubscriptionSource.Url(Secret("https://a.example.net/s")))

@@ -1,6 +1,8 @@
 package com.dpsmpx.dppass.desktop.ui
 
 import com.dpsmpx.dppass.connection.SubscriptionRun
+import com.dpsmpx.dppass.connection.appliedRevision
+import com.dpsmpx.dppass.connection.pausedUpdateId
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.desktop.DesktopGraph
 import com.dpsmpx.dppass.diagnostics.Outcome
@@ -54,6 +56,7 @@ class SubscriptionsPanel(
     private val list = JList(model)
     private val note = Widgets.caption()
     private var activeId: SubscriptionId? = null
+    private var pausedId: SubscriptionId? = null
     private val running = mutableSetOf<SubscriptionId>()
 
     init {
@@ -107,7 +110,8 @@ class SubscriptionsPanel(
         when (val s = graph.core.subscriptions.state()) {
             is Outcome.Failure -> note.text = "Подписки не прочитаны: ${s.errors.first().message}"
             is Outcome.Success -> {
-                activeId = s.value.activeId
+                activeId = s.value.appliedRevision(graph.core.activation.state)?.id
+                pausedId = s.value.pausedUpdateId(activeId)
                 s.value.items.forEach(model::addElement)
                 note.text = if (s.value.items.isEmpty()) "Подписок нет. Добавьте адрес подписки или вставьте ссылки через «Импорт»." else " "
             }
@@ -218,7 +222,7 @@ class SubscriptionsPanel(
                 add(kind)
                 s.lastSuccessful?.let { add("серверов: ${it.profileCount}") }
                 (s.lastCheckedMillis ?: s.lastSuccessful?.fetchedAtMillis)?.let { add("проверена ${Format.date(it)}") }
-                s.lastFailed?.let { add("ошибка: ${it.reason.message}") }
+                s.currentFailure?.let { add("ошибка: ${it.reason.message}") }
                 if (s.source is SubscriptionSource.Url) add(autoUpdate(s))
                 addAll(subscriptionMetadataParts(s, graph.core.clock.nowMillis()))
                 if (s.providerProfile != null) add(if (s.useProviderLists) "списки поставщика включены" else "списки поставщика получены")
@@ -236,6 +240,7 @@ class SubscriptionsPanel(
 
     /** Автообновление подписки: выключено, когда следующее у применённой — или что оно только у применённой (D-77). */
     private fun autoUpdate(s: Subscription): String {
+        if (s.id == pausedId) return "Автообновление приостановлено. Примените подписку, чтобы возобновить его."
         if (graph.core.subscriptions.requiresManualRefreshBeforeAutoUpdate(s.id)) return "автообновление выключено до ручного обновления"
         val every = s.updatePolicy.intervalMinutes ?: return "автообновление выключено"
         val now = graph.core.clock.nowMillis()

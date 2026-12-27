@@ -72,6 +72,13 @@ data class Subscription(
     val displayName: String
         get() = if (nameByUser) name else metadata.title?.takeIf { it.isNotBlank() } ?: name
 
+    /** Успешная проверка без смены серверов тоже завершает период отказа. */
+    val currentFailure: FailedRevision?
+        get() {
+            val checkedAt = lastCheckedMillis ?: lastSuccessful?.fetchedAtMillis
+            return lastFailed?.takeIf { checkedAt == null || it.failedAtMillis >= checkedAt }
+        }
+
     fun recordSuccess(revision: SubscriptionRevision, metadata: SubscriptionMetadata): Subscription =
         copy(lastSuccessful = revision, metadata = metadata, revisionCounter = revision.number)
 
@@ -191,10 +198,9 @@ object UpdateSchedule {
     fun waitMillis(s: Subscription, nowMillis: Long): Long? {
         val interval = s.updatePolicy.intervalMinutes ?: return null
         val checkedAt = s.lastCheckedMillis ?: s.lastSuccessful?.fetchedAtMillis
-        val failedAt = s.lastFailed?.failedAtMillis
         val intervalMs = interval.coerceIn(0, Long.MAX_VALUE / 60_000) * 60_000
         val regular = checkedAt?.let { remaining(it, intervalMs, nowMillis) } ?: 0L
-        val retry = failedAt?.takeIf { checkedAt == null || it >= checkedAt }
+        val retry = s.currentFailure?.failedAtMillis
             ?.let { remaining(it, RETRY_AFTER_FAILURE_MILLIS, nowMillis) } ?: 0L
         return maxOf(regular, retry)
     }

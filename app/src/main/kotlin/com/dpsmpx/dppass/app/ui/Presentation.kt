@@ -8,6 +8,7 @@ import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.config.TransportKind
 import com.dpsmpx.dppass.connection.CandidateHealth
 import com.dpsmpx.dppass.connection.HealthState
+import com.dpsmpx.dppass.connection.pausedUpdateId
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
@@ -246,6 +247,7 @@ data class SubscriptionRow(
      * расписанию не обновляются; null — не обновится сама.
      */
     val nextUpdateInMillis: Long? = null,
+    val autoUpdatePaused: Boolean = false,
     /** Доля использованного трафика, 0…100; null — предела нет или неизвестен. */
     val usedPercent: Int? = null,
     /** Сколько дней до конца срока (0 — сегодня); null — срока нет или он прошёл. */
@@ -292,7 +294,7 @@ object SubscriptionList {
         skipped: (SubscriptionId) -> Int? = { null },
     ): List<SubscriptionRow> = state.items.map { s ->
         val ok = s.lastSuccessful
-        val failed = s.lastFailed?.takeIf { f -> ok == null || f.failedAtMillis >= ok.fetchedAtMillis }
+        val failed = s.currentFailure
         val traffic = TrafficSummary.of(s, nowMillis)
         val expire = traffic.expireMillis
         val active = source == ConfigSource.FromSubscription(s.id)
@@ -302,6 +304,7 @@ object SubscriptionList {
             inline = s.source is SubscriptionSource.Inline,
             autoUpdateMinutes = s.updatePolicy.intervalMinutes,
             nextUpdateInMillis = if (active && s.source is SubscriptionSource.Url) UpdateSchedule.waitMillis(s, nowMillis) else null,
+            autoUpdatePaused = s.id == state.pausedUpdateId((source as? ConfigSource.FromSubscription)?.id),
             usedPercent = traffic.usedPercent,
             daysLeft = expire?.takeIf { it > nowMillis }?.let { (it - nowMillis) / DAY_MILLIS },
             pageUrl = s.metadata.webPageUrl,

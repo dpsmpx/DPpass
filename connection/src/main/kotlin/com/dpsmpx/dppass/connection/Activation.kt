@@ -128,6 +128,16 @@ class ActivationService(
         if (restored && unreadable == null) emptyList() else restoreLocked()
     }
 
+    /** D-39. Метаданные или отказ без активации записываются при том же
+     * снимке. Порядок блокировок совпадает с фиксацией новой ревизии. */
+    internal suspend fun <T> commitSubscriptionCheck(expected: ActivationState, save: () -> Outcome<T>): Outcome<T> = mutations.withLock {
+        if (state !== expected) {
+            Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "конфигурация изменилась, результат проверки подписки не сохранён")
+        } else {
+            save()
+        }
+    }
+
     private fun restoreLocked(): List<Diagnostic> {
         val r = store.load()
         state = r.valueOrNull() ?: ActivationState.EMPTY

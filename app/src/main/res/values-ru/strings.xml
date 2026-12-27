@@ -609,6 +609,7 @@
     <!-- Срок следующего автообновления (D-39) -->
     <string name="subs_next">следующее %1$s</string>
     <string name="subs_next_soon">следующее — в течение часа</string>
+    <string name="subs_auto_paused">Автообновление приостановлено. Примените подписку, чтобы возобновить его.</string>
     <!-- Напоминание о конце подписки (D-76) -->
     <string name="expiry_settings_title">Конец подписки</string>
     <string name="expiry_enable">Напоминать о конце подписки</string>

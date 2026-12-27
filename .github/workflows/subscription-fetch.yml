@@ -10,6 +10,10 @@ on:
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/PortableContextPrior.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/PortableContextPriorTest.kt'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Subscriptions.kt'
+      - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/Activation.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/Subscription*.kt'
+      - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/LoopbackHttpsFixture.kt'
+      - 'tests/data/network/subscription-revision.tsv'
       - 'connection/src/main/kotlin/com/dpsmpx/dppass/connection/ServiceProfile*.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ServiceProfilesTest.kt'
       - 'connection/src/test/kotlin/com/dpsmpx/dppass/connection/ServiceProfileEditorTest.kt'
@@ -65,6 +69,8 @@ jobs:
         run: bash tools/ci/gradle-resolution-retry.sh :routing:test :config:test :engine:test
       - name: Verify subscription fetch and decoding
         run: bash tools/ci/gradle-resolution-retry.sh :subscriptions:test
+      - name: Verify HTTPS subscription lifecycle, revision ownership and rollback
+        run: bash tools/ci/gradle-resolution-retry.sh :connection:test --tests '*Subscription*' --tests '*ProviderConsentTest'
       - name: Verify encrypted portable subscription archives
         run: |
           bash tools/ci/gradle-resolution-retry.sh :storage:test --tests '*PortableArchiveCipherTest'

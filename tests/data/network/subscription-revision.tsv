@@ -1,0 +1,6 @@
+source	number	checksum	auto
+subscription	accepted	accepted	yes
+subscription	previous	accepted	no
+subscription	accepted	other	no
+subscription	missing	accepted	no
+own	accepted	accepted	no

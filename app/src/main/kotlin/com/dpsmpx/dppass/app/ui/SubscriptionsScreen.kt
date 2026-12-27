@@ -9,6 +9,7 @@ import android.text.format.DateUtils
 import android.view.View
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.TunnelStatus
+import com.dpsmpx.dppass.connection.appliedRevision
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
@@ -83,7 +84,9 @@ class SubscriptionsScreen(host: Host) : Screen(host) {
             }
         }
         error.visibility = View.GONE
-        val rows = SubscriptionList.rows(state, ConfigSource.of(core.activation.state.active?.source), Clock.SYSTEM.nowMillis()) { id ->
+        val applied = state.appliedRevision(core.activation.state)
+        val source = applied?.let { ConfigSource.FromSubscription(it.id) } ?: ConfigSource.None
+        val rows = SubscriptionList.rows(state, source, Clock.SYSTEM.nowMillis()) { id ->
             core.subscriptions.skipped(id)?.entries?.size
         }
         empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
@@ -216,7 +219,11 @@ class SubscriptionsScreen(host: Host) : Screen(host) {
             if (host.graph?.core?.subscriptions?.isRestoredSnapshot(r.id) == true) R.string.subs_restored_snapshot else R.string.subs_never,
         )
         if (!r.inline) {
-            parts += r.autoUpdateMinutes?.let { context.getString(R.string.subs_auto_every, it / 60) } ?: context.getString(R.string.subs_auto_off)
+            parts += when {
+                r.autoUpdatePaused -> context.getString(R.string.subs_auto_paused)
+                r.autoUpdateMinutes != null -> context.getString(R.string.subs_auto_every, r.autoUpdateMinutes / 60)
+                else -> context.getString(R.string.subs_auto_off)
+            }
             // Срок следующего автообновления (D-39) — только у применённой: остальные сами не обновляются.
             r.nextUpdateInMillis?.let { wait ->
                 val now = Clock.SYSTEM.nowMillis()

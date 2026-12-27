@@ -5,6 +5,7 @@ import com.dpsmpx.dppass.connection.SubscriptionFlowFixtures.LINKS
 import com.dpsmpx.dppass.connection.SubscriptionFlowFixtures.added
 import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.mock.MockBackendCompiler
 import com.dpsmpx.dppass.engine.mock.MockProxyEngine
@@ -32,6 +33,7 @@ class SubscriptionCommitTest {
         var crashBeforeBook = false
         var crashAfterBook = false
         var failJournalDelete = false
+        var beforeBook: (() -> Unit)? = null
 
         override fun delete(key: String): Outcome<Unit> =
             if (key == ActivationCommitJournal.KEY && failJournalDelete) {
@@ -42,6 +44,7 @@ class SubscriptionCommitTest {
 
         override fun write(key: String, bytes: ByteArray): Outcome<Unit> {
             if (key == SubscriptionBook.KEY) {
+                beforeBook?.invoke()
                 bookWrites++
                 if (crashBeforeBook) throw AssertionError("simulated process death")
                 if (crashAfterBook) {
@@ -101,6 +104,34 @@ class SubscriptionCommitTest {
     }
 
     @Test
+    fun metadataAndFailureSaveCannotOverlapRollback() = runBlocking {
+        val store = FailingBookStore()
+        val core = coreWith(store)
+        val id = added(core)
+        val fetcher = Fetcher(LINKS)
+        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
+        fetcher.body = LINKS.substringBefore('\n')
+        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
+        val active = core.activation.state
+        val reason = Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "проверка отката")
+        var saves = 0
+        store.beforeBook = {
+            val refusal = assertIs<Outcome.Failure>(core.activation.rollback(reason))
+            assertEquals(DiagCode.ACTIVATION_REJECTED, refusal.errors.single().code)
+            saves++
+        }
+        fetcher.headers = mapOf("profile-title" to "Название")
+        val metadata = core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!
+        assertEquals("Название", metadata.subscription.metadata.title)
+        fetcher.headers = mapOf("x-hwid-max-devices-reached" to "true")
+        val refusal = core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!
+        assertEquals(DiagCode.SUBSCRIPTION_DEVICE_LIMIT_REACHED, refusal.subscription.lastFailed?.reason?.code)
+        assertEquals(2, saves)
+        assertEquals(active, core.activation.state)
+        assertTrue(core.activation.rollback(reason).isSuccess)
+    }
+
+    @Test
     fun doubleWriteFailureReportsActualActivationWithoutInventingSavedBook() = runBlocking {
         val store = FailingBookStore()
         val core = coreWith(store)
@@ -118,6 +149,11 @@ class SubscriptionCommitTest {
         assertEquals(prior.find(id), run.subscription)
         assertEquals(prior, core.subscriptions.state().valueOrNull())
         assertTrue(run.diagnostics.any { it.code == DiagCode.STORAGE_WRITE_FAILED })
+        clock.advance(12 * 60 * 60_000L)
+        val calls = fetcher.requests.size
+        assertNull(core.subscriptions.nextDueMillis())
+        assertNull(core.subscriptions.refreshDue(fetcher, "test"))
+        assertEquals(calls, fetcher.requests.size)
         assertTrue(core.subscriptions.rename(id, "blocked").isSuccess.not())
         store.failCompensation = false
         store.failBook = false
