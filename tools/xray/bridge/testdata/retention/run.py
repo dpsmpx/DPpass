@@ -64,10 +64,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--race", action="store_true")
     parser.add_argument("--race-matrix", action="store_true", help="Run the stock client against a separate server")
+    parser.add_argument("--session-probe", action="store_true", help="Race-check cache isolation across sessions")
     parser.add_argument("--udp-probe", action="store_true", help="Only test concurrent UDP termination and lookup")
     parser.add_argument("--udp-close-patch", action="store_true", help="Try atomic UDP close in the temporary copy")
     parser.add_argument("--mode", choices=("raw", "grpc", "xhttp", "xhttp3"))
     args = parser.parse_args()
+    if args.session_probe and (args.race or args.mode or args.udp_probe or args.race_matrix or args.udp_close_patch):
+        parser.error("--session-probe runs independently with -race")
     if args.udp_probe and args.mode:
         parser.error("--udp-probe runs without a transport")
     if args.race_matrix and (args.race or args.mode or args.udp_probe):
@@ -106,8 +109,13 @@ def main():
             str(transport / name / "dppass_lab.go"): str(HERE / (name + ".go.in"))
             for name in ("grpc", "splithttp")
         }
-        files[str(MODULE / "bridge/retention_lab_test.go")] = str(HERE / "retention_test.go.in")
+        probe = "session_test.go.in" if args.session_probe else "retention_test.go.in"
+        files[str(MODULE / "bridge/retention_lab_test.go")] = str(HERE / probe)
         overlay.write_text(json.dumps({"Replace": files}), encoding="utf-8")
+        if args.session_probe:
+            subprocess.run(["go", "test", "-race", "-overlay", str(overlay), "-count=10", "-timeout=120s",
+                            "-run", "^TestTransportSessionLab$", "./bridge"], cwd=MODULE, env=env, check=True)
+            return
         command = ["go", "test", "-c", "-overlay", str(overlay), "-o", str(binary)]
         if args.race:
             command.append("-race")

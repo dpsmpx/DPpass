@@ -3,14 +3,29 @@
 package bridge
 
 import (
+	"context"
 	"sync/atomic"
 
 	"github.com/xtls/xray-core/app/proxyman"
+	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/transport/internet"
+	"github.com/xtls/xray-core/transport/internet/stat"
 )
 
 var transportSerial atomic.Uint64
+
+type streamDial = func(context.Context, xnet.Destination, *internet.MemoryStreamConfig) (stat.Connection, error)
+
+func useStreamDialer(stream *internet.StreamConfig, name string) {
+	for _, transport := range stream.TransportSettings {
+		if transport.ProtocolName == stream.ProtocolName {
+			transport.ProtocolName = name
+		}
+	}
+	stream.ProtocolName = name
+}
 
 // Work on the validated, private copy before constructing the core.
 // Client transport settings only: server inbounds are left intact.
@@ -36,12 +51,7 @@ func beginTransportSession(cfg *core.Config) error {
 			continue
 		}
 		if stream.ProtocolName == "grpc" {
-			stream.ProtocolName = managedGRPC
-			for _, transport := range stream.TransportSettings {
-				if transport.ProtocolName == "grpc" {
-					transport.ProtocolName = managedGRPC
-				}
-			}
+			useStreamDialer(stream, managedGRPC)
 		}
 		if err := tagTransportSocket(stream, id); err != nil {
 			return err

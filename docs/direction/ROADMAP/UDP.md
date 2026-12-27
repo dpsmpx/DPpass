@@ -65,6 +65,7 @@ POST по QUIC поверх UDP приложений через диспетче
 ```sh
 (cd tools/xray && go test -count=1 -timeout=210s ./bridge ./workerproc)
 python3 tools/xray/bridge/testdata/retention/run.py --race-matrix --udp-close-patch
+python3 tools/xray/bridge/testdata/retention/run.py --session-probe
 bash tools/v2fly/check_candidate.sh
 ```
 

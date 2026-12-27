@@ -21,7 +21,7 @@ const managedGRPC = "dppass-grpc"
 
 func init() {
 	common.Must(internet.RegisterProtocolConfigCreator(managedGRPC, func() interface{} { return &grpc.Config{} }))
-	common.Must(internet.RegisterTransportDialer(managedGRPC, dialGRPCStream))
+	common.Must(internet.RegisterTransportDialer(managedGRPC, guardStreamDial(dialGRPCStream)))
 }
 
 func dialGRPCStream(ctx context.Context, dest xnet.Destination, settings *internet.MemoryStreamConfig) (stat.Connection, error) {

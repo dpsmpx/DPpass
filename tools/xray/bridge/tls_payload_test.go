@@ -6,9 +6,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,12 +31,31 @@ func TestTLSProxyPayload(t *testing.T) {
 	testTLSPayload(t, "raw", `"network":"raw"`, "")
 }
 
+// Настройки для проверки передачи и для воспроизведения позднего dial.
+// Оба стенда добавляют собственные сертификаты и временные порты.
+func sessionTransportSettings(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile("../../../tests/data/network/xray-transport-session.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inputs map[string]json.RawMessage
+	if err := json.Unmarshal(data, &inputs); err != nil {
+		t.Fatal(err)
+	}
+	raw := inputs[name]
+	if len(raw) < 3 || raw[0] != '{' {
+		t.Fatalf("в корпусе нет настроек %s", name)
+	}
+	return string(raw[1 : len(raw)-1])
+}
+
 func TestTLSTransportPayload(t *testing.T) {
 	for _, transport := range []struct{ name, config string }{
 		{"ws", `"network":"ws","wsSettings":{"host":"payload.example.test","path":"/payload"}`},
 		{"httpupgrade", `"network":"httpupgrade","httpupgradeSettings":{"host":"payload.example.test","path":"/payload"}`},
-		{"grpc", `"network":"grpc","grpcSettings":{"serviceName":"payload"}`},
-		{"xhttp", `"network":"xhttp","xhttpSettings":{"host":"payload.example.test","path":"/payload","mode":"stream-one"}`},
+		{"grpc", sessionTransportSettings(t, "grpc")},
+		{"xhttp", sessionTransportSettings(t, "xhttp")},
 	} {
 		t.Run(transport.name, func(t *testing.T) { testTLSPayload(t, transport.name, transport.config, "") })
 	}
@@ -75,6 +97,9 @@ func testTLSPayload(t *testing.T, network, transport, version string) {
 			const credential = "00000000-0000-4000-8000-000000000022"
 			port, check := startPayloadServer(t, fmt.Sprintf(`"protocol":%q,"settings":{"clients":[{%q:%q}]%s},
      "streamSettings":{%s,"security":"tls","tlsSettings":{%s"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}`, proto, field, credential, serverExtra, transport, alpn, cert, key))
+			if network == "grpc" {
+				waitGRPCListener(t, port)
+			}
 			cases := []struct {
 				label, secret, sni string
 				protect, ok        bool
@@ -127,6 +152,32 @@ func testTLSPayload(t *testing.T, network, transport, version string) {
 				})
 			}
 		})
+	}
+}
+
+// В закреплённом Xray grpc.Listen возвращает управление до привязки
+// порта в отдельной горутине. Ждём её отдельно от измерения обмена,
+// в том числе после сигнала Start от сервера в другом процессе.
+func waitGRPCListener(t *testing.T, port int) {
+	t.Helper()
+	address := fmt.Sprintf("127.0.0.1:%d", port)
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var dialer net.Dialer
+	for attempts := 1; ; attempts++ {
+		c, err := dialer.DialContext(ctx, "tcp4", address)
+		if err == nil {
+			_ = c.Close()
+			if attempts > 1 {
+				t.Logf("порт gRPC готов за %v, попыток %d", time.Since(start), attempts)
+			}
+			return
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) || ctx.Err() != nil {
+			t.Fatalf("порт gRPC недоступен через %v: %v", time.Since(start), err)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -405,7 +456,7 @@ func markedExchange(client *core.Instance, dest xnet.Destination, mark byte, tim
 	for seq, size := range []int{32, 512, 1200, 2048, 32} {
 		msg := bytes.Repeat([]byte{byte(seq + 17)}, size)
 		if n, err := c.Write(msg); err != nil || n != size {
-			return fmt.Errorf("write %d/%d: %v", n, size, err)
+			return fmt.Errorf("sequence %d write %d/%d: %v (context: %v)", seq, n, size, err, ctx.Err())
 		}
 		reply := make([]byte, size+1)
 		var n int
@@ -415,7 +466,7 @@ func markedExchange(client *core.Instance, dest xnet.Destination, mark byte, tim
 			n, err = io.ReadFull(c, reply[:size])
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("sequence %d read %d/%d: %w (context: %v)", seq, n, size, err, ctx.Err())
 		}
 		for j := range msg {
 			msg[j] ^= mark

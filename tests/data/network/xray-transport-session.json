@@ -1,0 +1,10 @@
+{
+  "grpc": {
+    "network": "grpc",
+    "grpcSettings": {"serviceName": "payload"}
+  },
+  "xhttp": {
+    "network": "xhttp",
+    "xhttpSettings": {"host": "payload.example.test", "path": "/payload", "mode": "stream-one"}
+  }
+}

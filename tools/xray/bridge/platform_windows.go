@@ -47,6 +47,7 @@ func retirePersonalRelay() {}
 func tagTransportSocket(*internet.StreamConfig, uint64) error { return nil }
 func activateTransportSession(uint64)                         {}
 func retireTransportSession() error                           { return nil }
+func guardStreamDial(dial streamDial) streamDial              { return dial }
 
 // hooks — длина internet.Controllers до запуска: её возвращает disarmSockets.
 // Под mu моста: Start и Stop идут под ней.

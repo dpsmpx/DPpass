@@ -16,6 +16,7 @@ import (
 
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/transport/internet"
+	"github.com/xtls/xray-core/transport/internet/stat"
 )
 
 type testTransportDialer struct {
@@ -118,7 +119,7 @@ func TestTransportSessionRetiresSocketAndRejectsStaleDial(t *testing.T) {
 	if err = conn.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if len(activeTransport.Load().sockets) != 0 {
+	if len(activeTransport.Load().leases) != 0 {
 		t.Fatal("closed connection retained")
 	}
 }
@@ -188,6 +189,132 @@ func (s *blockedStream) Close() error {
 	return nil
 }
 
+func TestTransportSessionGuardsStreamBeforeCacheLookup(t *testing.T) {
+	old := openTransportSession(t)
+	dest := xnet.TCPDestination(xnet.LocalHostIP, 443)
+	calls := 0
+	dial := guardStreamDial(func(ctx context.Context, _ xnet.Destination, _ *internet.MemoryStreamConfig) (stat.Connection, error) {
+		calls++
+		return &blockedStream{ctx: ctx}, nil
+	})
+	if err := retireTransportSession(); err != nil {
+		t.Fatal(err)
+	}
+	invalid := &internet.SocketConfig{}
+	invalid.ProtoReflect().SetUnknown([]byte{0x08, 1})
+	checkOld := func() {
+		t.Helper()
+		for _, opt := range []*internet.SocketConfig{nil, {}, invalid, old} {
+			if _, err := dial(t.Context(), dest, &internet.MemoryStreamConfig{SocketSettings: opt}); !errors.Is(err, net.ErrClosed) {
+				t.Fatal("принят неверный владелец", err)
+			}
+		}
+	}
+	checkOld()
+	fresh := &internet.MemoryStreamConfig{SocketSettings: openTransportSession(t)}
+	checkOld()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := dial(ctx, dest, fresh); !errors.Is(err, context.Canceled) || calls != 0 {
+		t.Fatal("запоздалый или отменённый вызов дошёл до кэша", err, calls)
+	}
+	for range 2 {
+		conn, err := dial(t.Context(), dest, fresh)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := conn.(*transportLease).Conn.(*blockedStream)
+		if raw.ctx.Err() != nil {
+			t.Fatal("поток отменён при возврате из dial")
+		}
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				if err := conn.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		if raw.closed.Load() != 1 || raw.ctx.Err() == nil || len(activeTransport.Load().leases) != 0 {
+			t.Fatal("поток должен освобождаться ровно один раз")
+		}
+	}
+}
+
+func TestTransportSessionWaitsForLateStream(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		settings := &internet.MemoryStreamConfig{SocketSettings: openTransportSession(t)}
+		raw := &blockedStream{}
+		release := make(chan struct{})
+		dial := guardStreamDial(func(ctx context.Context, _ xnet.Destination, _ *internet.MemoryStreamConfig) (stat.Connection, error) {
+			<-ctx.Done()
+			<-release
+			return raw, nil
+		})
+		finished := make(chan error, 1)
+		go func() {
+			_, err := dial(context.Background(), xnet.TCPDestination(xnet.LocalHostIP, 443), settings)
+			finished <- err
+		}()
+		synctest.Wait()
+		stopped := make(chan error, 1)
+		go func() { stopped <- retireTransportSession() }()
+		synctest.Wait()
+		if len(stopped) != 0 {
+			t.Fatal("Stop вернулся до завершения dial")
+		}
+		close(release)
+		if err := <-stopped; err != nil || raw.closed.Load() != 1 {
+			t.Fatal("запоздалый поток не закрыт к возврату из Stop", err)
+		}
+		if err := <-finished; !errors.Is(err, net.ErrClosed) {
+			t.Fatal("запоздалый поток передан вызывающему коду", err)
+		}
+	})
+}
+
+type testStreamClose struct {
+	net.Conn
+	close func() error
+}
+
+func (s testStreamClose) Close() error { return s.close() }
+
+func TestTransportSessionReportsStreamCloseFailure(t *testing.T) {
+	for _, stall := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			settings := &internet.MemoryStreamConfig{SocketSettings: openTransportSession(t)}
+			release := make(chan struct{})
+			failure := errors.New("ошибка закрытия")
+			dial := guardStreamDial(func(ctx context.Context, _ xnet.Destination, _ *internet.MemoryStreamConfig) (stat.Connection, error) {
+				return testStreamClose{close: func() error {
+					if ctx.Err() == nil {
+						t.Error("закрытие без отмены")
+					}
+					if stall {
+						<-release
+					}
+					return failure
+				}}, nil
+			})
+			conn, err := dial(context.Background(), xnet.TCPDestination(xnet.LocalHostIP, 443), settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			err = retireTransportSession()
+			close(release)
+			if err == nil || (!stall && !errors.Is(err, failure)) || (stall && time.Since(start) != 2*time.Second) {
+				t.Fatal("неверный результат ожидания закрытия потока", err, time.Since(start))
+			}
+			if !errors.Is(conn.Close(), failure) {
+				t.Fatal("потеряна ошибка закрытия")
+			}
+		})
+	}
+}
+
 func TestGRPCStreamShutdownCancelsBothDirections(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -228,8 +355,11 @@ func snapshotTransportSockets(t *testing.T, owner *transportSession, quic bool) 
 	owner.mu.Lock()
 	defer owner.mu.Unlock()
 	var sockets []syscall.RawConn
-	for lease := range owner.sockets {
-		conn := lease.socket
+	for lease := range owner.leases {
+		if lease.cancel != nil {
+			continue
+		}
+		var conn io.Closer = lease.Conn
 		wrapper, udp := conn.(*xnet.PacketConnWrapper)
 		if udp != quic {
 			t.Fatal("unexpected outer transport")
