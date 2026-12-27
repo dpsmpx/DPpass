@@ -24,6 +24,7 @@ on:
       - 'tools/xray/bridge/**'
       - 'tests/data/network/xray-udp-stop.json'
       - 'tests/data/network/xray-system-dns.json'
+      - 'tests/data/network/shadowsocks-udp-reuse.json'
       - 'tests/data/dns/mixed-udp-system*.json'
       - 'tests/data/xray/dns/mixed-udp-system/**'
       - 'tools/xray/workerproc/**'
@@ -174,7 +175,7 @@ jobs:
         run: go test -race -count=100 -timeout=90s -run '^(TestSocks4BridgeProtectedExchange$|TestTransportSession|TestGRPCStreamShutdown)' ./bridge
       - name: Race-check UDP shutdown on stock Xray (local SOCKS5 and built-in DNS)
         working-directory: tools/xray
-        run: go test -race -count=10 -timeout=90s -run '^TestUDPStop' ./bridge
+        run: go test -race -count=10 -timeout=90s -run '^(TestUDPStop|TestShadowsocksUDPPortReuse$)' ./bridge
       - name: Race-check system DNS shutdown and cleanup timeout
         working-directory: tools/xray
         run: go test -race -v -count=1 -timeout=120s -run '^TestSystemDNS' ./bridge

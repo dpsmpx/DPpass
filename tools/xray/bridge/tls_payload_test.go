@@ -214,8 +214,8 @@ func TestShadowsocksProxyPayload(t *testing.T) {
 				good = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, method.keyBytes))
 				bad = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, method.keyBytes))
 			}
-			port, check := startPayloadServer(t, fmt.Sprintf(`"protocol":"shadowsocks",
-                "settings":{"method":%q,"password":%q,"network":"tcp,udp"}`, method.name, good))
+			port, check := startPayloadServerFor(t, fmt.Sprintf(`"protocol":"shadowsocks",
+                "settings":{"method":%q,"password":%q,"network":"tcp,udp"}`, method.name, good), dualStackShadowsocks, 4*time.Second)
 			for _, tc := range []struct {
 				label, password string
 				protect, ok     bool
@@ -240,17 +240,101 @@ func TestShadowsocksProxyPayload(t *testing.T) {
 
 type payloadCheck func(t *testing.T, config []byte, protect, ok bool)
 
+// Сервер стенда выбирает перенаправление freedom при первом пакете
+// с адреса и порта клиента. Если Linux выдаст тот же порт для новой
+// цели, даже запрос HTTP/3 может попасть к старому DNS-ответчику.
+// Только в тесте удерживаем порт копией дескриптора до конца обменов.
+type shadowPortKeeper struct {
+	Protector
+	t *testing.T
+}
+
+func (k shadowPortKeeper) Protect(fd int) bool {
+	if !k.Protector.Protect(fd) {
+		return false
+	}
+	kind, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_TYPE)
+	if err != nil {
+		k.t.Errorf("тип сокета стенда Shadowsocks: %v", err)
+		return false
+	}
+	if kind == unix.SOCK_DGRAM {
+		dup, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
+		if err != nil {
+			k.t.Errorf("резервирование порта Shadowsocks: %v", err)
+			return false
+		}
+		k.t.Cleanup(func() {
+			if err := unix.Close(dup); err != nil {
+				k.t.Error(err)
+			}
+		})
+	}
+	return true
+}
+
+func TestShadowsocksUDPPortReuse(t *testing.T) {
+	raw, err := os.ReadFile("../../../tests/data/network/shadowsocks-udp-reuse.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct{ Network, Listen string }
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) != 2 {
+		t.Fatalf("ожидались адреса UDP для двух семейств: %v", err)
+	}
+	for _, tc := range cases {
+		var address string
+		// Вторая цель пробует занять исходный порт первой сразу
+		// после закрытия сокета Xray, пока сервер помнит маршрут.
+		if !t.Run(tc.Network, func(t *testing.T) {
+			guard := shadowPortKeeper{Protector: allowAll{}, t: t}
+			lc := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
+				return raw.Control(func(fd uintptr) {
+					if !guard.Protect(int(fd)) {
+						t.Error("отказ защиты порта стенда")
+					}
+				})
+			}}
+			first, err := lc.ListenPacket(t.Context(), tc.Network, tc.Listen)
+			if err != nil {
+				t.Fatal(err)
+			}
+			address = first.LocalAddr().String()
+			if err := first.Close(); err != nil {
+				t.Fatal(err)
+			}
+			second, err := net.ListenPacket(tc.Network, address)
+			if err == nil {
+				second.Close()
+				t.Fatal("порт прежней цели выдан повторно")
+			}
+			if !errors.Is(err, syscall.EADDRINUSE) {
+				t.Fatal(err)
+			}
+		}) {
+			continue
+		}
+		// После Cleanup порт должен освободиться.
+		fresh, err := net.ListenPacket(tc.Network, address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh.Close()
+	}
+}
+
 type payloadMode int
 
 const (
 	dualStackTCPUDP payloadMode = iota
+	dualStackShadowsocks
 	dualStackTCP
 	ipv4TCP
 )
 
 func (m payloadMode) supports(network, host string) bool {
 	if network == "udp" {
-		return m == dualStackTCPUDP
+		return m == dualStackTCPUDP || m == dualStackShadowsocks
 	}
 	return m != ipv4TCP || host == "127.0.0.1"
 }
@@ -300,7 +384,7 @@ func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeo
 		route(10+i, fmt.Sprintf("127.0.0.1:%d", port))
 	}
 	var h3Targets []*h3PayloadTarget
-	if mode == dualStackTCPUDP {
+	if mode.supports("udp", "127.0.0.1") {
 		for i, ip := range []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback} {
 			target := newH3PayloadTarget(t, ip)
 			route(20+i, target.addr.String())
@@ -315,7 +399,11 @@ func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeo
 	return port, func(t *testing.T, config []byte, protect, ok bool) {
 		t.Helper()
 		protector := &recorder{allow: protect, fds: make(chan int, 32)}
-		if err := Start(config, NoTun, protector); err != nil {
+		var guard Protector = protector
+		if mode == dualStackShadowsocks && ok {
+			guard = shadowPortKeeper{Protector: protector, t: t}
+		}
+		if err := Start(config, NoTun, guard); err != nil {
 			t.Fatal(err)
 		}
 		managed := activeTransport.Load() != nil

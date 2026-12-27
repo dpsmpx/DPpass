@@ -284,13 +284,15 @@ Clash/Mihomo. В JSON и YAML нужен непустой список. Подд
 В каталоге `tools/xray` на Linux выполнить
 
 ```sh
-go test -count=1 -run '^(TestShadowsocksProxyPayload|TestUpstreamHysteriaTCPAndUDP|TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket)$' ./bridge
+go test -count=1 -run '^(TestShadowsocksProxyPayload|TestShadowsocksUDPPortReuse|TestUpstreamHysteriaTCPAndUDP|TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket)$' ./bridge
 ```
 
 - Shadowsocks использует те же цели с маркерами и проверки ID ответа DNS,
   что и стенд TLS. Внешний сервер доступен на IPv4 loopback через TCP и UDP.
   Для каждого из шести методов отдельно проверяются верные и неверные
   данные доступа и отказ защиты сокета. SS-2022 проверяется с одним ключом.
+  В положительном сценарии стенд резервирует порты UDP до конца обменов.
+  Причина и проверка освобождения описаны в [разборе повторного назначения порта](../research/UDP_DISPATCHER_RACE.md#повторное-назначение-udp-порта-на-стенде-shadowsocks).
 - У Hysteria 2 сервер считает запросы к обоим адресам DNS после аутентификации.
   Две успешные сессии на каждом семействе адресов включают повторный запуск.
   При неверном пароле проверяется отказ на сервере. Недоверенный сертификат
