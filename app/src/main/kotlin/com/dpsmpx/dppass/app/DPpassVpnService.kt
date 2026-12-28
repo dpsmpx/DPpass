@@ -1805,7 +1805,8 @@ class DPpassVpnService : VpnService() {
                     progress(TunnelStatus.Connected(report.profileId, name, core.clock.nowMillis(), Clock.MONOTONIC.nowMillis(), path = path))
                     // Режим сессии — до того, как колбэк сети может взять его заново (D-67).
                     sessionRegime = SessionNetworkRegime(serverAutoHandle, if (contradicted) null else regime)
-                    watchNetwork(target?.network)
+                    val schedule = ServiceProbeSchedule(Clock.MONOTONIC)
+                    watchNetwork(target?.network, schedule = schedule.takeIf { path == TunnelStatus.Path.XRAY_TUN })
                     val mode = when {
                         local != null -> ConnectionPerformance.Mode.LOCAL_PROXY
                         relay != null -> ConnectionPerformance.Mode.RELAY
@@ -1826,6 +1827,7 @@ class DPpassVpnService : VpnService() {
                     val checkIpv6 = relay == null && tunSpec?.ipv6Mode == Ipv6Mode.TUNNELED
                     startSupervisor(
                         core, graph.engine, ir, report.profileId, report.session,
+                        schedule = schedule,
                         relayHandle = target?.network?.networkHandle,
                         checkIpv6 = checkIpv6,
                     )
@@ -2323,6 +2325,7 @@ class DPpassVpnService : VpnService() {
         ir: com.dpsmpx.dppass.config.ConfigIr,
         profileId: com.dpsmpx.dppass.core.ProfileId,
         owner: EngineSession,
+        schedule: ServiceProbeSchedule,
         relayHandle: Long?,
         /** Проверить, выпускает ли сервер IPv6 (D-66): после удачной пробы в этой сети. */
         checkIpv6: Boolean,
@@ -2338,7 +2341,7 @@ class DPpassVpnService : VpnService() {
                 quiet = NetworkCheck::probesQuiet,
             )
             val probeTimeout = (core.policy.healthTimeoutMillis - PROBE_MARGIN_MILLIS).toInt()
-            ServiceSessionWatch(core, engine, ir, profileId, owner, probeTimeout, checkIpv6, state, window).run { reason, regime ->
+            ServiceSessionWatch(core, engine, ir, profileId, owner, probeTimeout, checkIpv6, state, window, schedule).run { reason, regime ->
                 onDegraded(core, profileId, reason, regime)
                 reconnect(this@DPpassVpnService)
             }
@@ -2420,7 +2423,7 @@ class DPpassVpnService : VpnService() {
      * каждом событии нынешняя сеть выбирается заново ([NetworkCheck.underlying]),
      * и только её смена что-то меняет.
      */
-    private fun watchNetwork(fixed: Network? = null, strategySession: Boolean = false) {
+    private fun watchNetwork(fixed: Network? = null, strategySession: Boolean = false, schedule: ServiceProbeSchedule? = null) {
         if (fixed != null) {
             // Через устройство раздачи режим оператора ни при чём (D-64): проверка после смены не нужна.
             unwatchNetwork(keepSchedule = false)
@@ -2448,6 +2451,8 @@ class DPpassVpnService : VpnService() {
                         sessionRegime = null
                         if (handle == null) NetworkCheck.forgetRegime()
                         probeEpoch.changed()
+                        // D-218 отдельно обрабатывает возврат после потери сети.
+                        schedule?.changed(if (event.restored) null else probeEpoch.begin { handle })
                         AppGraph.core(this@DPpassVpnService).serviceProbeController.networkChanged(owner)
                         TunnelState.clearIpv6()
                         ServerAutoModel.resetTransient()
@@ -2478,7 +2483,7 @@ class DPpassVpnService : VpnService() {
                     setUnderlyingNetworks(u.network?.let { arrayOf(it) })
                     DeviceLog.log.info("underlying_network", "state" to Safe(if (handle == null) "lost" else "available"), "type" to u.type)
                     if (event.restored) onNetworkRestored()
-                    event.check?.let { scheduleNetworkCheck(it, event.newNetwork, from, u.type) }
+                    event.check?.let { scheduleNetworkCheck(it, event.newNetwork, from, u.type, schedule) }
                 }
             }
 
@@ -2588,6 +2593,7 @@ class DPpassVpnService : VpnService() {
         newNetwork: Boolean,
         from: NetworkType,
         to: NetworkType,
+        schedule: ServiceProbeSchedule?,
     ): Job? {
         if (comparisonOwner != null) return null
         val core = AppGraph.core(this)
@@ -2609,6 +2615,7 @@ class DPpassVpnService : VpnService() {
                 if (wait == 0L) break
                 delay(wait)
             }
+            schedule?.beforeAssessment()
             // Общий бюджет с проверкой по кнопке. Настройку читаем после ожидания.
             delay(NetworkCheck.readyInMillis())
             if (!AppPrefs(this@DPpassVpnService).checkOnNetworkChange) {

@@ -17,7 +17,6 @@ import com.dpsmpx.dppass.network.NetworkAssessment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
@@ -35,6 +34,7 @@ internal class ServiceSessionWatch(
     private val checkIpv6: Boolean,
     private val state: Mutex,
     private val window: ServiceProbeWindow,
+    private val schedule: ServiceProbeSchedule,
 ) {
     private val supervisor = core.supervisor(profileId, null)
     private val profile = ir.profiles.firstOrNull { it.id == profileId }
@@ -44,12 +44,18 @@ internal class ServiceSessionWatch(
 
     suspend fun run(degraded: (Diagnostic, NetworkAssessment?) -> Unit) {
         while (currentCoroutineContext().isActive) {
-            delay(INTERVAL_MILLIS)
+            val turn = schedule.next(NetworkCheck::probesQuiet)
+            currentCoroutineContext().ensureActive()
             if (!state.withLock { window.owned() }) return
             val probe = window.begin()
             if (probe == null) {
+                schedule.finish(turn)
                 val reason = if (NetworkCheck.probesQuiet()) "measurement" else "network_down"
                 core.log.info("adaptive_probe_skipped", "profile" to Safe(profileId.value), "reason" to Safe(reason))
+                continue
+            }
+            if (!schedule.current(turn, probe.route)) {
+                schedule.finish(turn)
                 continue
             }
             val started = Clock.MONOTONIC.nowMillis()
@@ -57,6 +63,11 @@ internal class ServiceSessionWatch(
             currentCoroutineContext().ensureActive()
             val elapsed = (Clock.MONOTONIC.nowMillis() - started).coerceAtLeast(1)
             val failed = result is Outcome.Failure
+            if (turn != null && !failed && result.diagnostics.any { it.code == DiagCode.HEALTH_CHECK_SKIPPED }) {
+                schedule.finish(turn)
+                core.log.info("handover_probe", "attempt" to turn.attempt, "result" to Safe("skipped"))
+                continue
+            }
             val decision = state.withLock {
                 currentCoroutineContext().ensureActive()
                 if (!window.accept(probe, supervisor, ::resetIpv6)) return@withLock null
@@ -68,23 +79,33 @@ internal class ServiceSessionWatch(
                 )
             }
             if (decision == null) {
+                schedule.finish(turn)
                 core.log.info(
                     "adaptive_probe_discarded", "profile" to Safe(profileId.value), "ok" to !failed,
                     "elapsed_ms" to elapsed, "reason" to Safe(window.discardReason()),
                 )
                 continue
             }
+            if (turn != null) {
+                val outcome = if (failed) "failed" else "ok"
+                core.log.info("handover_probe", "attempt" to turn.attempt, "result" to Safe(outcome), "elapsed_ms" to elapsed)
+            }
             if (failed) recordFailure(result.errors.first(), elapsed)
+            if (decision != SessionSupervisor.Decision.RECONNECT) schedule.finish(turn, retry = failed)
             if (++samples % PERSIST_EVERY_SAMPLES == 0 || decision == SessionSupervisor.Decision.RECONNECT) {
                 withContext(NonCancellable) { core.persistStability() }
             }
             currentCoroutineContext().ensureActive()
             if (decision == SessionSupervisor.Decision.RECONNECT) {
                 // Сохранение модели не отменяется и может пережить сеанс или смену сети.
-                if (!state.withLock { window.current(probe) }) continue
+                if (!state.withLock { window.current(probe) }) {
+                    schedule.finish(turn)
+                    continue
+                }
                 core.log.warning("adaptive_reconnect", "profile" to Safe(profileId.value))
                 val reason = lastFailure ?: Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "пробы через сервер раз за разом отвечают с перебоями")
                 degraded(reason, probe.regime)
+                schedule.finish(turn)
                 return
             }
             if (!failed && ipv6Tries > 0) probeIpv6(probe)
@@ -136,7 +157,6 @@ internal class ServiceSessionWatch(
     }
 
     private companion object {
-        const val INTERVAL_MILLIS = 15_000L
         const val PERSIST_EVERY_SAMPLES = 8
         const val IPV6_TRIES = 3
     }
