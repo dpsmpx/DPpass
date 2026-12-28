@@ -273,4 +273,8 @@ enum class DiagCode(val kind: FailureKind, val defaultSeverity: Severity) {
 
     /** Проверка pidfd отказала до запуска локального ROOT-исполнителя. */
     ROOT_PIDFD_UNAVAILABLE(FailureKind.ROOT_PIDFD_UNAVAILABLE, Severity.ERROR),
+
+    /** Причины пропуска записи. Значения параметров поставщика в сообщение не входят. */
+    SHARE_LINK_TCP_FRAGMENT_REJECTED(FailureKind.SUBSCRIPTION_INVALID, Severity.INFO),
+    SHARE_LINK_CERT_NAME_UNSUPPORTED(FailureKind.SUBSCRIPTION_INVALID, Severity.INFO),
 }

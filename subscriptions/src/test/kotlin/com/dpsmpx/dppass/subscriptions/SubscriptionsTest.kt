@@ -18,6 +18,7 @@ import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.core.PortRange
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Secret
 import kotlinx.coroutines.CancellationException
@@ -383,6 +384,26 @@ class ShareLinkParserTest {
         }
     }
 
+    @Test
+    fun fragmentAndVcnAreReportedFromFieldsOnlyWithoutTheirValues() {
+        val base = "vless://$UUID1@203.0.113.11:443?security=tls&sni=www.example.com"
+        fun details(query: String): List<DiagCode> {
+            val r = assertIs<Outcome.Failure>(ShareLinkParser.parse("$base&$query", "s"))
+            assertTrue(r.diagnostics.flatMap { it.renderWithCauses() }.none { "private-value" in it })
+            val cause = r.errors.single().causes.single()
+            assertEquals(DiagCode.SHARE_LINK_PARAM_UNSUPPORTED, cause.code)
+            return cause.causes.map { it.code }
+        }
+        val fm = enc("""{"tcp":[{"type":"fragment","settings":{"length":"private-value"}},{"type":"fragment"}]}""")
+        val fragment = DiagCode.SHARE_LINK_TCP_FRAGMENT_REJECTED
+        val cert = DiagCode.SHARE_LINK_CERT_NAME_UNSUPPORTED
+        assertEquals(listOf(fragment, cert), details("fm=$fm&VCN=private-value"))
+        assertEquals(listOf(fragment), details("fm=$fm"))
+        assertEquals(listOf(cert), details("vcn=private-value"))
+        assertTrue(details("fm=" + enc("""{"udp":[{"type":"fragment"}],"vcn":"private-value"}""")).isEmpty())
+        assertTrue(details("other=fragment&fm=private-value").isEmpty())
+    }
+
     /** Формат 2 (D-37): отпечатки, `extra` XHTTP и `fm` Hysteria2 из ссылок панели. */
     @Test
     fun formatV2LinkParameters() {
@@ -611,6 +632,24 @@ class SubscriptionUpdaterTest {
     private fun sub() = Subscription(SubscriptionId("sub1"), "Sub", SubscriptionSource.Url(Secret("https://sub.example.com/token123")))
 
     private fun fetcher(body: String) = SubscriptionFetcher { _, _ -> Outcome.Success(FetchedPayload(body.toByteArray(), emptyMap(), clock.nowMillis())) }
+
+    @Test
+    fun reviewUsesOriginalPathsAndCannotReplaceAnUnchangedRevision() = runBlocking {
+        val source = fetcher("tuic://synthetic\n$links")
+        val updater = SubscriptionUpdater(source, clock, "test", reviewUnchanged = true)
+        val candidate = assertIs<UpdateResult.Ready>(updater.update(sub(), passAll)).candidate
+        val accepted = candidate.subscription.recordSuccess(candidate.revision, candidate.metadata)
+        val incompatible = ProfileFilter { profiles, paths ->
+            assertEquals(2, profiles.size)
+            assertEquals(listOf("entry[1]", "entry[2]"), paths)
+            FilterResult(emptyList(), paths.map { Diagnostic.warning(DiagCode.PROFILE_EXCLUDED_UNSUPPORTED, "тест", it) })
+        }
+        val result = assertIs<UpdateResult.Unchanged>(updater.update(accepted, incompatible))
+        assertTrue(result.profilesReviewed)
+        assertEquals(accepted, result.subscription)
+        assertEquals(listOf("entry[0]", "entry[1]", "entry[2]"), result.diagnostics.mapNotNull { it.path })
+        assertTrue(result.diagnostics.none { it.isError })
+    }
 
     @Test
     fun readyThenUnchanged() = runBlocking {

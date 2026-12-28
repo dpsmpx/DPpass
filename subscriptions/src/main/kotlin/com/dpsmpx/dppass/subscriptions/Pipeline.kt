@@ -300,7 +300,12 @@ sealed interface UpdateResult {
     val diagnostics: List<Diagnostic>
 
     /** Серверы и профиль не изменились; информационные метаданные могут обновиться. */
-    data class Unchanged(val subscription: Subscription, override val diagnostics: List<Diagnostic>) : UpdateResult
+    data class Unchanged(
+        val subscription: Subscription,
+        override val diagnostics: List<Diagnostic>,
+        /** Отбор повторён для отчёта, включая проверку совместимости с ядром. */
+        val profilesReviewed: Boolean = false,
+    ) : UpdateResult
 
     /** Новая ревизия прошла проверки подписки; ждёт активации. */
     data class Ready(val candidate: SubscriptionCandidate, override val diagnostics: List<Diagnostic>) : UpdateResult
@@ -323,6 +328,8 @@ class SubscriptionUpdater(
     private val clock: Clock,
     /** Версия приложения — для собственного `User-Agent` (D-33). */
     private val appVersion: String,
+    /** Сервис хранит отчёт в памяти. После перезапуска его восстанавливает даже прежнее тело. */
+    private val reviewUnchanged: Boolean = false,
 ) {
     suspend fun update(subscription: Subscription, filter: ProfileFilter): UpdateResult {
         val context = currentCoroutineContext()
@@ -378,12 +385,14 @@ class SubscriptionUpdater(
         context.ensureActive()
         notes += meta.notes
         if (unchanged) {
+            if (reviewUnchanged) notes += decoded.selectProfiles(filter) { context.ensureActive() }.notes
             // Header-only changes must not reactivate the tunnel. Re-read body
             // directives so that header precedence and absent fields behave
             // exactly as on a newly accepted revision.
             return UpdateResult.Unchanged(
                 subscription.copy(metadata = meta.metadata),
                 notes + Diagnostic.info(DiagCode.SUBSCRIPTION_UNCHANGED, "содержимое не изменилось"),
+                profilesReviewed = reviewUnchanged,
             )
         }
         val profile = (headerProfile ?: decoded.providerProfile)?.takeIf { p ->

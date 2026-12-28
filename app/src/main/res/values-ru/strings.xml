@@ -565,6 +565,8 @@
     <string name="subs_skipped_title">Не вошло из «%1$s»</string>
     <string name="subs_skipped_note">С последнего обновления в этом запуске приложения — %1$s. Причины — без ссылок и секретов.</string>
     <string name="subs_skipped_entry">Запись %1$d</string>
+    <string name="subs_skipped_fragment">Записей с fragment — %1$d. Подписка задаёт разбиение TCP. В DPpass эту настройку выбираете вы, поэтому такие записи пропущены.</string>
+    <string name="subs_skipped_vcn">Записей с vcn — %1$d. DPpass пока не поддерживает заданную проверку имени в сертификате TLS. Для подключения нужен совместимый профиль от поставщика.</string>
     <!-- QR с картинки (D-65) -->
     <string name="import_qr">QR-код с картинки</string>
     <string name="import_qr_camera">QR-код камерой</string>

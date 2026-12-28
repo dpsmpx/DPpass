@@ -65,7 +65,7 @@ data class SkippedEntries(val atMillis: Long, val entries: List<Diagnostic>) {
 
         /**
          * Из итога обновления. Тело разобрано — его пропуски (и пустой список,
-         * если пропусков нет); тело не менялось или не загрузилось — null:
+         * если пропусков нет); нет сверки профилей или загрузка не удалась — null:
          * прежний список остаётся в силе. Отказ, при котором тело разобрано
          * (все записи пропущены), — тоже пропуски.
          */
@@ -73,7 +73,7 @@ data class SkippedEntries(val atMillis: Long, val entries: List<Diagnostic>) {
             val entries = update.diagnostics.filter { it.code in CODES }
             return when (update) {
                 is UpdateResult.Ready -> SkippedEntries(atMillis, entries)
-                is UpdateResult.Unchanged -> null
+                is UpdateResult.Unchanged -> if (update.profilesReviewed) SkippedEntries(atMillis, entries) else null
                 is UpdateResult.Failed -> if (entries.isEmpty()) null else SkippedEntries(atMillis, entries)
             }
         }
@@ -489,7 +489,7 @@ class SubscriptionService(
         }
         val forUpdate = binding?.let { fetched.copy(binding = it) } ?: fetched
         val source = SourceFetcher(network = fetcher, inline = InlineSubscriptionFetcher(clock))
-        val update = SubscriptionUpdater(source, clock, appVersion).update(forUpdate, core.profileFilter())
+        val update = SubscriptionUpdater(source, clock, appVersion, reviewUnchanged = true).update(forUpdate, core.profileFilter())
         return mutations.withLock {
             val latest = when (val current = state()) {
                 is Outcome.Failure -> return@withLock current

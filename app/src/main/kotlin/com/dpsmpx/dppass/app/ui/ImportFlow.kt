@@ -235,7 +235,9 @@ internal object ImportFlow {
         if (kind.usable == 0) {
             val first = kind.problems.firstOrNull()
                 ?: Diagnostic.error(DiagCode.SUBSCRIPTION_NO_USABLE_SERVERS, c.getString(R.string.import_no_usable))
-            host.problem(c.getString(R.string.import_no_usable), first)
+            val hints = c.subscriptionSkipHints(kind.problems)
+            val reason = if (hints.isEmpty()) first else first.copy(message = (hints + first.message).joinToString("\n"))
+            host.problem(c.getString(R.string.import_no_usable), reason)
             return
         }
         val name = Ui.field(c, R.string.subs_name_hint).apply { setText(R.string.own_servers_default_name) }
@@ -255,6 +257,7 @@ internal object ImportFlow {
                 addView(Ui.text(c, R.style.Text_DPpass_Caption, c.getString(R.string.import_links_limit_note)))
             }
             if (kind.problems.isNotEmpty()) {
+                c.subscriptionSkipHints(kind.problems).forEach { addView(Ui.text(c, R.style.Text_DPpass_Secondary, it)) }
                 // Причины пропуска — по коду, без значений из ссылок (D-22). Они в глубине
                 // цепочки: запись → ссылка → схема или параметр (D-90: тест пути нашёл).
                 fun chain(d: Diagnostic): List<Diagnostic> = listOf(d) + d.causes.flatMap(::chain)

@@ -540,6 +540,8 @@
     </plurals>
     <string name="subs_skipped_why">Why</string>
     <string name="subs_skipped_title">Not included from “%1$s”</string>
+    <string name="subs_skipped_fragment">Entries with fragment — %1$d. DPpass skips these entries because they set TCP fragmentation through the subscription. You control this setting in the app.</string>
+    <string name="subs_skipped_vcn">Entries with vcn — %1$d. DPpass does not yet support the requested TLS certificate name check. Ask your provider for a compatible profile.</string>
     <string name="subs_skipped_note">From the last update in this app session — %1$s. Reasons are shown without links or secrets.</string>
     <string name="subs_skipped_entry">Entry %1$d</string>
     <!-- QR с картинки (D-65) -->

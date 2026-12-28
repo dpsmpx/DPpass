@@ -620,6 +620,61 @@ class SkippedEntriesTest {
     }
 
     @Test
+    fun unchangedBase64AfterRestartRebuildsAllSkippedRowsWithoutActivation() = runBlocking {
+        val first = core()
+        val id = added(first)
+        val mask = "%7B%22tcp%22%3A%5B%7B%22type%22%3A%22fragment%22%7D%5D%7D"
+        val base = LINKS.lineSequence().first().substringBefore('#')
+        val body = buildString {
+            append(LINKS)
+            repeat(8) { i ->
+                append("$base&fm=$mask")
+                if (i < 2) append("&vcn=private-value")
+                appendLine()
+            }
+            appendLine("$base#Repeated")
+        }
+        val source = Fetcher(Base64.getEncoder().encodeToString(body.toByteArray()))
+        val applied = first.subscriptions.refresh(id, source, "test").valueOrNull()!!
+        assertTrue(applied.applied)
+        val restarted = core()
+        restarted.restore()
+        val active = restarted.activation.state
+        assertNull(restarted.subscriptions.skipped(id))
+        clock.advance(10_000)
+        val run = restarted.subscriptions.refresh(id, source, "test").valueOrNull()!!
+        assertIs<UpdateResult.Unchanged>(run.update)
+        assertNull(run.activation)
+        assertTrue(active === restarted.activation.state)
+        assertEquals(applied.subscription.lastSuccessful, run.subscription.lastSuccessful)
+        assertEquals(2, source.requests.size)
+        val report = restarted.subscriptions.skipped(id)!!
+        assertEquals(clock.nowMillis(), report.atMillis)
+        assertEquals(first.subscriptions.skipped(id)!!.entries, report.entries)
+        assertEquals((2..10).map { "entry[$it]" }, report.entries.map { it.path })
+        assertTrue(report.entries.flatMap { it.renderWithCauses() }.none { "private-value" in it })
+    }
+
+    @Test
+    fun failedFetchKeepsLastReportAndReviewedCleanBodyClearsObsoleteFailures() = runBlocking {
+        val core = core()
+        val id = added(core)
+        val service = core.subscriptions
+        assertTrue(service.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!.applied)
+        val rejected = service.refresh(id, Fetcher("tuic://synthetic-tuic-body\n"), "test").valueOrNull()!!
+        assertIs<UpdateResult.Failed>(rejected.update)
+        val skipped = service.skipped(id)!!
+        assertEquals(1, skipped.entries.size)
+        val offline = SubscriptionFetcher { _, _ -> Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "нет сети") }
+        service.refresh(id, offline, "test")
+        assertTrue(skipped === service.skipped(id))
+        val restored = service.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!
+        assertIs<UpdateResult.Unchanged>(restored.update)
+        assertNull(restored.activation)
+        assertTrue(service.skipped(id)!!.entries.isEmpty())
+    }
+
+    @Test
     fun onlyAParsedBodyReplacesTheList() {
         val s = Subscription(SubscriptionId("s1"), "S", SubscriptionSource.Url(Secret(URL)))
         val skippedNote = Diagnostic.warning(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, "запись пропущена", "entry[0]")
@@ -631,7 +686,7 @@ class SkippedEntriesTest {
             listOf(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, DiagCode.PROFILE_EXCLUDED_UNSUPPORTED),
             SkippedEntries.of(allSkipped, 1)!!.entries.map { it.code },
         )
-        // Не загрузилось или не изменилось — тело не разбиралось: прежний список в силе.
+        // Без загрузки или без повторной сверки профилей прежний список остаётся в силе.
         assertNull(SkippedEntries.of(UpdateResult.Failed(s, listOf(Diagnostic.error(DiagCode.SUBSCRIPTION_FETCH_FAILED, "нет сети"))), 1))
         assertNull(SkippedEntries.of(UpdateResult.Unchanged(s, emptyList()), 1))
     }

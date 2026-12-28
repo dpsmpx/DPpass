@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.app.ui
 
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.text.TextUtils
@@ -13,8 +14,18 @@ import com.dpsmpx.dppass.connection.appliedRevision
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.subscriptions.UpdatePolicy
+
+/** Одна запись может иметь обе причины. Внутри каждой группы считаем её только один раз. */
+internal fun Context.subscriptionSkipHints(entries: List<Diagnostic>): List<String> = buildList {
+    fun Diagnostic.hasReason(reason: DiagCode): Boolean = code == reason || causes.any { it.hasReason(reason) }
+    val fragment = entries.count { it.hasReason(DiagCode.SHARE_LINK_TCP_FRAGMENT_REJECTED) }
+    val cert = entries.count { it.hasReason(DiagCode.SHARE_LINK_CERT_NAME_UNSUPPORTED) }
+    if (fragment > 0) add(getString(R.string.subs_skipped_fragment, fragment))
+    if (cert > 0) add(getString(R.string.subs_skipped_vcn, cert))
+}
 
 /**
  * «Подписки» (D-36, D-39, D-42): список, добавление, применение,
@@ -249,6 +260,7 @@ class SubscriptionsScreen(host: Host) : Screen(host) {
         }
         val body = Ui.column(context, 12).apply {
             addView(Ui.text(context, R.style.Text_DPpass_Caption, context.getString(R.string.subs_skipped_note, dateTime(report.atMillis))))
+            context.subscriptionSkipHints(report.entries).forEach { addView(Ui.text(context, R.style.Text_DPpass_Secondary, it)) }
             addView(items, Ui.matchWidth())
         }
         Ui.sheet(context, context.getString(R.string.subs_skipped_title, r.name), body).show()

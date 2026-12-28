@@ -132,9 +132,21 @@ object ShareLinkParser {
             else -> TROJAN_PARAMS
         }
         // `fm` без масок — то же, что без него; с масками — отказ с их именами (D-107).
-        val fm = q["fm"]?.takeUnless { emptyFinalMask(it) }
-        val unknown = q.keys.filter { it !in known && it != "fm" } + listOfNotNull(fm?.let(::finalMaskNames))
-        if (unknown.isNotEmpty()) return unsupported(unknown.sorted().joinToString())
+        val fm = q["fm"]?.takeUnless { it.isBlank() }
+        val mask = fm?.let(::json)
+        val unknown = q.keys.filter { it !in known && it != "fm" }.toMutableList()
+        if (fm != null && (mask == null || mask.fields.isNotEmpty())) unknown += finalMaskNames(mask)
+        if (unknown.isNotEmpty()) {
+            val details = mutableListOf<Diagnostic>()
+            val tcp = mask?.get("tcp") as? JsonArray
+            if (tcp?.items?.any { ((it as? JsonObject)?.get("type") as? JsonString)?.value == "fragment" } == true) {
+                details += Diagnostic.info(DiagCode.SHARE_LINK_TCP_FRAGMENT_REJECTED, "разбиение TCP из подписки не применяется")
+            }
+            if ("vcn" in q) {
+                details += Diagnostic.info(DiagCode.SHARE_LINK_CERT_NAME_UNSUPPORTED, "параметр проверки имени сертификата не поддержан")
+            }
+            return unsupported(unknown.sorted().joinToString(), details)
+        }
         if (scheme != "vmess" && q["encryption"].let { it != null && it != "none" }) return unsupported("encryption (кроме none)")
         if (scheme == "vmess" && q["alterid"] !in setOf(null, "0")) return unsupported("alterId (только 0)")
         if (q["headertype"].let { it != null && it != "none" }) return unsupported("headerType (кроме none)")
@@ -642,9 +654,6 @@ object ShareLinkParser {
         return bits.toLong() / 8
     }
 
-    /** `fm` без содержания: пусто или `{}`. */
-    private fun emptyFinalMask(text: String): Boolean = text.isBlank() || json(text)?.fields?.isEmpty() == true
-
     /**
      * Что внутри `fm` у ссылки VLESS или Trojan (D-107): finalmask Xray
      * бывает у любого транспорта — маски `tcp`, `udp` и `quicParams`; IR их
@@ -652,8 +661,8 @@ object ShareLinkParser {
      * только «неподдержанные параметры: fm» — теперь называются ключи и
      * типы масок, без значений: в масках бывают пароли.
      */
-    private fun finalMaskNames(text: String): String {
-        val root = json(text) ?: return "fm (не объект JSON)"
+    private fun finalMaskNames(root: JsonObject?): String {
+        if (root == null) return "fm (не объект JSON)"
         val names = mutableListOf<String>()
         for ((key, value) in root.fields) {
             when {
@@ -717,10 +726,10 @@ object ShareLinkParser {
      */
     private fun domainParam(value: String?): String? = value?.takeIf { it.isNotEmpty() }?.let { Host.normalizeDomain(it) ?: it }
 
-    private fun unsupported(what: String): Outcome.Failure = Outcome.Failure(
+    private fun unsupported(what: String, details: List<Diagnostic> = emptyList()): Outcome.Failure = Outcome.Failure(
         listOf(
             Diagnostic.error(DiagCode.SHARE_LINK_INVALID, "ссылка содержит то, что DPpass пока не выражает без потери смысла")
-                .withCause(Diagnostic.warning(DiagCode.SHARE_LINK_PARAM_UNSUPPORTED, "неподдержанные параметры: ${safeNames(what)}")),
+                .withCause(Diagnostic.warning(DiagCode.SHARE_LINK_PARAM_UNSUPPORTED, "неподдержанные параметры: ${safeNames(what)}").copy(causes = details)),
         ),
     )
 
