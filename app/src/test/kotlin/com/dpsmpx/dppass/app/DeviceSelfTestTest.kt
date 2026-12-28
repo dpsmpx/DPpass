@@ -3,6 +3,9 @@ package com.dpsmpx.dppass.app
 import com.dpsmpx.dppass.app.NetworkComparison.Observation
 import com.dpsmpx.dppass.app.NetworkComparison.Result
 import com.dpsmpx.dppass.core.ProfileId
+import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Diagnostic
+import com.dpsmpx.dppass.diagnostics.Outcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -106,7 +109,32 @@ class DeviceSelfTestTest {
         assertTrue(DeviceSelfTest.routing())
         assertNotNull(DeviceSelfTest.compiledProbe())
         assertTrue(DeviceSelfTest.wireGuard())
+        assertTrue(SelfTestProfiles.rejectsInsecureTls())
         assertTrue(DeviceSelfTest.archive())
+    }
+
+    @Test fun busyEngineDoesNotConfirmFullConfigurationValidation() = runBlocking {
+        val row = DeviceSelfTest.validateRow("config_test", DeviceSelfTest::compiledProbe) {
+            Outcome.Success(Unit, listOf(Diagnostic.info(DiagCode.BACKEND_VALIDATION_PARTIAL, "private-detail")))
+        }
+        assertEquals(Result.INCONCLUSIVE, row.result)
+        assertEquals("partial", row.stage)
+        assertFalse("private-detail" in row.toString())
+    }
+
+    @Test fun invalidSampleSkipsNativeCallAndCancellationStopsTheSequence() = runBlocking {
+        var called = false
+        val failed = DeviceSelfTest.validateRow("config_test", { null }) {
+            called = true
+            Outcome.Success(Unit)
+        }
+        assertFalse(called)
+        assertEquals(Result.FAIL, failed.result)
+        assertEquals("import_compile", failed.stage)
+        assertFailsWith<CancellationException> {
+            DeviceSelfTest.validateRow("config_test", DeviceSelfTest::compiledProbe) { throw CancellationException() }
+        }
+        Unit
     }
 
     @Test fun neverCopyExceptionsOrProfileNames() = runBlocking {

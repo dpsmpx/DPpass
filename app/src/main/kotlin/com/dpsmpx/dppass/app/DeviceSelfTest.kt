@@ -7,7 +7,9 @@ import com.dpsmpx.dppass.app.NetworkComparison.Result
 import com.dpsmpx.dppass.config.ConfigLoader
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.engine.CompilePlan
+import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.xray.DptsScript
 import com.dpsmpx.dppass.engine.xray.XrayCompiler
 import com.dpsmpx.dppass.routing.RouteAction
@@ -49,9 +51,7 @@ internal object DeviceSelfTest {
     }
 
     internal fun wireGuard(): Boolean {
-        val key = Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() })
-        val input = "[Interface] # synthetic\nPrivateKey = $key\nAddress = 10.8.0.2/32\n" +
-            "[Peer]\nPublicKey = $key\nAllowedIPs = 0.0.0.0/0\nEndpoint = [2001:db8::1]:51820"
+        val input = SelfTestProfiles.wireGuard
         fun decode(bytes: ByteArray) = PayloadDecoder.decode(bytes, "test", 1).valueOrNull()?.profiles?.singleOrNull()
         val profile = decode(input.toByteArray()) ?: return false
         return profile.endpoint.toString() == "[2001:db8::1]:51820" &&
@@ -97,6 +97,29 @@ internal object DeviceSelfTest {
         }
         currentCoroutineContext().ensureActive()
         return Observation(name, if (success) Result.PASS else Result.FAIL, "local", Clock.MONOTONIC.nowMillis() - start)
+    }
+
+    internal suspend fun validateRow(
+        name: String,
+        prepare: () -> CompiledConfig?,
+        validate: suspend (CompiledConfig) -> Outcome<Unit>,
+    ): Observation {
+        currentCoroutineContext().ensureActive()
+        var stage = "import_compile"
+        var partial = false
+        val row = checkRow(name) {
+            val config = prepare() ?: return@checkRow false
+            currentCoroutineContext().ensureActive()
+            stage = "config_only"
+            val result = validate(config)
+            partial = result.diagnostics.any { it.code == DiagCode.BACKEND_VALIDATION_PARTIAL }
+            result.isSuccess
+        }
+        return if (partial && row.result == Result.PASS) {
+            row.copy(result = Result.INCONCLUSIVE, stage = "partial")
+        } else {
+            row.copy(stage = stage)
+        }
     }
 
     /** D-200. Запускаем сеть, пока занят архив. Результат публикуем лишь
@@ -203,15 +226,18 @@ internal object DeviceSelfTest {
         progress(Phase.ENGINE, 0)
         rows += checkRow("routing_block") { routing() }
         rows += checkRow("dpts_compile") { DptsScript.compile("dpts 1\nhost example.org\nhttps ips=1 attempts=1").probes.size == 1 }
-        var partial = false
-        val engine = checkRow("xray_validate") {
-            val result = graph.engine.validate(compiledProbe() ?: return@checkRow false)
-            partial = result.diagnostics.any { it.code == DiagCode.BACKEND_VALIDATION_PARTIAL }
-            result.isSuccess
-        }
-        rows += if (partial && engine.result == Result.PASS) engine.copy(result = Result.INCONCLUSIVE, stage = "partial") else engine
+        rows += validateRow("xray_validate", ::compiledProbe, graph.engine::validate)
         progress(Phase.IMPORT, 0)
         rows += checkRow("wireguard_import") { wireGuard() }
+        rows += checkRow("https_proxy_tls_guard") { SelfTestProfiles.rejectsInsecureTls() }
+        val template = ConfigLoader().load(DOCUMENT).valueOrNull()?.ir
+        for (sample in SelfTestProfiles.samples) {
+            rows += validateRow(
+                "config_" + sample.check,
+                { template?.let { SelfTestProfiles.compile(sample, it) } },
+                graph.engine::validate,
+            )
+        }
         var current = initial
         rows += finishChecks(
             roundtrip, { progress(Phase.ARCHIVE, 0) },
@@ -247,6 +273,7 @@ internal object DeviceSelfTest {
             appendLine("tunnel=" + state(initial.status) + " -> " + state(current.status) + " changed=" + (initial.revision != current.revision))
             appendLine("network=" + (route?.type ?: "unknown") + " app_vpn=" + (route?.vpn ?: "unknown"))
             appendLine("scope=$scope playback=$player root_execution=not_tested")
+            appendLine("profiles=synthetic validation_only=true")
             appendLine(
                 "app_route_evidence=" + when (route?.vpn) {
                     true -> "vpn_transport_observed"

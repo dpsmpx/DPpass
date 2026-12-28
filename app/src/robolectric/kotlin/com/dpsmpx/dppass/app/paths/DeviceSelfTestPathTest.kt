@@ -39,6 +39,14 @@ class DeviceSelfTestPathTest {
             assertTrue("dpts_compile PASS" in report, report)
             assertTrue("routing_block PASS" in report, report)
             assertTrue("wireguard_import PASS" in report)
+            assertTrue("profiles=synthetic validation_only=true" in report)
+            assertTrue("https_proxy_tls_guard PASS" in report)
+            val checks = listOf(
+                "vless_xhttp", "vless_grpc", "vmess_singbox", "trojan_clash", "shadowsocks_xray", "hysteria2",
+                "wireguard_conf", "socks4", "socks5", "http_proxy", "https_proxy",
+            )
+            for (check in checks) assertTrue("config_$check PASS config_only " in report, report)
+            assertFalse("test-password" in report || "proxy.example.test" in report || "192.0.2.1" in report)
             assertTrue("archive_roundtrip PASS" in report)
             assertFalse("private-profile" in report)
             assertFalse("old-clipboard" in report)
