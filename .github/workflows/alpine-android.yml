@@ -108,6 +108,7 @@ on:
       - release/dppass-v0.8.3-rc6
       - release/dppass-v0.9.1
       - release/dppass-v0.9.2-rc8
+      - ci/upload-rc8-500803426
   workflow_dispatch:
     inputs:
       publication:
@@ -323,7 +324,7 @@ jobs:
           gh release view "$tag" --json url,isDraft,isPrerelease,assets
 
   alpine-android:
-    if: github.ref != 'refs/heads/release/dppass-v0.9.2-rc8' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/dppass-v0.9.0' && github.ref != 'refs/heads/release/dppass-v0.9.1' && github.ref != 'refs/heads/feat/b1-json-subscriptions' && inputs.publication != 'stable'
+    if: github.ref != 'refs/heads/release/dppass-v0.9.2-rc8' && github.ref != 'refs/heads/ci/upload-rc8-500803426' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/dppass-v0.9.0' && github.ref != 'refs/heads/release/dppass-v0.9.1' && github.ref != 'refs/heads/feat/b1-json-subscriptions' && inputs.publication != 'stable'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -827,3 +828,56 @@ jobs:
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
           fi
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets
+
+  attach-rc8-draft:
+    if: github.repository == 'dpsmpx/DPpass' && github.event_name == 'push' && github.event.created && github.ref == 'refs/heads/ci/upload-rc8-500803426'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Attach the verified ARM64 bundle to draft 500803426 only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: dpsmpx/DPpass
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir assets
+          sha=a5c8e6f7328ed737ec7ab3ed2c19d4ddac286672
+          tag=v0.9.2-rc.8
+          draft() {
+            gh api "repos/$GH_REPO/releases/500803426" | jq -e --arg sha "$sha" --arg tag "$tag" '
+              select(.id == 500803426 and .draft and .prerelease and .tag_name == $tag and .target_commitish == $sha)
+              | .assets | map({name,digest,state})'
+          }
+          draft
+          gh api "repos/$GH_REPO/actions/runs/52286732168" | jq -e --arg sha "$sha" '
+            .conclusion == "success" and .head_branch == "release/dppass-v0.9.2-rc8" and
+            .head_sha == $sha and .path == ".github/workflows/alpine-android.yml"'
+          gh api "repos/$GH_REPO/actions/artifacts/18048041212" | jq -e --arg sha "$sha" '
+            .workflow_run.id == 52286732168 and .workflow_run.head_sha == $sha and
+            .name == "DPpass-unified-verified-update" and .expired == false'
+          gh api "repos/$GH_REPO/actions/artifacts/18048041212/zip" > assets/DPpass-0.9.2-rc.8-verified.zip
+          cd assets
+          zip=DPpass-0.9.2-rc.8-verified.zip
+          apk=DPpass-0.9.2-rc.8-arm64-v8a.apk
+          echo "3a2b66356acbd1f93fa8368e31080e89a39b79b80890ee0fbe55f6c86c5fe039  $zip" | sha256sum -c -
+          unzip -p "$zip" 'DPpass-update-183-ff44004b2882831bde356286b1be8a7b7ec1aa382f8fd7a94188004cb680fc34-arm64-v8a.apk' > "$apk"
+          unzip -p "$zip" BUILD_SOURCE.txt > BUILD_SOURCE.txt
+          grep -Fx "Commit: $sha" BUILD_SOURCE.txt
+          grep -Fx "Actions run: https://github.com/dpsmpx/DPpass/actions/runs/52286732168" BUILD_SOURCE.txt
+          sha256sum "$apk" "$zip" BUILD_SOURCE.txt > SHA256SUMS.txt
+          echo '0a0f401def7117be5580531264a2488ba5fd75653aef06da50017a1aa87f9210  SHA256SUMS.txt' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          for file in "$apk" "$zip" BUILD_SOURCE.txt SHA256SUMS.txt; do
+            draft > ../existing.json
+            if ! jq -e --arg name "$file" 'any(.name == $name)' ../existing.json >/dev/null; then
+              gh release upload "$tag" --repo "$GH_REPO" "$file"
+            fi
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            draft | jq -e --arg name "$file" --arg digest "$digest" 'any(.name == $name and .digest == $digest and .state == "uploaded")'
+          done
+          draft | jq -e 'length == 4'
