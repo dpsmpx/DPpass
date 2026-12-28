@@ -62,7 +62,7 @@ NaiveProxy и каждого нового профиля отдельно про
 | TUIC, AnyTLS, NaiveProxy | B1 | B1 |
 | WireGuard | Xray с userspace WireGuard, ограничение на один peer | WireGuard CONF, Xray JSON, sing-box endpoint, Clash/Mihomo YAML/JSON (подмножества) |
 | AmneziaWG, OpenVPN | B1 | AmneziaWG CONF и OpenVPN OVPN в B1 |
-| HTTPS CONNECT с проверяемым TLS и аутентификацией | Xray, TCP | `https-proxy` URI, Xray/sing-box JSON, Clash/Mihomo |
+| HTTPS CONNECT с проверяемым TLS и аутентификацией | Xray с обработчиком моста D-223, TCP | `https-proxy` URI, Xray/sing-box JSON, Clash/Mihomo |
 | Внешний SOCKS5 | Xray, TCP и UDP ASSOCIATE | `socks5` URI, Xray/sing-box JSON, Clash/Mihomo |
 | HTTP CONNECT | Xray, открытый TCP | `http-proxy` URI, Xray/sing-box JSON, Clash/Mihomo |
 | SOCKS4/4a | Xray outbound D-192, TCP CONNECT, частично; TUN-приёмка открыта | URI, DPpass JSON v11, sing-box JSON (D-194) |
@@ -269,7 +269,7 @@ Xray проверяет доставку по счётчику каждой це
 | SOCKS4 и SOCKS4a | TCP к IPv4, DNS по TCP. Для 4a отдельная проверка передачи домена прокси | UDP, IPv6, отказ защиты сокета |
 | SOCKS5 | TCP и UDP к IPv4 и IPv6, DNS по обоим транспортам | Неверный пароль, отказ защиты сокета |
 | HTTP CONNECT и HTTPS CONNECT по HTTP/1.1 | TCP к IPv4 и IPv6, DNS по TCP | UDP, неверный пароль, отказ защиты сокета, неверное имя сертификата HTTPS |
-| HTTPS CONNECT по HTTP/2 | Один TCP-поток к локальному обработчику, проверены версия HTTP, адрес назначения и Basic-аутентификация | Проверка запрещает переход на HTTP/1.1 |
+| HTTPS CONNECT по HTTP/2 | Несколько TCP-потоков через один канал профиля, проверены версия HTTP, адреса целей IPv4/IPv6 в CONNECT и Basic-аутентификация | Неверное имя TLS, пароль, отказ защиты, отсутствие ALPN при выборе только h2, остановка до ответа прокси |
 
 Цель TLS для REALITY также локальная. Ключ создаётся на время теста.
 UDP/443 отдельно проверен для Vision с TLS. Для разрешения этого порта
@@ -281,6 +281,11 @@ Clash/Mihomo. В JSON и YAML нужен непустой список. Подд
 и `h2` без повторений. При отсутствии ALPN сохраняется поведение ядра.
 Если сервер объявляет HTTP/2, но обрабатывает только HTTP/1.1, в профиле
 следует оставить только `http/1.1`. Проверка TLS остаётся обязательной.
+При выборе только `h2` отсутствие ALPN завершает подключение до CONNECT.
+Канал HTTP/2 принадлежит одному выходу одного запуска (D-223).
+[Стенд изоляции](../research/TRANSPORT_RETENTION.md#границы-сеанса-https-connect)
+проверяет запросы к локальному обработчику. Для HTTP/2 он не соединяется
+с указанными в CONNECT целями и не подтверждает доступ к внешнему IPv6.
 
 ### Стенд Shadowsocks, Hysteria 2 upstream и WireGuard
 

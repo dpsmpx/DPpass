@@ -437,6 +437,9 @@ func build(config []byte) (*core.Config, *tunInbound, error) {
 	if err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
 	}
+	if err := prepareHTTPSConnect(cfg); err != nil {
+		return nil, nil, &Error{Kind: KindConfig, Err: err}
+	}
 	return cfg, tunIn, nil
 }
 

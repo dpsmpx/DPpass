@@ -26,6 +26,7 @@ on:
       - 'tests/data/network/xray-system-dns.json'
       - 'tests/data/network/xray-transport-session.json'
       - 'tests/data/network/xhttp-packet-up.json'
+      - 'tests/data/network/https-connect-session.json'
       - 'tests/data/network/shadowsocks-udp-reuse.json'
       - 'tests/data/dns/mixed-udp-system*.json'
       - 'tests/data/xray/dns/mixed-udp-system/**'
@@ -177,6 +178,9 @@ jobs:
         run: go test -race -count=10 -timeout=90s -run '^TestXHTTPPacket' ./bridge
       - name: Check delayed packet-up rotation in a private copy of pinned Xray
         run: python3 tools/xray/bridge/testdata/retention/run.py --packet-probe
+      - name: Check HTTPS CONNECT profile isolation and shutdown
+        working-directory: tools/xray
+        run: go test -race -count=20 -timeout=90s -run '^TestHTTPS(Connect|ProxyHTTP2)' ./bridge
       - name: Repeat stock transport shutdown and SOCKS4 traffic counter checks
         working-directory: tools/xray
         run: go test -race -count=100 -timeout=90s -run '^(TestSocks4BridgeProtectedExchange$|TestTransportSession|TestGRPCStreamShutdown)' ./bridge
@@ -418,6 +422,9 @@ jobs:
       - name: Test system DNS shutdown and socket hook cleanup on native Windows
         working-directory: tools/xray
         run: go test -v -count=1 -timeout=120s -run '^TestSystemDNS' ./bridge
+      - name: Check HTTPS CONNECT profile isolation on Windows
+        working-directory: tools/xray
+        run: go test -v -count=3 -timeout=90s -run '^TestHTTPSConnect' ./bridge
 
   full-hostcheck:
     # Validate integration merge candidates and allow an explicit branch run.

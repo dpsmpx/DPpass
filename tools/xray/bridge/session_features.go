@@ -12,6 +12,7 @@ import (
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/dns/localdns"
 	"github.com/xtls/xray-core/features/routing"
+	xhttp "github.com/xtls/xray-core/proxy/http"
 	"github.com/xtls/xray-core/proxy/socks"
 )
 
@@ -24,6 +25,8 @@ func init() {
 			return nil, err
 		}
 		switch cfg := msg.(type) {
+		case *xhttp.ClientConfig:
+			return newHTTPSConnect(ctx, cfg)
 		case *socks.ServerConfig:
 			return newLocalProxy(ctx, cfg)
 		case *appdns.Config:
@@ -42,10 +45,12 @@ func retireCoreSessions(inst *core.Instance) (<-chan struct{}, error) {
 	var pendingDNS <-chan struct{}
 	var err error
 	if inst != nil {
+		err = retireHTTPSConnect(inst)
 		if d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher); ok {
 			if d.resolver != nil {
-				err = d.resolver.retire()
-				if err != nil && d.resolver.MayUseSystemResolver() {
+				dnsErr := d.resolver.retire()
+				err = errors.Join(err, dnsErr)
+				if dnsErr != nil && d.resolver.MayUseSystemResolver() {
 					pendingDNS = d.resolver.drained
 				}
 			}
