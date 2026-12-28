@@ -224,6 +224,7 @@ func runHysteriaTestClient(t *testing.T) {
 			}
 			checkProxyDNS(t, []string{os.Getenv("DPPASS_TEST_HYSTERIA_DNS_TCP"), os.Getenv("DPPASS_TEST_HYSTERIA_DNS_UDP")}, tc.echo)
 			if tc.echo {
+				checkHysteriaUDPAssociation(t, host)
 				h3 := newH3PayloadTarget(t, net.ParseIP(host))
 				up, down, _ := Traffic()
 				h3.check(t, current.GetFeature(routing.DispatcherType()).(routing.Dispatcher), h3.destination())

@@ -10,9 +10,11 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 
 	hy "github.com/apernet/hysteria/core/v2/client"
+	"github.com/apernet/quic-go/quicvarint"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
@@ -206,7 +208,9 @@ func (h *upstreamHysteria) Process(ctx context.Context, link *transport.Link, _ 
 		}
 		defer conn.Close()
 		upload = func() error {
-			return buf.Copy(link.Reader, hysteriaDatagramWriter{conn: conn, target: target}, buf.UpdateActivity(timer), buf.AddToStatCounter(h.uplink))
+			// buf.Copy вызывает обработчики до записи, когда ещё неизвестно,
+			// какие из датаграмм группы примет клиент.
+			return buf.Copy(link.Reader, hysteriaDatagramWriter{conn: conn, target: target, uplink: h.uplink, activity: timer})
 		}
 		download = func() error {
 			return buf.Copy(hysteriaDatagramReader{conn}, link.Writer, buf.UpdateActivity(timer), buf.AddToStatCounter(h.downlink))
@@ -226,25 +230,87 @@ func (h *upstreamHysteria) Process(ctx context.Context, link *transport.Link, _ 
 }
 
 type hysteriaDatagramWriter struct {
-	conn   hy.HyUDPConn
-	target xnet.Destination
+	conn     hy.HyUDPConn
+	target   xnet.Destination
+	uplink   stats.Counter
+	activity signal.ActivityUpdater
+}
+
+// В core/v2 v2.12.2 SendMessage возвращает nil и при переполнении
+// буфера сериализации, ещё до разбиения сообщения на датаграммы QUIC.
+// internal/protocol.UDPMessage: 8 байт идентификаторов и полей фрагмента,
+// длина адреса в QUIC varint, адрес с портом, затем полезные данные.
+func hysteriaUDPDataLimit(addr string) int {
+	const messageSize = 4096
+	return messageSize - 8 - quicvarint.Len(uint64(len(addr))) - len(addr)
+}
+
+func hysteriaUDPPeer(dest xnet.Destination) bool {
+	if dest.Network != xnet.Network_UDP || dest.Address == nil || dest.Port == 0 {
+		return false
+	}
+	if dest.Address.Family().IsIP() {
+		return !dest.Address.IP().IsUnspecified()
+	}
+	name := strings.TrimSuffix(dest.Address.Domain(), ".")
+	return validServiceDomain(strings.ToLower(name))
 }
 
 func (w hysteriaDatagramWriter) WriteMultiBuffer(packets buf.MultiBuffer) error {
 	defer buf.ReleaseMulti(packets)
 	for _, packet := range packets {
+		if packet == nil || packet.IsEmpty() {
+			continue
+		}
 		dest := w.target
 		if packet.UDP != nil {
 			dest = *packet.UDP
 		}
-		if err := w.conn.Send(packet.Bytes(), dest.NetAddr()); err != nil {
+		if !hysteriaUDPPeer(dest) {
+			continue
+		}
+		addr := dest.NetAddr()
+		n := len(packet.Bytes())
+		if n > hysteriaUDPDataLimit(addr) {
+			continue
+		}
+		if err := w.conn.Send(packet.Bytes(), addr); err != nil {
 			return errors.New("Hysteria 2 upstream: ошибка записи UDP")
+		}
+		if w.uplink != nil {
+			w.uplink.Add(int64(n))
+		}
+		if w.activity != nil {
+			w.activity.Update()
 		}
 	}
 	return nil
 }
 
 type hysteriaDatagramReader struct{ conn hy.HyUDPConn }
+
+// Не превращаем пустой адрес, пробелы или скобки вокруг имени
+// в допустимый источник при разборе ответа.
+func hysteriaUDPSource(source string) (xnet.Destination, bool) {
+	var dest xnet.Destination
+	if ap, err := netip.ParseAddrPort(source); err == nil {
+		if ap.Addr().Zone() != "" {
+			return dest, false
+		}
+		dest = xnet.UDPDestination(xnet.IPAddress(ap.Addr().AsSlice()), xnet.Port(ap.Port()))
+	} else {
+		host, port, err := net.SplitHostPort(source)
+		if err != nil || strings.HasPrefix(source, "[") {
+			return dest, false
+		}
+		p, err := xnet.PortFromString(port)
+		if err != nil {
+			return dest, false
+		}
+		dest = xnet.UDPDestination(xnet.DomainAddress(host), p)
+	}
+	return dest, hysteriaUDPPeer(dest)
+}
 
 func (r hysteriaDatagramReader) ReadMultiBuffer() (buf.MultiBuffer, error) {
 	payload, source, err := r.conn.Receive()
@@ -254,8 +320,8 @@ func (r hysteriaDatagramReader) ReadMultiBuffer() (buf.MultiBuffer, error) {
 		}
 		return nil, errors.New("Hysteria 2 upstream: ошибка чтения UDP")
 	}
-	dest, err := xnet.ParseDestination("udp:" + source)
-	if err != nil || !dest.IsValid() || dest.Port == 0 {
+	dest, ok := hysteriaUDPSource(source)
+	if !ok {
 		return nil, errors.New("Hysteria 2 upstream: неверный адрес UDP-ответа")
 	}
 	packet := buf.FromBytes(payload)
