@@ -49,15 +49,7 @@ func TestSystemDNSStop(t *testing.T) {
 
 func systemDNSConfig(t *testing.T, mode string) []byte {
 	t.Helper()
-	// native.py запускает bridge.test.exe из tools/xray, go test — из bridge.
-	path := "../../tests/data/network/xray-system-dns.json"
-	if os.Getenv("DPPASS_TEST_UNDER_WINE") != "1" {
-		path = "../" + path
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := readNetworkFixture(t, "xray-system-dns.json")
 	var cfg map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		t.Fatal(err)

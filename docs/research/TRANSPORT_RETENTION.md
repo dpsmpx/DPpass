@@ -185,6 +185,10 @@ go test -count=1 -run '^TestExternalProxyPayload$/^https$' ./bridge
 ```
 
 Для Windows CI выполняет `TestHTTPSConnect` без виртуального адаптера.
+У `go test` рабочим каталогом служит `tools/xray/bridge`. Для тестовой
+программы под Wine `native.py` задаёт `DPPASS_TEST_UNDER_WINE=1`
+и запускает её из `tools/xray`. Оба способа запуска читают один файл
+примера через общий загрузчик тестов DNS и HTTPS CONNECT.
 Проверки физического маршрута с Wintun и VPN на Android остаются открыты.
 
 ## Сравнение на Linux

@@ -45,10 +45,7 @@ func connectFixture(t *testing.T) *connectPeer {
 		t.Fatal(err)
 	}
 	p := &connectPeer{pending: make(chan struct{}, 1), cancelled: make(chan struct{}, 1), closed: make(chan struct{}, 8)}
-	raw, err := os.ReadFile("../../../tests/data/network/https-connect-session.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := readNetworkFixture(t, "https-connect-session.json")
 	if err := json.Unmarshal(raw, p); err != nil || p.Address != "127.0.0.1" {
 		t.Fatalf("неверный пример HTTPS CONNECT: %v", err)
 	}
