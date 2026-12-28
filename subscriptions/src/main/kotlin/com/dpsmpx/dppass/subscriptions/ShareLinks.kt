@@ -39,6 +39,14 @@ import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Secret
 import java.util.Base64
 
+// Внешние документы задают метод и пароль раздельно. До сборки SIP002
+// проверяем границу полей и возможность передачи строки без замены байтов.
+internal fun shadowsocksCredentials(method: String, password: String): String {
+    require(method.isNotEmpty() && method.none { it == ':' || it.isWhitespace() })
+    require(password.isNotEmpty() && password.none { it.isISOControl() })
+    return "$method:$password".requireValidUnicode()
+}
+
 /**
  * Ссылки вида `vless://…`, `trojan://…`, `hysteria2://…` (`hy2://…`) и
  * `ss://…` (Shadowsocks-2022 и классический AEAD, D-131) → профиль IR.
@@ -327,10 +335,9 @@ object ShareLinkParser {
             val q = linkedMapOf("security" to "tls", "encryption" to (str("scy") ?: "auto"), "type" to network)
             for (key in listOf("host", "sni", "alpn", "fp")) str(key)?.takeIf { it.isNotEmpty() }?.let { q[key] = it }
             str("path")?.takeIf { it.isNotEmpty() }?.let { q[if (network == "grpc") "servicename" else "path"] = it }
-            fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
             val address = if (':' in host && !host.startsWith("[")) "[$host]" else host
-            val link = "vmess://$id@$address:$port?" + q.toSortedMap().entries.joinToString("&") { (k, value) -> "$k=${enc(value)}" } +
-                (str("ps")?.let { "#${enc(it)}" } ?: "")
+            val link = "vmess://$id@$address:$port?" + q.toSortedMap().entries.joinToString("&") { (k, value) -> "$k=${encodeLinkPart(value)}" } +
+                (str("ps")?.let { "#${encodeLinkPart(it)}" } ?: "")
             parse(link, prefix)
         } catch (_: IllegalArgumentException) {
             unsupported("VMess JSON (только AEAD с TLS)")
@@ -406,6 +413,7 @@ object ShareLinkParser {
         }
         val method = credentials.substringBefore(':')
         val password = credentials.substringAfter(':', "")
+        if (password.any { it.isISOControl() }) return unsupported("ss: управляющий символ в пароле")
         if (method == credentials || password.isEmpty()) {
             return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "ss:// без «метод:пароль»")
         }

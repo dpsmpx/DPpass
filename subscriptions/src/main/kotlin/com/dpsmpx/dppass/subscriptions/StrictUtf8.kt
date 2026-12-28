@@ -1,5 +1,6 @@
 package com.dpsmpx.dppass.subscriptions
 
+import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -13,3 +14,13 @@ internal fun strictUtf8(bytes: ByteArray): String? = try {
 } catch (_: CharacterCodingException) {
     null
 }
+
+// Даже в корректном UTF-8 после разбора escape-последовательностей JSON
+// или YAML возможна непарная половина UTF-16. Кодировщик заменил бы её «?».
+internal fun String.requireValidUnicode(): String {
+    if (any { it.isSurrogate() }) require(Charsets.UTF_8.newEncoder().canEncode(this))
+    return this
+}
+
+internal fun encodeLinkPart(value: String): String =
+    URLEncoder.encode(value.requireValidUnicode(), "UTF-8").replace("+", "%20")

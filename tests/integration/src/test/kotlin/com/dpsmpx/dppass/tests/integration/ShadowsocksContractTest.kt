@@ -10,6 +10,7 @@ import com.dpsmpx.dppass.core.JsonArray
 import com.dpsmpx.dppass.core.JsonObject
 import com.dpsmpx.dppass.core.JsonString
 import com.dpsmpx.dppass.core.ManualClock
+import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.CompilePlan
@@ -68,7 +69,7 @@ class ShadowsocksContractTest {
         for (method in ShadowsocksMethod.entries) {
             val expected = method.keyBytes?.let { size ->
                 Base64.getEncoder().encodeToString(ByteArray(size) { if (it % 2 == 0) -1 else -5 })
-            } ?: "test:пароль@+/%?#"
+            } ?: "test:пароль🔑@+/%?#"
             val password = expected.trimEnd('=')
             val credentials = "${method.wire}:$password"
             val link = "ss://${encoded(credentials)}@[2001:db8::5]:8388#test"
@@ -77,20 +78,55 @@ class ShadowsocksContractTest {
                 {"version":1,"servers":[{"id":"00000000-0000-4000-8000-000000000001","remarks":"test",
                 "server":"2001:db8::5","server_port":8388,"method":"${method.wire}","password":"$password"}]}
             """.trimIndent()
-            for (text in listOf(link, legacy, sip, encoded(sip))) {
+            val settings = """"address":"2001:db8::5","port":8388,"method":"${method.wire}","password":"$password""""
+            val xray = """{"protocol":"shadowsocks","tag":"test","settings":{$settings}}"""
+            val servers = """{"protocol":"shadowsocks","tag":"test","settings":{"servers":[{$settings}]}}"""
+            val sing = """
+                {"type":"shadowsocks","tag":"test","server":"2001:db8::5","server_port":8388,
+                "method":"${method.wire}","password":"$password"}
+            """.trimIndent()
+            val clash = """
+                {"type":"ss","name":"test","server":"2001:db8::5","port":8388,
+                "cipher":"${method.wire}","password":"$password","udp":true}
+            """.trimIndent()
+            val yaml = "proxies:\n  - " + clash.replace("\n", " ")
+            val sources = mapOf(
+                "SIP002" to link, "legacy" to legacy, "SIP008" to sip,
+                "Xray" to """{"outbounds":[$xray]}""", "Xray servers" to """{"outbounds":[$servers]}""",
+                "sing-box" to """{"outbounds":[$sing]}""", "Clash" to """{"proxies":[$clash]}""", "YAML" to yaml,
+            )
+            val ids = mutableMapOf<String, ProfileId>()
+            for ((format, raw) in sources) {
+                for (text in listOf(raw, encoded(raw))) {
+                    val label = "${method.wire} / $format"
+                    val preview = assertIs<ImportKind.Links>(ImportClassifier.classify(text, filter), label)
+                    assertEquals(1, preview.counts.eligible, label)
+                    assertFalse(password in preview.toString())
+                    val sub = Subscription(SubscriptionId("in"), "test", SubscriptionSource.Inline(Secret(text)))
+                    val profile = assertIs<UpdateResult.Ready>(updater.update(sub, filter), label).candidate.profiles.single()
+                    assertEquals(ids.getOrPut(format) { profile.id }, profile.id, label)
+                    assertEquals("test", profile.name, label)
+                    val compiled = XrayCompiler().compile(base.copy(profiles = listOf(profile)), CompilePlan(profile.id, withTun = true))
+                    val config = Json.parse(compiled.valueOrNull()!!.payloadForEngine()) as JsonObject
+                    val proxy = (config["outbounds"] as JsonArray).items.filterIsInstance<JsonObject>()
+                        .single { it["tag"] == JsonString(XrayBackend.TAG_PROXY) }
+                    assertEquals(JsonString("shadowsocks"), proxy["protocol"], label)
+                    val output = proxy["settings"] as JsonObject
+                    assertEquals(JsonString(method.wire), output["method"], label)
+                    assertTrue((output["password"] as JsonString).value == expected, label)
+                }
+            }
+            // Legacy использует другой текст ссылки для того же подключения.
+            assertEquals(1, ids.filterKeys { it != "legacy" }.values.distinct().size, method.wire)
+            val mixed = """[$xray,$servers,$sing,$clash,$sip,"$link"]"""
+            for (text in listOf(mixed, encoded(mixed))) {
                 val preview = assertIs<ImportKind.Links>(ImportClassifier.classify(text, filter))
+                assertEquals(6, preview.usable, method.wire)
+                assertEquals(5, preview.counts.duplicates, method.wire)
                 assertEquals(1, preview.counts.eligible, method.wire)
-                assertFalse(password in preview.toString())
                 val sub = Subscription(SubscriptionId("in"), "test", SubscriptionSource.Inline(Secret(text)))
                 val profile = assertIs<UpdateResult.Ready>(updater.update(sub, filter)).candidate.profiles.single()
-                val compiled = XrayCompiler().compile(base.copy(profiles = listOf(profile)), CompilePlan(profile.id, withTun = true))
-                val config = Json.parse(compiled.valueOrNull()!!.payloadForEngine()) as JsonObject
-                val proxy = (config["outbounds"] as JsonArray).items.filterIsInstance<JsonObject>()
-                    .single { it["tag"] == JsonString(XrayBackend.TAG_PROXY) }
-                assertEquals(JsonString("shadowsocks"), proxy["protocol"])
-                val settings = proxy["settings"] as JsonObject
-                assertEquals(JsonString(method.wire), settings["method"])
-                assertTrue((settings["password"] as JsonString).value == expected, method.wire)
+                assertEquals(ids.getValue("SIP002"), profile.id)
             }
         }
     }

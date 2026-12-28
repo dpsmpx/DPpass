@@ -351,14 +351,22 @@ IR, известный «по умолчанию» принимается, **л�
 |---|---|
 | `vless://UUID@хост:порт?…#имя` | `type` (`tcp`/`raw`, `ws`, `httpupgrade`, `grpc` + `serviceName`, `xhttp`/`splithttp` + `mode` и `extra`), `security` (`none`, `tls`, `reality` + `pbk`, `sid`, `spx`), `sni`, `fp`, `alpn`, `flow` (`xtls-rprx-vision`), `path`, `host`, `encryption` (только `none`), `headerType` (только `none`) |
 | `trojan://пароль@хост:порт?…#имя` | те же, кроме `pbk`/`sid`/`spx`/`flow`/`encryption`; `security` по умолчанию `tls` |
+| `vmess://UUID@хост:порт?…#имя`, `vmess://BASE64` | VMess AEAD с TLS, `alterId` или `aid` равен 0 либо отсутствует. Вторая форма содержит JSON v2. Допустимые значения `encryption` или `scy` перечислены в §3.1 |
 | `hysteria2://пароль@хост:порт/?…#имя` (и `hy2://`) | `sni`, `obfs` (только `salamander`) вместе с `obfs-password`, `insecure` (только `0`), `fm` — finalmask Xray: `quicParams` (ключи §3.1.1 в написании Xray — `bbrProfile`, `brutalUp`…; скорость Brutal — строкой вида `100 mbps`, как у ядра; `debug` и серверные `maxIncomingStreams`, `disableStatelessReset` отбрасываются с находкой `SHARE_LINK_PARAM_IGNORED` — на соединение клиента не влияют, D-48) и `udp` — маски `salamander` (только `password`; пароль, отличный от `obfs-password`, — отказ) и `udphop` (`mode`, `remotePorts`, `interval`; D-107); пароль — вся часть до `@`; порт — один (диапазоны портов IR не выражает); защита — TLS без `alpn` и `fingerprint` (§3) |
 | `https-proxy://пользователь:пароль@хост:порт?…#имя` | HTTPS CONNECT по TCP с проверкой сертификата. Необязательные `sni` и `alpn`. Допустимы `http/1.1`, `h2` или оба в порядке предпочтения через запятую. Для прокси только с HTTP/1.1 можно указать `alpn=http%2F1.1`. При `alpn=h2` сервер обязан согласовать HTTP/2 (D-223). При отсутствии параметра выбор остаётся за ядром |
 | `socks4://[user_id@]IP:порт#имя`, `socks4a://[user_id@]IP:порт#имя` | без параметров и пароля; user ID необязателен, %-кодирование допустимо (D-193) |
 | `ss://ДАННЫЕ@хост:порт#имя` | без параметров (`plugin` и др. — отказ); ДАННЫЕ — `метод:пароль` в base64 (стандартный или для URL, с `=` или без) либо открыто с %-кодированием (SIP002); методы SS-2022 и три классических AEAD-метода (§3.1, D-131) |
 
+Внешние записи Shadowsocks в Xray, sing-box, SIP008 и Clash/Mihomo
+задают метод и пароль раздельно. Двоеточие в `method` или `cipher`
+делает запись непригодной. В пароле классического AEAD двоеточие
+сохраняется. При импорте ссылок и этих записей пароль с управляющим
+символом отклоняется. Непарный суррогат Unicode в параметре нельзя
+заменять на `?` при преобразовании в URI.
+
 `allowInsecure=1`/`insecure=1` — профиль отвергается
 (`INSECURE_TLS_REJECTED`). Повторный параметр — ссылка неоднозначна и
-отвергается. Другие схемы (`vmess`, `tuic`, …) —
+отвергается. Неподдержанные схемы (`tuic`, `anytls`, …) —
 `SHARE_LINK_SCHEME_UNSUPPORTED` («ещё не поддерживается» или
 «неизвестна»). Что выдаёт панель Remnawave и что из этого DPpass
 выражает — `docs/research/REMNAWAVE_SUBSCRIPTIONS.md`.

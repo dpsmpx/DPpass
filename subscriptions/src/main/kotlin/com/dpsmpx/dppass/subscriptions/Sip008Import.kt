@@ -10,7 +10,6 @@ import com.dpsmpx.dppass.core.JsonValue
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
-import java.net.URLEncoder
 import java.util.Base64
 
 /** SIP008 v1: только самостоятельные Shadowsocks-профили без плагинов. */
@@ -88,10 +87,7 @@ internal object Sip008Import {
         for (key in listOf("plugin", "plugin_opts")) {
             require(item[key] == null || item[key] == JsonString(""))
         }
-        val method = item.required("method")
-        val password = item.required("password")
-        require(method.isNotEmpty() && method.none { it == ':' || it.isWhitespace() })
-        require(password.isNotEmpty() && password.none { it.isISOControl() })
+        val userInfo = shadowsocksCredentials(item.required("method"), item.required("password"))
         val host = item.required("server")
         require(host.isNotEmpty() && host.none { it in "@/?#%" || it.isWhitespace() })
         require(Host.parse(host) != null)
@@ -99,8 +95,8 @@ internal object Sip008Import {
         require(port in 1..65535)
         val name = item.required("remarks")
         val address = if (':' in host && !host.startsWith("[")) "[$host]" else host
-        val credentials = Base64.getUrlEncoder().withoutPadding().encodeToString("$method:$password".toByteArray(Charsets.UTF_8))
-        val fragment = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+        val credentials = Base64.getUrlEncoder().withoutPadding().encodeToString(userInfo.toByteArray(Charsets.UTF_8))
+        val fragment = encodeLinkPart(name)
         return "ss://$credentials@$address:$port#$fragment"
     }
 }

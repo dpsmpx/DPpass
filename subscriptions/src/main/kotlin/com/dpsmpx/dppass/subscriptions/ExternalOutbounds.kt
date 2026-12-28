@@ -12,7 +12,6 @@ import com.dpsmpx.dppass.core.JsonValue
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
-import java.net.URLEncoder
 import java.util.Base64
 
 /** Импорт только самостоятельных исходящих профилей, не исполнение конфигурации ядра. */
@@ -53,7 +52,7 @@ internal object ExternalOutbounds {
                     Record("links[$index]", value, false) { entry ->
                         val uri = (entry as JsonString).value
                         require(uri.none { it.isISOControl() } && ShareLinkParser.isLink(uri))
-                        uri
+                        uri.requireValidUnicode()
                     },
                 )
                 item != null && hasMixedDocumentKinds(item) -> rejectedDocument(index, value)
@@ -274,7 +273,7 @@ internal object ExternalOutbounds {
                 } else {
                     server.only("address", "port", "password", "method", "level", "email")
                     server.defaultAccountMetadata()
-                    password = server.required("method") + ":" + server.required("password")
+                    password = shadowsocksCredentials(server.required("method"), server.required("password"))
                 }
             }
             else -> throw IllegalArgumentException()
@@ -525,7 +524,7 @@ internal object ExternalOutbounds {
             }
             "ss" -> {
                 item.only(*common, "cipher", "password")
-                item.required("cipher") + ":" + item.required("password")
+                shadowsocksCredentials(item.required("cipher"), item.required("password"))
             }
             "hysteria2" -> {
                 item.only(*common, "password", "sni", "skip-cert-verify", "alpn", "obfs", "obfs-password")
@@ -599,7 +598,7 @@ internal object ExternalOutbounds {
             }
             "shadowsocks" -> {
                 item.only(*common, "method", "password")
-                item.required("method") + ":" + item.required("password")
+                shadowsocksCredentials(item.required("method"), item.required("password"))
             }
             "hysteria2" -> {
                 item.only(*common, "password", "tls", "obfs")
@@ -686,8 +685,8 @@ internal object ExternalOutbounds {
     private fun socks4Link(scheme: String, userId: String?, host: String, port: Int, tag: String?): String {
         require(Host.parse(host) is Host.Ip && host.none { it in "@/?#%" || it.isWhitespace() })
         val address = if (':' in host && !host.startsWith("[")) "[$host]" else host
-        val credentials = userId?.let { "${encode(it)}@" }.orEmpty()
-        return "$scheme://$credentials$address:$port" + (tag?.let { "#${encode(it)}" } ?: "")
+        val credentials = userId?.let { "${encodeLinkPart(it)}@" }.orEmpty()
+        return "$scheme://$credentials$address:$port" + (tag?.let { "#${encodeLinkPart(it)}" } ?: "")
     }
 
     private fun proxyLink(
@@ -696,11 +695,11 @@ internal object ExternalOutbounds {
     ): String {
         require(Host.parse(host) != null && host.none { it in "@/?#%" || it.isWhitespace() })
         require((user == null) == (password == null))
-        val credentials = if (user == null) "" else "${encode(user)}:${encode(requireNotNull(password))}@"
+        val credentials = if (user == null) "" else "${encodeLinkPart(user)}:${encodeLinkPart(requireNotNull(password))}@"
         val address = if (':' in host && !host.startsWith("[")) "[$host]" else host
-        val query = listOfNotNull(sni?.let { "sni=${encode(it)}" }, alpn?.let { "alpn=${encode(it)}" }).joinToString("&")
+        val query = listOfNotNull(sni?.let { "sni=${encodeLinkPart(it)}" }, alpn?.let { "alpn=${encodeLinkPart(it)}" }).joinToString("&")
         return "$scheme://$credentials$address:$port" +
-            (if (query.isEmpty()) "" else "?$query") + (tag?.let { "#${encode(it)}" } ?: "")
+            (if (query.isEmpty()) "" else "?$query") + (tag?.let { "#${encodeLinkPart(it)}" } ?: "")
     }
 
     private fun link(protocol: String, secret: String, host: String, port: Int, q: Map<String, String>, tag: String?): String {
@@ -708,12 +707,10 @@ internal object ExternalOutbounds {
         require(host.none { it in "@/?#%" || it.isWhitespace() })
         val address = if (':' in host && !host.startsWith("[")) "[$host]" else host
         val scheme = if (protocol == "shadowsocks") "ss" else protocol
-        val user = if (scheme == "ss") Base64.getUrlEncoder().withoutPadding().encodeToString(secret.toByteArray(Charsets.UTF_8)) else encode(secret)
-        val query = q.toSortedMap().entries.joinToString("&") { (k, v) -> "$k=${encode(v)}" }
-        return "$scheme://$user@$address:$port" + (if (query.isEmpty()) "" else "?$query") + (tag?.let { "#${encode(it)}" } ?: "")
+        val user = if (scheme == "ss") Base64.getUrlEncoder().withoutPadding().encodeToString(secret.toByteArray(Charsets.UTF_8)) else encodeLinkPart(secret)
+        val query = q.toSortedMap().entries.joinToString("&") { (k, v) -> "$k=${encodeLinkPart(v)}" }
+        return "$scheme://$user@$address:$port" + (if (query.isEmpty()) "" else "?$query") + (tag?.let { "#${encodeLinkPart(it)}" } ?: "")
     }
-
-    private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     private fun JsonValue?.obj(): JsonObject = requireNotNull(this as? JsonObject)
 

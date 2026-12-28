@@ -31,6 +31,26 @@ class StrictUtf8ImportTest {
     }
 
     @Test
+    fun escapedSurrogatesCannotChangeCredentialsOrTransportPaths() {
+        val broken = "test-marker\\uDC00"
+        val proxy = """{"type":"http","server":"192.0.2.1","server_port":8080,"username":"test","password":"$broken"}"""
+        val trojan = """{"type":"trojan","name":"test","server":"192.0.2.2","port":443,"password":"$broken"}"""
+        val valid = trojan.replace(broken, "test-\\uD83D\\uDD11")
+        val raw = "[$proxy,$trojan,$valid]"
+        val result = PayloadDecoder.decode(raw.toByteArray(), "s", 10)
+        assertEquals(listOf("proxies[2]"), result.valueOrNull()!!.paths)
+        assertEquals(listOf("outbounds[0]", "proxies[1]"), result.diagnostics.mapNotNull { it.path })
+        assertTrue(result.diagnostics.none { "test-marker" in it.toString() })
+        val vmess = """
+            {"v":"2","add":"example.com","port":443,"id":"00000000-0000-4000-8000-000000000011",
+            "tls":"tls","net":"ws","path":"/$broken"}
+        """.trimIndent()
+        fun parse(json: String) = ShareLinkParser.parse("vmess://" + Base64.getEncoder().encodeToString(json.toByteArray()), "s")
+        assertIs<Outcome.Failure>(parse(vmess))
+        assertTrue(parse(vmess.replace(broken, "test")).isSuccess)
+    }
+
+    @Test
     fun validUnicodeAndReplacementCharacterRemainValid() {
         val name = "Тест 👩\u200D💻 �"
         assertEquals(name, strictUtf8(name.toByteArray()))
