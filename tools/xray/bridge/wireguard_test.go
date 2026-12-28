@@ -12,9 +12,10 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"strings"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +31,14 @@ import (
 // The echo services exist only inside the server's userspace WireGuard stack.
 // A direct socket cannot reach them. The outer WireGuard endpoint is loopback.
 func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
+	testWireGuardProxy(t, false)
+}
+
+func TestWireGuardProxyWithPresharedKey(t *testing.T) {
+	testWireGuardProxy(t, true)
+}
+
+func testWireGuardProxy(t *testing.T, withPSK bool) {
 	setup(t)
 	serverIPs := []netip.Addr{netip.MustParseAddr("10.214.0.1"), netip.MustParseAddr("fd00:214::1")}
 	const client4, client6 = "10.214.0.2", "fd00:214::2"
@@ -48,6 +57,12 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 	server := device.NewDevice(serverTun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
 	t.Cleanup(server.Close)
 	serverConfig := fmt.Sprintf("private_key=%x\npublic_key=%x\nallowed_ip=%s/32\nallowed_ip=%s/128\n", serverKey.Bytes(), clientKey.PublicKey().Bytes(), client4, client6)
+	var psk, otherPSK [32]byte
+	if withPSK {
+		rand.Read(psk[:])
+		rand.Read(otherPSK[:])
+		serverConfig += fmt.Sprintf("preshared_key=%x\n", psk[:])
+	}
 	if err := server.IpcSet(serverConfig); err != nil {
 		t.Fatalf("configure WireGuard peer: %v", err)
 	}
@@ -69,7 +84,10 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 		t.Fatal("WireGuard peer has no listen port")
 	}
 	const testHost = "wireguard.example.test"
+	// Считаем запросы внутри туннеля, до отправки ответа клиенту.
+	var udpHits, dnsHits atomic.Int64
 	handler := dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+		dnsHits.Add(1)
 		reply := new(dns.Msg).SetReply(req)
 		for _, q := range req.Question {
 			if strings.EqualFold(q.Name, testHost+".") && q.Qtype == dns.TypeA {
@@ -103,15 +121,26 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 		}
 		h3Targets = append(h3Targets, serveH3Payload(t, h3))
 	}
-	config := []byte(fmt.Sprintf(`{
+	clientConfig := func(publicKey, shared []byte) []byte {
+		local4, local6, resolver := client4, client6, serverIPs[0]
+		options := ""
+		if withPSK {
+			local4, local6, resolver = client4+"/32", client6+"/128", serverIPs[1]
+			options = `"keepAlive":25,`
+		}
+		if shared != nil {
+			options += fmt.Sprintf(`"preSharedKey":%q,`, base64.StdEncoding.EncodeToString(shared))
+		}
+		return []byte(fmt.Sprintf(`{
 		"log":{"loglevel":"none"}, "stats":{},
 		"policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
 		"outbounds":[{"tag":"proxy","protocol":"wireguard","settings":{
 			"secretKey":%q, "address":[%q,%q], "noKernelTun":true, "mtu":1420, "remoteDNS":[%q],
-			"peers":[{"publicKey":%q,"endpoint":%q,"allowedIPs":["0.0.0.0/0","::/0"]}]
+			"peers":[{%s"publicKey":%q,"endpoint":%q,"allowedIPs":["0.0.0.0/0","::/0"]}]
 		}}]
-	}`, base64.StdEncoding.EncodeToString(clientKey.Bytes()), client4, client6, serverIPs[0].String(),
-		base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes()), "127.0.0.1:"+port))
+	}`, base64.StdEncoding.EncodeToString(clientKey.Bytes()), local4, local6, resolver.String(),
+			options, base64.StdEncoding.EncodeToString(publicKey), "127.0.0.1:"+port))
+	}
 
 	var targets []xnet.Destination
 	for _, ip := range serverIPs {
@@ -152,6 +181,7 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 				if err != nil {
 					return
 				}
+				udpHits.Add(1)
 				_, _ = udp.WriteTo(buf[:n], from)
 			}
 		}()
@@ -196,45 +226,55 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrongConfig := bytes.Replace(config,
-		[]byte(base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes())),
-		[]byte(base64.StdEncoding.EncodeToString(wrongKey.PublicKey().Bytes())), 1)
+	publicKey := serverKey.PublicKey().Bytes()
+	config := clientConfig(publicKey, nil)
 	peerKey := fmt.Sprintf("%x", clientKey.PublicKey().Bytes())
 	lastHandshake := wireGuardFixtureHandshake(t, server, peerKey)
 	if !lastHandshake.IsZero() {
 		t.Fatal("unexpected initial peer handshake")
 	}
-	for _, tc := range []struct {
-		name  string
-		allow bool
-		keyOK bool
-		fixedSource bool
-	}{
-		{"wrong-peer", true, false, false},
-		{"protected", true, true, false},
-		{"refused", false, true, false},
-		{"restart", true, true, false},
-		{"fixed-source", true, true, true},
-	} {
+	type scenario struct {
+		name                      string
+		payload                   []byte
+		allow, keyOK, fixedSource bool
+	}
+	cases := []scenario{
+		{"wrong-peer", clientConfig(wrongKey.PublicKey().Bytes(), nil), true, false, false},
+		{"protected", config, true, true, false},
+		{"refused", config, false, true, false},
+		{"restart", config, true, true, false},
+		{"fixed-source", config, true, true, true},
+	}
+	if withPSK {
+		// Единственное отличие между двумя попытками с PSK — сам ключ.
+		valid := clientConfig(publicKey, psk[:])
+		cases = []scenario{
+			{"protected", valid, true, true, false},
+			{"wrong-psk", clientConfig(publicKey, otherPSK[:]), true, false, false},
+			{"missing-psk", config, true, false, false},
+			{"refused", valid, false, true, false},
+			{"restart", valid, true, true, false},
+		}
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "restart" || tc.fixedSource {
+			if !lastHandshake.IsZero() {
 				// The same peer rate-limits new handshakes and quantizes their timestamps.
 				time.Sleep(2 * device.HandshakeInitationRate)
 			}
 			p := &recorder{allow: tc.allow, fds: make(chan int, 16)}
-			payload := config
-			if !tc.keyOK {
-				payload = wrongConfig
-			}
 			var protector Protector = p
-            var fixed *relayFixtureProtector
-            if tc.fixedSource {
-                number, err := strconv.Atoi(port)
-                if err != nil { t.Fatal("fixture port") }
-                fixed = &relayFixtureProtector{port:uint16(number),allow:true}
-                protector = fixed
-            }
-            if err := Start(payload, NoTun, protector); err != nil {
+			var fixed *relayFixtureProtector
+			if tc.fixedSource {
+				number, err := strconv.Atoi(port)
+				if err != nil {
+					t.Fatal("fixture port")
+				}
+				fixed = &relayFixtureProtector{port: uint16(number), allow: true}
+				protector = fixed
+			}
+			beforeUDP, beforeDNS := udpHits.Load(), dnsHits.Load()
+			if err := Start(tc.payload, NoTun, protector); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
@@ -253,31 +293,37 @@ func TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket(t *testing.T) {
 					h3.check(t, d, h3.destination())
 				}
 			} else if err := exchange(targets[1], time.Second); err == nil {
-				t.Fatal("WireGuard returned a UDP response with wrong peer or refused protection")
+				t.Fatal("WireGuard returned a UDP response with invalid credentials or refused protection")
 			}
 			checkProxyDNS(t, dnsTargets, tc.allow && tc.keyOK)
+			udp, queries := udpHits.Load()-beforeUDP, dnsHits.Load()-beforeDNS
 			handshake := wireGuardFixtureHandshake(t, server, peerKey)
 			if tc.allow && tc.keyOK {
+				if udp == 0 || queries < int64(len(dnsTargets)) {
+					t.Errorf("сервер WireGuard получил недостаточно запросов: UDP %d, DNS %d", udp, queries)
+				}
 				if handshake.IsZero() || !handshake.After(lastHandshake) {
 					t.Fatal("server did not record a new authenticated peer handshake")
 				}
-			} else if !handshake.Equal(lastHandshake) {
-				t.Fatal("wrong peer or refused socket produced authenticated evidence")
+			} else if udp != 0 || queries != 0 || !handshake.Equal(lastHandshake) {
+				t.Fatal("при отказе на сервере WireGuard появились запросы или новое подтверждённое соединение")
 			}
 			lastHandshake = handshake
 			if fixed != nil {
-                if fixed.source.Load() == 0 { t.Fatal("WireGuard source port was not published") }
-                state, err := server.IpcGet()
-                if err != nil || !strings.Contains(state,fmt.Sprintf("endpoint=127.0.0.1:%d\n",fixed.source.Load())) {
-                    t.Fatal("authenticated peer did not observe the published source port")
-                }
-            } else {
-                select {
-                case <-p.fds:
-                default:
-                    t.Fatal("WireGuard never asked to protect the outer socket")
-                }
-            }
+				if fixed.source.Load() == 0 {
+					t.Fatal("WireGuard source port was not published")
+				}
+				state, err := server.IpcGet()
+				if err != nil || !strings.Contains(state, fmt.Sprintf("endpoint=127.0.0.1:%d\n", fixed.source.Load())) {
+					t.Fatal("authenticated peer did not observe the published source port")
+				}
+			} else {
+				select {
+				case <-p.fds:
+				default:
+					t.Fatal("WireGuard never asked to protect the outer socket")
+				}
+			}
 		})
 	}
 }

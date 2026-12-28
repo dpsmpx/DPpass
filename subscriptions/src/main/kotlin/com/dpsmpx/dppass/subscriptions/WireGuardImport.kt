@@ -26,6 +26,37 @@ import com.dpsmpx.dppass.diagnostics.Secret
 
 /** Read-only data conversion, never interprets wg-quick commands. */
 internal object WireGuardImport {
+    // Ноль означает одиночное поле, положительное число — общий предел
+    // списка по всем строкам секции. Неизвестные поля не сохраняем.
+    private val confFields = mapOf(
+        "[interface]" to mapOf("privatekey" to 0, "address" to 2, "mtu" to 0, "dns" to 4),
+        "[peer]" to mapOf("publickey" to 0, "presharedkey" to 0, "endpoint" to 0, "allowedips" to 2, "persistentkeepalive" to 0),
+    )
+
+    private class Section(private val fields: Map<String, Int>) {
+        private val values = mutableMapOf<String, MutableList<String>>()
+
+        fun add(key: String, value: String) {
+            val limit = requireNotNull(fields[key])
+            require(value.isNotEmpty() && value.length <= 4096)
+            val items = values.getOrPut(key) { mutableListOf() }
+            if (limit == 0) {
+                require(items.isEmpty())
+                items += value
+            } else {
+                for (part in value.splitToSequence(',')) {
+                    val item = part.trim()
+                    require(item.isNotEmpty() && items.size < limit)
+                    items += item
+                }
+            }
+        }
+
+        operator fun get(key: String): String? = values[key]?.single()
+
+        fun list(key: String): List<String> = values[key].orEmpty()
+    }
+
     fun looksLike(text: String): Boolean = text.lineSequence().map { it.substringBefore('#').trim() }
         .firstOrNull { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith(";") }
         ?.equals("[Interface]", ignoreCase = true) == true
@@ -36,37 +67,34 @@ internal object WireGuardImport {
         }
         if (maxEntries < 1) return Outcome.failure(DiagCode.SUBSCRIPTION_NO_USABLE_SERVERS, "WireGuard: исчерпан лимит записей")
         return try {
-            val sections = linkedMapOf<String, MutableMap<String, String>>()
-            var current: MutableMap<String, String>? = null
+            val sections = mutableMapOf<String, Section>()
+            var current: Section? = null
             for (raw in text.lineSequence()) {
                 val line = raw.substringBefore('#').trim()
                 if (line.isEmpty() || line.startsWith(";")) continue
                 if (line.startsWith("[")) {
-                    require(line.lowercase() in setOf("[interface]", "[peer]"))
-                    require(line.lowercase() !in sections)
-                    current = linkedMapOf()
-                    sections[line.lowercase()] = current
+                    val name = line.lowercase()
+                    require(name !in sections)
+                    current = Section(requireNotNull(confFields[name]))
+                    sections[name] = current
                 } else {
                     val kv = line.split('=', limit = 2)
                     require(kv.size == 2)
-                    val key = kv[0].trim().lowercase()
-                    val value = kv[1].trim()
-                    val section = requireNotNull(current)
-                    require(value.isNotEmpty() && value.length <= 4096 && key !in section)
-                    section[key] = value
+                    requireNotNull(current).add(kv[0].trim().lowercase(), kv[1].trim())
                 }
             }
             val local = requireNotNull(sections["[interface]"])
             val peer = requireNotNull(sections["[peer]"])
-            require(local.keys.all { it in setOf("privatekey", "address", "mtu", "dns") })
-            require(peer.keys.all { it in setOf("publickey", "presharedkey", "endpoint", "allowedips", "persistentkeepalive") })
-            fun list(value: String): List<String> = value.split(',').map { it.trim() }.also { require(it.all(String::isNotEmpty)) }
-            fun integer(value: String?, default: Int): Int = value?.let { requireNotNull(it.toIntOrNull()) } ?: default
+            fun integer(value: String?, default: Int): Int {
+                if (value == null) return default
+                require(value.all { it in '0'..'9' })
+                return requireNotNull(value.toIntOrNull())
+            }
+            val keepalive = peer["persistentkeepalive"]?.takeUnless { it.equals("off", ignoreCase = true) }
             val result = build(
                 prefix, null, requireNotNull(peer["endpoint"]), requireNotNull(local["privatekey"]),
-                requireNotNull(peer["publickey"]), peer["presharedkey"], list(requireNotNull(local["address"])),
-                list(requireNotNull(peer["allowedips"])), integer(local["mtu"], 1420),
-                integer(peer["persistentkeepalive"], 0), local["dns"]?.let(::list).orEmpty(),
+                requireNotNull(peer["publickey"]), peer["presharedkey"], local.list("address"),
+                peer.list("allowedips"), integer(local["mtu"], 1420), integer(keepalive, 0), local.list("dns"),
             )
             when (result) {
                 is Outcome.Failure -> result

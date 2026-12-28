@@ -1487,6 +1487,30 @@ class XrayCompilerTest {
     }
 
     @Test
+    fun wireGuardUsesBareIpLiteralsAndPreservesHostBitsAndDnsOrder() {
+        val key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+        val source = ir(
+            """
+                {"id":"wg-test","name":"WG","server":"2001:db8::1","port":51820,
+                 "protocol":{"type":"wireguard","private_key":"$key","public_key":"$key",
+                    "addresses":["[2001:db8::2]/64","10.8.0.2"],"allowed_ips":["[::]/0","0.0.0.0/0"],
+                    "remote_dns":["[2001:db8::3]","10.8.0.1"]},
+                 "transport":{"type":"native"},"security":{"type":"none"}}
+            """.trimIndent(),
+        )
+        val settings = outbound(payload(source), "proxy")["settings"]
+        val peer = settings["peers"].items.single()
+        assertEquals("[2001:db8::1]:51820", peer["endpoint"].text)
+        assertEquals(listOf("2001:db8::2/64", "10.8.0.2"), settings["address"].items.map { it.text })
+        assertEquals(listOf("::/0", "0.0.0.0/0"), peer["allowedIPs"].items.map { it.text })
+        assertEquals(listOf("2001:db8::3", "10.8.0.1"), settings["remoteDNS"].items.map { it.text })
+        val p = source.profiles.single()
+        val wg = p.protocol as ProtocolSpec.WireGuard
+        val invalid = p.copy(protocol = wg.copy(remoteDns = listOf("example.com")))
+        assertIs<Outcome.Failure>(compile(source.copy(profiles = listOf(invalid))))
+    }
+
+    @Test
     fun wireGuardUsesUserspaceAndNativeEncryption() {
         val key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
         val profile = """

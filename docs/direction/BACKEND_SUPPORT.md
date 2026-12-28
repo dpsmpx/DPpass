@@ -306,6 +306,7 @@ Clash/Mihomo. В JSON и YAML нужен непустой список. Подд
 
 ```sh
 go test -count=1 -run '^(TestShadowsocksProxyPayload|TestShadowsocksUDPPortReuse|TestUpstreamHysteriaTCPAndUDP|TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket)$' ./bridge
+go test -race -count=2 -timeout=140s -run '^TestWireGuardProxy' ./bridge
 ```
 
 - Shadowsocks использует те же цели с маркерами и проверки ID ответа DNS,
@@ -321,11 +322,18 @@ go test -count=1 -run '^(TestShadowsocksProxyPayload|TestShadowsocksUDPPortReuse
 - У WireGuard цели DNS слушают порт 53 только внутри пользовательского
   сетевого стека второго узла. Проверяются оба транспорта на обоих внутренних
   адресах. Внешний адрес узла остаётся IPv4 loopback.
+  `TestWireGuardProxyWithPresharedKey` проверяет дополнительный ключ
+  PSK, адреса с префиксами, `keepAlive=25` и резолвер внутри туннеля
+  на IPv6. При неверном или отсутствующем PSK либо отказе защиты
+  сокета сервер не должен фиксировать новое завершённое рукопожатие,
+  запросы DNS или доставку UDP на эхо-сервер. После перезапуска
+  с правильным ключом вновь проверяются TCP, UDP, DNS и HTTP/3.
+  Интервал отправки keepalive стенд не измеряет.
 
-Отдельный тест JVM `ShadowsocksContractTest` сверяет предпросмотр,
-обновление подписки и результат компиляции Xray для SIP002, legacy URI,
-SIP008 JSON и Base64 поверх SIP008. Он проверяет сохранение пароля
-и нормализацию ключей. Сетевой стенд использует тестовые конфигурации.
+Отдельные [тесты JVM](../TESTING.md#subscriptions--тела-подписок)
+`WireGuardContractTest` и `ShadowsocksContractTest` сверяют предпросмотр,
+обновление подписки и результат компиляции Xray. Сетевой стенд использует
+собственные тестовые конфигурации.
 Для проверки Android TUN, системного DNS и смены оператора нужны устройства.
 
 ## Контракт выбора ядра

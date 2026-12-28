@@ -15,7 +15,10 @@ import com.dpsmpx.dppass.config.TransportSpec
 import com.dpsmpx.dppass.config.VlessFlow
 import com.dpsmpx.dppass.config.XHttpExtra
 import com.dpsmpx.dppass.core.Checksums
+import com.dpsmpx.dppass.core.Cidr
 import com.dpsmpx.dppass.core.Host
+import com.dpsmpx.dppass.core.HostAddress
+import com.dpsmpx.dppass.core.IpAddress
 import com.dpsmpx.dppass.core.Json
 import com.dpsmpx.dppass.core.JsonBool
 import com.dpsmpx.dppass.core.JsonObject
@@ -495,28 +498,7 @@ class XrayCompiler(
                         )
                     }
                 }
-                is ProtocolSpec.WireGuard -> Json.obj(
-                    "tag" to Json.str(XrayBackend.TAG_PROXY),
-                    "protocol" to Json.str("wireguard"),
-                    "settings" to Json.obj(
-                        "secretKey" to Json.str(com.dpsmpx.dppass.config.WireGuardKeys.canonical(proto.privateKey.reveal())),
-                        "address" to Json.strings(proto.addresses),
-                        "mtu" to Json.num(proto.mtu),
-                        "noKernelTun" to Json.bool(true),
-                        "remoteDNS" to proto.remoteDns.takeIf { it.isNotEmpty() }?.let(Json::strings),
-                        "peers" to Json.arr(
-                            listOf(
-                                Json.obj(
-                                    "publicKey" to Json.str(com.dpsmpx.dppass.config.WireGuardKeys.canonical(proto.publicKey.reveal())),
-                                    "preSharedKey" to Json.str(proto.presharedKey?.let { com.dpsmpx.dppass.config.WireGuardKeys.canonical(it.reveal()) }),
-                                    "endpoint" to Json.str(p.endpoint.toString()),
-                                    "allowedIPs" to Json.strings(proto.allowedIps),
-                                    "keepAlive" to Json.num(proto.keepalive),
-                                ),
-                            ),
-                        ),
-                    ),
-                )
+                is ProtocolSpec.WireGuard -> wireGuard(p, proto, path)
                 is ProtocolSpec.Trojan -> Json.obj(
                     "tag" to Json.str(XrayBackend.TAG_PROXY),
                     "protocol" to Json.str("trojan"),
@@ -549,6 +531,41 @@ class XrayCompiler(
                     "streamSettings" to stream(p, path),
                 )
             }
+        }
+
+        private fun wireGuard(p: ServerProfile, proto: ProtocolSpec.WireGuard, path: String): JsonObject {
+            val diagnostics = ConfigValidator.validateProfile(p, path)
+            problems += diagnostics
+            if (diagnostics.any { it.isError }) return Json.obj()
+
+            // Xray читает remoteDNS через netip.MustParseAddr. Для полей без
+            // порта нужны адреса без скобок. Префикс интерфейса сохраняет биты
+            // узла, тогда как AllowedIPs задаёт сеть.
+            val addresses = proto.addresses.map { HostAddress.parse(it)?.toString() ?: requireNotNull(IpAddress.parse(it)).toString() }
+            val routes = proto.allowedIps.map { requireNotNull(Cidr.parse(it)).cidr.toString() }
+            val dns = proto.remoteDns.map { requireNotNull(IpAddress.parse(it)).toString() }
+            return Json.obj(
+                "tag" to Json.str(XrayBackend.TAG_PROXY),
+                "protocol" to Json.str("wireguard"),
+                "settings" to Json.obj(
+                    "secretKey" to Json.str(com.dpsmpx.dppass.config.WireGuardKeys.canonical(proto.privateKey.reveal())),
+                    "address" to Json.strings(addresses),
+                    "mtu" to Json.num(proto.mtu),
+                    "noKernelTun" to Json.bool(true),
+                    "remoteDNS" to dns.takeIf { it.isNotEmpty() }?.let(Json::strings),
+                    "peers" to Json.arr(
+                        listOf(
+                            Json.obj(
+                                "publicKey" to Json.str(com.dpsmpx.dppass.config.WireGuardKeys.canonical(proto.publicKey.reveal())),
+                                "preSharedKey" to Json.str(proto.presharedKey?.let { com.dpsmpx.dppass.config.WireGuardKeys.canonical(it.reveal()) }),
+                                "endpoint" to Json.str(p.endpoint.toString()),
+                                "allowedIPs" to Json.strings(routes),
+                                "keepAlive" to Json.num(proto.keepalive),
+                            ),
+                        ),
+                    ),
+                ),
+            )
         }
 
         /**
