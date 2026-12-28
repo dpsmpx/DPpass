@@ -359,29 +359,52 @@ func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeo
 	for i, f := range flows {
 		route(i, markedTarget(t, f.network, net.JoinHostPort(f.host, "0"), byte(i+1), &delivered[i]))
 	}
-	// Only the proxy server knows the actual DNS listener ports.
+	// Реальные порты DNS знает только сервер профиля. TC с целым
+	// вопросом подтверждает доставку, с недостающей записью — нет.
+	wrongID := func(a []byte) { a[0] ^= 1 }
 	dnsCases := []struct {
-		network string
-		listen  func(*testing.T, func([]byte) []byte) int
-		want    ProbeOutcome
+		network, host string
+		change        func([]byte)
+		want          ProbeOutcome
 	}{
-		{"udp", udpDNS, ProbeOK}, {"tcp", tcpDNSReply, ProbeOK},
-		{"udp", udpDNS, ProbeBadAnswer}, {"tcp", tcpDNSReply, ProbeBadAnswer},
+		{"udp", "127.0.0.1", nil, ProbeOK},
+		{"tcp", "127.0.0.1", nil, ProbeOK},
+		{"udp", "127.0.0.1", wrongID, ProbeBadAnswer},
+		{"tcp", "127.0.0.1", wrongID, ProbeBadAnswer},
+		{"udp", "::1", func(a []byte) { a[2] |= 2 }, ProbeOK},
+		{"tcp", "::1", nil, ProbeOK},
+		{"udp", "::1", func(a []byte) { a[2] |= 2; a[7] = 1 }, ProbeBadAnswer},
+		{"tcp", "::1", func(a []byte) { a[14] = 1 }, ProbeBadAnswer},
 	}
 	dnsHits := make([]atomic.Int32, len(dnsCases))
 	for i, d := range dnsCases {
-		port := d.listen(t, func(q []byte) []byte {
+		reply := func(q []byte) []byte {
 			dnsHits[i].Add(1)
 			if len(q) < 17 {
 				return nil
 			}
 			a := answerTo(q)
-			if d.want == ProbeBadAnswer {
-				a[0] ^= 1
-			} // response to a different DNS transaction
+			if d.change != nil {
+				d.change(a)
+			}
 			return a
-		})
-		route(10+i, fmt.Sprintf("127.0.0.1:%d", port))
+		}
+		addr := net.JoinHostPort(d.host, "0")
+		if d.network == "udp" {
+			pc, err := net.ListenPacket(d.network, addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			serveProbeUDP(t, pc, reply)
+			route(10+i, pc.LocalAddr().String())
+		} else {
+			l, err := net.Listen(d.network, addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			serveProbeTCP(t, l, reply)
+			route(10+i, l.Addr().String())
+		}
 	}
 	var h3Targets []*h3PayloadTarget
 	if mode.supports("udp", "127.0.0.1") {
@@ -425,6 +448,13 @@ func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeo
 			armSockets(nil)
 		})
 
+		expectedHits := make([]int32, len(dnsCases))
+		for i, d := range dnsCases {
+			expectedHits[i] = dnsHits[i].Load()
+			if ok && mode.supports(d.network, d.host) {
+				expectedHits[i]++
+			}
+		}
 		var wg sync.WaitGroup
 		for i, f := range flows {
 			wg.Go(func() {
@@ -442,22 +472,25 @@ func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeo
 		}
 		generation := DNSProbeGeneration()
 		for i, d := range dnsCases {
-			target := fmt.Sprintf("%s://127.0.0.1:%d", d.network, 10010+i)
-			allowed := ok && mode.supports(d.network, "127.0.0.1")
+			target := d.network + "://" + net.JoinHostPort(d.host, fmt.Sprint(10010+i))
+			allowed := ok && mode.supports(d.network, d.host)
 			want := d.want
 			if !allowed {
 				want = ProbeUnreachable
 			}
 			wg.Go(func() {
-				hits := dnsHits[i].Load()
 				result := ProbeDNSForGeneration(generation, target, timeout)
-				if result.Outcome != want || (result.Received > 0) != allowed ||
-					(dnsHits[i].Load() > hits) != allowed {
-					t.Errorf("DNS %s: %v, deliveries %d", target, result, dnsHits[i].Load()-hits)
+				if result.Outcome != want || (result.Received > 0) != allowed {
+					t.Errorf("DNS %s: ожидался исход %d, получено %v", target, want, result)
 				}
 			})
 		}
 		wg.Wait()
+		for i, want := range expectedHits {
+			if got := dnsHits[i].Load(); got != want {
+				t.Errorf("DNS %s %s порт %d: принято %d запросов, ожидалось %d", dnsCases[i].network, dnsCases[i].host, 10010+i, got, want)
+			}
+		}
 		if ok {
 			for i, target := range h3Targets {
 				d := current.GetFeature(routing.DispatcherType()).(routing.Dispatcher)
