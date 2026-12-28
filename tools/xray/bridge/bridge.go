@@ -21,6 +21,7 @@ package bridge
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -450,7 +451,15 @@ func checkConfigInput(config *conf.Config) error {
 		return fail(KindConfig, "мост: исполняемые настройки DNS и маршрутизации запрещены (D-132)")
 	}
 	checkStream := func(stream *conf.StreamConfig) error {
-		if stream == nil || stream.FinalMask == nil {
+		if stream == nil {
+			return nil
+		}
+		for _, xhttp := range []*conf.SplitHTTPConfig{stream.XHTTPSettings, stream.SplitHTTPSettings} {
+			if err := checkXHTTPInput(xhttp); err != nil {
+				return err
+			}
+		}
+		if stream.FinalMask == nil {
 			return nil
 		}
 		if len(stream.FinalMask.Tcp) != 0 {
@@ -472,6 +481,31 @@ func checkConfigInput(config *conf.Config) error {
 		if err := checkStream(outbound.StreamSetting); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// Xray 26.11.9 заменяет параметры XHTTP содержимым extra при Build.
+// Отдельный транспорт загрузки не входит в IR и не получил бы номер
+// сеанса от моста. Нулевое начало непустого диапазона приводит к panic
+// в packet-up уже после успешной проверки конфигурации ядром.
+func checkXHTTPInput(cfg *conf.SplitHTTPConfig) error {
+	if cfg == nil {
+		return nil
+	}
+	if cfg.Extra != nil {
+		var extra conf.SplitHTTPConfig
+		if err := json.Unmarshal(cfg.Extra, &extra); err != nil {
+			return fail(KindConfig, "мост: некорректные параметры extra XHTTP (D-132)")
+		}
+		cfg = &extra
+	}
+	if cfg.DownloadSettings != nil {
+		return fail(KindConfig, "мост: отдельный транспорт загрузки XHTTP не поддерживается (D-132)")
+	}
+	size := cfg.ScMaxEachPostBytes
+	if size.From < 0 || (size.From == 0 && size.To != 0) {
+		return fail(KindConfig, "мост: размер отправки XHTTP должен быть положительным (D-132)")
 	}
 	return nil
 }

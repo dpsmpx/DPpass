@@ -66,13 +66,16 @@ POST по QUIC поверх UDP приложений через диспетче
 (cd tools/xray && go test -count=1 -timeout=210s ./bridge ./workerproc)
 python3 tools/xray/bridge/testdata/retention/run.py --race-matrix --udp-close-patch
 python3 tools/xray/bridge/testdata/retention/run.py --session-probe
+python3 tools/xray/bridge/testdata/retention/run.py --packet-probe
 bash tools/v2fly/check_candidate.sh
 ```
 
 В проверках U4 через WebSocket, HTTPUpgrade, gRPC и XHTTP сервер
 принимает HTTP/3 по IPv4 и IPv6 внутри каждого из трёх профилей TLS.
-У XHTTP внешний канал может сам использовать QUIC. Для этого варианта
-проверяется закрытие UDP-сокета после Stop. На остальных вариантах
+У XHTTP внешний канал может сам использовать QUIC. Для `stream-one`
+и `packet-up` поверх HTTP/3 проверяется закрытие UDP-сокетов после Stop.
+В `packet-up` проверяется и [ротация клиента](../../research/TRANSPORT_RETENTION.md#фоновая-отправка-xhttp).
+На остальных вариантах
 внешний канал использует TCP. Детектор гонок проверяет также остановку
 сеанса с незавершённым подключением и запрет повторного подключения
 от имени прежнего сеанса. Отдельная [гонка Vision](../../research/VISION_RACE.md)

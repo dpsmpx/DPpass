@@ -1,0 +1,22 @@
+Эксперимент для XTLS/Xray-core 26.11.9, только во временной копии на Linux.
+Source https://github.com/XTLS/Xray-core/blob/676eaf66f8f05d4d558ee7a74b4736623d3feeb9/transport/internet/splithttp/dialer.go
+SPDX-License-Identifier: MPL-2.0
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+--- a/transport/internet/splithttp/dialer.go
++++ b/transport/internet/splithttp/dialer.go
+@@ -514 +514,9 @@
+-					dynamicHTTPClient, dynamicXmuxClient = getHTTPClient(ctx, dest, streamSettings)
++					var rotationErr error
++					dynamicHTTPClient, dynamicXmuxClient, rotationErr = labRotate(ctx, dest, streamSettings)
++					if rotationErr != nil {
++						buf.ReleaseMulti(chunk)
++						buf.ReleaseMulti(remainder)
++						uploadPipeReader.Interrupt()
++						labPacketResult(ctx, rotationErr)
++						return
++					}
+@@ -525,0 +534 @@
++					labPacketResult(ctx, err)

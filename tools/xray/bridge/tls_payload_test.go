@@ -65,7 +65,7 @@ func TestTLSTransportPayload(t *testing.T) {
 // HTTP/3 exchanges alone do not prove ownership of the outer UDP socket.
 func TestXHTTPPayload(t *testing.T) {
 	for _, tc := range []struct{ version, mode string }{
-		{"h2", "auto"}, {"h2", "packet-up"}, {"h2", "stream-up"}, {"h3", "stream-one"},
+		{"h2", "auto"}, {"h2", "packet-up"}, {"h2", "stream-up"}, {"h3", "stream-one"}, {"h3", "packet-up"},
 	} {
 		t.Run(tc.version+"-"+tc.mode, func(t *testing.T) {
 			stream := fmt.Sprintf(`"network":"xhttp","xhttpSettings":{"host":"payload.example.test","path":"/payload","mode":%q}`, tc.mode)

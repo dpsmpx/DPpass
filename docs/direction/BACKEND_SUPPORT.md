@@ -196,10 +196,13 @@ VMess оставлен для совместимости. Встроенный X
 | WebSocket | Host и путь | При импорте проверяется регистр Host |
 | HTTPUpgrade | Host и путь | Без пользовательских заголовков |
 | gRPC | serviceName, один поток на RPC | Отмена во время чтения и записи, одновременные вызовы Close |
-| XHTTP | Host, путь и stream-one | HTTP/2 с auto, packet-up, stream-up и HTTP/3 с stream-one |
+| XHTTP | Host, путь и stream-one | HTTP/2 с auto, packet-up, stream-up и HTTP/3 с stream-one, packet-up |
 
-Ещё 12 сочетаний из последней строки проходят в `TestXHTTPPayload`.
+Ещё 15 сочетаний из последней строки проходят в `TestXHTTPPayload`.
 В варианте HTTP/3 у XHTTP дополнительно проверяется внешний UDP-сокет.
+В обоих вариантах `packet-up` отдельный [стенд ротации](../research/TRANSPORT_RETENTION.md#фоновая-отправка-xhttp)
+проверяет смену клиента при исчерпании лимита запросов XMUX,
+отказ в защите второго сокета и повторный запуск на том же адресе.
 Для gRPC и XHTTP стенд удерживает ссылки на открытые сокеты и после
 Stop проверяет их закрытие. [Владение соединениями](../ARCHITECTURE.md)
 на Linux и Android проверяется перед входом в gRPC и XHTTP, а также

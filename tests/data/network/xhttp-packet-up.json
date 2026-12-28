@@ -1,0 +1,17 @@
+{
+  "stream": {
+    "network": "xhttp",
+    "xhttpSettings": {
+      "host": "payload.example.test",
+      "path": "/rotation",
+      "mode": "packet-up",
+      "scMaxEachPostBytes": "8192",
+      "scMinPostsIntervalMs": "1",
+      "xmux": {"hMaxRequestTimes": "2"}
+    }
+  },
+  "invalid": [
+    {"downloadSettings":{"address":"127.0.0.1","port":443,"network":"xhttp"}},
+    {"scMaxEachPostBytes":"0-8192"}
+  ]
+}

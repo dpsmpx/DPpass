@@ -19,6 +19,30 @@ XRAY = "github.com/xtls/xray-core"
 PIN = "v1.260327.1-0.20261109052709-676eaf66f8f0"
 UDP_SOURCE = "76bdf02b75c5c71c424bc177c4f6284d15b4b23c271b2b5653de0ced61b86dfe"
 UDP_PATCHED = "1c422d1454f4c287796aba050326dc40e8dc99fdddc5291e4f1464df917ece94"
+XHTTP_SOURCE = "ed4ec0d02b7f4bed517f1326c534186e7648af81fe0c974f601a1e933666d0cd"
+XHTTP_PATCHED = "4adb5ab525a5e25371abf11627e5a6fee172bf0762832055665686ce34a10299"
+
+
+def packet_probe(core, env):
+    """Задержать ротацию клиента только в проверенной временной копии Xray."""
+    transport = core / "transport/internet/splithttp"
+    source = transport / "dialer.go"
+    if hashlib.sha256(source.read_bytes()).hexdigest() != XHTTP_SOURCE:
+        sys.exit("Неожиданный исходник клиента XHTTP")
+    transport.chmod(0o700)
+    source.chmod(0o600)
+    subprocess.run(["git", "apply", "--unidiff-zero", HERE / "xhttp-rotation.patch"], cwd=core, check=True)
+    if hashlib.sha256(source.read_bytes()).hexdigest() != XHTTP_PATCHED:
+        sys.exit("Неожиданный результат эксперимента XHTTP")
+    files = {
+        str(transport / "dppass_lab.go"): str(HERE / "splithttp.go.in"),
+        str(transport / "dppass_rotation.go"): str(HERE / "rotation.go.in"),
+        str(MODULE / "bridge/rotation_lab_test.go"): str(HERE / "rotation_test.go.in"),
+    }
+    overlay = core.parent / "rotation.json"
+    overlay.write_text(json.dumps({"Replace": files}), encoding="utf-8")
+    subprocess.run(["go", "test", "-race", "-overlay", str(overlay), "-count=10", "-timeout=120s",
+                    "-run", "^TestPacketRotationLab$", "-v", "./bridge"], cwd=MODULE, env=env, check=True)
 
 
 def udp_experiment(core, patch, probe, env):
@@ -65,10 +89,13 @@ def main():
     parser.add_argument("--race", action="store_true")
     parser.add_argument("--race-matrix", action="store_true", help="Run the stock client against a separate server")
     parser.add_argument("--session-probe", action="store_true", help="Race-check cache isolation across sessions")
+    parser.add_argument("--packet-probe", action="store_true", help="Проверить ротацию XHTTP packet-up с детектором гонок")
     parser.add_argument("--udp-probe", action="store_true", help="Only test concurrent UDP termination and lookup")
     parser.add_argument("--udp-close-patch", action="store_true", help="Try atomic UDP close in the temporary copy")
     parser.add_argument("--mode", choices=("raw", "grpc", "xhttp", "xhttp3"))
     args = parser.parse_args()
+    if args.packet_probe and any(value for key, value in vars(args).items() if key != "packet_probe"):
+        parser.error("--packet-probe запускается отдельно")
     if args.session_probe and (args.race or args.mode or args.udp_probe or args.race_matrix or args.udp_close_patch):
         parser.error("--session-probe runs independently with -race")
     if args.udp_probe and args.mode:
@@ -100,6 +127,9 @@ def main():
             ["go", "list", "-m", "-f", "{{.Dir}}", XRAY], cwd=MODULE, env=env, text=True)
         if Path(selected.strip()).resolve() != core.resolve():
             sys.exit("The laboratory workspace did not select its private copy of Xray")
+        if args.packet_probe:
+            packet_probe(core, env)
+            return
         if args.race_matrix:
             race_matrix(tmp, env)
             return
