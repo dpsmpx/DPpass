@@ -8,13 +8,14 @@ import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.xray.XrayCompiler
 import com.dpsmpx.dppass.subscriptions.PayloadDecoder
 import com.dpsmpx.dppass.subscriptions.ShareLinkParser
+import java.net.URI
 import java.util.Base64
 
 /** Только встроенные примеры для валидации. Не сохраняем профили и не запускаем соединения. */
 internal object SelfTestProfiles {
     private const val ID = "00000000-0000-4000-8000-000000000001"
     private const val VLESS = "vless://$ID@192.0.2.1:443?security=tls&sni=proxy.example.test"
-    private const val HTTPS = "https-proxy://test:test-password@192.0.2.1:443?sni=proxy.example.test&alpn=h2"
+    private val httpsProxy = URI("https-proxy", "test:$ID", "192.0.2.1", 443, null, "sni=proxy.example.test&alpn=h2", null).toASCIIString()
     private val key = Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() })
     val wireGuard = "[Interface] # synthetic\nPrivateKey = $key\nAddress = 10.8.0.2/32\n" +
         "[Peer]\nPublicKey = $key\nAllowedIPs = 0.0.0.0/0\nEndpoint = [2001:db8::1]:51820"
@@ -43,10 +44,10 @@ internal object SelfTestProfiles {
         Sample("socks4", ProtocolKind.SOCKS4, "socks4://192.0.2.1:1080"),
         Sample("socks5", ProtocolKind.SOCKS5, "socks5://192.0.2.1:1080"),
         Sample("http_proxy", ProtocolKind.HTTP_PROXY, "http-proxy://192.0.2.1:8080"),
-        Sample("https_proxy", ProtocolKind.HTTPS_PROXY, HTTPS),
+        Sample("https_proxy", ProtocolKind.HTTPS_PROXY, httpsProxy),
     )
 
-    fun rejectsInsecureTls(): Boolean = ShareLinkParser.parse("$HTTPS&insecure=1", "test")
+    fun rejectsInsecureTls(): Boolean = ShareLinkParser.parse("$httpsProxy&insecure=1", "test")
         .errors.any { it.code == DiagCode.INSECURE_TLS_REJECTED }
 
     fun compile(sample: Sample, template: ConfigIr): CompiledConfig? {
