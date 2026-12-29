@@ -312,6 +312,10 @@ Clash/Mihomo. В JSON и YAML нужен непустой список. Подд
 
 ### Стенд Shadowsocks, Hysteria 2 и WireGuard
 
+[Отдельная проверка API Xray 26.12.22](../research/HYSTERIA_UDP_RACE.md#независимая-проверка-ядра)
+охватывает маршруты, Hysteria 2 и остановку самого ядра. В мосте
+DPpass остаётся 26.11.9.
+
 В каталоге `tools/xray` на Linux выполнить
 
 ```sh

@@ -98,6 +98,14 @@ Xray и всё, что нужно для его сборки (D-24). Ядро в
 хосте — шаги hostcheck «Xray» и «Xray: мост и JNI» (`build/xray/`), из
 исходников при каждом прогоне.
 
+Отдельный [стенд Xray 26.12.22](research/HYSTERIA_UDP_RACE.md#независимая-проверка-ядра)
+проверяет модуль `github.com/xtls/xray-core` на коммите
+`cb0b20ee851d7fd68a903756b0c6ae3cd6486349`. Сумма архива по Go —
+`h1:fKiNm8MvviHMyYHbkBGort9bV0C5zzbIeDYP7h1Inaw=`. SHA-256 временных
+go.mod и go.sum заданы в [программе проверки](../tools/xray/testdata/candidate/run.py).
+29 декабря 2026 года сверены оба файла и `go mod verify`.
+Этот набор зависимостей используется только на стенде Linux.
+
 | Что | Значение |
 |---|---|
 | Xray-core | 26.11.9: тег `v26.11.9` в `github.com/XTLS/Xray-core` указывает на коммит `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, сверено `git ls-remote` 4 декабря 2026. Go-модуль той же ревизии — `v1.260327.1-0.20261109052709-676eaf66f8f0`. Собранное ядро возвращает версию 26.11.9 (D-132). |

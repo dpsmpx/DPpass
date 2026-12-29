@@ -17,10 +17,7 @@ import (
 
 	quic "github.com/apernet/quic-go"
 	"github.com/apernet/quic-go/http3"
-	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/features/routing"
-	"github.com/xtls/xray-core/transport"
 )
 
 const h3PayloadName = "payload.h3.test"
@@ -102,7 +99,7 @@ func (target *h3PayloadTarget) destination() xnet.Destination {
 // The QUIC client knows only the local adapter. Its connected UDP socket
 // feeds individual packets to the same tagged link used by the TUN input.
 // The adapter has no socket to the target, no DNS and no TCP fallback.
-func (target *h3PayloadTarget) check(t *testing.T, d routing.Dispatcher, dest xnet.Destination) {
+func (target *h3PayloadTarget) checkVia(t *testing.T, parent context.Context, dest xnet.Destination, dispatch func(context.Context, *net.UDPConn) error) {
 	t.Helper()
 	local := net.IPv6loopback
 	if dest.Address.Family().IsIPv4() {
@@ -117,10 +114,9 @@ func (target *h3PayloadTarget) check(t *testing.T, d routing.Dispatcher, dest xn
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(serviceContext("tun-in"), 6*time.Second)
-	link := &transport.Link{Reader: buf.NewPacketReader(adapter), Writer: buf.NewWriter(adapter)}
+	ctx, cancel := context.WithTimeout(parent, 6*time.Second)
 	done := make(chan error, 1)
-	go func() { done <- d.DispatchLink(ctx, dest, link) }()
+	go func() { done <- dispatch(ctx, adapter) }()
 	defer func() {
 		cancel()
 		_ = adapter.Close()

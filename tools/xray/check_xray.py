@@ -116,16 +116,23 @@ def main():
     env = go_env()
     want = expected_version()
     xray, probe = build(env)
+    return verify_corpus(xray, probe, want, OUT)
+
+
+def verify_corpus(xray, probe, want, output):
+    """Один корпус и одни критерии для штатного ядра и отдельного стенда."""
     r = run([xray, "version"])
     first = (r.stdout.splitlines() or [""])[0]
     if not first.startswith(f"Xray {want} "):
-        return fail(f"собран «{first}», а в gradle/libs.versions.toml xray = {want}: go.mod и каталог разошлись")
+        return fail(f"собран «{first}», ожидается Xray {want}")
 
     configs, probes = goldens()
     if not configs:
         return fail(f"нет эталонов в {os.path.relpath(GOLDEN, PROJ)} — CorpusTest их не записал?")
-    geo_dir = os.path.join(OUT, "geodata")
-    geo_json = os.path.join(OUT, "geodata.json")
+    if not probes:
+        return fail("нет эталонов решений маршрутизации Xray")
+    geo_dir = os.path.join(output, "geodata")
+    geo_json = os.path.join(output, "geodata.json")
     with open(geo_json, "w", encoding="utf-8") as f:
         json.dump(geo_tables(configs, probes), f, ensure_ascii=False, indent=2, sort_keys=True)
     r = run([probe, "geodata", "-in", geo_json, "-out", geo_dir])
@@ -151,8 +158,10 @@ def main():
                 decisions += len(json.load(f)["cases"])
     if problems:
         return fail(f"Xray {want}: {problems} расхождений с эталонами (tests/data/xray/)")
+    if not decisions:
+        return fail("не проверено ни одного решения маршрутизации Xray")
     print(f"✓ Xray {want}: {len(configs)} конфигураций корпуса приняты ядром (xray run -test), "
-          f"{decisions} решений маршрутизации в {len(probes)} файлах совпали с RouteEvaluator")
+          f"решения маршрутизации совпали с RouteEvaluator (решений {decisions}, файлов {len(probes)})")
     return 0
 
 

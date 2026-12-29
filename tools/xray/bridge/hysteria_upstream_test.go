@@ -3,17 +3,13 @@
 package bridge
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -24,39 +20,6 @@ import (
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/routing"
 )
-
-const hysteriaTestName, hysteriaTestAuth = "hysteria.example.test", "тест:synthetic+@/#%-1"
-
-// Count the requests at the authenticated peer, independently of client replies.
-type hysteriaTestAuthenticator struct {
-	accepted, refused atomic.Int32
-	dnsTCP, dnsUDP    string
-	tcpHits, udpHits  atomic.Int32
-}
-
-func (a *hysteriaTestAuthenticator) Connect(net.Addr, string, uint64)         {}
-func (a *hysteriaTestAuthenticator) Disconnect(net.Addr, string, error)       {}
-func (a *hysteriaTestAuthenticator) TCPError(net.Addr, string, string, error) {}
-func (a *hysteriaTestAuthenticator) UDPError(net.Addr, string, uint32, error) {}
-func (a *hysteriaTestAuthenticator) TCPRequest(_ net.Addr, _ string, addr string) {
-	if addr == a.dnsTCP {
-		a.tcpHits.Add(1)
-	}
-}
-func (a *hysteriaTestAuthenticator) UDPRequest(_ net.Addr, _ string, _ uint32, addr string) {
-	if addr == a.dnsUDP {
-		a.udpHits.Add(1)
-	}
-}
-
-func (a *hysteriaTestAuthenticator) Authenticate(_ net.Addr, auth string, _ uint64) (bool, string) {
-	if auth != hysteriaTestAuth {
-		a.refused.Add(1)
-		return false, ""
-	}
-	a.accepted.Add(1)
-	return true, "test"
-}
 
 func TestUpstreamHysteriaTCPAndUDP(t *testing.T) {
 	testHysteriaTCPAndUDP(t, upstreamHysteriaProtocol)
@@ -100,7 +63,7 @@ func testHysteriaTCPAndUDP(t *testing.T, protocol string) {
 			dnsTargets := serveProxyDNS(t, tcp, udp, dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
 				_ = w.WriteMsg(new(dns.Msg).SetReply(req))
 			}))
-			auth := &hysteriaTestAuthenticator{dnsTCP: tcp.Addr().String(), dnsUDP: udp.LocalAddr().String()}
+			auth := &hysteriaTestAuthenticator{watchTCP: tcp.Addr().String(), watchUDP: udp.LocalAddr().String()}
 			server, err := hy.NewServer(&hy.Config{
 				Conn: packet, TLSConfig: hy.TLSConfig{Certificates: []tls.Certificate{cert}},
 				Authenticator: auth, EventLogger: auth,
@@ -143,64 +106,6 @@ func testHysteriaTCPAndUDP(t *testing.T, protocol string) {
 			}
 		})
 	}
-}
-
-func loopbackEchoTargets(t *testing.T, loopback string) [2]string {
-	t.Helper()
-	tcp, err := net.Listen("tcp", loopback)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = tcp.Close() })
-	go func() {
-		for {
-			conn, err := tcp.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer conn.Close()
-				_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-				_, _ = io.Copy(conn, conn)
-			}()
-		}
-	}()
-	udp, err := net.ListenPacket("udp", loopback)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = udp.Close() })
-	go func() {
-		var payload [4096]byte
-		for {
-			n, from, err := udp.ReadFrom(payload[:])
-			if err != nil {
-				return
-			}
-			_, _ = udp.WriteTo(payload[:n], from)
-		}
-	}()
-	return [2]string{tcp.Addr().String(), udp.LocalAddr().String()}
-}
-
-func hysteriaTestConfig(protocol, host, port, password, name string) string {
-	outbound := fmt.Sprintf(`{"tag":"proxy","protocol":%q,"settings":{
-		"address":%q,"port":%s,"auth":%q,"server_name":%q
-	}}`, upstreamHysteriaProtocol, host, port, password, name)
-	if protocol == "hysteria" {
-		// Только на стенде оба клиента берут корни из SSL_CERT_FILE.
-		// По умолчанию Xray 26.11.9 использует собственный набор корней.
-		outbound = fmt.Sprintf(`{"tag":"proxy","protocol":"hysteria",
-			"settings":{"version":2,"address":%q,"port":%s},
-			"streamSettings":{"network":"hysteria","security":"tls",
-				"hysteriaSettings":{"version":2,"auth":%q},"tlsSettings":{"serverName":%q,"useSystemCA":true}}
-		}`, host, port, password, name)
-	}
-	return fmt.Sprintf(`{
-		"log":{"loglevel":"none"},"stats":{},
-		"policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
-		"outbounds":[%s]
-	}`, outbound)
 }
 
 func TestHysteriaConfigValidation(t *testing.T) {
@@ -329,36 +234,7 @@ func exchangeBridgeEcho(target xnet.Destination) error {
 }
 
 func exchangeBridgeEchoSizes(target xnet.Destination, sizes []int) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
-	conn, err := core.Dial(ctx, current, target)
-	if err != nil {
-		return err
-	}
-	closeConn := sync.OnceFunc(func() { _ = conn.Close() })
-	defer closeConn()
-	stop := context.AfterFunc(ctx, closeConn)
-	defer stop()
-	for _, size := range sizes {
-		msg := bytes.Repeat([]byte{byte(size%251 + 1)}, size)
-		if _, err := conn.Write(msg); err != nil {
-			return err
-		}
-		reply := make([]byte, size+1)
-		var n int
-		if target.Network == xnet.Network_UDP {
-			n, err = conn.Read(reply)
-		} else {
-			n, err = io.ReadFull(conn, reply[:size])
-		}
-		if err != nil {
-			return err
-		}
-		if !bytes.Equal(msg, reply[:n]) {
-			return fmt.Errorf("ответ отличается: %d байт из %d", n, size)
-		}
-	}
-	return nil
+	return exchangeCoreEchoSizes(current, target, sizes)
 }
 
 func TestUpstreamHysteriaStopDuringHandshake(t *testing.T) {
