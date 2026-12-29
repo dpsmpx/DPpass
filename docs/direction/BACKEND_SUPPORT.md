@@ -267,7 +267,7 @@ Stop проверяет их закрытие. [Владение соедине�
 В каталоге `tools/xray` на Linux выполнить
 
 ```sh
-go test -count=1 -run '^(TestVisionProxyPayload|TestVisionUDP443RequiresExplicitClientFlow|TestExternalProxyPayload|TestHTTPSProxyHTTP2|TestSocks4BridgeProtectedExchange)$' ./bridge
+go test -count=1 -run '^(TestVisionProxyPayload|TestVisionUDP443RequiresExplicitClientFlow|TestExternalProxyPayload|TestHTTPSProxyHTTP2|TestHTTPSConnectALPNBeforeStart|TestSocks4BridgeProtectedExchange)$' ./bridge
 ```
 
 Эти тесты запускают локальные серверы без Android TUN. Серверный стенд
@@ -288,12 +288,22 @@ Xray проверяет доставку по счётчику каждой це
 UDP/443 отдельно проверен для Vision с TLS. Для разрешения этого порта
 в профиле нужен `vision_udp443`.
 
+Для SOCKS5, HTTP CONNECT и HTTPS CONNECT по HTTP/1.1 стенд проверяет
+также имя и пароль по 255 байт UTF-8 каждый. Пароль содержит символы
+`@/#:+`. Изменение его последнего байта исключает доставку. Проверка
+использует синтетическую учётную запись из [теста импорта](../TESTING.md).
+255 байт — предел каждого поля SOCKS5. У HTTP Basic это размер примера.
+
 Импорт HTTPS CONNECT сохраняет явный порядок ALPN в `https-proxy` URI,
 `streamSettings.tlsSettings.alpn` Xray, `tls.alpn` sing-box и `alpn`
 Clash/Mihomo. В JSON и YAML нужен непустой список. Поддержаны `http/1.1`
 и `h2` без повторений. При отсутствии ALPN сохраняется поведение ядра.
 Если сервер объявляет HTTP/2, но обрабатывает только HTTP/1.1, в профиле
 следует оставить только `http/1.1`. Проверка TLS остаётся обязательной.
+Документ DPpass, компилятор и мост отклоняют повторы и посторонние
+протоколы до подключения. Проверка моста работает и во время уже
+запущенного сеанса. Стенд подтверждает отсутствие запросов при проверке
+и передачу данных через прежний профиль после неё.
 При выборе только `h2` отсутствие ALPN завершает подключение до CONNECT.
 Канал HTTP/2 принадлежит одному выходу одного запуска (D-223).
 [Стенд изоляции](../research/TRANSPORT_RETENTION.md#границы-сеанса-https-connect)

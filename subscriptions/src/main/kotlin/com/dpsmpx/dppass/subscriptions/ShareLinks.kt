@@ -257,11 +257,11 @@ object ShareLinkParser {
 
     private fun plainProxy(text: String, prefix: String, kind: PlainProxyKind): Outcome<ServerProfile> {
         val rest = text.substringAfter("://")
-        val parts = split(rest, userOptional = true) ?: return unsupported("${kind.wire}: адрес и явный порт")
+        val parts = split(rest, proxy = true, userOptional = true) ?: return unsupported("${kind.wire}: адрес и явный порт")
         if (parts.query.isNotEmpty()) return unsupported("${kind.wire}: параметры")
         val host = Host.parse(parts.host) ?: return unsupported("${kind.wire}: адрес")
         val port = parts.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return unsupported("${kind.wire}: порт")
-        val rawUserInfo = rest.substringBefore('#').substringBefore('?').substringBeforeLast('@', "")
+        val rawUserInfo = parts.rawUser
         val authentication = if (kind.legacySocks) {
             if (':' in rawUserInfo) return unsupported("${kind.wire}: пароль не поддерживается")
             ProtocolSpec.PlainProxy(kind, parts.user.takeIf { it.isNotEmpty() }?.let(::Secret))
@@ -275,39 +275,34 @@ object ShareLinkParser {
             ProtocolSpec.PlainProxy(kind, Secret(user), Secret(password))
         }
         val profile = profile(text, parts, Endpoint(host, port), prefix, authentication, TransportSpec.Tcp, SecuritySpec.None)
-        val diagnostics = ConfigValidator.validateProfile(profile, "profile")
-        return if (diagnostics.any { it.isError }) Outcome.Failure(diagnostics) else Outcome.Success(profile, diagnostics)
+        return validatedProxy(profile)
     }
 
     private fun httpsProxy(text: String, prefix: String): Outcome<ServerProfile> {
         val rest = text.substringAfter("://")
-        val rawUserInfo = rest.substringBefore('#').substringBefore('?').substringBeforeLast('@')
+        val parts = split(rest, proxy = true) ?: return unsupported("HTTPS CONNECT URI")
+        val rawUserInfo = parts.rawUser
         val delimiter = rawUserInfo.indexOf(':')
         if (delimiter <= 0) return unsupported("HTTPS CONNECT: user:password")
         val user = percentDecode(rawUserInfo.substring(0, delimiter)) ?: return unsupported("HTTPS CONNECT: user")
         val password = percentDecode(rawUserInfo.substring(delimiter + 1)) ?: return unsupported("HTTPS CONNECT: password")
-        val parts = split(rest) ?: return unsupported("HTTPS CONNECT URI")
         val q = parts.query
         if (q.keys.any { it !in setOf("sni", "security", "type", "insecure", "allowinsecure", "alpn") }) return unsupported("HTTPS CONNECT: параметры")
         if (q["security"] !in setOf(null, "tls") || q["type"] !in setOf(null, "tcp", "raw")) return unsupported("HTTPS CONNECT: только TCP/TLS")
         if (listOf(q["insecure"], q["allowinsecure"]).any { it !in setOf(null, "0", "false") }) {
             return Outcome.failure(DiagCode.INSECURE_TLS_REJECTED, "HTTPS CONNECT требует проверки TLS")
         }
-        if (user.isEmpty() || password.isEmpty() || user.any {
-                it == ':' || it.isISOControl()
-            } || password.any { it.isISOControl() }
-        ) {
-            return unsupported("HTTPS CONNECT: данные HTTP Basic")
-        }
         val host = Host.parse(parts.host) ?: return unsupported("HTTPS CONNECT: адрес")
         val port = parts.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return unsupported("HTTPS CONNECT: порт")
         val protocol = ProtocolSpec.HttpsProxy(Secret(user), Secret(password))
         val alpn = q["alpn"]?.split(',') ?: emptyList()
-        if (alpn.size > 2 || alpn.distinct().size != alpn.size || alpn.any { it != "http/1.1" && it != "h2" }) {
-            return unsupported("HTTPS CONNECT: ALPN")
-        }
         val security = SecuritySpec.Tls(domainParam(q["sni"]), alpn, null)
-        return Outcome.Success(profile(text, parts, Endpoint(host, port), prefix, protocol, TransportSpec.Tcp, security))
+        return validatedProxy(profile(text, parts, Endpoint(host, port), prefix, protocol, TransportSpec.Tcp, security))
+    }
+
+    private fun validatedProxy(profile: ServerProfile): Outcome<ServerProfile> {
+        val diagnostics = ConfigValidator.validateProfile(profile, "profile")
+        return if (diagnostics.any { it.isError }) Outcome.Failure(diagnostics) else Outcome.Success(profile, diagnostics)
     }
 
     private fun vmessJson(text: String, prefix: String): Outcome<ServerProfile> {
@@ -745,9 +740,16 @@ object ShareLinkParser {
         if (c.isISOControl() || c in '\u202a'..'\u202e' || c in '\u2066'..'\u2069') '�' else c
     }.joinToString("")
 
-    private class Parts(val user: String, val host: String, val port: String, val query: Map<String, String>, val fragment: String?)
+    private class Parts(
+        val user: String,
+        val rawUser: String,
+        val host: String,
+        val port: String,
+        val query: Map<String, String>,
+        val fragment: String?,
+    )
 
-    private fun split(rest: String, userOptional: Boolean = false): Parts? {
+    private fun split(rest: String, userOptional: Boolean = false, proxy: Boolean = false): Parts? {
         val fragmentAt = rest.indexOf('#')
         val beforeFragment = if (fragmentAt >= 0) rest.substring(0, fragmentAt) else rest
         val fragment = if (fragmentAt >= 0) (percentDecode(rest.substring(fragmentAt + 1)) ?: return null) else null
@@ -756,7 +758,11 @@ object ShareLinkParser {
         val queryText = if (queryAt >= 0) beforeFragment.substring(queryAt + 1) else ""
         val at = authority.lastIndexOf('@')
         if (at == 0 || (at < 0 && !userOptional)) return null
-        val user = if (at < 0) "" else percentDecode(authority.substring(0, at)) ?: return null
+        val rawUser = if (at < 0) "" else authority.substring(0, at)
+        // Путь или второй @ не должны превращать часть адреса в пароль.
+        // Проверяем до декодирования, чтобы сохранить %40 и %2F в секретах.
+        if (proxy && ('@' in rawUser || authority.any { it == '/' || it == '\\' || it.isISOControl() })) return null
+        val user = percentDecode(rawUser) ?: return null
         val hostPort = authority.substring(at + 1)
         val (host, port) = if (hostPort.startsWith("[")) {
             val end = hostPort.indexOf(']')
@@ -767,6 +773,7 @@ object ShareLinkParser {
             if (colon <= 0) return null
             hostPort.substring(0, colon) to hostPort.substring(colon + 1)
         }
+        if (proxy && (port.any { it !in '0'..'9' } || (':' in host && !host.startsWith("[")))) return null
         val query = LinkedHashMap<String, String>()
         if (queryText.isNotEmpty()) {
             for (pair in queryText.split('&')) {
@@ -778,11 +785,12 @@ object ShareLinkParser {
             }
         }
         if ((at >= 0 && user.isEmpty()) || host.isEmpty()) return null
-        return Parts(user, host, port, query, fragment)
+        return Parts(user, rawUser, host, port, query, fragment)
     }
 
     /** %XX → байты UTF-8; «+» остаётся «+» (это не форма HTML). */
     internal fun percentDecode(s: String): String? {
+        if (!s.hasValidUnicode()) return null
         if ('%' !in s) return s
         val out = java.io.ByteArrayOutputStream()
         var i = 0

@@ -83,8 +83,31 @@ func connectProtocolAllowed(stream *internet.MemoryStreamConfig, negotiated stri
 	if negotiated == "" {
 		negotiated = "http/1.1"
 	}
+	if negotiated != "http/1.1" && negotiated != "h2" {
+		return false
+	}
 	protocols := tls.ConfigFromStreamSettings(stream).GetNextProtocol()
 	return len(protocols) == 0 || slices.Contains(protocols, negotiated)
+}
+
+// D-223. Проверяем и при частичной валидации во время сеанса.
+// Без явного списка выбор протокола остаётся за TLS.
+func validConnectALPN(stream *internet.StreamConfig) bool {
+	raw, err := stream.GetEffectiveSecuritySettings()
+	cfg, ok := raw.(*tls.Config)
+	if err != nil || !ok {
+		return false
+	}
+	offer := cfg.GetNextProtocol()
+	if len(offer) > 2 || (len(offer) == 2 && offer[0] == offer[1]) {
+		return false
+	}
+	for _, protocol := range offer {
+		if protocol != "http/1.1" && protocol != "h2" {
+			return false
+		}
+	}
+	return true
 }
 
 // У штатного обработчика Xray кэш HTTP/2 общий для всего процесса.
@@ -107,7 +130,7 @@ func prepareHTTPSConnect(cfg *core.Config) error {
 			continue
 		}
 		if stream.GetEffectiveProtocol() != "tcp" || stream.SecurityType != serial.GetMessageType(&tls.Config{}) ||
-			len(stream.Tcpmasks) != 0 || len(stream.Udpmasks) != 0 {
+			len(stream.Tcpmasks) != 0 || len(stream.Udpmasks) != 0 || !validConnectALPN(stream) {
 			return errHTTPSConfig
 		}
 		useStreamDialer(stream, managedHTTPS)

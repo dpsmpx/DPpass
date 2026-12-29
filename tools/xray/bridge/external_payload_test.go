@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,6 +22,10 @@ func TestExternalProxyPayload(t *testing.T) {
 	armSockets(nil)
 	t.Cleanup(disarmSockets)
 	const name = "connect.example.test"
+	// Те же поля, что в ProxyImportContractTest. Граница SOCKS5
+	// определяется числом байтов UTF-8, включая последний символ.
+	user255 := strings.Repeat("ю", 127) + "+"
+	pass255 := strings.Repeat("я", 125) + "@/#:+"
 	cert, key := loopbackTLSCertificate(t, name)
 	for _, proxy := range []struct {
 		label, protocol string
@@ -35,7 +40,7 @@ func TestExternalProxyPayload(t *testing.T) {
 	} {
 		t.Run(proxy.label, func(t *testing.T) {
 			settings := `"auth":"noauth","udp":false`
-			const account = `"accounts":[{"user":"test","pass":"test-password"}]`
+			account := fmt.Sprintf(`"accounts":[{"user":"test","pass":"test-password"},{"user":%q,"pass":%q}]`, user255, pass255)
 			if proxy.protocol == "http" {
 				settings = account + `,"allowTransparent":false`
 			} else if proxy.auth {
@@ -47,15 +52,17 @@ func TestExternalProxyPayload(t *testing.T) {
 			}
 			port, check := startPayloadServerFor(t, fmt.Sprintf(`"protocol":%q,"settings":{%s}%s`, proxy.protocol, settings, stream), proxy.mode, 4*time.Second)
 			for _, tc := range []struct {
-				label, password, sni string
-				protect, ok          bool
+				label, user, password, sni string
+				protect, ok                bool
 			}{
-				{"valid", "test-password", name, true, true},
-				{"protection-refused", "test-password", name, false, false},
-				{"wrong-password", "wrong-password", name, true, false},
-				{"wrong-name", "test-password", "wrong.example.test", true, false},
+				{"valid", "test", "test-password", name, true, true},
+				{"utf8-255", user255, pass255, name, true, true},
+				{"wrong-last-byte", user255, strings.TrimSuffix(pass255, "+") + "-", name, true, false},
+				{"protection-refused", "test", "test-password", name, false, false},
+				{"wrong-password", "test", "wrong-password", name, true, false},
+				{"wrong-name", "test", "test-password", "wrong.example.test", true, false},
 			} {
-				if !proxy.auth && tc.label == "wrong-password" || !proxy.tls && tc.label == "wrong-name" {
+				if !proxy.auth && tc.label != "valid" && tc.label != "protection-refused" || !proxy.tls && tc.label == "wrong-name" {
 					continue
 				}
 				t.Run(tc.label, func(t *testing.T) {
@@ -70,7 +77,7 @@ func TestExternalProxyPayload(t *testing.T) {
 					}
 					config := []byte(fmt.Sprintf(`{"log":{"loglevel":"none"},"stats":{},
                 "policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
-                "outbounds":[{"tag":"proxy","protocol":%q,"settings":{"address":"127.0.0.1","port":%d,"user":"test","pass":%q}%s}]}`, proxy.protocol, port, tc.password, clientStream))
+                "outbounds":[{"tag":"proxy","protocol":%q,"settings":{"address":"127.0.0.1","port":%d,"user":%q,"pass":%q}%s}]}`, proxy.protocol, port, tc.user, tc.password, clientStream))
 					check(t, config, tc.protect, tc.ok)
 				})
 			}

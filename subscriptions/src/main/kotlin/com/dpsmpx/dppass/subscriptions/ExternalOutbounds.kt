@@ -572,8 +572,10 @@ internal object ExternalOutbounds {
                     item.string("username"), item.required("server"), item.port("server_port"), item.string("tag"),
                 )
             }
-            item.only(*common, "version", "username", "password")
+            item.only(*common, "version", "username", "password", "udp_over_tcp")
             require(version in setOf(null, "5"))
+            // D-137: только штатный UDP ASSOCIATE, без смены транспорта.
+            require(item["udp_over_tcp"] in setOf(null, JsonBool(false)))
             return proxyLink("socks5", item.string("username"), item.string("password"), item.required("server"), item.port("server_port"), item.string("tag"))
         }
         val q = linkedMapOf<String, String>()

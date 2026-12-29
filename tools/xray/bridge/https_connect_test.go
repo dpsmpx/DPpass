@@ -213,6 +213,37 @@ func TestHTTPSConnectSession(t *testing.T) {
 	}
 }
 
+func TestHTTPSConnectALPNBeforeStart(t *testing.T) {
+	p := newConnectPeer(t)
+	cases := []struct {
+		offer string
+		valid bool
+	}{
+		{`[]`, true}, {`["http/1.1"]`, true}, {`["h2"]`, true},
+		{`["http/1.1","h2"]`, true}, {`["h2","http/1.1"]`, true},
+		{`["h3"]`, false}, {`["h2","h3"]`, false}, {`["h2","h2"]`, false},
+		{`["http/1.1","h2","http/1.1"]`, false},
+	}
+	active := p.outbound("proxy", p.Address, "test-password")
+	for _, running := range []bool{false, true} {
+		if running {
+			p.start(t, true, active)
+		}
+		for _, tc := range cases {
+			p.ALPN = json.RawMessage(tc.offer)
+			cfg := []byte(fmt.Sprintf(`{"outbounds":[%s]}`, p.outbound("proxy", p.Address, "test-password")))
+			full, err := Validate(cfg)
+			if (err == nil) != tc.valid || full != (tc.valid && !running) {
+				t.Errorf("ALPN %s: активный сеанс %v, полная проверка %v, ошибка %v", tc.offer, running, full, err)
+			}
+		}
+	}
+	if p.sockets.Load() != 0 || p.requests.Load() != 0 {
+		t.Fatal("проверка конфигурации обратилась к прокси")
+	}
+	exchangeConnect(t, "proxy", p.Target, true)
+}
+
 func TestHTTPSConnectNoALPN(t *testing.T) {
 	p := connectFixture(t)
 	p.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

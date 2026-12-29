@@ -153,6 +153,12 @@ object ConfigValidator {
                 err(DiagCode.SECRET_PLACEHOLDER, PLACEHOLDER_MESSAGE, at)
                 return false
             }
+            // После разбора JSON возможна непарная половина UTF-16.
+            // При передаче ядру она изменила бы байты секрета.
+            if (s.reveal().any { it.isSurrogate() } && !Charsets.UTF_8.newEncoder().canEncode(s.reveal())) {
+                err(DiagCode.PASSWORD_FORMAT_INVALID, "секрет содержит некорректный Unicode", at)
+                return false
+            }
             return true
         }
 
@@ -181,7 +187,12 @@ object ConfigValidator {
                     err(DiagCode.PASSWORD_FORMAT_INVALID, "непригодные данные HTTP Basic", "$path.protocol")
                 }
                 if (p.transport !is TransportSpec.Tcp) err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "HTTPS CONNECT требует tcp", "$path.transport")
-                if (p.security !is SecuritySpec.Tls) err(DiagCode.SECURITY_REQUIRED, "HTTPS CONNECT требует TLS", "$path.security")
+                val tls = p.security as? SecuritySpec.Tls
+                if (tls == null) {
+                    err(DiagCode.SECURITY_REQUIRED, "HTTPS CONNECT требует TLS", "$path.security")
+                } else if (tls.alpn.size > 2 || tls.alpn.distinct().size != tls.alpn.size || tls.alpn.any { it != "http/1.1" && it != "h2" }) {
+                    err(DiagCode.FIELD_TYPE, "HTTPS CONNECT допускает только http/1.1 и h2 без повторений", "$path.security.alpn")
+                }
             }
             is ProtocolSpec.PlainProxy -> {
                 if (proto.variant.legacySocks) {

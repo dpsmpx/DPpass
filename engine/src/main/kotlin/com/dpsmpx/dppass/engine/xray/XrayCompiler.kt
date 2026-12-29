@@ -460,17 +460,20 @@ class XrayCompiler(
                     ),
                     "streamSettings" to stream(p, path),
                 )
-                is ProtocolSpec.HttpsProxy -> Json.obj(
-                    "tag" to Json.str(XrayBackend.TAG_PROXY),
-                    "protocol" to Json.str("http"),
-                    "settings" to Json.obj(
-                        "address" to address,
-                        "port" to port,
-                        "user" to Json.str(proto.user.reveal()),
-                        "pass" to Json.str(proto.password.reveal()),
-                    ),
-                    "streamSettings" to stream(p, path),
-                )
+                is ProtocolSpec.HttpsProxy -> {
+                    problems += ConfigValidator.validateProfile(p, path)
+                    Json.obj(
+                        "tag" to Json.str(XrayBackend.TAG_PROXY),
+                        "protocol" to Json.str("http"),
+                        "settings" to Json.obj(
+                            "address" to address,
+                            "port" to port,
+                            "user" to Json.str(proto.user.reveal()),
+                            "pass" to Json.str(proto.password.reveal()),
+                        ),
+                        "streamSettings" to stream(p, path),
+                    )
+                }
                 is ProtocolSpec.PlainProxy -> {
                     problems += ConfigValidator.validateProfile(p, path)
                     if (proto.variant.legacySocks) {

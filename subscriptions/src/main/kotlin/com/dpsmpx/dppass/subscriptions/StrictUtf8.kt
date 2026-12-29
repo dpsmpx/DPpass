@@ -17,8 +17,10 @@ internal fun strictUtf8(bytes: ByteArray): String? = try {
 
 // Даже в корректном UTF-8 после разбора escape-последовательностей JSON
 // или YAML возможна непарная половина UTF-16. Кодировщик заменил бы её «?».
+internal fun String.hasValidUnicode(): Boolean = none { it.isSurrogate() } || Charsets.UTF_8.newEncoder().canEncode(this)
+
 internal fun String.requireValidUnicode(): String {
-    if (any { it.isSurrogate() }) require(Charsets.UTF_8.newEncoder().canEncode(this))
+    require(hasValidUnicode())
     return this
 }
 
