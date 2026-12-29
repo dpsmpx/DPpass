@@ -2,7 +2,7 @@
 <resources>
     <string name="self_test_title">Device self-test</string>
     <string name="self_test_start">Run self-test</string>
-    <string name="self_test_note">Run once while disconnected, save the report and repeat after connecting. Sample profiles are validated offline. A busy engine can return INCONCLUSIVE. When disconnected, checks Google and YouTube via the app network (up to 2 MiB). An active Xray session checks a transfer from speed.cloudflare.com (up to 128 KiB). Check other apps over the VPN separately. Skipped checks are marked SKIPPED. Stay on this screen. The report replaces your clipboard contents. Share it manually.</string>
+    <string name="self_test_note">Run once while disconnected, save the report and repeat after connecting. Sample profiles are imported and compiled offline. A busy engine may only partially validate them (INCONCLUSIVE). When disconnected, checks Google and YouTube via the app network (up to 2 MiB). An active Xray session checks a transfer from speed.cloudflare.com (up to 128 KiB). Check other apps over the VPN separately. Skipped checks are marked SKIPPED. Stay on this screen. The report replaces your clipboard contents. Share it manually.</string>
     <string name="self_test_video">Include YouTube playback</string>
     <string name="self_test_video_note">Additional data usage, including on mobile. Opens a muted YouTube web player for up to 75 seconds on this app’s route. Only while DPpass is disconnected.</string>
     <string name="self_test_transfer">Testing a 64 KiB download through Xray…</string>

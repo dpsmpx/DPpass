@@ -4,10 +4,12 @@ import android.content.Context
 import android.os.Build
 import com.dpsmpx.dppass.app.NetworkComparison.Observation
 import com.dpsmpx.dppass.app.NetworkComparison.Result
+import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.config.ConfigLoader
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.engine.AndroidWorkerPackage
 import com.dpsmpx.dppass.engine.CompilePlan
 import com.dpsmpx.dppass.engine.CompiledConfig
 import com.dpsmpx.dppass.engine.xray.DptsScript
@@ -39,12 +41,14 @@ internal object DeviceSelfTest {
         "routing":{"default":"proxy","rules":[{"id":"deny","action":"block","domain_suffix":["ads.example.com"]}]},
         "dns":{"servers":[{"id":"remote","type":"https","url":"https://dns.example.net/dns-query","route":"tunnel"}],"default":"remote"}}"""
 
-    internal fun compiledProbe() = ConfigLoader().load(DOCUMENT).valueOrNull()?.ir?.let { ir ->
+    internal fun profileTemplate() = ConfigLoader().load(DOCUMENT).valueOrNull()?.ir
+
+    internal fun compiledProbe() = profileTemplate()?.let { ir ->
         XrayCompiler().compile(ir, CompilePlan(ir.profiles.single().id, withTun = true)).valueOrNull()
     }
 
     internal fun routing(): Boolean {
-        val ir = ConfigLoader().load(DOCUMENT).valueOrNull()?.ir ?: return false
+        val ir = profileTemplate() ?: return false
         val routes = RouteEvaluator(ir.routing)
         return routes.decide(RouteQuery(domain = "img.ads.example.com")).action == RouteAction.BLOCK &&
             routes.decide(RouteQuery(domain = "www.example.com")).action == RouteAction.PROXY
@@ -120,6 +124,21 @@ internal object DeviceSelfTest {
         } else {
             row.copy(stage = stage)
         }
+    }
+
+    internal suspend fun validateProfiles(template: ConfigIr?, validate: suspend (CompiledConfig) -> Outcome<Unit>): List<Observation> =
+        SelfTestProfiles.samples.map { sample ->
+            validateRow("config_" + sample.check, { template?.let { SelfTestProfiles.compile(sample, it) } }, validate)
+        }
+
+    // Учитываем только серию синтетических профилей. До validate доходят
+    // уже собранные конфигурации, даже если само ядро проверит их частично.
+    internal fun profileSummary(profiles: List<Observation>): String {
+        val compiled = profiles.count { it.stage == "config_only" || it.stage == "partial" }
+        val accepted = profiles.count { it.stage == "config_only" && it.result == Result.PASS }
+        val partial = profiles.count { it.stage == "partial" && it.result == Result.INCONCLUSIVE }
+        return "profiles_total=${profiles.size} imported_compiled=$compiled native_accepted=$accepted native_partial=$partial" +
+            " native_failed=${compiled - accepted - partial}"
     }
 
     /** D-200. Запускаем сеть, пока занят архив. Результат публикуем лишь
@@ -210,9 +229,9 @@ internal object DeviceSelfTest {
         rows += checkRow("arm64_jni") { identity.arm64JniDigest != null }
         rows += checkRow("geodata") { graph.geodata != "none" }
         val variant = when (context.packageName) {
-            "com.dpsmpx.dppass.personalvpn" -> "personal-vpn"
-            "com.dpsmpx.dppass.v2fly" -> "v2fly"
-            "com.dpsmpx.dppass" -> "unified"
+            AndroidWorkerPackage.PERSONAL.packageId -> "personal-vpn"
+            AndroidWorkerPackage.V2FLY.packageId -> "v2fly"
+            AndroidWorkerPackage.UNIFIED_PACKAGE -> "unified"
             else -> "other"
         }
         when (variant) {
@@ -220,6 +239,10 @@ internal object DeviceSelfTest {
             "v2fly" -> rows += checkRow("v2fly_worker") { AndroidV2FlyArtifact.resolve(context).isSuccess }
         }
         if (variant == "unified") {
+            rows += checkRow("unified_apk_layout") {
+                AndroidWorkerPackage.checkUnified(File(info.sourceDir), context.packageName, info.splitSourceDirs?.size ?: 0) { job.ensureActive() }
+                true
+            }
             rows += checkRow("root_socket_assets") { RootDpiExecutor.SOCKET_AUTO.unavailable(context) == null }
             rows += checkRow("root_packet_assets") { RootDpiExecutor.PACKET.unavailable(context) == null }
         }
@@ -230,14 +253,12 @@ internal object DeviceSelfTest {
         progress(Phase.IMPORT, 0)
         rows += checkRow("wireguard_import") { wireGuard() }
         rows += checkRow("https_proxy_tls_guard") { SelfTestProfiles.rejectsInsecureTls() }
-        val template = ConfigLoader().load(DOCUMENT).valueOrNull()?.ir
-        for (sample in SelfTestProfiles.samples) {
-            rows += validateRow(
-                "config_" + sample.check,
-                { template?.let { SelfTestProfiles.compile(sample, it) } },
-                graph.engine::validate,
-            )
+        val template = profileTemplate()
+        if (variant == "v2fly") {
+            rows += checkRow("v2fly_comparison_plan") { template != null && SelfTestProfiles.comparisonPlan(template) }
         }
+        val profiles = validateProfiles(template, graph.engine::validate)
+        rows += profiles
         var current = initial
         rows += finishChecks(
             roundtrip, { progress(Phase.ARCHIVE, 0) },
@@ -274,6 +295,7 @@ internal object DeviceSelfTest {
             appendLine("network=" + (route?.type ?: "unknown") + " app_vpn=" + (route?.vpn ?: "unknown"))
             appendLine("scope=$scope playback=$player root_execution=not_tested")
             appendLine("profiles=synthetic validation_only=true")
+            appendLine(profileSummary(profiles))
             appendLine(
                 "app_route_evidence=" + when (route?.vpn) {
                     true -> "vpn_transport_observed"

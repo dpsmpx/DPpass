@@ -2,10 +2,18 @@ package com.dpsmpx.dppass.app
 
 import com.dpsmpx.dppass.app.NetworkComparison.Observation
 import com.dpsmpx.dppass.app.NetworkComparison.Result
+import com.dpsmpx.dppass.config.Hysteria2Backend
+import com.dpsmpx.dppass.config.ProtocolKind
+import com.dpsmpx.dppass.core.Json
+import com.dpsmpx.dppass.core.JsonArray
+import com.dpsmpx.dppass.core.JsonObject
+import com.dpsmpx.dppass.core.JsonString
 import com.dpsmpx.dppass.core.ProfileId
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
+import com.dpsmpx.dppass.engine.XrayUdpMode
+import com.dpsmpx.dppass.engine.xray.XrayBackend
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -120,6 +128,50 @@ class DeviceSelfTestTest {
         assertEquals(Result.INCONCLUSIVE, row.result)
         assertEquals("partial", row.stage)
         assertFalse("private-detail" in row.toString())
+    }
+
+    @Test fun selfTestDistinguishesOutboundImplementationsAndUdpPolicy() {
+        val template = assertNotNull(DeviceSelfTest.profileTemplate())
+        val samples = SelfTestProfiles.samples
+        assertEquals(17, samples.map { it.check }.distinct().size)
+        assertTrue(SelfTestProfiles.comparisonPlan(template))
+        fun outbound(name: String): JsonObject {
+            val compiled = assertNotNull(SelfTestProfiles.compile(samples.single { it.check == name }, template))
+            val root = Json.parse(compiled.payloadForEngine()) as JsonObject
+            return (root["outbounds"] as JsonArray).items.filterIsInstance<JsonObject>()
+                .single { it["tag"] == JsonString(XrayBackend.TAG_PROXY) }
+        }
+        assertEquals(JsonString("hysteria"), outbound("hysteria2")["protocol"])
+        assertEquals(JsonString("dppass:upstream-hysteria2"), outbound("hysteria2_upstream")["protocol"])
+        val method = (outbound("shadowsocks_2022")["settings"] as JsonObject)["method"]
+        assertEquals(JsonString("2022-blake3-aes-256-gcm"), method)
+        val ordinary = samples.single { it.check == "hysteria2" }
+        val wrongBackend = SelfTestProfiles.Sample("wrong", ordinary.kind, ordinary.input, hysteria = Hysteria2Backend.UPSTREAM)
+        assertNull(SelfTestProfiles.compile(wrongBackend, template))
+        val http = samples.single { it.check == "http_proxy" }
+        val wrongUdp = SelfTestProfiles.Sample("wrong", ProtocolKind.HTTP_PROXY, http.input, XrayUdpMode.SOCKS_ASSOCIATE)
+        assertNull(SelfTestProfiles.compile(wrongUdp, template))
+    }
+
+    @Test fun partialValidationKeepsImportEvidenceWithoutCountingNativeSuccess() = runBlocking {
+        val template = assertNotNull(DeviceSelfTest.profileTemplate())
+        val rows = DeviceSelfTest.validateProfiles(template) {
+            Outcome.Success(Unit, listOf(Diagnostic.info(DiagCode.BACKEND_VALIDATION_PARTIAL, "private")))
+        }
+        assertEquals(
+            "profiles_total=17 imported_compiled=17 native_accepted=0 native_partial=17 native_failed=0",
+            DeviceSelfTest.profileSummary(rows),
+        )
+        val mixed = listOf(
+            rows.first(),
+            DeviceSelfTest.validateRow("invalid", { null }) { error("unexpected native call") },
+            DeviceSelfTest.validateRow("ok", DeviceSelfTest::compiledProbe) { Outcome.Success(Unit) },
+            DeviceSelfTest.validateRow("rejected", DeviceSelfTest::compiledProbe) { Outcome.failure(DiagCode.BACKEND_REJECTED_CONFIG, "private") },
+        )
+        assertEquals(
+            "profiles_total=4 imported_compiled=3 native_accepted=1 native_partial=1 native_failed=1",
+            DeviceSelfTest.profileSummary(mixed),
+        )
     }
 
     @Test fun invalidSampleSkipsNativeCallAndCancellationStopsTheSequence() = runBlocking {

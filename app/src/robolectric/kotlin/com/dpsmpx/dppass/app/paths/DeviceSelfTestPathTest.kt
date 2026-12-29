@@ -40,13 +40,18 @@ class DeviceSelfTestPathTest {
             assertTrue("routing_block PASS" in report, report)
             assertTrue("wireguard_import PASS" in report)
             assertTrue("profiles=synthetic validation_only=true" in report)
+            assertTrue("profiles_total=17 imported_compiled=17 native_accepted=17 native_partial=0 native_failed=0" in report, report)
+            assertTrue("unified_apk_layout " in report, report)
+            assertFalse("v2fly_worker" in report || "personal_worker" in report || "v2fly_comparison_plan" in report)
             assertTrue("https_proxy_tls_guard PASS" in report)
             val checks = listOf(
                 "vless_xhttp", "vless_grpc", "vmess_singbox", "trojan_clash", "shadowsocks_xray", "hysteria2",
-                "wireguard_conf", "socks4", "socks5", "http_proxy", "https_proxy",
+                "wireguard_conf", "socks4", "socks5", "http_proxy", "https_proxy", "socks4a", "socks5_singbox",
+                "shadowsocks_2022", "hysteria2_upstream", "vless_vision", "vless_vision_udp443",
             )
             for (check in checks) assertTrue("config_$check PASS config_only " in report, report)
             assertFalse("test-password" in report || "proxy.example.test" in report || "192.0.2.1" in report)
+            assertFalse("2001:db8" in report || "00000000-0000" in report || "AAECAwQFBgc" in report)
             assertTrue("archive_roundtrip PASS" in report)
             assertFalse("private-profile" in report)
             assertFalse("old-clipboard" in report)
