@@ -181,15 +181,15 @@ jobs:
       - name: Check HTTPS CONNECT profile isolation and shutdown
         working-directory: tools/xray
         run: go test -race -count=20 -timeout=90s -run '^TestHTTPS(Connect|ProxyHTTP2)' ./bridge
-      - name: Repeat stock transport shutdown and SOCKS4 traffic counter checks
+      - name: Repeat stock transport shutdown, SOCKS4 socket and traffic counter checks
         working-directory: tools/xray
-        run: go test -race -count=100 -timeout=90s -run '^(TestSocks4BridgeProtectedExchange$|TestTransportSession|TestGRPCStreamShutdown)' ./bridge
+        run: go test -race -count=100 -timeout=90s -run '^(TestSocks4BridgeProtectedExchange$|TestSocks4Stop$|TestTransportSession|TestGRPCStreamShutdown)' ./bridge
       - name: Race-check UDP shutdown on stock Xray (local SOCKS5 and built-in DNS)
         working-directory: tools/xray
         run: go test -race -count=10 -timeout=90s -run '^(TestUDPStop|TestShadowsocksUDPPortReuse$)' ./bridge
-      - name: Race-check system DNS shutdown and cleanup timeout
+      - name: Race-check system DNS shutdown and SOCKS4 cleanup timeout
         working-directory: tools/xray
-        run: go test -race -v -count=1 -timeout=120s -run '^TestSystemDNS' ./bridge
+        run: go test -race -v -count=1 -timeout=120s -run '^(TestSystemDNS|TestSocks4CleanupTimeout$)' ./bridge
       - name: Race-check connection analyzer privacy and lifecycle
         working-directory: tools/xray
         run: go test -race -count=3 -run '^(TestConnTracker|TestDispatchLinksEndTheConnection|TestDispatchFailureKeepsTheRoute|TestServiceAdmission|TestServiceCandidate|TestServiceProbe|TestServiceRoute)' ./bridge

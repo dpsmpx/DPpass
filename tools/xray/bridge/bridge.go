@@ -103,12 +103,6 @@ var (
 	cleanupUncertain error // sticky: a failed core.Close cannot prove retirement
 )
 
-// Счётчики исходящего proxy: TrafficStats DPpass — трафик через сервер (D-25).
-const (
-	uplinkCounter   = "outbound>>>proxy>>>traffic>>>uplink"
-	downlinkCounter = "outbound>>>proxy>>>traffic>>>downlink"
-)
-
 // Version — версия ядра, вкомпилированного в мост (сверяется с XrayBackend.VERSION).
 func Version() string { return core.Version() }
 
@@ -408,30 +402,13 @@ func build(config []byte) (*core.Config, *tunInbound, error) {
 	if err := checkConfigInput(jc); err != nil {
 		return nil, nil, err
 	}
-	upstream, err := prepareUpstreamHysteria(jc)
+	settings, err := prepareProxySettings(jc)
 	if err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
 	}
-	socks4, err := prepareSocks4(jc)
+	cfg, err := buildProxyConfig(jc, settings)
 	if err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
-	}
-	if upstream != nil && socks4 != nil {
-		return nil, nil, fail(KindConfig, "мост: два дополнительных исходящих proxy")
-	}
-	if socks4 != nil {
-		upstream = socks4
-	}
-	cfg, err := jc.Build()
-	if err != nil {
-		return nil, nil, &Error{Kind: KindConfig, Err: err}
-	}
-	if upstream != nil {
-		for _, outbound := range cfg.Outbound {
-			if outbound.Tag == "proxy" {
-				outbound.ProxySettings = upstream
-			}
-		}
 	}
 	tunIn, err := checkPolicy(cfg)
 	if err != nil {
@@ -483,11 +460,6 @@ func checkConfigInput(config *conf.Config) error {
 	for _, outbound := range config.OutboundConfigs {
 		if err := checkStream(outbound.StreamSetting); err != nil {
 			return err
-		}
-		if outbound.Protocol == "hysteria" {
-			if err := checkHysteriaStream(outbound.StreamSetting); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

@@ -18,19 +18,12 @@ import (
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/common/signal"
 	"github.com/xtls/xray-core/common/task"
-	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/features/stats"
 	"github.com/xtls/xray-core/infra/conf"
-	"github.com/xtls/xray-core/proxy"
-	"github.com/xtls/xray-core/transport"
 	"github.com/xtls/xray-core/transport/internet"
 	"golang.org/x/net/http/httpguts"
-	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 const upstreamHysteriaProtocol = "dppass:upstream-hysteria2"
@@ -51,11 +44,11 @@ func validHysteriaAuth(auth string) bool {
 func checkHysteriaStream(stream *conf.StreamConfig) error {
 	if stream == nil || stream.Security != "tls" || stream.HysteriaSettings == nil ||
 		!validHysteriaAuth(stream.HysteriaSettings.Auth) {
-		return fail(KindConfig, "мост: Hysteria 2 требует TLS и допустимый пароль")
+		return errors.New("мост: Hysteria 2 требует TLS и допустимый пароль")
 	}
 	if tls := stream.TLSSettings; tls != nil {
 		if tls.Fingerprint != "" || (tls.ALPN != nil && (len(*tls.ALPN) != 1 || (*tls.ALPN)[0] != "h3")) {
-			return fail(KindConfig, "мост: Hysteria 2 поддерживает только h3 без отпечатка TLS")
+			return errors.New("мост: Hysteria 2 поддерживает только h3 без отпечатка TLS")
 		}
 	}
 	return nil
@@ -72,75 +65,34 @@ func decodeUpstreamHysteria(payload []byte) (upstreamHysteriaConfig, error) {
 	return config, nil
 }
 
-func prepareUpstreamHysteria(config *conf.Config) (*serial.TypedMessage, error) {
-	var selected *conf.OutboundDetourConfig
-	for i := range config.OutboundConfigs {
-		out := &config.OutboundConfigs[i]
-		if out.Protocol != upstreamHysteriaProtocol {
-			continue
-		}
-		if selected != nil || out.Tag != "proxy" || out.Settings == nil || out.StreamSetting != nil ||
-			out.SendThrough != nil || out.ProxySettings != nil || out.MuxSettings != nil || out.TargetStrategy != "" {
-			return nil, errors.New("мост: Hysteria 2 upstream доступен только для исходящего proxy (D-134)")
-		}
-		selected = out
-	}
-	if selected == nil {
-		return nil, nil
-	}
-	for i := range config.OutboundConfigs {
-		if out := &config.OutboundConfigs[i]; out != selected && out.Tag == selected.Tag {
-			return nil, errors.New("мост: повторный тег proxy (D-134)")
-		}
-	}
-	payload := *selected.Settings
-	if _, err := decodeUpstreamHysteria(payload); err != nil {
-		return nil, err
-	}
-	// Построение общих настроек и маршрутизации остаётся у Xray.
-	selected.Protocol, selected.Settings = "blackhole", nil
-	return serial.ToTypedMessage(wrapperspb.Bytes(payload)), nil
-}
-
 type upstreamHysteria struct {
 	client           hy.Client
 	socket           *upstreamHysteriaSocket
-	policy           policy.Manager
-	uplink, downlink stats.Counter
+	policy           proxyPolicy
+	uplink, downlink proxyCounter
 }
 
-var _ proxy.Outbound = (*upstreamHysteria)(nil)
-
-func init() {
-	common.Must(common.RegisterConfig((*wrapperspb.BytesValue)(nil), func(ctx context.Context, message interface{}) (interface{}, error) {
-		config, err := decodeUpstreamHysteria(message.(*wrapperspb.BytesValue).Value)
-		if err != nil {
-			return nil, err
-		}
-		socket := &upstreamHysteriaSocket{}
-		out := &upstreamHysteria{socket: socket}
-		if err := core.RequireFeatures(ctx, func(policies policy.Manager, counters stats.Manager) {
-			out.policy = policies
-			// Прямой вызов системного dialer не проходит счётчики proxyman.
-			out.uplink, out.downlink = counters.GetCounter(uplinkCounter), counters.GetCounter(downlinkCounter)
-		}); err != nil {
-			return nil, err
-		}
-		if config.ServerName == "" {
-			config.ServerName = config.Address.String()
-		}
-		out.client, err = hy.NewReconnectableClient(func() (*hy.Config, error) {
-			return &hy.Config{
-				ConnFactory: socket,
-				ServerAddr:  net.UDPAddrFromAddrPort(netip.AddrPortFrom(config.Address, config.Port)),
-				Auth:        config.Auth,
-				TLSConfig:   hy.TLSConfig{ServerName: config.ServerName},
-				// Запрос TCP проверяется при чтении, где действует отмена сессии Xray.
-				FastOpen: true,
-			}, nil
-		}, nil, true)
-		return out, err
-	}))
+func newUpstreamHysteria(payload []byte) (*upstreamHysteria, error) {
+	config, err := decodeUpstreamHysteria(payload)
+	if err != nil {
+		return nil, err
+	}
+	socket := &upstreamHysteriaSocket{}
+	out := &upstreamHysteria{socket: socket}
+	if config.ServerName == "" {
+		config.ServerName = config.Address.String()
+	}
+	out.client, err = hy.NewReconnectableClient(func() (*hy.Config, error) {
+		return &hy.Config{
+			ConnFactory: socket,
+			ServerAddr:  net.UDPAddrFromAddrPort(netip.AddrPortFrom(config.Address, config.Port)),
+			Auth:        config.Auth,
+			TLSConfig:   hy.TLSConfig{ServerName: config.ServerName},
+			// Запрос TCP проверяется при чтении, где действует отмена сессии Xray.
+			FastOpen: true,
+		}, nil
+	}, nil, true)
+	return out, err
 }
 
 // Сокет закрывается и во время аутентификации. В этот момент upstream
@@ -191,7 +143,7 @@ func (h *upstreamHysteria) Close() error {
 	return h.client.Close()
 }
 
-func (h *upstreamHysteria) Process(ctx context.Context, link *transport.Link, _ internet.Dialer) error {
+func (h *upstreamHysteria) process(ctx context.Context, link *proxyLink) error {
 	outbounds := session.OutboundsFromContext(ctx)
 	if len(outbounds) == 0 || !outbounds[len(outbounds)-1].Target.IsValid() {
 		return errors.New("Hysteria 2 upstream: нет адреса назначения")
@@ -252,7 +204,7 @@ func (h *upstreamHysteria) Process(ctx context.Context, link *transport.Link, _ 
 type hysteriaDatagramWriter struct {
 	conn     hy.HyUDPConn
 	target   xnet.Destination
-	uplink   stats.Counter
+	uplink   proxyCounter
 	activity signal.ActivityUpdater
 }
 

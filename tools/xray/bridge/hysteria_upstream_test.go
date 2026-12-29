@@ -10,12 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	hy "github.com/apernet/hysteria/core/v2/server"
-	"github.com/miekg/dns"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/routing"
@@ -50,20 +48,7 @@ func testHysteriaTCPAndUDP(t *testing.T, protocol string) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = packet.Close() })
-			tcp, err := net.Listen("tcp", loopback)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { tcp.Close() })
-			udp, err := net.ListenPacket("udp", loopback)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { udp.Close() })
-			dnsTargets := serveProxyDNS(t, tcp, udp, dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
-				_ = w.WriteMsg(new(dns.Msg).SetReply(req))
-			}))
-			auth := &hysteriaTestAuthenticator{watchTCP: tcp.Addr().String(), watchUDP: udp.LocalAddr().String()}
+			dnsTargets, auth := serveHysteriaDNS(t, loopback)
 			server, err := hy.NewServer(&hy.Config{
 				Conn: packet, TLSConfig: hy.TLSConfig{Certificates: []tls.Certificate{cert}},
 				Authenticator: auth, EventLogger: auth,
@@ -134,25 +119,6 @@ func TestHysteriaConfigValidation(t *testing.T) {
 	}
 }
 
-// После Stop номер дескриптора может получить другой сокет.
-func checkHysteriaSocketAfterStop(t *testing.T, protector *recorder) func() {
-	t.Helper()
-	if n := len(protector.fds); n != 1 {
-		t.Fatalf("ожидался один защищённый QUIC-сокет, получено %d", n)
-	}
-	fd := <-protector.fds
-	var socket syscall.Stat_t
-	if err := syscall.Fstat(fd, &socket); err != nil {
-		t.Fatal(err)
-	}
-	return func() {
-		var after syscall.Stat_t
-		if syscall.Fstat(fd, &after) == nil && after.Dev == socket.Dev && after.Ino == socket.Ino {
-			t.Error("после Stop остаётся открытым внешний сокет Hysteria 2")
-		}
-	}
-}
-
 func runHysteriaTestClient(t *testing.T, protocol string) {
 	t.Helper()
 	setup(t)
@@ -218,7 +184,7 @@ func runHysteriaTestClient(t *testing.T, protocol string) {
 				}
 			}
 			if tc.echo {
-				checkClosed = checkHysteriaSocketAfterStop(t, protector)
+				checkClosed = checkProtectedSocketAfterStop(t, protector)
 			} else if len(protector.fds) == 0 {
 				t.Fatal("защита сокета не запрошена")
 			}
@@ -278,7 +244,7 @@ func testHysteriaStopDuringHandshake(t *testing.T, protocol string, salamander b
 	if _, _, err := server.ReadFrom(make([]byte, 1500)); err != nil {
 		t.Fatalf("не началось рукопожатие QUIC: %v", err)
 	}
-	checkClosed := checkHysteriaSocketAfterStop(t, protector)
+	checkClosed := checkProtectedSocketAfterStop(t, protector)
 	stop := make(chan error, 1)
 	go func() { stop <- Stop() }()
 	select {

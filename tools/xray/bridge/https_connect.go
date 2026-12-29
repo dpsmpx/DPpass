@@ -25,9 +25,7 @@ import (
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/common/signal"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/outbound"
 	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/proxy"
 	xhttp "github.com/xtls/xray-core/proxy/http"
 	"github.com/xtls/xray-core/transport"
 	"github.com/xtls/xray-core/transport/internet"
@@ -174,37 +172,6 @@ func newHTTPSConnect(ctx context.Context, cfg *xhttp.ClientConfig) (*httpsConnec
 		timeouts: manager.ForLevel(server.User.Level).Timeouts,
 		ctx:      lifetime, cancel: cancel, drained: make(chan struct{}),
 	}, nil
-}
-
-// При Stop отзываем все выходы до ожидания первого из них. Новый запуск
-// невозможен, пока запросы, в том числе выполняющие dial, не завершены.
-func retireHTTPSConnect(inst *core.Instance) error {
-	manager, ok := inst.GetFeature(outbound.ManagerType()).(outbound.Manager)
-	if !ok {
-		return nil
-	}
-	var pending []<-chan struct{}
-	for _, handler := range manager.ListHandlers(context.Background()) {
-		if h, ok := handler.(proxy.GetOutbound); ok {
-			if c, ok := h.GetOutbound().(*httpsConnect); ok {
-				c.Close()
-				pending = append(pending, c.drained)
-			}
-		}
-	}
-	if len(pending) == 0 {
-		return nil
-	}
-	timer := time.NewTimer(2 * time.Second)
-	defer timer.Stop()
-	for _, done := range pending {
-		select {
-		case <-done:
-		case <-timer.C:
-			return errors.New("остановка HTTPS CONNECT не подтверждена (D-199)")
-		}
-	}
-	return nil
 }
 
 func (c *httpsConnect) Close() error {

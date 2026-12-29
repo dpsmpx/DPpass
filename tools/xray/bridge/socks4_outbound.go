@@ -15,17 +15,10 @@ import (
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/common/signal"
-	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/infra/conf"
-	"github.com/xtls/xray-core/proxy"
-	"github.com/xtls/xray-core/transport"
 	"github.com/xtls/xray-core/transport/internet"
 	"github.com/xtls/xray-core/transport/internet/stat"
-	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 const socks4Protocol = "dppass:socks4"
@@ -33,10 +26,10 @@ const socks4Protocol = "dppass:socks4"
 var errSocks4Config = errors.New("мост: неверные настройки SOCKS4 (D-192)")
 
 type socks4Config struct {
-	Address netip.Addr `json:"address"`
-	Port uint16 `json:"port"`
-	UserID string `json:"user_id"`
-	RemoteDNS *bool `json:"remote_dns"`
+	Address   netip.Addr `json:"address"`
+	Port      uint16     `json:"port"`
+	UserID    string     `json:"user_id"`
+	RemoteDNS *bool      `json:"remote_dns"`
 }
 
 func decodeSocks4Config(payload []byte) (socks4Config, error) {
@@ -63,74 +56,44 @@ func decodeSocks4Config(payload []byte) (socks4Config, error) {
 	return c, nil
 }
 
-func prepareSocks4(config *conf.Config) (*serial.TypedMessage, error) {
-	var selected *conf.OutboundDetourConfig
-	for i := range config.OutboundConfigs {
-		out := &config.OutboundConfigs[i]
-		if out.Protocol != socks4Protocol {
-			continue
-		}
-		if selected != nil || out.Tag != "proxy" || out.Settings == nil ||
-			out.StreamSetting != nil || out.SendThrough != nil || out.ProxySettings != nil ||
-			out.MuxSettings != nil || out.TargetStrategy != "" {
-			return nil, errSocks4Config
-		}
-		selected = out
-	}
-	if selected == nil {
-		return nil, nil
-	}
-	for i := range config.OutboundConfigs {
-		out := &config.OutboundConfigs[i]
-		if out != selected && out.Tag == selected.Tag {
-			return nil, errSocks4Config
-		}
-	}
-	payload := *selected.Settings
-	if _, err := decodeSocks4Config(payload); err != nil {
-		return nil, err
-	}
-	selected.Protocol, selected.Settings = "blackhole", nil
-	return serial.ToTypedMessage(wrapperspb.String(string(payload))), nil
-}
-
 type socks4Outbound struct {
-	config socks4Config
-	policy policy.Manager
-	mu sync.Mutex
-	closed bool
-	flows map[*socks4Flow]context.CancelFunc
+	config  socks4Config
+	policy  proxyPolicy
+	mu      sync.Mutex
+	closed  bool
+	drained chan struct{}
+	flows   map[*socks4Flow]context.CancelFunc
 }
 
 type socks4Flow struct{ token byte }
 
-var _ proxy.Outbound = (*socks4Outbound)(nil)
-
-func init() {
-	common.Must(common.RegisterConfig((*wrapperspb.StringValue)(nil), func(ctx context.Context, message interface{}) (interface{}, error) {
-		config, err := decodeSocks4Config([]byte(message.(*wrapperspb.StringValue).Value))
-		if err != nil {
-			return nil, err
-		}
-		out := &socks4Outbound{config: config, flows: make(map[*socks4Flow]context.CancelFunc)}
-		if err := core.RequireFeatures(ctx, func(p policy.Manager) { out.policy = p }); err != nil {
-			return nil, err
-		}
-		return out, nil
-	}))
+func newSocks4Outbound(payload []byte) (*socks4Outbound, error) {
+	config, err := decodeSocks4Config(payload)
+	if err != nil {
+		return nil, err
+	}
+	return &socks4Outbound{
+		config: config, flows: make(map[*socks4Flow]context.CancelFunc), drained: make(chan struct{}),
+	}, nil
 }
 
 func (s *socks4Outbound) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
 	s.closed = true
+	if len(s.flows) == 0 {
+		close(s.drained)
+	}
 	for _, cancel := range s.flows {
 		cancel()
 	}
 	return nil
 }
 
-func (s *socks4Outbound) Process(ctx context.Context, link *transport.Link, dialer internet.Dialer) error {
+func (s *socks4Outbound) process(ctx context.Context, link *proxyLink, dialer internet.Dialer) error {
 	outbounds := session.OutboundsFromContext(ctx)
 	if len(outbounds) == 0 || outbounds[len(outbounds)-1] == nil || link == nil ||
 		link.Reader == nil || link.Writer == nil || dialer == nil {
@@ -160,6 +123,11 @@ func (s *socks4Outbound) Process(ctx context.Context, link *transport.Link, dial
 		cancel()
 		s.mu.Lock()
 		delete(s.flows, flow)
+		// Сокет уже закрыт, оба направления передачи и обработчик
+		// отмены завершены. После Close новые потоки не принимаются.
+		if s.closed && len(s.flows) == 0 {
+			close(s.drained)
+		}
 		s.mu.Unlock()
 	}()
 	if err := ctx.Err(); err != nil {
@@ -171,12 +139,18 @@ func (s *socks4Outbound) Process(ctx context.Context, link *transport.Link, dial
 		return errSocks4Handshake
 	}
 	defer conn.Close()
+	interrupted := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
+		defer close(interrupted)
 		_ = conn.Close()
 		_ = common.Interrupt(link.Reader)
 		_ = common.Interrupt(link.Writer)
 	})
-	defer stop()
+	defer func() {
+		if !stop() {
+			<-interrupted
+		}
+	}()
 	// The handshake uses the same protected socket but does not inflate
 	// the application payload counters maintained by proxyman.
 	raw := stat.TryUnwrapStatsConn(conn)

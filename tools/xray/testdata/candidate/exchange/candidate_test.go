@@ -1,0 +1,176 @@
+//go:build linux
+
+package bridge
+
+import (
+	"errors"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/infra/conf/serial"
+	"github.com/xtls/xray-core/transport/internet"
+)
+
+// Проверяем вызов контроллера и его отказ в ядре. Здесь нет Android
+// VpnService.protect, TUN и системного перехвата трафика.
+type socketPolicy struct {
+	network, address string
+	deny             bool
+}
+type socketGuard struct {
+	sockets    chan syscall.RawConn
+	policy     atomic.Pointer[socketPolicy]
+	unexpected atomic.Bool
+}
+
+func (g *socketGuard) control(network, address string, socket syscall.RawConn) error {
+	policy := g.policy.Load()
+	if policy == nil || !strings.HasPrefix(network, policy.network) || address != policy.address {
+		g.unexpected.Store(true)
+		return errors.New("неожиданный внешний маршрут")
+	}
+	select {
+	case g.sockets <- socket:
+	default:
+		g.unexpected.Store(true)
+		return errors.New("слишком много внешних сокетов")
+	}
+	if policy.deny {
+		return errors.New("контроллер отклонил сокет")
+	}
+	return nil
+}
+
+func TestCandidateOutbounds(t *testing.T) {
+	guard := &socketGuard{sockets: make(chan syscall.RawConn, 32)}
+	if err := internet.RegisterDialerController(guard.control); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("Hysteria", func(t *testing.T) { testHysteriaClients(t, guard) })
+	for _, tc := range []struct {
+		name      string
+		remoteDNS bool
+	}{{"SOCKS4", false}, {"SOCKS4a", true}} {
+		t.Run(tc.name, func(t *testing.T) { testCandidateSocks4(t, tc.remoteDNS, guard) })
+	}
+	for _, tc := range []struct {
+		name      string
+		connected bool
+	}{{"handshake", false}, {"connected", true}} {
+		t.Run("SOCKS4-stop/"+tc.name, func(t *testing.T) {
+			listener, config := listenSocks4(t)
+			inst, stop := guard.start(t, string(config), socketPolicy{"tcp", listener.Addr().String(), false})
+			openSocks4Stream(t, listener, inst, tc.connected)
+			stop()
+		})
+	}
+	if guard.unexpected.Load() {
+		t.Fatal("контроллер обнаружил посторонний внешний маршрут или лишние сокеты")
+	}
+}
+
+func testCandidateSocks4(t *testing.T, remoteDNS bool, guard *socketGuard) {
+	peer := serveSocks4Echo(t, remoteDNS, "socks4-echo.json")
+	for _, tc := range []struct {
+		label string
+		allow bool
+	}{{"allowed", true}, {"denied", false}, {"restart", true}} {
+		t.Run(tc.label, func(t *testing.T) {
+			before := peer.accepted.Load()
+			inst, _ := guard.start(t, string(peer.config), socketPolicy{"tcp", peer.address, !tc.allow})
+			for _, target := range peer.unsupported {
+				if err := exchangeCoreEchoSizes(inst, target, peer.sizes); err == nil {
+					t.Fatal("принята неподдержанная цель")
+				}
+			}
+			if len(guard.sockets) != 0 || peer.accepted.Load() != before {
+				t.Fatal("попытка подключения для неподдержанной цели")
+			}
+			err := exchangeCoreEchoSizes(inst, peer.target, peer.sizes)
+			if (err == nil) != tc.allow {
+				t.Fatalf("ожидался ответ %t, ошибка %v", tc.allow, err)
+			}
+			want := int64(0)
+			if tc.allow {
+				want = peer.payloadBytes
+				before++
+			}
+			if len(guard.sockets) != 1 || peer.accepted.Load() != before {
+				t.Fatal("неожиданное число TCP-соединений")
+			}
+			waitSocks4Traffic(t, want, func() (int64, int64) { return candidateTraffic(t, inst) })
+		})
+	}
+}
+
+func candidateTraffic(t *testing.T, instance *core.Instance) (int64, int64) {
+	t.Helper()
+	up, down := instance.Stats.GetCounter(uplinkCounter), instance.Stats.GetCounter(downlinkCounter)
+	if up == nil || down == nil {
+		t.Fatal("нет счётчиков proxy")
+	}
+	return up.Value(), down.Value()
+}
+
+func candidateConfig(config string) (*core.Config, error) {
+	jc, err := serial.DecodeJSONConfig(strings.NewReader(config))
+	if err != nil {
+		return nil, err
+	}
+	settings, err := prepareProxySettings(jc)
+	if err != nil {
+		return nil, err
+	}
+	return buildProxyConfig(jc, settings)
+}
+
+func (g *socketGuard) start(t *testing.T, config string, policy socketPolicy) (*core.Instance, func()) {
+	t.Helper()
+	g.policy.Store(&policy)
+	t.Cleanup(func() { g.policy.Store(nil) })
+	sockets := g.sockets
+	pb, err := candidateConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, err := core.New(pb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := sync.OnceFunc(func() {
+		done := make(chan error, 1)
+		go func() { done <- instance.Close() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("закрытие ядра не завершилось за 2 с")
+		}
+		if len(sockets) == 0 {
+			t.Fatal("не наблюдался внешний сокет")
+		}
+		for len(sockets) > 0 {
+			if (<-sockets).Control(func(uintptr) {}) == nil {
+				t.Error("после Close остаётся открытым внешний сокет")
+			}
+		}
+	})
+	t.Cleanup(stop)
+	if len(sockets) != 0 {
+		t.Fatal("создание ядра открыло внешний сокет")
+	}
+	if up, down := candidateTraffic(t, instance); up != 0 || down != 0 {
+		t.Fatal("счётчики перенесены из предыдущего сеанса")
+	}
+	if err := instance.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return instance, stop
+}

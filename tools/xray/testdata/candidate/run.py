@@ -46,27 +46,31 @@ def run(work, repeat):
     shutil.copyfile(HERE / "route_components.go", work / "route_components.go")
     exchange = work / "exchange"
     exchange.mkdir()
-    for name in ("loopback_fixture_test.go", "http3_payload_linux_test.go"):
+    for name in ("hysteria_upstream.go", "probe.go", "proxy_config.go", "proxy_config_test.go",
+                 "service_domain.go", "socks4_client.go", "socks4_outbound.go", "socks4_fixture_test.go",
+                 "loopback_fixture_test.go", "http3_payload_linux_test.go", "proxy_dns_fixture_test.go"):
         shutil.copyfile(MODULE / "bridge" / name, exchange / name)
-    shutil.copyfile(HERE / "exchange/hysteria_test.go", exchange / "hysteria_test.go")
+    shutil.copyfile(MODULE.parents[1] / "tests/data/network/socks4-echo.json", work / "socks4-echo.json")
+    for name in ("outbound_xray.go", "candidate_test.go", "hysteria_test.go"):
+        shutil.copyfile(HERE / "exchange" / name, exchange / name)
 
     xray = work / "xray"
     probe = work / "probe"
-    go("build", "-trimpath", "-o", xray, XRAY + "/main")
-    go("build", "-trimpath", "-o", probe, ".")
+    go("build", "-mod=readonly", "-trimpath", "-o", xray, XRAY + "/main")
+    go("build", "-mod=readonly", "-trimpath", "-o", probe, ".")
     if check_xray.verify_corpus(str(xray), str(probe), VERSION, work):
         raise SystemExit(1)
 
-    test = work / "hysteria.test"
-    go("test", "-trimpath", "-race", "-c", "-o", test, "./exchange")
-    listed = subprocess.check_output([test, "-test.list=^TestCandidateHysteria$"], cwd=work, env=env, text=True)
-    if "TestCandidateHysteria" not in listed.splitlines():
-        raise SystemExit("Отсутствует тест Hysteria 2")
+    test = work / "outbounds.test"
+    go("test", "-mod=readonly", "-trimpath", "-race", "-vet=all", "-c", "-o", test, "./exchange")
+    listed = subprocess.check_output([test, "-test.list=."], cwd=work, env=env, text=True)
+    if not {"TestCandidateOutbounds", "TestDPpassProxyConfig"}.issubset(listed.splitlines()):
+        raise SystemExit("Неполный набор тестов исходящих DPpass")
     # Системные сертификаты и контроллер сокетов привязаны к процессу.
     for _ in range(repeat):
         subprocess.run([test, "-test.timeout=90s", "-test.v"], cwd=work, env=env, check=True, timeout=100)
     verify_manifest(work)
-    print(f"Xray {VERSION}, независимая проверка Hysteria 2 под -race, прогонов {repeat}")
+    print(f"Xray {VERSION}, оба клиента Hysteria 2 и SOCKS4/4a под -race, прогонов {repeat}")
 
 
 def main():

@@ -25,11 +25,10 @@ import (
 	"github.com/xtls/xray-core/core"
 )
 
-// Общие данные для штатного моста и отдельной проверки Xray без моста.
+// Общие данные для штатного моста и стенда кандидата Xray.
 const hysteriaTestName, hysteriaTestAuth = "hysteria.example.test", "тест:synthetic+@/#%-1"
 
-// Сервер отдельно считает запросы после аутентификации. В штатном
-// тесте отслеживаются цели DNS, на стенде нового ядра — цели echo.
+// Сервер отдельно считает обращения к целям DNS после аутентификации.
 type hysteriaTestAuthenticator struct {
 	accepted, refused  atomic.Int32
 	watchTCP, watchUDP string
