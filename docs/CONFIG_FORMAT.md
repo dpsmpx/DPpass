@@ -101,6 +101,14 @@ DNS передаются удалённому резолверу WireGuard. По
 в `security.server_name`. `obfs_password`, `congestion`, `quic` и
 `hop` доступны через Xray. TLS всегда проверяется.
 
+Оба клиента передают пароль без преобразований в поле `Hysteria-Auth`
+запроса HTTP/3. Запрещены управляющие символы ASCII с кодами 0–31
+кроме табуляции, а также код 127. Ключ Salamander у Xray должен
+содержать минимум четыре байта UTF-8. Проверки действуют и при
+предпросмотре подписки. Явные `alpn=h3` и `security=tls` в URI
+сохраняют ID исходной ссылки без этих параметров. Выбор клиента
+через `dppass_backend=upstream` меняет ID.
+
 #### 3.1.1. Hysteria2: `quic` и `hop` (формат 3)
 
 То, что у Xray 26.9.30 действует на клиенте (D-107): `finalmask.quicParams`
@@ -162,7 +170,7 @@ DNS передаются удалённому резолверу WireGuard. По
 | `type` | Поля |
 |---|---|
 | `none` | — (Shadowsocks, SOCKS4/4a/5, HTTP CONNECT и WireGuard) |
-| `tls` | `server_name` (домен, необяз.); `alpn` (массив строк 1…32 символа, необяз.); `fingerprint` — `chrome`, `firefox`, `safari`, `randomized`; с формата 2 ещё `ios`, `android`, `edge`, `360`, `qq`, `random` (один из современных, ядро выбирает при каждом запуске), `randomizednoalpn` (необяз.; без него — отпечаток ядра по умолчанию, у Xray 26.9.30 — `chrome`; `unsafe` — TLS Go без подделки — не принимается). У Hysteria2 в Xray отпечатка нет, а ALPN всегда `h3`: профиль Hysteria2 с `fingerprint` или с `alpn`, отличным от `h3`, компилятор Xray отвергает, а не применяет молча иначе; `allow_insecure`: `true` — ошибка `INSECURE_TLS_REJECTED` (D-11), `false` допускается |
+| `tls` | `server_name` (домен, необяз.); `alpn` (массив строк 1…32 символа, необяз.); `fingerprint` — `chrome`, `firefox`, `safari`, `randomized`; с формата 2 ещё `ios`, `android`, `edge`, `360`, `qq`, `random` (один из современных, ядро выбирает при каждом запуске), `randomizednoalpn` (необяз.; без него — отпечаток ядра по умолчанию, у Xray 26.9.30 — `chrome`; `unsafe` — TLS Go без подделки — не принимается). Загрузчик сохраняет параметры Hysteria 2. При отборе и компиляции оба текущих клиента требуют отсутствия `fingerprint` и пустого списка `alpn` либо `["h3"]`. `allow_insecure`: `true` — ошибка `INSECURE_TLS_REJECTED` (D-11), `false` допускается |
 | `reality` | `server_name` (домен, обяз.); `public_key` — 32 байта X25519 в base64url без `=` (43 символа, `REALITY_PUBLIC_KEY_INVALID`); `short_id` — 0…16 шестнадцатеричных цифр в нижнем регистре, чётное число (секрет, `REALITY_SHORT_ID_INVALID`); `fingerprint` (по умолчанию `chrome`); `spider_x` (необяз.) |
 
 Для `https-proxy` в `security.alpn` разрешены только `h2` и `http/1.1`
@@ -370,7 +378,7 @@ IR, известный «по умолчанию» принимается, **л�
 | `vless://UUID@хост:порт?…#имя` | `type` (`tcp`/`raw`, `ws`, `httpupgrade`, `grpc` + `serviceName`, `xhttp`/`splithttp` + `mode` и `extra`), `security` (`none`, `tls`, `reality` + `pbk`, `sid`, `spx`), `sni`, `fp`, `alpn`, `flow` (`xtls-rprx-vision`), `path`, `host`, `encryption` (только `none`), `headerType` (только `none`) |
 | `trojan://пароль@хост:порт?…#имя` | те же, кроме `pbk`/`sid`/`spx`/`flow`/`encryption`; `security` по умолчанию `tls` |
 | `vmess://UUID@хост:порт?…#имя`, `vmess://BASE64` | VMess AEAD с TLS, `alterId` или `aid` равен 0 либо отсутствует. Вторая форма содержит JSON v2. Допустимые значения `encryption` или `scy` перечислены в §3.1 |
-| `hysteria2://пароль@хост:порт/?…#имя` (и `hy2://`) | `sni`, `obfs` (только `salamander`) вместе с `obfs-password`, `insecure` (только `0`), `fm` — finalmask Xray: `quicParams` (ключи §3.1.1 в написании Xray — `bbrProfile`, `brutalUp`…; скорость Brutal — строкой вида `100 mbps`, как у ядра; `debug` и серверные `maxIncomingStreams`, `disableStatelessReset` отбрасываются с находкой `SHARE_LINK_PARAM_IGNORED` — на соединение клиента не влияют, D-48) и `udp` — маски `salamander` (только `password`; пароль, отличный от `obfs-password`, — отказ) и `udphop` (`mode`, `remotePorts`, `interval`; D-107); пароль — вся часть до `@`; порт — один (диапазоны портов IR не выражает); защита — TLS без `alpn` и `fingerprint` (§3) |
+| `hysteria2://пароль@хост:порт/?…#имя` (и `hy2://`) | `sni`, `obfs` (только `salamander`) вместе с `obfs-password`, `insecure` (только `0` или `false`), `alpn=h3`, `security=tls`, `dppass_backend=upstream` (ограничения §3.1), `fm` — finalmask Xray: `quicParams` (ключи §3.1.1 в написании Xray — `bbrProfile`, `brutalUp`…; скорость Brutal — строкой вида `100 mbps`, как у ядра; `debug` и серверные `maxIncomingStreams`, `disableStatelessReset` отбрасываются с находкой `SHARE_LINK_PARAM_IGNORED` — на соединение клиента не влияют, D-48) и `udp` — маски `salamander` (только `password`; пароль, отличный от `obfs-password`, — отказ) и `udphop` (`mode`, `remotePorts`, `interval`; D-107); пароль — вся часть до `@`; порт — один (диапазоны портов IR не выражает); защита — TLS без `fingerprint` (§3) |
 | `socks5://[пользователь:пароль@]хост:порт#имя` | TCP и UDP ASSOCIATE, без параметров (D-137) |
 | `http-proxy://[пользователь:пароль@]хост:порт#имя` | HTTP CONNECT без TLS, только TCP, без параметров (D-137) |
 | `https-proxy://пользователь:пароль@хост:порт?…#имя` | HTTPS CONNECT по TCP с проверкой сертификата. Необязательные `sni` и `alpn`. Допустимы `http/1.1`, `h2` или оба в порядке предпочтения через запятую. Для прокси только с HTTP/1.1 можно указать `alpn=http%2F1.1`. При `alpn=h2` сервер обязан согласовать HTTP/2 (D-223). При отсутствии параметра выбор остаётся за ядром |

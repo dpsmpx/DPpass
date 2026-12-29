@@ -29,6 +29,7 @@ import (
 	"github.com/xtls/xray-core/proxy"
 	"github.com/xtls/xray-core/transport"
 	"github.com/xtls/xray-core/transport/internet"
+	"golang.org/x/net/http/httpguts"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
@@ -41,12 +42,31 @@ type upstreamHysteriaConfig struct {
 	ServerName string     `json:"server_name"`
 }
 
+// Оба клиента отправляют пароль в поле Hysteria-Auth запроса HTTP/3.
+// Не передаём недопустимое значение в транспорт или текст ошибки.
+func validHysteriaAuth(auth string) bool {
+	return auth != "" && httpguts.ValidHeaderFieldValue(auth)
+}
+
+func checkHysteriaStream(stream *conf.StreamConfig) error {
+	if stream == nil || stream.Security != "tls" || stream.HysteriaSettings == nil ||
+		!validHysteriaAuth(stream.HysteriaSettings.Auth) {
+		return fail(KindConfig, "мост: Hysteria 2 требует TLS и допустимый пароль")
+	}
+	if tls := stream.TLSSettings; tls != nil {
+		if tls.Fingerprint != "" || (tls.ALPN != nil && (len(*tls.ALPN) != 1 || (*tls.ALPN)[0] != "h3")) {
+			return fail(KindConfig, "мост: Hysteria 2 поддерживает только h3 без отпечатка TLS")
+		}
+	}
+	return nil
+}
+
 func decodeUpstreamHysteria(payload []byte) (upstreamHysteriaConfig, error) {
 	var config upstreamHysteriaConfig
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&config); err != nil || !config.Address.IsValid() ||
-		config.Address.Zone() != "" || config.Port == 0 || config.Auth == "" {
+		config.Address.Zone() != "" || config.Port == 0 || !validHysteriaAuth(config.Auth) {
 		return config, errors.New("мост: неверные настройки Hysteria 2 upstream (D-134)")
 	}
 	return config, nil

@@ -595,19 +595,9 @@ class XrayCompiler(
          * Xray проигнорировал бы молча — отказ.
          */
         private fun hysteria(p: ServerProfile, proto: ProtocolSpec.Hysteria2, address: JsonValue, port: JsonValue, path: String): JsonObject {
+            problems += ConfigValidator.validateProfile(p, path)
             val tls = p.security as? SecuritySpec.Tls
-            if (tls == null) {
-                reject(DiagCode.SECURITY_REQUIRED, "Hysteria2 — только с TLS", "$path.security")
-            } else {
-                if (tls.alpn.any { it != "h3" }) {
-                    reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "у Hysteria2 ALPN всегда h3, другое значение не применится", "$path.security.alpn")
-                }
-                if (tls.fingerprint != null) {
-                    reject(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "у Hysteria2 нет отпечатка TLS — fingerprint не применится", "$path.security.fingerprint")
-                }
-            }
             if (proto.backend == Hysteria2Backend.UPSTREAM) {
-                problems += ConfigValidator.validateProfile(p, path)
                 return Json.obj(
                     "tag" to Json.str(XrayBackend.TAG_PROXY),
                     "protocol" to Json.str("dppass:upstream-hysteria2"),
@@ -620,10 +610,6 @@ class XrayCompiler(
                 )
             }
             val obfs = proto.obfsPassword?.reveal()
-            // Salamander требует ключ не короче 4 байт; Xray проверяет это только при соединении.
-            if (obfs != null && obfs.toByteArray(Charsets.UTF_8).size < 4) {
-                reject(DiagCode.PASSWORD_FORMAT_INVALID, "пароль obfs (Salamander) — не короче 4 байт", "$path.protocol.obfs_password")
-            }
             val stream = Json.obj(
                 "network" to Json.str("hysteria"),
                 "hysteriaSettings" to Json.obj("version" to Json.num(2), "auth" to Json.str(proto.password.reveal())),

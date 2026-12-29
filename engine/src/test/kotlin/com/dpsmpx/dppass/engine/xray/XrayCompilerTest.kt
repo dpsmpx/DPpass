@@ -123,7 +123,13 @@ class XrayCompilerTest {
     @Test
     fun matrixLacksOnlyWhatXrayCannotExpress() {
         val diff = capabilityDiff(MockBackend.FULL, XrayBackend.CAPABILITIES)
-        assertEquals(setOf("feature:DNS_DOT", "feature:APP_RULES_IN_ENGINE", "feature:NETWORK_CONDITION"), diff.removed)
+        assertEquals(
+            setOf(
+                "feature:DNS_DOT", "feature:APP_RULES_IN_ENGINE", "feature:NETWORK_CONDITION",
+                "feature:HYSTERIA2_CUSTOM_ALPN", "feature:HYSTERIA2_TLS_FINGERPRINT",
+            ),
+            diff.removed,
+        )
         assertTrue(diff.added.isEmpty())
         assertEquals(XrayBackend.VERSION, XrayBackend.CAPABILITIES.backendVersion)
     }
@@ -431,13 +437,10 @@ class XrayCompilerTest {
 
     @Test
     fun hysteria2ShortObfsPasswordIsRejected() {
-        val r = compile(
-            ir(
-                profile = """{"id": "hy2", "name": "H", "server": "192.0.2.30", "port": 8443,
-                  "protocol": {"type": "hysteria2", "password": "test-password-2", "obfs_password": "abc"},
-                  "transport": {"type": "native"}, "security": {"type": "tls", "server_name": "hy2.example.com"}}""",
-            ),
-        )
+        val base = corpus("valid-multi.json")
+        val profile = base.profiles[3]
+        val protocol = (profile.protocol as ProtocolSpec.Hysteria2).copy(obfsPassword = Secret("abc"))
+        val r = compile(base.copy(profiles = listOf(profile.copy(protocol = protocol))))
         assertEquals(listOf(DiagCode.PASSWORD_FORMAT_INVALID to "$.profiles[0].protocol.obfs_password"), errors(r))
     }
 

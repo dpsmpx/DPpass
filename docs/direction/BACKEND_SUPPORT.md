@@ -55,7 +55,7 @@ NaiveProxy и каждого нового профиля отдельно про
 | VLESS, REALITY, XTLS Vision | Xray, поддерживаемые комбинации транспорта и TLS | URI, документ DPpass |
 | Trojan | Xray | URI, документ DPpass |
 | Shadowsocks 2022 | Xray, три метода BLAKE3 | SIP002/legacy URI, SIP008 JSON без плагинов, документ DPpass |
-| Hysteria 2 | Xray, либо клиент Hysteria 2 upstream с системным TLS и IP-адресом endpoint | URI и документ DPpass. Выбор upstream явный |
+| Hysteria 2 | Xray по умолчанию. Клиент upstream требует IP-адрес и использует системное доверие TLS | URI, Xray JSON, sing-box JSON, Clash/Mihomo, Base64 и документ DPpass. Явный выбор upstream в URI и DPpass |
 | SOCKS5 | Xray, сопряжённый шлюз в локальной сети | Сопряжение, документ DPpass |
 | VMess AEAD с TLS | Xray | URI, Xray/sing-box JSON, Clash/Mihomo |
 | Классические AEAD Shadowsocks | Xray, AES-GCM и ChaCha20-Poly1305 | SIP002/legacy URI, SIP008 JSON без плагинов, Xray/sing-box JSON, Clash/Mihomo |
@@ -152,7 +152,7 @@ QUIC, без запасного HTTP/2 или TCP.
 | Xray → Xray | VLESS, VMess AEAD и Trojan с TLS, Vision с TLS или REALITY, шесть методов Shadowsocks и SOCKS5 с UDP ASSOCIATE. Цели IPv4 и IPv6 доступны через переадресацию портов на сервере |
 | Vision с TLS и `vision_udp443` | HTTP/3 на логическом UDP/443 к IPv6 и UDP echo к IPv4. Обычный Vision по-прежнему должен отклонять UDP/443 в проверке echo |
 | Xray или отдельный V2Fly → сервер V2Fly | VMess AEAD/TCP/TLS по IPv4 и IPv6. Проверены защита сокета и допуск адреса HTTP/3 правилом TUN между двумя блокировками |
-| Hysteria 2 upstream | IPv4 и IPv6, в том числе после перезапуска. Проверяется прирост счётчиков Hysteria за передачу HTTP/3 в обе стороны |
+| Hysteria 2, Xray и upstream | IPv4 и IPv6, в том числе после перезапуска. Проверяется прирост счётчиков за передачу HTTP/3 в обе стороны. [Гонка UDP в Xray](../research/HYSTERIA_UDP_RACE.md) остаётся открытой |
 | WireGuard | HTTP/3 на UDP/443 по IPv4 и IPv6 внутри сетевого стека второго узла, в том числе после перезапуска и с фиксированным исходным портом |
 
 Во всех этих проверках локальный UDP-сокет передаёт пакеты QUIC
@@ -310,12 +310,12 @@ Clash/Mihomo. В JSON и YAML нужен непустой список. Подд
 проверяет запросы к локальному обработчику. Для HTTP/2 он не соединяется
 с указанными в CONNECT целями и не подтверждает доступ к внешнему IPv6.
 
-### Стенд Shadowsocks, Hysteria 2 upstream и WireGuard
+### Стенд Shadowsocks, Hysteria 2 и WireGuard
 
 В каталоге `tools/xray` на Linux выполнить
 
 ```sh
-go test -count=1 -run '^(TestShadowsocksProxyPayload|TestShadowsocksUDPPortReuse|TestUpstreamHysteriaTCPAndUDP|TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket)$' ./bridge
+go test -count=1 -run '^(TestShadowsocksProxyPayload|TestShadowsocksUDPPortReuse|Test(Upstream|Xray)HysteriaTCPAndUDP|TestWireGuardProxyCarriesTCPAndUDPThroughProtectedSocket)$' ./bridge
 go test -race -count=2 -timeout=140s -run '^TestWireGuardProxy' ./bridge
 ```
 
@@ -325,14 +325,18 @@ go test -race -count=2 -timeout=140s -run '^TestWireGuardProxy' ./bridge
   данные доступа и отказ защиты сокета. SS-2022 проверяется с одним ключом.
   В положительном сценарии стенд резервирует порты UDP до конца обменов.
   Причина и проверка освобождения описаны в [разборе повторного назначения порта](../research/UDP_DISPATCHER_RACE.md#повторное-назначение-udp-порта-на-стенде-shadowsocks).
-- У Hysteria 2 сервер считает запросы к обоим адресам DNS после аутентификации.
-  Две успешные сессии на каждом семействе адресов включают повторный запуск.
-  В каждой сессии для [трёх адресатов UDP](ROADMAP/UDP.md) проверяются
+- Оба клиента Hysteria 2 подключаются к локальному серверу core/v2.12.2.
+  Сервер считает запросы к обоим адресам DNS после аутентификации.
+  Две успешные сессии каждого клиента на IPv4 и на IPv6 включают
+  повторный запуск. После Stop проверяется закрытие внешнего сокета.
+  Только на стенде у Xray включён `useSystemCA` для доверия временному
+  сертификату процесса. При неверном имени или недоверенном сертификате
+  сервер не должен получать пароль. При замене последнего байта пароля
+  сервер должен зарегистрировать отказ. Отдельно проверяется отказ
+  защиты сокета. У клиента upstream для [трёх адресатов UDP](ROADMAP/UDP.md) проверяются
   граница сообщения, сохранение адресов и точный учёт полезных байтов.
   Отдельные тесты `TestHysteriaUDP*` проверяют смену длины заголовка
   при 63 и 64 байтах адреса, ошибку записи и недопустимые источники ответа.
-  При неверном пароле проверяется отказ на сервере. Недоверенный сертификат
-  должен прервать соединение до передачи пароля.
 - У WireGuard цели DNS слушают порт 53 только внутри пользовательского
   сетевого стека второго узла. Проверяются оба транспорта на обоих внутренних
   адресах. Внешний адрес узла остаётся IPv4 loopback.

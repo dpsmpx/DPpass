@@ -42,6 +42,10 @@ enum class EngineFeature {
 
     /** Мост может использовать библиотеку Hysteria 2 как исходящий транспорт (D-134). */
     HYSTERIA2_UPSTREAM,
+
+    /** Клиент Hysteria 2 умеет менять ALPN и отпечаток TLS соответственно. */
+    HYSTERIA2_CUSTOM_ALPN,
+    HYSTERIA2_TLS_FINGERPRINT,
 }
 
 /**

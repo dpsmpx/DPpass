@@ -211,7 +211,8 @@ func (s *transportSession) admit(conn net.Conn) (net.Conn, error) {
 	case *net.TCPConn:
 		owned = &transportTCP{c, lease}
 	case *xnet.PacketConnWrapper:
-		// XHTTP over HTTP/3 takes the PacketConn out of the wrapper.
+		// Hysteria 2 и XHTTP через HTTP/3 извлекают PacketConn из обёртки.
+		// У Hysteria 2 учитываем сам сокет, сохраняя тип потока InterConn.
 		if udp, ok := c.PacketConn.(*net.UDPConn); ok {
 			owned = &xnet.PacketConnWrapper{PacketConn: &transportUDP{udp, lease}, Dest: c.Dest}
 		}

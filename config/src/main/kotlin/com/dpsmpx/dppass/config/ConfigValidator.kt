@@ -274,8 +274,18 @@ object ConfigValidator {
                 }
             }
             is ProtocolSpec.Hysteria2 -> {
-                secretPresent(proto.password, "$path.protocol.password")
-                proto.obfsPassword?.let { secretPresent(it, "$path.protocol.obfs_password") }
+                // Пароль передаётся в Hysteria-Auth. Та же граница, что
+                // у httpguts.ValidHeaderFieldValue в обоих клиентах HTTP/3.
+                if (secretPresent(proto.password, "$path.protocol.password") &&
+                    proto.password.reveal().any { (it.code < 32 && it != '\t') || it.code == 127 }
+                ) {
+                    err(DiagCode.PASSWORD_FORMAT_INVALID, "пароль Hysteria 2 содержит недопустимый символ заголовка HTTP/3", "$path.protocol.password")
+                }
+                proto.obfsPassword?.let {
+                    if (secretPresent(it, "$path.protocol.obfs_password") && it.reveal().toByteArray(Charsets.UTF_8).size < 4) {
+                        err(DiagCode.PASSWORD_FORMAT_INVALID, "пароль obfs (Salamander) — не короче 4 байт", "$path.protocol.obfs_password")
+                    }
+                }
                 if (p.transport !is TransportSpec.Native) {
                     err(DiagCode.TRANSPORT_PROTOCOL_MISMATCH, "Hysteria2 работает поверх своего QUIC: transport должен быть native", "$path.transport")
                 }

@@ -69,7 +69,8 @@ object ShareLinkParser {
         "anytls", "naive+https", "naive+quic", "shadowtls", "hysteria",
     )
 
-    private val HYSTERIA2_PARAMS = setOf("sni", "obfs", "obfs-password", "insecure", "fm", "dppass_backend")
+    private val HYSTERIA2_DEFAULTS = setOf("alpn", "security")
+    private val HYSTERIA2_PARAMS = setOf("sni", "obfs", "obfs-password", "insecure", "fm", "dppass_backend") + HYSTERIA2_DEFAULTS
 
     private val VLESS_PARAMS = setOf(
         "type", "security", "sni", "fp", "pbk", "sid", "spx", "flow", "path", "host", "servicename", "mode", "alpn", "encryption",
@@ -243,16 +244,16 @@ object ShareLinkParser {
         } else {
             ProtocolSpec.Trojan(secret)
         }
-        // A panel may start explicitly naming the default gRPC stream. Preserve
-        // the existing URI identity, including the order/encoding of other keys.
-        val identity = if (grpcGun) {
-            val query = text.substringBefore('#').substringAfter('?').split('&')
-                .filterNot { percentDecode(it.substringBefore('='))?.lowercase() == "mode" }
-            text.substringBefore('?') + "?" + query.joinToString("&")
-        } else {
-            text
-        }
+        val identity = if (grpcGun) withoutDefaults(text, setOf("mode")) else text
         return Outcome.Success(profile(identity, parts, endpoint, idPrefix, protocol, transport, security))
+    }
+
+    // Явное значение по умолчанию не меняет ID. Сохраняем исходную
+    // запись остальных полей, включая порядок и процентное кодирование.
+    private fun withoutDefaults(text: String, keys: Set<String>): String {
+        val query = text.substringBefore('#').substringAfter('?').split('&')
+            .filterNot { percentDecode(it.substringBefore('='))?.lowercase() in keys }
+        return text.substringBefore('?') + if (query.isEmpty()) "" else "?" + query.joinToString("&")
     }
 
     private fun plainProxy(text: String, prefix: String, kind: PlainProxyKind): Outcome<ServerProfile> {
@@ -344,6 +345,8 @@ object ShareLinkParser {
         val q = parts.query
         val unknown = q.keys.filter { it !in HYSTERIA2_PARAMS }
         if (unknown.isNotEmpty()) return unsupported(unknown.sorted().joinToString())
+        if (q["alpn"] !in setOf(null, "h3")) return unsupported("alpn (только h3)")
+        if (q["security"] !in setOf(null, "tls")) return unsupported("security (только tls)")
         if (q["insecure"] in setOf("1", "true")) {
             return Outcome.failure(DiagCode.INSECURE_TLS_REJECTED, "ссылка отключает проверку сертификата — такой профиль не принимается")
         }
@@ -371,7 +374,8 @@ object ShareLinkParser {
         }
         val protocol = ProtocolSpec.Hysteria2(Secret(parts.user), salamander?.let(::Secret), fm?.congestion, fm?.quic, fm?.hop, backend)
         val security = SecuritySpec.Tls(domainParam(q["sni"]), emptyList(), null)
-        return Outcome.Success(profile(text, parts, endpoint, idPrefix, protocol, TransportSpec.Native, security), mask?.diagnostics.orEmpty())
+        val identity = if (q.keys.any { it in HYSTERIA2_DEFAULTS }) withoutDefaults(text, HYSTERIA2_DEFAULTS) else text
+        return Outcome.Success(profile(identity, parts, endpoint, idPrefix, protocol, TransportSpec.Native, security), mask?.diagnostics.orEmpty())
     }
 
     /**

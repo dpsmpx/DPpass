@@ -11,8 +11,10 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -23,7 +25,7 @@ import (
 	"github.com/xtls/xray-core/features/routing"
 )
 
-const hysteriaTestName, hysteriaTestAuth = "hysteria.example.test", "test-hysteria-auth"
+const hysteriaTestName, hysteriaTestAuth = "hysteria.example.test", "тест:synthetic+@/#%-1"
 
 // Count the requests at the authenticated peer, independently of client replies.
 type hysteriaTestAuthenticator struct {
@@ -57,10 +59,20 @@ func (a *hysteriaTestAuthenticator) Authenticate(_ net.Addr, auth string, _ uint
 }
 
 func TestUpstreamHysteriaTCPAndUDP(t *testing.T) {
+	testHysteriaTCPAndUDP(t, upstreamHysteriaProtocol)
+}
+
+func TestXrayHysteriaTCPAndUDP(t *testing.T) {
+	testHysteriaTCPAndUDP(t, "hysteria")
+}
+
+func testHysteriaTCPAndUDP(t *testing.T, protocol string) {
+	t.Helper()
 	if os.Getenv("DPPASS_TEST_HYSTERIA_CLIENT") != "" {
-		runHysteriaTestClient(t)
+		runHysteriaTestClient(t, protocol)
 		return
 	}
+	clientTest := "^" + t.Name() + "$"
 	certFile, keyFile := loopbackTLSCertificate(t, hysteriaTestName)
 	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
@@ -101,13 +113,13 @@ func TestUpstreamHysteriaTCPAndUDP(t *testing.T) {
 			t.Cleanup(func() { _ = server.Close(); <-done })
 			targets := loopbackEchoTargets(t, loopback)
 			for _, tc := range []struct{ mode, roots string }{
-				{"trusted", certFile}, {"wrong-auth", certFile}, {"untrusted", t.TempDir() + "/absent.pem"},
+				{"trusted", certFile}, {"wrong-auth", certFile}, {"wrong-name", certFile}, {"untrusted", t.TempDir() + "/absent.pem"},
 			} {
 				t.Run(tc.mode, func(t *testing.T) {
 					before := auth.refused.Load()
 					ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 					defer cancel()
-					cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestUpstreamHysteriaTCPAndUDP$", "-test.v")
+					cmd := exec.CommandContext(ctx, os.Args[0], "-test.run="+clientTest, "-test.v")
 					cmd.Env = append(os.Environ(),
 						"DPPASS_TEST_HYSTERIA_CLIENT="+tc.mode,
 						"DPPASS_TEST_HYSTERIA_DNS_TCP="+dnsTargets[0], "DPPASS_TEST_HYSTERIA_DNS_UDP="+dnsTargets[1],
@@ -171,7 +183,72 @@ func loopbackEchoTargets(t *testing.T, loopback string) [2]string {
 	return [2]string{tcp.Addr().String(), udp.LocalAddr().String()}
 }
 
-func runHysteriaTestClient(t *testing.T) {
+func hysteriaTestConfig(protocol, host, port, password, name string) string {
+	outbound := fmt.Sprintf(`{"tag":"proxy","protocol":%q,"settings":{
+		"address":%q,"port":%s,"auth":%q,"server_name":%q
+	}}`, upstreamHysteriaProtocol, host, port, password, name)
+	if protocol == "hysteria" {
+		// Только на стенде оба клиента берут корни из SSL_CERT_FILE.
+		// По умолчанию Xray 26.11.9 использует собственный набор корней.
+		outbound = fmt.Sprintf(`{"tag":"proxy","protocol":"hysteria",
+			"settings":{"version":2,"address":%q,"port":%s},
+			"streamSettings":{"network":"hysteria","security":"tls",
+				"hysteriaSettings":{"version":2,"auth":%q},"tlsSettings":{"serverName":%q,"useSystemCA":true}}
+		}`, host, port, password, name)
+	}
+	return fmt.Sprintf(`{
+		"log":{"loglevel":"none"},"stats":{},
+		"policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
+		"outbounds":[%s]
+	}`, outbound)
+}
+
+func TestHysteriaConfigValidation(t *testing.T) {
+	setup(t)
+	for _, protocol := range []string{"hysteria", upstreamHysteriaProtocol} {
+		config := hysteriaTestConfig(protocol, "127.0.0.1", "443", hysteriaTestAuth, hysteriaTestName)
+		if full, err := Validate([]byte(config)); !full || err != nil {
+			t.Fatalf("%s: %v", protocol, err)
+		}
+		reject := func(invalid string) {
+			t.Helper()
+			_, err := Validate([]byte(invalid))
+			if err == nil || kindOf(t, err) != KindConfig || strings.Contains(err.Error(), "synthetic") {
+				t.Fatalf("%s: ожидался отказ без вывода пароля", protocol)
+			}
+		}
+		for _, bad := range []string{"", `synthetic\u0000`, `synthetic\r`, `synthetic\n`, `synthetic\u007f`} {
+			reject(strings.Replace(config, hysteriaTestAuth, bad, 1))
+		}
+		if protocol == "hysteria" {
+			for _, bad := range []string{`"alpn":["h2"]`, `"alpn":["h3","h3"]`, `"fingerprint":"chrome"`} {
+				reject(strings.Replace(config, `"useSystemCA":true`, bad, 1))
+			}
+			reject(strings.Replace(config, `"security":"tls"`, `"security":"none"`, 1))
+		}
+	}
+}
+
+// После Stop номер дескриптора может получить другой сокет.
+func checkHysteriaSocketAfterStop(t *testing.T, protector *recorder) func() {
+	t.Helper()
+	if n := len(protector.fds); n != 1 {
+		t.Fatalf("ожидался один защищённый QUIC-сокет, получено %d", n)
+	}
+	fd := <-protector.fds
+	var socket syscall.Stat_t
+	if err := syscall.Fstat(fd, &socket); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		var after syscall.Stat_t
+		if syscall.Fstat(fd, &after) == nil && after.Dev == socket.Dev && after.Ino == socket.Ino {
+			t.Error("после Stop остаётся открытым внешний сокет Hysteria 2")
+		}
+	}
+}
+
+func runHysteriaTestClient(t *testing.T, protocol string) {
 	t.Helper()
 	setup(t)
 	host, port, err := net.SplitHostPort(os.Getenv("DPPASS_TEST_HYSTERIA_PEER"))
@@ -179,17 +256,13 @@ func runHysteriaTestClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	mode := os.Getenv("DPPASS_TEST_HYSTERIA_CLIENT")
-	password := hysteriaTestAuth
+	password, name := hysteriaTestAuth, hysteriaTestName
 	if mode == "wrong-auth" {
-		password = "wrong-test-password"
+		password = hysteriaTestAuth[:len(hysteriaTestAuth)-1] + "2"
+	} else if mode == "wrong-name" {
+		name = "other.example.test"
 	}
-	config := []byte(fmt.Sprintf(`{
-		"log":{"loglevel":"none"},"stats":{},
-		"policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
-		"outbounds":[{"tag":"proxy","protocol":%q,"settings":{
-			"address":%q,"port":%s,"auth":%q,"server_name":%q
-		}}]
-	}`, upstreamHysteriaProtocol, host, port, password, hysteriaTestName))
+	config := []byte(hysteriaTestConfig(protocol, host, port, password, name))
 	cases := []struct {
 		name        string
 		allow, echo bool
@@ -206,9 +279,13 @@ func runHysteriaTestClient(t *testing.T) {
 			if err := Start(config, NoTun, protector); err != nil {
 				t.Fatal(err)
 			}
+			var checkClosed func()
 			t.Cleanup(func() {
 				if err := Stop(); err != nil {
 					t.Error(err)
+				}
+				if checkClosed != nil {
+					checkClosed()
 				}
 			})
 			for _, endpoint := range []string{
@@ -224,7 +301,9 @@ func runHysteriaTestClient(t *testing.T) {
 			}
 			checkProxyDNS(t, []string{os.Getenv("DPPASS_TEST_HYSTERIA_DNS_TCP"), os.Getenv("DPPASS_TEST_HYSTERIA_DNS_UDP")}, tc.echo)
 			if tc.echo {
-				checkHysteriaUDPAssociation(t, host)
+				if protocol == upstreamHysteriaProtocol {
+					checkHysteriaUDPAssociation(t, host)
+				}
 				h3 := newH3PayloadTarget(t, net.ParseIP(host))
 				up, down, _ := Traffic()
 				h3.check(t, current.GetFeature(routing.DispatcherType()).(routing.Dispatcher), h3.destination())
@@ -233,8 +312,10 @@ func runHysteriaTestClient(t *testing.T) {
 					t.Fatalf("HTTP/3 payload missing from Hysteria counters: %d up, %d down", sent-up, received-down)
 				}
 			}
-			if len(protector.fds) == 0 || (tc.echo && len(protector.fds) != 1) {
-				t.Errorf("ожидался один защищённый QUIC-сокет на успешную сессию, получено %d", len(protector.fds))
+			if tc.echo {
+				checkClosed = checkHysteriaSocketAfterStop(t, protector)
+			} else if len(protector.fds) == 0 {
+				t.Fatal("защита сокета не запрошена")
 			}
 			if up, down, _ := Traffic(); tc.echo && (up <= 0 || down <= 0) {
 				t.Errorf("счётчики TCP/UDP: %d / %d", up, down)
@@ -281,21 +362,29 @@ func exchangeBridgeEchoSizes(target xnet.Destination, sizes []int) error {
 }
 
 func TestUpstreamHysteriaStopDuringHandshake(t *testing.T) {
+	testHysteriaStopDuringHandshake(t, upstreamHysteriaProtocol, false)
+}
+
+func TestXrayHysteriaStopDuringHandshake(t *testing.T) {
+	t.Run("plain", func(t *testing.T) { testHysteriaStopDuringHandshake(t, "hysteria", false) })
+	t.Run("salamander", func(t *testing.T) { testHysteriaStopDuringHandshake(t, "hysteria", true) })
+}
+
+func testHysteriaStopDuringHandshake(t *testing.T, protocol string, salamander bool) {
 	setup(t)
 	server, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	config := []byte(fmt.Sprintf(`{
-		"log":{"loglevel":"none"},"stats":{},
-		"policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
-		"outbounds":[{"tag":"proxy","protocol":%q,"settings":{
-			"address":"127.0.0.1","port":%d,"auth":%q,"server_name":%q
-		}}]
-	}`, upstreamHysteriaProtocol, server.LocalAddr().(*net.UDPAddr).Port, hysteriaTestAuth, hysteriaTestName))
+	port := fmt.Sprint(server.LocalAddr().(*net.UDPAddr).Port)
+	config := hysteriaTestConfig(protocol, "127.0.0.1", port, hysteriaTestAuth, hysteriaTestName)
+	if salamander {
+		config = strings.Replace(config, `"tlsSettings":`,
+			`"finalmask":{"udp":[{"type":"salamander","settings":{"password":"test"}}]},"tlsSettings":`, 1)
+	}
 	protector := &recorder{allow: true, fds: make(chan int, 8)}
-	if err := Start(config, NoTun, protector); err != nil {
+	if err := Start([]byte(config), NoTun, protector); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -313,6 +402,7 @@ func TestUpstreamHysteriaStopDuringHandshake(t *testing.T) {
 	if _, _, err := server.ReadFrom(make([]byte, 1500)); err != nil {
 		t.Fatalf("не началось рукопожатие QUIC: %v", err)
 	}
+	checkClosed := checkHysteriaSocketAfterStop(t, protector)
 	stop := make(chan error, 1)
 	go func() { stop <- Stop() }()
 	select {
@@ -323,4 +413,5 @@ func TestUpstreamHysteriaStopDuringHandshake(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("Stop ожидал ответа сервера Hysteria 2")
 	}
+	checkClosed()
 }

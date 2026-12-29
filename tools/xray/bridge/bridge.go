@@ -484,6 +484,11 @@ func checkConfigInput(config *conf.Config) error {
 		if err := checkStream(outbound.StreamSetting); err != nil {
 			return err
 		}
+		if outbound.Protocol == "hysteria" {
+			if err := checkHysteriaStream(outbound.StreamSetting); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

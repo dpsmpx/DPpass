@@ -21,7 +21,9 @@ import com.dpsmpx.dppass.routing.RouteAction
  * - [EngineFeature.APP_RULES_IN_ENGINE] — правило `process` сопоставляет
  *   процессы ОС хоста, а на Android ядро получает пакеты из TUN без
  *   владельца; приложения — уровень VpnService (`AppLowering`);
- * - [EngineFeature.NETWORK_CONDITION] — вида физической сети ядро не знает.
+ * - [EngineFeature.NETWORK_CONDITION] — вида физической сети ядро не знает,
+ * - [EngineFeature.HYSTERIA2_CUSTOM_ALPN] и [EngineFeature.HYSTERIA2_TLS_FINGERPRINT] —
+ *   у обоих клиентов Hysteria 2 только h3 без подмены отпечатка TLS.
  */
 object XrayBackend {
     const val ID: String = "xray"

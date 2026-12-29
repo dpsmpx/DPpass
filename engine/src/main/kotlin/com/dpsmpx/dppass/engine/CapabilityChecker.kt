@@ -3,6 +3,7 @@ package com.dpsmpx.dppass.engine
 import com.dpsmpx.dppass.config.ConfigIr
 import com.dpsmpx.dppass.config.Hysteria2Backend
 import com.dpsmpx.dppass.config.ProtocolSpec
+import com.dpsmpx.dppass.config.SecuritySpec
 import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.diagnostics.DiagCode
 import com.dpsmpx.dppass.diagnostics.Diagnostic
@@ -38,6 +39,15 @@ object CapabilityChecker {
         val hysteria = p.protocol as? ProtocolSpec.Hysteria2
         if (hysteria?.backend == Hysteria2Backend.UPSTREAM && EngineFeature.HYSTERIA2_UPSTREAM !in caps.features) {
             out += Diagnostic.error(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "$who не поддерживает клиент Hysteria 2 upstream", "$path.protocol.backend")
+        }
+        val tls = p.security as? SecuritySpec.Tls
+        if (hysteria != null && tls != null && p.protocol.kind in caps.protocols) {
+            if (tls.alpn.isNotEmpty() && tls.alpn != listOf("h3") && EngineFeature.HYSTERIA2_CUSTOM_ALPN !in caps.features) {
+                out += Diagnostic.error(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "$who для Hysteria 2 допускает только один h3", "$path.security.alpn")
+            }
+            if (tls.fingerprint != null && EngineFeature.HYSTERIA2_TLS_FINGERPRINT !in caps.features) {
+                out += Diagnostic.error(DiagCode.CAPABILITY_FEATURE_UNSUPPORTED, "$who не применяет отпечаток TLS у Hysteria 2", "$path.security.fingerprint")
+            }
         }
         return out
     }

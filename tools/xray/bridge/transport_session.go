@@ -46,7 +46,7 @@ func beginTransportSession(cfg *core.Config) error {
 		}
 		stream := sender.StreamSettings
 		switch stream.GetEffectiveProtocol() {
-		case "grpc", "splithttp", "websocket", "httpupgrade", managedHTTPS:
+		case "grpc", "splithttp", "websocket", "httpupgrade", "hysteria", managedHTTPS:
 		default:
 			continue
 		}
