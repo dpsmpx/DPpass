@@ -149,8 +149,8 @@ QUIC, без запасного HTTP/2 или TCP.
 
 | Путь на Linux | Охват U4 |
 |---|---|
-| Xray → Xray | VLESS, VMess AEAD и Trojan с TLS, Vision с TLS или REALITY, шесть методов Shadowsocks и SOCKS5 с UDP ASSOCIATE. Цели IPv4 и IPv6 доступны через переадресацию портов на сервере |
-| Vision с TLS и `vision_udp443` | HTTP/3 на логическом UDP/443 к IPv6 и UDP echo к IPv4. Обычный Vision по-прежнему должен отклонять UDP/443 в проверке echo |
+| Xray → Xray | VLESS без flow и Vision с TLS или REALITY, VMess AEAD и Trojan с TLS, шесть методов Shadowsocks и SOCKS5 с UDP ASSOCIATE. Цели IPv4 и IPv6 доступны через переадресацию портов на сервере |
+| Vision с TLS или REALITY и `vision_udp443` | HTTP/3 на логическом UDP/443 к IPv6 и UDP echo к IPv4. При обычном Vision цель эха не должна получить датаграмму |
 | Xray или отдельный V2Fly → сервер V2Fly | VMess AEAD/TCP/TLS по IPv4 и IPv6. Проверены защита сокета и допуск адреса HTTP/3 правилом TUN между двумя блокировками |
 | Hysteria 2, Xray и upstream | IPv4 и IPv6, в том числе после перезапуска. Проверяется прирост счётчиков за передачу HTTP/3 в обе стороны. [Гонка UDP в Xray](../research/HYSTERIA_UDP_RACE.md) остаётся открытой |
 | WireGuard | HTTP/3 на UDP/443 по IPv4 и IPv6 внутри сетевого стека второго узла, в том числе после перезапуска и с фиксированным исходным портом |
@@ -276,7 +276,7 @@ Stop проверяет их закрытие. [Владение соедине�
 В каталоге `tools/xray` на Linux выполнить
 
 ```sh
-go test -count=1 -run '^(TestVisionProxyPayload|TestVisionUDP443RequiresExplicitClientFlow|TestExternalProxyPayload|TestHTTPSProxyHTTP2|TestHTTPSConnectALPNBeforeStart|TestSocks4BridgeProtectedExchange)$' ./bridge
+go test -count=1 -run '^(TestVisionProxyPayload|TestVLESSRealityProxyPayload|TestVision(Reality)?UDP443RequiresExplicitClientFlow|TestExternalProxyPayload|TestHTTPSProxyHTTP2|TestHTTPSConnectALPNBeforeStart|TestSocks4BridgeProtectedExchange)$' ./bridge
 ```
 
 Эти тесты запускают локальные серверы без Android TUN. Серверный стенд
@@ -287,15 +287,17 @@ Xray проверяет доставку по счётчику каждой це
 
 | Профиль | Проверенная доставка | Проверенные отказы |
 |---|---|---|
-| VLESS Vision через TLS и REALITY | TCP и UDP к IPv4 и IPv6, DNS по обоим транспортам | Неверный UUID, неверный short ID у REALITY, отказ защиты сокета |
+| VLESS без flow с REALITY, Vision через TLS и REALITY | TCP, UDP, DNS по обоим транспортам и HTTP/3 к IPv4 и IPv6 | Неверный UUID, неверный ключ или short ID у REALITY, отказ защиты сокета |
 | SOCKS4 и SOCKS4a | TCP к IPv4, DNS по TCP. Для 4a отдельная проверка передачи домена прокси | UDP, IPv6, отказ защиты сокета |
 | SOCKS5 | TCP и UDP к IPv4 и IPv6, DNS по обоим транспортам | Неверный пароль, отказ защиты сокета |
 | HTTP CONNECT и HTTPS CONNECT по HTTP/1.1 | TCP к IPv4 и IPv6, DNS по TCP | UDP, неверный пароль, отказ защиты сокета, неверное имя сертификата HTTPS |
 | HTTPS CONNECT по HTTP/2 | Несколько TCP-потоков через один канал профиля, проверены версия HTTP, адреса целей IPv4/IPv6 в CONNECT и Basic-аутентификация | Неверное имя TLS, пароль, отказ защиты, отсутствие ALPN при выборе только h2, остановка до ответа прокси |
 
 Цель TLS для REALITY также локальная. Ключ создаётся на время теста.
-UDP/443 отдельно проверен для Vision с TLS. Для разрешения этого порта
-в профиле нужен `vision_udp443`.
+UDP/443 отдельно проверен для Vision с TLS и с REALITY. Для разрешения
+этого порта в профиле нужен `vision_udp443`. Сквозная проверка проведена
+на 26.11.9. На 26.12.22 проверены [рукопожатие, передача через транспорт
+и закрытие сокетов REALITY](../research/XRAY_LOCAL_WORKER.md#сокеты-vless-с-reality).
 
 Для SOCKS5, HTTP CONNECT и HTTPS CONNECT по HTTP/1.1 стенд проверяет
 также имя и пароль по 255 байт UTF-8 каждый. Пароль содержит символы

@@ -42,12 +42,10 @@ func listenTestTransport(ctx context.Context, dest xnet.Destination, settings *i
 	return core.Transports[settings.ProtocolName].Listen(ctx, dest.Address, dest.Port, settings, func(_ context.Context, c stat.Connection) { handle(c) })
 }
 
-func testCandidateRawTLS(t *testing.T, g *socketGuard) {
-	testRawTLSHandshakes(t, g.sockets, func(t *testing.T, config, address string) (rawTLSDial, func()) {
-		inst, stop := g.start(t, config, socketPolicy{"tcp", address, false})
-		h := inst.Outbound.GetHandler("proxy").(*outbound.Handler)
-		return h.Transport.Dial, stop
-	})
+func (g *socketGuard) startRaw(t *testing.T, config, address string) (rawTLSDial, func()) {
+	inst, stop := g.start(t, config, socketPolicy{"tcp", address, false})
+	h := inst.Outbound.GetHandler("proxy").(*outbound.Handler)
+	return h.Transport.Dial, stop
 }
 
 func testCandidateTransports(t *testing.T, g *socketGuard) {

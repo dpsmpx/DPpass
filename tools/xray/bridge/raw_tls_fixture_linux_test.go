@@ -23,6 +23,17 @@ import (
 )
 
 type rawTLSDial func(context.Context, xnet.Destination) (stat.Connection, error)
+type rawStart func(*testing.T, string, string) (rawTLSDial, func())
+
+func rawSocketOpen(t *testing.T, sockets chan syscall.RawConn) func() bool {
+	t.Helper()
+	if len(sockets) != 1 {
+		t.Fatalf("ожидался один сокет, открыто %d", len(sockets))
+	}
+	raw := <-sockets
+	sockets <- raw // остановка проверяет тот же сокет
+	return func() bool { return raw.Control(func(uintptr) {}) == nil }
+}
 
 // Сервер уже получил ClientHello и не продолжает рукопожатие до конца
 // проверки. Остановка должна сама разблокировать ожидающий Dial.
@@ -58,7 +69,7 @@ func stopDuringRawTLS(t *testing.T, dial rawTLSDial, dest xnet.Destination, hell
 
 // Проверяем именно транспорт из исходящего обработчика. Повторные попытки
 // самого протокола не должны скрыть состояние сокета в момент возврата Dial.
-func testRawTLSHandshakes(t *testing.T, sockets chan syscall.RawConn, start func(*testing.T, string, string) (rawTLSDial, func())) {
+func testRawTLSHandshakes(t *testing.T, sockets chan syscall.RawConn, start rawStart) {
 	const name = "raw.example.test"
 	cert, key := loopbackTLSCertificate(t, name)
 	pair, err := tls.LoadX509KeyPair(cert, key)
@@ -132,12 +143,7 @@ func testRawTLSHandshakes(t *testing.T, sockets chan syscall.RawConn, start func
 						ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 						defer cancel()
 						conn, err := dial(ctx, dest)
-						if len(sockets) != 1 {
-							t.Fatalf("ожидался один сокет, открыто %d", len(sockets))
-						}
-						raw := <-sockets
-						sockets <- raw // остановка проверяет тот же сокет
-						open := func() bool { return raw.Control(func(uintptr) {}) == nil }
+						open := rawSocketOpen(t, sockets)
 						if mode == "trusted" {
 							if err != nil || conn == nil || !open() {
 								t.Fatalf("нет соединения после успешного TLS: %v", err)

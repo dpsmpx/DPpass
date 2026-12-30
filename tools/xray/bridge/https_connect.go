@@ -40,7 +40,7 @@ var (
 const managedHTTPS = "dppass-https-connect"
 
 func dialHTTPSConnect(ctx context.Context, dest xnet.Destination, stream *internet.MemoryStreamConfig) (stat.Connection, error) {
-	conn, err := dialTrackedTLS(ctx, dest, stream)
+	conn, err := dialTrackedHandshake(ctx, dest, stream)
 	if err != nil {
 		return nil, err
 	}

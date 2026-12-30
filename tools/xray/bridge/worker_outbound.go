@@ -144,6 +144,17 @@ func (h *workerOutbound) tcpUp(ctx context.Context,s *workerproc.TCPStream,r buf
 	}
 }
 
+// После WriteMultiBuffer получатель владеет буфером. Сохраняем размер
+// заранее и в любом случае возвращаем ошибку отзыва без повтора записи.
+func (h *workerOutbound) writeDown(w buf.Writer, b *buf.Buffer) error {
+	n := int(b.Len())
+	err := w.WriteMultiBuffer(buf.MultiBuffer{b})
+	if err == nil || errors.Is(err, errServiceRevokedAfterWrite) {
+		workerCount(h.downlink, n)
+	}
+	return err
+}
+
 func (h *workerOutbound) tcpDown(ctx context.Context,s *workerproc.TCPStream,w buf.Writer)error {
 	data:=make([]byte,buf.Size)
 	defer clear(data)
@@ -152,8 +163,7 @@ func (h *workerOutbound) tcpDown(ctx context.Context,s *workerproc.TCPStream,w b
 		if n>0 {
 			b:=buf.New()
 			copy(b.Extend(int32(n)),data[:n])
-			if e:=w.WriteMultiBuffer(buf.MultiBuffer{b}); e!=nil { return e }
-			workerCount(h.downlink,n)
+			if e:=h.writeDown(w,b); e!=nil { return e }
 		}
 		if err!=nil {
 			if errors.Is(err,io.EOF) { return common.Close(w) }
@@ -193,7 +203,6 @@ func (h *workerOutbound) udpDown(ctx context.Context,s *workerproc.UDPAssociatio
 		clear(data)
 		source:=target
 		b.UDP=&source
-		if err:=w.WriteMultiBuffer(buf.MultiBuffer{b}); err!=nil { return err }
-		workerCount(h.downlink,n)
+		if err:=h.writeDown(w,b); err!=nil { return err }
 	}
 }

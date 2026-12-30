@@ -11,6 +11,7 @@ import (
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf/serial"
 	"github.com/xtls/xray-core/proxy/freedom"
+	vless "github.com/xtls/xray-core/proxy/vless/outbound"
 	"github.com/xtls/xray-core/transport/internet/reality"
 	"github.com/xtls/xray-core/transport/internet/tls"
 	"google.golang.org/protobuf/proto"
@@ -32,7 +33,10 @@ func rawTLSConfig(t *testing.T) *core.Config {
 // Проверяем границы преобразования после Build. Содержимое самой
 // маски не интерпретируется и не должно меняться в мосте.
 func TestRawTLSSelection(t *testing.T) {
-	for _, mode := range []string{"direct", "no-security", "reality", "tcp-mask", "udp-mask"} {
+	for _, mode := range []string{
+		"direct", "no-security", "vmess-reality", "tcp-mask", "udp-mask",
+		"vless-reality-tcp-mask", "vless-reality-udp-mask",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := rawTLSConfig(t)
 			handler := cfg.Outbound[0]
@@ -46,12 +50,17 @@ func TestRawTLSSelection(t *testing.T) {
 				handler.ProxySettings = xserial.ToTypedMessage(&freedom.Config{})
 			case "no-security":
 				stream.SecurityType, stream.SecuritySettings = "", nil
-			case "reality":
+			case "vmess-reality", "vless-reality-tcp-mask", "vless-reality-udp-mask":
 				r := xserial.ToTypedMessage(&reality.Config{})
 				stream.SecurityType, stream.SecuritySettings = r.Type, []*xserial.TypedMessage{r}
-			case "tcp-mask":
+				if mode != "vmess-reality" {
+					handler.ProxySettings = xserial.ToTypedMessage(&vless.Config{})
+				}
+			}
+			switch mode {
+			case "tcp-mask", "vless-reality-tcp-mask":
 				stream.Tcpmasks = []*xserial.TypedMessage{{Type: "test"}}
-			case "udp-mask":
+			case "udp-mask", "vless-reality-udp-mask":
 				stream.Udpmasks = []*xserial.TypedMessage{{Type: "test"}}
 			}
 			handler.SenderSettings = xserial.ToTypedMessage(raw)
@@ -90,7 +99,7 @@ func TestVMessTLSSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	stream := raw.(*proxyman.SenderConfig).StreamSettings
-	if stream.GetEffectiveProtocol() != managedRawTLS || activeTransport.Load() == nil ||
+	if stream.GetEffectiveProtocol() != managedRawHandshake || activeTransport.Load() == nil ||
 		!proto.Equal(before, handler.ProxySettings) || validConnectALPN(stream) {
 		t.Fatal("неверная привязка VMess к транспорту TLS")
 	}

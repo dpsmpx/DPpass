@@ -14,13 +14,14 @@ import (
 	vless "github.com/xtls/xray-core/proxy/vless/outbound"
 	vmess "github.com/xtls/xray-core/proxy/vmess/outbound"
 	"github.com/xtls/xray-core/transport/internet"
+	"github.com/xtls/xray-core/transport/internet/reality"
 	"github.com/xtls/xray-core/transport/internet/stat"
 	"github.com/xtls/xray-core/transport/internet/tls"
 )
 
 var transportSerial atomic.Uint64
 
-const managedRawTLS = "dppass-raw-tls"
+const managedRawHandshake = "dppass-raw-handshake"
 
 type streamDial = func(context.Context, xnet.Destination, *internet.MemoryStreamConfig) (stat.Connection, error)
 
@@ -31,6 +32,24 @@ func useStreamDialer(stream *internet.StreamConfig, name string) {
 		}
 	}
 	stream.ProtocolName = name
+}
+
+// Наблюдатель получает физический сокет до рукопожатия. Он не должен
+// подменять маски или менять тип соединения TLS/REALITY, нужный Vision.
+func trackRawHandshake(proxyType string, stream *internet.StreamConfig) bool {
+	if len(stream.Tcpmasks) != 0 || len(stream.Udpmasks) != 0 {
+		return false
+	}
+	switch stream.SecurityType {
+	case serial.GetMessageType(&reality.Config{}):
+		return proxyType == serial.GetMessageType(&vless.Config{})
+	case serial.GetMessageType(&tls.Config{}):
+		return proxyType == serial.GetMessageType(&vless.Config{}) ||
+			proxyType == serial.GetMessageType(&vmess.Config{}) ||
+			proxyType == serial.GetMessageType(&trojan.ClientConfig{})
+	default:
+		return false
+	}
 }
 
 // Work on the validated, private copy before constructing the core.
@@ -53,19 +72,10 @@ func beginTransportSession(cfg *core.Config) error {
 		stream := sender.StreamSettings
 		switch stream.GetEffectiveProtocol() {
 		case rawNetwork:
-			// Наблюдатель не должен заменять маски или менять REALITY.
-			// Возвращаем именно соединение TLS ядра, от него зависит Vision.
-			if stream.SecurityType != serial.GetMessageType(&tls.Config{}) ||
-				len(stream.Tcpmasks) != 0 || len(stream.Udpmasks) != 0 {
+			if !trackRawHandshake(out.ProxySettings.GetType(), stream) {
 				continue
 			}
-			switch out.ProxySettings.GetType() {
-			case serial.GetMessageType(&vmess.Config{}), serial.GetMessageType(&vless.Config{}),
-				serial.GetMessageType(&trojan.ClientConfig{}):
-				useStreamDialer(stream, managedRawTLS)
-			default:
-				continue
-			}
+			useStreamDialer(stream, managedRawHandshake)
 		case "grpc", xhttpNetwork, "websocket", "httpupgrade", "hysteria", managedHTTPS:
 		default:
 			continue

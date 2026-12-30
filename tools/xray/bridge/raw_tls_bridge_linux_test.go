@@ -19,6 +19,15 @@ import (
 )
 
 func TestRawTLSHandshakes(t *testing.T) {
+	runRawHandshakes(t, testRawTLSHandshakes)
+}
+
+func TestRawRealityHandshakes(t *testing.T) {
+	runRawHandshakes(t, testRawRealityHandshakes)
+}
+
+func runRawHandshakes(t *testing.T, run func(*testing.T, chan syscall.RawConn, rawStart)) {
+	t.Helper()
 	// Контроллер Xray нельзя снять или добавить после установки
 	// защиты. Наблюдаем дескрипторы только в дочернем процессе.
 	if os.Getenv("DPPASS_RAW_TLS_TEST") != "1" {
@@ -26,10 +35,10 @@ func TestRawTLSHandshakes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestRawTLSHandshakes$", "-test.v", "-test.timeout=45s")
+		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=60s")
 		cmd.Env = append(os.Environ(), "DPPASS_RAW_TLS_TEST=1")
 		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("проверка TLS: %v\n%s", err, out)
+			t.Fatalf("проверка рукопожатия: %v\n%s", err, out)
 		}
 		return
 	}
@@ -45,7 +54,7 @@ func TestRawTLSHandshakes(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	testRawTLSHandshakes(t, sockets, func(t *testing.T, config, _ string) (rawTLSDial, func()) {
+	run(t, sockets, func(t *testing.T, config, _ string) (rawTLSDial, func()) {
 		if err := Start([]byte(config), NoTun, nil); err != nil {
 			t.Fatal(err)
 		}

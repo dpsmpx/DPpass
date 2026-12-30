@@ -42,9 +42,21 @@ type packetUpPeer struct {
 func newTransportPeer(t *testing.T, fields, alpn string) *packetUpPeer {
 	t.Helper()
 	cert, key := loopbackTLSCertificate(t, "payload.example.test")
+	dest := xnet.TCPDestination(xnet.LocalHostIP, xnet.Port(dualPayloadPort(t)))
+	p := newTransportEcho(t, dest, fmt.Sprintf(`{%s,"security":"tls","tlsSettings":{"alpn":[%q],
+        "certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}`, fields, alpn, cert, key))
+	p.config = []byte(fmt.Sprintf(`{"log":{"loglevel":"none"},"stats":{},
+        "policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
+        "outbounds":[{"tag":"proxy","protocol":"trojan","settings":{"address":"127.0.0.1","port":%d,"password":"test"},
+        "streamSettings":{%s,"security":"tls","tlsSettings":{"alpn":[%q],"serverName":"payload.example.test",
+        "certificates":[{"usage":"verify","certificateFile":%q}]}}}]}`, p.dest.Port, fields, alpn, cert))
+	return p
+}
+
+func newTransportEcho(t *testing.T, dest xnet.Destination, stream string) *packetUpPeer {
+	t.Helper()
 	var server conf.StreamConfig
-	if err := json.Unmarshal([]byte(fmt.Sprintf(`{%s,"security":"tls","tlsSettings":{"alpn":[%q],
-        "certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}`, fields, alpn, cert, key)), &server); err != nil {
+	if err := json.Unmarshal([]byte(stream), &server); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := server.Build()
@@ -55,7 +67,7 @@ func newTransportPeer(t *testing.T, fields, alpn string) *packetUpPeer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &packetUpPeer{dest: xnet.TCPDestination(xnet.LocalHostIP, xnet.Port(dualPayloadPort(t)))}
+	p := &packetUpPeer{dest: dest}
 	listener, err := listenTestTransport(t.Context(), p.dest, memory, func(c stat.Connection) {
 		go func() {
 			defer c.Close()
@@ -78,11 +90,6 @@ func newTransportPeer(t *testing.T, fields, alpn string) *packetUpPeer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	p.config = []byte(fmt.Sprintf(`{"log":{"loglevel":"none"},"stats":{},
-        "policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
-        "outbounds":[{"tag":"proxy","protocol":"trojan","settings":{"address":"127.0.0.1","port":%d,"password":"test"},
-        "streamSettings":{%s,"security":"tls","tlsSettings":{"alpn":[%q],"serverName":"payload.example.test",
-        "certificates":[{"usage":"verify","certificateFile":%q}]}}}]}`, p.dest.Port, fields, alpn, cert))
 	return p
 }
 
@@ -104,9 +111,14 @@ func (p *packetUpCounter) Protect(int) bool {
 
 func (p *packetUpPeer) echo(t *testing.T, c net.Conn, marker byte) {
 	t.Helper()
+	p.echoWithin(t, c, marker, 4*time.Second)
+}
+
+func (p *packetUpPeer) echoWithin(t *testing.T, c net.Conn, marker byte, timeout time.Duration) {
+	t.Helper()
 	expected := bytes.Repeat([]byte{marker}, 512)
 	before := p.received.Load()
-	cancel := time.AfterFunc(4*time.Second, func() { _ = c.Close() })
+	cancel := time.AfterFunc(timeout, func() { _ = c.Close() })
 	defer cancel.Stop()
 	if n, err := c.Write(expected); n != len(expected) || err != nil {
 		t.Fatalf("запись %d: %v", n, err)

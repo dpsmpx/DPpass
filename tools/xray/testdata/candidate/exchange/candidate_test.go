@@ -98,7 +98,8 @@ func TestCandidateOutbounds(t *testing.T) {
 	installCandidateGuard(t, guard)
 	t.Run("Hysteria", func(t *testing.T) { testHysteriaClients(t, guard) })
 	t.Run("transport", func(t *testing.T) { testCandidateTransports(t, guard) })
-	t.Run("raw-TLS", func(t *testing.T) { testCandidateRawTLS(t, guard) })
+	t.Run("raw-TLS", func(t *testing.T) { testRawTLSHandshakes(t, guard.sockets, guard.startRaw) })
+	t.Run("raw-REALITY", func(t *testing.T) { testRawRealityHandshakes(t, guard.sockets, guard.startRaw) })
 	t.Run("HTTPS", func(t *testing.T) { testCandidateHTTPS(t, guard) })
 	for _, tc := range []struct {
 		name      string

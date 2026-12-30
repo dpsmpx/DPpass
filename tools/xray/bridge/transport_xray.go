@@ -29,15 +29,15 @@ func init() {
 	common.Must(internet.RegisterTransportDialer(managedGRPC, guardStreamDial(guardGRPCStream(grpc.Dial))))
 	common.Must(internet.RegisterProtocolConfigCreator(managedHTTPS, func() interface{} { return &tcp.Config{} }))
 	common.Must(internet.RegisterTransportDialer(managedHTTPS, dialHTTPSConnect))
-	common.Must(internet.RegisterProtocolConfigCreator(managedRawTLS, func() interface{} { return &tcp.Config{} }))
-	common.Must(internet.RegisterTransportDialer(managedRawTLS, dialTrackedTLS))
+	common.Must(internet.RegisterProtocolConfigCreator(managedRawHandshake, func() interface{} { return &tcp.Config{} }))
+	common.Must(internet.RegisterTransportDialer(managedRawHandshake, dialTrackedHandshake))
 }
 
-// При ошибке рукопожатия tcp.Dial возвращает только ошибку. Сохраняем
-// сокет до завершения TLS, чтобы сразу закрыть его и при таком исходе.
+// При отказе TLS или REALITY tcp.Dial возвращает только ошибку. Сохраняем
+// сокет до завершения рукопожатия, чтобы сразу закрыть его при отказе.
 // Временная копия настроек нужна отдельно для каждого вызова. Списки
 // масок пусты, создание самого сокета остаётся за DialSystem Xray.
-func dialTrackedTLS(ctx context.Context, dest xnet.Destination, stream *internet.MemoryStreamConfig) (stat.Connection, error) {
+func dialTrackedHandshake(ctx context.Context, dest xnet.Destination, stream *internet.MemoryStreamConfig) (stat.Connection, error) {
 	local := *stream
 	var pending net.Conn
 	capture := func(ctx context.Context, target xnet.Destination) (net.Conn, error) {

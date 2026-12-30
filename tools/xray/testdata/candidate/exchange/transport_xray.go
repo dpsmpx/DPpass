@@ -31,7 +31,7 @@ func init() {
 	registerTransport(managedGRPC, "grpc", sessionDialer("grpc"))
 	registerTransport(managedXHTTP, xhttpNetwork, sessionDialer(xhttpNetwork))
 	registerTransport(managedHTTPS, rawNetwork, internet.DialerFromFunc(dialHTTPSConnect))
-	registerTransport(managedRawTLS, rawNetwork, internet.DialerFromFunc(dialTrackedTLS))
+	registerTransport(managedRawHandshake, rawNetwork, internet.DialerFromFunc(dialTrackedHandshake))
 	registerOutbound(func() proto.Message { return new(serial.TypedMessage) },
 		func(parent *outbound.Handler, p proxyPolicy, message proto.Message) (proxy.Outbound, error) {
 			msg := message.(*serial.TypedMessage)
@@ -107,7 +107,7 @@ func (transportLifetime) Start() error { return nil }
 func (transportLifetime) Close() error { return retireTransportSession() }
 
 // В новой версии DialTCP сам вызывает DialSystem. Локальный наблюдатель
-// сохраняет сокет до завершения TLS и передаёт его без изменений.
+// сохраняет сокет до завершения TLS или REALITY и передаёт его без изменений.
 type connectSocket struct{ conn net.Conn }
 
 func (s *connectSocket) WrapConnClient(_ context.Context, c net.Conn, _ *xnet.Destination, _ *internet.MaskDialer) (net.Conn, error) {
@@ -119,7 +119,7 @@ func (*connectSocket) WrapConnServer(context.Context, net.Conn) (net.Conn, error
 	return nil, errHTTPSConfig
 }
 
-func dialTrackedTLS(ctx context.Context, dest xnet.Destination, stream *internet.MemoryStreamConfig) (stat.Connection, error) {
+func dialTrackedHandshake(ctx context.Context, dest xnet.Destination, stream *internet.MemoryStreamConfig) (stat.Connection, error) {
 	if stream.HasMasks() {
 		return nil, errHTTPSConfig
 	}

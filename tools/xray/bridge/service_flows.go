@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -197,6 +198,10 @@ type serviceFlowWriter struct {
 	flow *serviceFlow
 }
 
+// Получатель успел принять весь буфер. Отзыв остаётся ошибкой допуска
+// для вызывающего кода, но уже переданные байты нужно учесть.
+var errServiceRevokedAfterWrite = fmt.Errorf("%w (буфер уже передан)", errServiceAdmission)
+
 func (w *serviceFlowWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
 	original := len(mb)
 	mb = w.flow.filterTunUDP(mb)
@@ -207,7 +212,12 @@ func (w *serviceFlowWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
 	if original > 0 && len(mb) == 0 { return nil }
 	err := w.Writer.WriteMultiBuffer(mb)
 	if err != nil { w.flow.writeEnded() }
-	if w.flow.revoked.Load() { return errServiceAdmission }
+	if w.flow.revoked.Load() {
+		if err == nil && original > 0 && len(mb) == original {
+			return errServiceRevokedAfterWrite
+		}
+		return errServiceAdmission
+	}
 	return err
 }
 

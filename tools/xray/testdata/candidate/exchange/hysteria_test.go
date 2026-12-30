@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	hy "github.com/apernet/hysteria/core/v2/server"
@@ -188,10 +189,66 @@ func testCandidateHysteria(t *testing.T, protocol, host string, guard *socketGua
 
 func assertTraffic(t *testing.T, instance *core.Instance, label string, up, down int64, sent, received int, exact bool) {
 	t.Helper()
-	u, d := candidateTraffic(t, instance)
-	u, d = u-up, d-down
-	if u < int64(sent) || d < int64(received) || exact && (u != int64(sent) || d != int64(received)) {
+	start := time.Now()
+	u, d, ok := waitCandidateTraffic(int64(sent), int64(received), exact, func() (int64, int64) {
+		u, d := candidateTraffic(t, instance)
+		return u - up, d - down
+	})
+	if !ok {
 		t.Errorf("%s: счётчики proxy %d/%d, полезные байты %d/%d, точное совпадение %t", label, u, d, sent, received, exact)
+	} else if elapsed := time.Since(start); elapsed >= time.Millisecond {
+		t.Logf("%s: счётчики proxy достигли %d/%d за %v", label, u, d, elapsed)
+	}
+}
+
+// CounterConnection прибавляет байты после возврата Write. На loopback
+// ответ уже может быть прочитан. Новых пакетов во время ожидания не шлём.
+func waitCandidateTraffic(sent, received int64, exact bool, read func() (int64, int64)) (int64, int64, bool) {
+	deadline := time.Now().Add(time.Second)
+	var prevUp, prevDown int64
+	for {
+		u, d := read()
+		if u < prevUp || d < prevDown || exact && (u > sent || d > received) {
+			return u, d, false
+		}
+		if u >= sent && d >= received {
+			return u, d, true
+		}
+		if !time.Now().Before(deadline) {
+			return u, d, false
+		}
+		prevUp, prevDown = u, d
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestCandidateTrafficSampling(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		first, next [2]int64
+		exact, ok   bool
+		wait        time.Duration
+	}{
+		{"delayed-write", [2]int64{1866, 4448}, [2]int64{3914, 4448}, false, true, time.Millisecond},
+		{"delayed-downlink", [2]int64{3792, 1744}, [2]int64{3792, 3792}, true, true, time.Millisecond},
+		{"overcount", [2]int64{3793, 1744}, [2]int64{3792, 3792}, true, false, 0},
+		{"reset", [2]int64{1744, 3792}, [2]int64{3792, 0}, false, false, time.Millisecond},
+		{"missing-byte", [2]int64{3791, 3792}, [2]int64{3791, 3792}, false, false, time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				sample := tc.first
+				_, _, ok := waitCandidateTraffic(3792, 3792, tc.exact, func() (int64, int64) {
+					current := sample
+					sample = tc.next
+					return current[0], current[1]
+				})
+				if ok != tc.ok || time.Since(start) != tc.wait {
+					t.Fatalf("результат %t, прошло %v", ok, time.Since(start))
+				}
+			})
+		})
 	}
 }
 

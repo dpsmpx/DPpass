@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,17 @@ import (
 )
 
 func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
+	testVisionUDP443(t, tlsTestSecurity(t), 3*time.Second)
+}
+
+func TestVisionRealityUDP443RequiresExplicitClientFlow(t *testing.T) {
+	// Сервер REALITY может ждать 5 с, пока завершится первая проба
+	// локальной цели. Сначала требуем ответ на одну дейтаграмму,
+	// затем начинаем QUIC с его обычным лимитом рукопожатия.
+	testVisionUDP443(t, realityTestSecurity(t), 8*time.Second)
+}
+
+func testVisionUDP443(t *testing.T, security vlessTestSecurity, echoTimeout time.Duration) {
 	setup(t)
 	armSockets(nil)
 	t.Cleanup(disarmSockets)
@@ -25,6 +37,7 @@ func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = echo.Close() })
+	var deliveries atomic.Int32
 	go func() {
 		var buf [1500]byte
 		for {
@@ -32,14 +45,13 @@ func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
 			if err != nil {
 				return
 			}
+			deliveries.Add(1)
 			_, _ = echo.WriteTo(buf[:n], from)
 		}
 	}()
 
 	// IPv4 uses the echo target. IPv6 uses HTTP/3, also on logical UDP/443.
 	h3 := newH3PayloadTarget(t, net.IPv6loopback)
-	const name = "vision.example.test"
-	cert, key := loopbackTLSCertificate(t, name)
 	const id = "00000000-0000-4000-8000-000000000011"
 	portListener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -51,12 +63,12 @@ func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
 		"log":{"loglevel":"none"},
 		"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"vless",
 			"settings":{"decryption":"none","clients":[{"id":%q,"flow":"xtls-rprx-vision"}]},
-			"streamSettings":{"network":"raw","security":"tls","tlsSettings":{"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}}],
+			"streamSettings":{"network":"raw",%s}}],
 		"routing":{"rules":[{"type":"field","ip":["::1/128"],"port":443,"outboundTag":"h3"}]},
 		"outbounds":[
 			{"protocol":"freedom","settings":{"redirect":%q,"finalRules":[{"action":"allow","ip":["127.0.0.1/32"]}]}},
 			{"tag":"h3","protocol":"freedom","settings":{"redirect":%q,"finalRules":[{"action":"allow","ip":["::1/128"]}]}}]
-	}`, port, id, cert, key, echo.LocalAddr().String(), h3.addr.String()))
+	}`, port, id, security.server, echo.LocalAddr().String(), h3.addr.String()))
 	for _, tc := range []struct {
 		flow string
 		want bool
@@ -70,8 +82,8 @@ func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
 				"policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
 				"outbounds":[{"tag":"proxy","protocol":"vless",
 					"settings":{"address":"127.0.0.1","port":%d,"id":%q,"encryption":"none","flow":%q},
-					"streamSettings":{"network":"raw","security":"tls","tlsSettings":{"serverName":%q,"certificates":[{"usage":"verify","certificateFile":%q}]}}}]
-			}`, port, id, tc.flow, name, cert)
+					"streamSettings":{"network":"raw",%s}}]
+			}`, port, id, tc.flow, security.client)
 			if err := Start([]byte(config), NoTun, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -84,11 +96,8 @@ func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
 				t.Fatal("Vision не получил транспорт сеанса")
 			}
 			client := current
-			if tc.want {
-				d := client.GetFeature(routing.DispatcherType()).(routing.Dispatcher)
-				h3.check(t, d, xnet.UDPDestination(xnet.ParseAddress("::1"), 443))
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			start := time.Now()
+			ctx, cancel := context.WithTimeout(t.Context(), echoTimeout)
 			defer cancel()
 			c, err := core.Dial(ctx, client, xnet.UDPDestination(xnet.LocalHostIP, 443))
 			if err != nil {
@@ -105,12 +114,22 @@ func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
 			if err == nil {
 				n, err = c.Read(got)
 			}
-			if tc.want && (err != nil || !bytes.Equal(payload, got[:n])) {
-				t.Fatalf("expected UDP/443 echo, got %d bytes: %v", n, err)
+			if ctx.Err() != nil {
+				t.Fatalf("нет результата UDP/443 до истечения срока: %v", ctx.Err())
 			}
-			if !tc.want && (err == nil || n != 0) {
-				t.Fatalf("ordinary Vision passed UDP/443, got %d bytes: %v", n, err)
+			closeConn()
+			if !tc.want {
+				if err == nil || n != 0 || deliveries.Load() != 0 {
+					t.Fatalf("обычный Vision пропустил UDP/443, получено %d байт: %v", n, err)
+				}
+				return
 			}
+			if err != nil || !bytes.Equal(payload, got[:n]) || deliveries.Load() != 1 {
+				t.Fatalf("ожидалось одно эхо UDP/443, получено %d байт, доставок %d: %v", n, deliveries.Load(), err)
+			}
+			t.Logf("эхо UDP/443 за %v", time.Since(start))
+			d := client.GetFeature(routing.DispatcherType()).(routing.Dispatcher)
+			h3.check(t, d, xnet.UDPDestination(xnet.ParseAddress("::1"), 443))
 		})
 	}
 }

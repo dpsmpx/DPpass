@@ -3,75 +3,63 @@
 package bridge
 
 import (
-	"crypto/ecdh"
-	"crypto/rand"
-	"crypto/tls"
-	"encoding/base64"
 	"fmt"
-	"io"
-	"log"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 )
 
-// REALITY's TLS target is local too. No public host, account or long-lived key.
+func tlsTestSecurity(t *testing.T) vlessTestSecurity {
+	t.Helper()
+	const name = "vision.example.test"
+	cert, key := loopbackTLSCertificate(t, name)
+	return vlessTestSecurity{
+		server: fmt.Sprintf(`"security":"tls","tlsSettings":{"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}`, cert, key),
+		client: fmt.Sprintf(`"security":"tls","tlsSettings":{"serverName":%q,"certificates":[{"usage":"verify","certificateFile":%q}]}`, name, cert),
+	}
+}
+
 func TestVisionProxyPayload(t *testing.T) {
+	t.Run("tls", func(t *testing.T) { testVLESSProxyPayload(t, "xtls-rprx-vision", tlsTestSecurity(t)) })
+	t.Run("reality", func(t *testing.T) { testVLESSProxyPayload(t, "xtls-rprx-vision", realityTestSecurity(t)) })
+}
+
+func TestVLESSRealityProxyPayload(t *testing.T) {
+	testVLESSProxyPayload(t, "", realityTestSecurity(t))
+}
+
+func testVLESSProxyPayload(t *testing.T, flow string, security vlessTestSecurity) {
 	setup(t)
 	armSockets(nil)
 	t.Cleanup(disarmSockets)
-	const name = "vision.example.test"
 	const id = "00000000-0000-4000-8000-000000000022"
-	cert, key := loopbackTLSCertificate(t, name)
-	pair, err := tls.LoadX509KeyPair(cert, key)
-	if err != nil {
-		t.Fatal(err)
+	// При первом обращении REALITY может ждать пять секунд, пока
+	// завершится собственная проба локального сервера TLS.
+	port, check := startPayloadServerFor(t, fmt.Sprintf(`"protocol":"vless",
+		"settings":{"decryption":"none","clients":[{"id":%q,"flow":%q}]},
+		"streamSettings":{"network":"raw",%s}`, id, flow, security.server), dualStackTCPUDP, 8*time.Second)
+	type testCase struct {
+		label, uuid, client string
+		protect, ok         bool
 	}
-	target := httptest.NewUnstartedServer(http.NotFoundHandler())
-	target.Config.ErrorLog = log.New(io.Discard, "", 0)
-	target.EnableHTTP2 = true
-	target.TLS = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13}
-	target.StartTLS()
-	t.Cleanup(target.Close)
-	secret, err := ecdh.X25519().GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
+	cases := []testCase{
+		{"valid", id, security.client, true, true},
+		{"protection-refused", id, security.client, false, false},
+		{"wrong-uuid", "00000000-0000-4000-8000-000000000033", security.client, true, false},
 	}
-	public := base64.RawURLEncoding.EncodeToString(secret.PublicKey().Bytes())
-	const shortID = "0123456789abcdef"
-	for _, security := range []string{"tls", "reality"} {
-		t.Run(security, func(t *testing.T) {
-			server := fmt.Sprintf(`"security":"tls","tlsSettings":{"certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}`, cert, key)
-			if security == "reality" {
-				server = fmt.Sprintf(`"security":"reality","realitySettings":{"target":%q,"serverNames":[%q],"privateKey":%q,"shortIds":[%q]}`, target.Listener.Addr().String(), name, base64.RawURLEncoding.EncodeToString(secret.Bytes()), shortID)
-			}
-			// REALITY may wait five seconds for its initial TLS target probe.
-			port, check := startPayloadServerFor(t, fmt.Sprintf(`"protocol":"vless",
-            "settings":{"decryption":"none","clients":[{"id":%q,"flow":"xtls-rprx-vision"}]},
-            "streamSettings":{"network":"raw",%s}`, id, server), dualStackTCPUDP, 8*time.Second)
-			for _, tc := range []struct {
-				label, uuid, sid string
-				protect, ok      bool
-			}{
-				{"valid", id, shortID, true, true},
-				{"protection-refused", id, shortID, false, false},
-				{"wrong-uuid", "00000000-0000-4000-8000-000000000033", shortID, true, false},
-				{"wrong-short-id", id, "0123456789abcdee", true, false},
-			} {
-				if security != "reality" && tc.sid != shortID {
-					continue
-				}
-				t.Run(tc.label, func(t *testing.T) {
-					client := fmt.Sprintf(`"security":"tls","tlsSettings":{"serverName":%q,"certificates":[{"usage":"verify","certificateFile":%q}]}`, name, cert)
-					if security == "reality" {
-						client = fmt.Sprintf(`"security":"reality","realitySettings":{"serverName":%q,"password":%q,"shortId":%q,"fingerprint":"chrome"}`, name, public, tc.sid)
-					}
-					check(t, []byte(fmt.Sprintf(`{"log":{"loglevel":"none"},"stats":{},
-                "policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
-                "outbounds":[{"tag":"proxy","protocol":"vless","settings":{"address":"127.0.0.1","port":%d,"id":%q,"encryption":"none","flow":"xtls-rprx-vision"},
-                "streamSettings":{"network":"raw",%s}}]}`, port, tc.uuid, client)), tc.protect, tc.ok)
-				})
+	if security.wrongKey != "" {
+		cases = append(cases,
+			testCase{"wrong-short-id", id, security.wrongID, true, false},
+			testCase{"wrong-key", id, security.wrongKey, true, false},
+		)
+	}
+	for _, tc := range cases {
+		t.Run(tc.label, func(t *testing.T) {
+			check(t, []byte(fmt.Sprintf(`{"log":{"loglevel":"none"},"stats":{},
+				"policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
+				"outbounds":[{"tag":"proxy","protocol":"vless","settings":{"address":"127.0.0.1","port":%d,"id":%q,"encryption":"none","flow":%q},
+				"streamSettings":{"network":"raw",%s}}]}`, port, tc.uuid, flow, tc.client)), tc.protect, tc.ok)
+			if activeTransport.Load() == nil {
+				t.Fatal("VLESS не получил транспорт сеанса")
 			}
 		})
 	}
