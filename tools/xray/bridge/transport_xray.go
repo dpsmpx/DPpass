@@ -29,8 +29,8 @@ func init() {
 	common.Must(internet.RegisterTransportDialer(managedGRPC, guardStreamDial(guardGRPCStream(grpc.Dial))))
 	common.Must(internet.RegisterProtocolConfigCreator(managedHTTPS, func() interface{} { return &tcp.Config{} }))
 	common.Must(internet.RegisterTransportDialer(managedHTTPS, dialHTTPSConnect))
-	common.Must(internet.RegisterProtocolConfigCreator(managedVMessTLS, func() interface{} { return &tcp.Config{} }))
-	common.Must(internet.RegisterTransportDialer(managedVMessTLS, dialTrackedTLS))
+	common.Must(internet.RegisterProtocolConfigCreator(managedRawTLS, func() interface{} { return &tcp.Config{} }))
+	common.Must(internet.RegisterTransportDialer(managedRawTLS, dialTrackedTLS))
 }
 
 // При ошибке рукопожатия tcp.Dial возвращает только ошибку. Сохраняем

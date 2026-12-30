@@ -31,7 +31,7 @@ func init() {
 	registerTransport(managedGRPC, "grpc", sessionDialer("grpc"))
 	registerTransport(managedXHTTP, xhttpNetwork, sessionDialer(xhttpNetwork))
 	registerTransport(managedHTTPS, rawNetwork, internet.DialerFromFunc(dialHTTPSConnect))
-	registerTransport(managedVMessTLS, rawNetwork, internet.DialerFromFunc(dialTrackedTLS))
+	registerTransport(managedRawTLS, rawNetwork, internet.DialerFromFunc(dialTrackedTLS))
 	registerOutbound(func() proto.Message { return new(serial.TypedMessage) },
 		func(parent *outbound.Handler, p proxyPolicy, message proto.Message) (proxy.Outbound, error) {
 			msg := message.(*serial.TypedMessage)

@@ -10,6 +10,8 @@ import (
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/proxy/trojan"
+	vless "github.com/xtls/xray-core/proxy/vless/outbound"
 	vmess "github.com/xtls/xray-core/proxy/vmess/outbound"
 	"github.com/xtls/xray-core/transport/internet"
 	"github.com/xtls/xray-core/transport/internet/stat"
@@ -18,7 +20,7 @@ import (
 
 var transportSerial atomic.Uint64
 
-const managedVMessTLS = "dppass-vmess-tls"
+const managedRawTLS = "dppass-raw-tls"
 
 type streamDial = func(context.Context, xnet.Destination, *internet.MemoryStreamConfig) (stat.Connection, error)
 
@@ -51,14 +53,19 @@ func beginTransportSession(cfg *core.Config) error {
 		stream := sender.StreamSettings
 		switch stream.GetEffectiveProtocol() {
 		case rawNetwork:
-			// Только штатный VMess поверх TCP с TLS. Внутренний
-			// наблюдатель не должен заменить маски другого транспорта.
-			if out.ProxySettings.GetType() != serial.GetMessageType(&vmess.Config{}) ||
-				stream.SecurityType != serial.GetMessageType(&tls.Config{}) ||
+			// Наблюдатель не должен заменять маски или менять REALITY.
+			// Возвращаем именно соединение TLS ядра, от него зависит Vision.
+			if stream.SecurityType != serial.GetMessageType(&tls.Config{}) ||
 				len(stream.Tcpmasks) != 0 || len(stream.Udpmasks) != 0 {
 				continue
 			}
-			useStreamDialer(stream, managedVMessTLS)
+			switch out.ProxySettings.GetType() {
+			case serial.GetMessageType(&vmess.Config{}), serial.GetMessageType(&vless.Config{}),
+				serial.GetMessageType(&trojan.ClientConfig{}):
+				useStreamDialer(stream, managedRawTLS)
+			default:
+				continue
+			}
 		case "grpc", xhttpNetwork, "websocket", "httpupgrade", "hysteria", managedHTTPS:
 		default:
 			continue

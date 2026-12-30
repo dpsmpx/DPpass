@@ -95,7 +95,7 @@ def run(work, repeat, retention, v2fly):
             shutil.copyfile(source, workerproc / source.name)
     for name in ("config_input.go", "failure.go", "service_candidate.go",
                  "worker_udp.go", "worker_outbound.go", "worker_config_linux.go", "worker_companion_linux.go",
-                 "worker_binding_linux_test.go", "vmess_tls_linux_test.go",
+                 "worker_binding_linux_test.go", "vmess_tls_linux_test.go", "raw_tls_fixture_linux_test.go",
                  "transport_session.go", "transport_session_linux.go", "transport_session_linux_test.go",
                  "transport_peer_linux_test.go", "https_connect_fixture_test.go",
                  "grpc_stream.go", "https_connect.go", "protect.go", "protector.go",
@@ -132,7 +132,7 @@ def run(work, repeat, retention, v2fly):
     go("test", "-mod=readonly", "-trimpath", "-race", "-vet=all", "-c", "-o", test, "./exchange")
     listed = subprocess.check_output([test, "-test.list=."], cwd=work, env=env, text=True)
     required = {"TestCandidateOutbounds", "TestDPpassProxyConfig", "TestCandidateSessionBoundary",
-                "TestWorkerOutboundExactPlaceholder", "TestVMessTLSSession",
+                "TestWorkerOutboundExactPlaceholder", "TestVMessTLSSession", "TestRawTLSSelection",
                 "TestCandidateTransportRollback", "TestCandidateXHTTPInput", "TestGRPCStreamShutdownCancelsBothDirections",
                 "TestTransportSessionGuardsStreamBeforeCacheLookup", "TestTransportSessionUnconfirmedDial",
                 "TestSessionActivityStop", "TestDispatchLinksEndTheConnection",

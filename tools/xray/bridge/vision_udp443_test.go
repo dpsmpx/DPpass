@@ -17,6 +17,7 @@ import (
 )
 
 func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
+	setup(t)
 	armSockets(nil)
 	t.Cleanup(disarmSockets)
 	echo, err := net.ListenPacket("udp4", "127.0.0.1:0")
@@ -64,12 +65,25 @@ func TestVisionUDP443RequiresExplicitClientFlow(t *testing.T) {
 		{"xtls-rprx-vision-udp443", true},
 	} {
 		t.Run(tc.flow, func(t *testing.T) {
-			client := startTestXray(t, fmt.Sprintf(`{
-				"log":{"loglevel":"none"},
-				"outbounds":[{"protocol":"vless",
+			config := fmt.Sprintf(`{
+				"log":{"loglevel":"none"},"stats":{},
+				"policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
+				"outbounds":[{"tag":"proxy","protocol":"vless",
 					"settings":{"address":"127.0.0.1","port":%d,"id":%q,"encryption":"none","flow":%q},
 					"streamSettings":{"network":"raw","security":"tls","tlsSettings":{"serverName":%q,"certificates":[{"usage":"verify","certificateFile":%q}]}}}]
-			}`, port, id, tc.flow, name, cert))
+			}`, port, id, tc.flow, name, cert)
+			if err := Start([]byte(config), NoTun, nil); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := Stop(); err != nil {
+					t.Error(err)
+				}
+			})
+			if activeTransport.Load() == nil {
+				t.Fatal("Vision не получил транспорт сеанса")
+			}
+			client := current
 			if tc.want {
 				d := client.GetFeature(routing.DispatcherType()).(routing.Dispatcher)
 				h3.check(t, d, xnet.UDPDestination(xnet.ParseAddress("::1"), 443))
