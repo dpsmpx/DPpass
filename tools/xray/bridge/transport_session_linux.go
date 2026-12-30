@@ -10,27 +10,20 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/xtls/xray-core/common"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/transport/internet"
-	"github.com/xtls/xray-core/transport/internet/splithttp"
 	"github.com/xtls/xray-core/transport/internet/stat"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
-// Xray's gRPC and SplitHTTP clients cache physical connections beyond
-// core.Close. Their background dials can have a fresh context. Carry the
+// Xray 26.11.9 caches gRPC and SplitHTTP clients beyond core.Close.
+// Background dials can have a fresh context on both versions. Carry the
 // owner with the stream settings, not the current protector or server IP.
 // Only the in-memory SenderConfig crosses this protobuf boundary. This
 // private field is never accepted from JSON or sent on the network.
 const transportOwnerField = 51001
 
 const managedXHTTP = "dppass-xhttp"
-
-func init() {
-	common.Must(internet.RegisterProtocolConfigCreator(managedXHTTP, func() interface{} { return &splithttp.Config{} }))
-	common.Must(internet.RegisterTransportDialer(managedXHTTP, guardStreamDial(splithttp.Dial)))
-}
 
 var activeTransport atomic.Pointer[transportSession]
 
@@ -45,7 +38,7 @@ type transportSession struct {
 }
 
 func tagTransportSocket(stream *internet.StreamConfig, id uint64) error {
-	if stream.ProtocolName == "splithttp" {
+	if stream.GetEffectiveProtocol() == xhttpNetwork {
 		useStreamDialer(stream, managedXHTTP)
 	}
 	if stream.SocketSettings == nil {
@@ -117,6 +110,15 @@ func guardStreamDial(dial streamDial) streamDial {
 		if err != nil {
 			cancel()
 			return nil, err
+		}
+		// В Xray 26.11.9 и 26.12.22 OpenStream снимает ожидание как
+		// после GotConn, так и при ошибке первого запроса. Во втором
+		// случае Dial возвращает поток без обоих адресов и без ошибки.
+		// Не отдаём его протоколу после отказа защиты или сбоя TLS.
+		if settings.ProtocolName == managedXHTTP && conn.LocalAddr() == nil && conn.RemoteAddr() == nil {
+			cancel()
+			_ = conn.Close()
+			return nil, errors.New("мост: XHTTP не установил соединение")
 		}
 		// Контекст открытого потока gRPC нужен до вызова Close.
 		lease := &transportLease{Conn: conn, owner: owner, cancel: cancel}

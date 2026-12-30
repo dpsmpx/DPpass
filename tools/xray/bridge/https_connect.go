@@ -25,13 +25,9 @@ import (
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/common/signal"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/policy"
 	xhttp "github.com/xtls/xray-core/proxy/http"
-	"github.com/xtls/xray-core/transport"
 	"github.com/xtls/xray-core/transport/internet"
-	"github.com/xtls/xray-core/transport/internet/finalmask"
 	"github.com/xtls/xray-core/transport/internet/stat"
-	"github.com/xtls/xray-core/transport/internet/tcp"
 	"github.com/xtls/xray-core/transport/internet/tls"
 	"golang.org/x/net/http2"
 )
@@ -42,38 +38,6 @@ var (
 )
 
 const managedHTTPS = "dppass-https-connect"
-
-func init() {
-	common.Must(internet.RegisterProtocolConfigCreator(managedHTTPS, func() interface{} { return &tcp.Config{} }))
-	common.Must(internet.RegisterTransportDialer(managedHTTPS, dialHTTPSConnect))
-}
-
-// При ошибке рукопожатия tcp.Dial возвращает только ошибку. Сохраняем
-// сокет до завершения TLS, чтобы сразу закрыть его и при таком исходе.
-// Временная копия настроек нужна отдельно для каждого вызова. Списки
-// масок пусты, создание самого сокета остаётся за DialSystem Xray.
-func dialHTTPSConnect(ctx context.Context, dest xnet.Destination, stream *internet.MemoryStreamConfig) (stat.Connection, error) {
-	local := *stream
-	var pending net.Conn
-	capture := func(ctx context.Context, target xnet.Destination) (net.Conn, error) {
-		conn, err := internet.DialSystem(ctx, target, stream.SocketSettings)
-		pending = conn
-		return conn, err
-	}
-	local.FinalMask = finalmask.NewFinalMask(nil, nil, capture, nil, nil, nil)
-	conn, err := tcp.Dial(ctx, dest, &local)
-	if err != nil && pending != nil {
-		_ = pending.Close()
-	}
-	if err == nil {
-		secure, ok := conn.(tls.Interface)
-		if !ok || !connectProtocolAllowed(stream, secure.NegotiatedProtocol()) {
-			_ = conn.Close()
-			return nil, errHTTPSConnect
-		}
-	}
-	return conn, err
-}
 
 // Без согласованного ALPN допустим только обычный HTTP/1.1. Проверяем
 // выбор и для отпечатков TLS, которые сами формируют список протоколов.
@@ -127,7 +91,7 @@ func prepareHTTPSConnect(cfg *core.Config) error {
 		if stream == nil || stream.SecurityType == "" {
 			continue
 		}
-		if stream.GetEffectiveProtocol() != "tcp" || stream.SecurityType != serial.GetMessageType(&tls.Config{}) ||
+		if stream.GetEffectiveProtocol() != rawNetwork || stream.SecurityType != serial.GetMessageType(&tls.Config{}) ||
 			len(stream.Tcpmasks) != 0 || len(stream.Udpmasks) != 0 || !validConnectALPN(stream) {
 			return errHTTPSConfig
 		}
@@ -143,7 +107,7 @@ func prepareHTTPSConnect(cfg *core.Config) error {
 type httpsConnect struct {
 	peer     xnet.Destination
 	auth     string
-	timeouts policy.Timeout
+	timeouts connectTimeout
 	ctx      context.Context
 	cancel   context.CancelFunc
 	mu       sync.Mutex
@@ -152,7 +116,7 @@ type httpsConnect struct {
 	drained  chan struct{}
 }
 
-func newHTTPSConnect(ctx context.Context, cfg *xhttp.ClientConfig) (*httpsConnect, error) {
+func createHTTPSConnect(manager proxyPolicy, cfg *xhttp.ClientConfig) (*httpsConnect, error) {
 	if cfg.Server == nil || cfg.Server.Address == nil || cfg.Server.Port == 0 || len(cfg.Header) != 0 {
 		return nil, errHTTPSConfig
 	}
@@ -164,7 +128,6 @@ func newHTTPSConnect(ctx context.Context, cfg *xhttp.ClientConfig) (*httpsConnec
 	if !ok || account.Username == "" {
 		return nil, errHTTPSConfig
 	}
-	manager := core.MustFromContext(ctx).GetFeature(policy.ManagerType()).(policy.Manager)
 	lifetime, cancel := context.WithCancel(context.Background())
 	return &httpsConnect{
 		peer:     server.Destination,
@@ -192,7 +155,7 @@ func (c *httpsConnect) Close() error {
 	return nil
 }
 
-func (c *httpsConnect) Process(parent context.Context, link *transport.Link, dialer internet.Dialer) error {
+func (c *httpsConnect) process(parent context.Context, link *proxyLink, dialer internet.Dialer) error {
 	chain := session.OutboundsFromContext(parent)
 	if len(chain) == 0 || chain[len(chain)-1] == nil {
 		return errHTTPSConnect
@@ -289,7 +252,7 @@ func (c *httpsConnect) Process(parent context.Context, link *transport.Link, dia
 	return c.copyTunnel(ctx, cancel, link, resp.Body, writer, writer.Close)
 }
 
-func (c *httpsConnect) http1(ctx context.Context, cancel context.CancelFunc, timeout *time.Timer, link *transport.Link, req *http.Request, conn net.Conn) error {
+func (c *httpsConnect) http1(ctx context.Context, cancel context.CancelFunc, timeout *time.Timer, link *proxyLink, req *http.Request, conn net.Conn) error {
 	if err := req.Write(conn); err != nil {
 		return errHTTPSConnect
 	}
@@ -309,7 +272,7 @@ func (c *httpsConnect) http1(ctx context.Context, cancel context.CancelFunc, tim
 	})
 }
 
-func (c *httpsConnect) copyTunnel(ctx context.Context, cancel context.CancelFunc, link *transport.Link, down io.Reader, up io.Writer, closeWrite func() error) error {
+func (c *httpsConnect) copyTunnel(ctx context.Context, cancel context.CancelFunc, link *proxyLink, down io.Reader, up io.Writer, closeWrite func() error) error {
 	timer := signal.CancelAfterInactivity(ctx, cancel, c.timeouts.ConnectionIdle)
 	defer timer.SetTimeout(0)
 	stop := context.AfterFunc(ctx, func() {

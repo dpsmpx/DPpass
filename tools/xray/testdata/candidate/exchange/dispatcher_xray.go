@@ -29,6 +29,9 @@ import (
 // Стенд принимает конфигурации без слушателей, только с обычными
 // маршрутами. Локальные адаптивные маршруты и worker остаются отдельно.
 func newCandidateInstance(cfg *core.Config) (*core.Instance, error) {
+	if activeTransport.Load() != nil {
+		return nil, errors.New("стенд: транспорт предыдущей сессии ещё занят")
+	}
 	if len(cfg.Inbound) != 0 || len(cfg.Extension) != 0 {
 		return nil, errors.New("стенд: входы и расширения не поддержаны")
 	}
@@ -70,6 +73,15 @@ func newCandidateInstance(cfg *core.Config) (*core.Instance, error) {
 	inst, err := core.New(base)
 	if err != nil {
 		return nil, err
+	}
+	if err := prepareHTTPSConnect(cfg); err != nil {
+		return nil, errors.Join(err, inst.Close())
+	}
+	if err := beginTransportSession(cfg); err != nil {
+		return nil, errors.Join(err, inst.Close())
+	}
+	if activeTransport.Load() != nil {
+		inst.AddComponents(transportLifetime{})
 	}
 	if err := attachCandidateSession(inst, dnsConfig, routes, cfg.Outbound); err != nil {
 		return nil, errors.Join(err, inst.Close())

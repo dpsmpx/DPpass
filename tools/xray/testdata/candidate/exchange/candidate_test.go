@@ -14,6 +14,7 @@ import (
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf/serial"
 	"github.com/xtls/xray-core/transport/internet"
+	"golang.org/x/sys/unix"
 )
 
 // Проверяем вызов контроллера и его отказ в ядре. Здесь нет Android
@@ -26,6 +27,7 @@ type socketGuard struct {
 	sockets    chan syscall.RawConn
 	policy     atomic.Pointer[socketPolicy]
 	unexpected atomic.Bool
+	rotation   atomic.Pointer[packetUpCounter]
 }
 
 func (g *socketGuard) control(network, address string, socket syscall.RawConn) error {
@@ -40,10 +42,52 @@ func (g *socketGuard) control(network, address string, socket syscall.RawConn) e
 		g.unexpected.Store(true)
 		return errors.New("слишком много внешних сокетов")
 	}
-	if policy.deny {
-		return errors.New("контроллер отклонил сокет")
-	}
+
 	return nil
+}
+
+func (g *socketGuard) Protect(fd int) bool {
+	// Контроллер должен получить ещё не привязанный IP-сокет.
+	addr, err := unix.Getsockname(fd)
+	if err != nil {
+		g.unexpected.Store(true)
+		return false
+	}
+	switch a := addr.(type) {
+	case *unix.SockaddrInet4:
+		if a.Port != 0 {
+			g.unexpected.Store(true)
+			return false
+		}
+	case *unix.SockaddrInet6:
+		if a.Port != 0 {
+			g.unexpected.Store(true)
+			return false
+		}
+	default:
+		g.unexpected.Store(true)
+		return false
+	}
+	p := g.policy.Load()
+	if counter := g.rotation.Load(); counter != nil && !counter.Protect(fd) {
+		return false
+	}
+	return p != nil && !p.deny
+}
+
+func installCandidateGuard(t *testing.T, g *socketGuard) {
+	t.Helper()
+	guardMu.Lock()
+	guard = g
+	guardMu.Unlock()
+	t.Cleanup(func() {
+		guardMu.Lock()
+		guard = denyAll{}
+		guardMu.Unlock()
+	})
+	if err := installProtectedDialer(func() { internet.UseAlternativeSystemDialer(transportDialer{&internet.DefaultSystemDialer{}}) }); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestCandidateOutbounds(t *testing.T) {
@@ -51,7 +95,10 @@ func TestCandidateOutbounds(t *testing.T) {
 	if err := internet.RegisterDialerController(guard.control); err != nil {
 		t.Fatal(err)
 	}
+	installCandidateGuard(t, guard)
 	t.Run("Hysteria", func(t *testing.T) { testHysteriaClients(t, guard) })
+	t.Run("transport", func(t *testing.T) { testCandidateTransports(t, guard) })
+	t.Run("HTTPS", func(t *testing.T) { testCandidateHTTPS(t, guard) })
 	for _, tc := range []struct {
 		name      string
 		remoteDNS bool
@@ -132,6 +179,9 @@ func candidateConfig(config string) (*core.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkConfigInput(jc); err != nil {
+		return nil, err
+	}
 	settings, err := prepareProxySettings(jc)
 	if err != nil {
 		return nil, err
@@ -165,6 +215,9 @@ func (g *socketGuard) start(t *testing.T, config string, policy socketPolicy) (*
 				}
 			case <-time.After(2 * time.Second):
 				t.Fatal("закрытие ядра не завершилось за 2 с")
+			}
+			if activeTransport.Load() != nil {
+				t.Fatal("не завершено владение транспортом")
 			}
 			if len(sockets) == 0 {
 				t.Fatal("не наблюдался внешний сокет")

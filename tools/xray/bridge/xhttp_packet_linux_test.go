@@ -3,44 +3,20 @@
 package bridge
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
-	"os"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/xtls/xray-core/app/proxyman"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/infra/conf"
 	"github.com/xtls/xray-core/transport/internet"
 	"github.com/xtls/xray-core/transport/internet/stat"
 )
-
-type packetUpFixture struct {
-	Stream  json.RawMessage
-	Invalid []json.RawMessage
-}
-
-func readPacketUpFixture(t *testing.T) packetUpFixture {
-	t.Helper()
-	raw, err := os.ReadFile("../../../tests/data/network/xhttp-packet-up.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var f packetUpFixture
-	if err := json.Unmarshal(raw, &f); err != nil || len(f.Stream) < 3 || len(f.Invalid) != 2 {
-		t.Fatalf("повреждён пример packet-up: %v", err)
-	}
-	return f
-}
 
 func TestXHTTPPacketConfig(t *testing.T) {
 	setup(t)
@@ -92,10 +68,8 @@ func TestXHTTPPacketExtra(t *testing.T) {
 	}
 }
 
-type packetUpPeer struct {
-	dest     xnet.Destination
-	config   []byte
-	received atomic.Int64
+func listenTestTransport(ctx context.Context, dest xnet.Destination, settings *internet.MemoryStreamConfig, handle func(stat.Connection)) (internet.Listener, error) {
+	return internet.ListenTCP(ctx, dest.Address, dest.Port, settings, handle)
 }
 
 func newPacketUpPeer(t *testing.T, alpn string) *packetUpPeer {
@@ -103,65 +77,7 @@ func newPacketUpPeer(t *testing.T, alpn string) *packetUpPeer {
 	setup(t)
 	f := readPacketUpFixture(t)
 	fields := f.Stream[1 : len(f.Stream)-1]
-	cert, key := loopbackTLSCertificate(t, "payload.example.test")
-	var server conf.StreamConfig
-	if err := json.Unmarshal([]byte(fmt.Sprintf(`{%s,"security":"tls","tlsSettings":{"alpn":[%q],
-        "certificates":[{"certificateFile":%q,"keyFile":%q,"oneTimeLoading":true}]}}`, fields, alpn, cert, key)), &server); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := server.Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	memory, err := internet.ToMemoryStreamConfig(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &packetUpPeer{dest: xnet.TCPDestination(xnet.LocalHostIP, xnet.Port(dualPayloadPort(t)))}
-	listener, err := internet.ListenTCP(t.Context(), p.dest.Address, p.dest.Port, memory, func(c stat.Connection) {
-		go func() {
-			defer c.Close()
-			var b [2048]byte
-			for {
-				n, err := c.Read(b[:])
-				if n > 0 {
-					p.received.Add(int64(n))
-					if _, err := c.Write(b[:n]); err != nil {
-						return
-					}
-				}
-				if err != nil {
-					return
-				}
-			}
-		}()
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-	p.config = []byte(fmt.Sprintf(`{"log":{"loglevel":"none"},"stats":{},
-        "policy":{"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
-        "outbounds":[{"tag":"proxy","protocol":"trojan","settings":{"address":"127.0.0.1","port":%d,"password":"test"},
-        "streamSettings":{%s,"security":"tls","tlsSettings":{"alpn":[%q],"serverName":"payload.example.test",
-        "certificates":[{"usage":"verify","certificateFile":%q}]}}}]}`, p.dest.Port, fields, alpn, cert))
-	return p
-}
-
-type packetUpCounter struct {
-	calls   atomic.Int32
-	refused chan struct{}
-}
-
-func (p *packetUpCounter) Protect(int) bool {
-	n := p.calls.Add(1)
-	if p.refused == nil || n == 1 {
-		return true
-	}
-	if n == 2 {
-		close(p.refused)
-	}
-	return false
+	return newTransportPeer(t, string(fields), alpn)
 }
 
 // Извлекаем настройки после установки номера сеанса тем же путём, что и у Start.
@@ -198,21 +114,6 @@ func (p *packetUpPeer) dial(t *testing.T, ctx context.Context, stream *internet.
 	}
 	t.Cleanup(func() { _ = c.Close() })
 	return c
-}
-
-func (p *packetUpPeer) echo(t *testing.T, c net.Conn, marker byte) {
-	t.Helper()
-	expected := bytes.Repeat([]byte{marker}, 512)
-	before := p.received.Load()
-	cancel := time.AfterFunc(4*time.Second, func() { _ = c.Close() })
-	defer cancel.Stop()
-	if n, err := c.Write(expected); n != len(expected) || err != nil {
-		t.Fatalf("запись %d: %v", n, err)
-	}
-	result := make([]byte, len(expected))
-	if _, err := io.ReadFull(c, result); err != nil || !bytes.Equal(expected, result) || p.received.Load() != before+int64(len(expected)) {
-		t.Fatalf("ошибка доставки packet-up для метки %d: %v", marker, err)
-	}
 }
 
 func TestXHTTPPacketRotation(t *testing.T) {
@@ -287,6 +188,31 @@ func TestXHTTPPacketRefusedRotation(t *testing.T) {
 			}
 			if p.received.Load() != 0 {
 				t.Fatal("POST доставлен вопреки отказу защиты")
+			}
+		})
+	}
+}
+
+// Если первый TCP- или UDP-сокет отклонён, XHTTP не должен выдавать
+// вызывающему поток, в который можно записать запрос к серверу.
+func TestXHTTPPacketInitialRefusal(t *testing.T) {
+	for _, alpn := range []string{"h2", "h3"} {
+		t.Run(alpn, func(t *testing.T) {
+			p := newPacketUpPeer(t, alpn)
+			guard := &connectGuard{allow: false}
+			settings := p.start(t, guard)
+			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			defer cancel()
+			conn, err := internet.Dial(ctx, p.dest, settings)
+			if conn != nil {
+				defer conn.Close()
+				t.Fatalf("выдан поток после отказа защиты, локальный адрес %v, удалённый %v", conn.LocalAddr(), conn.RemoteAddr())
+			}
+			if err == nil || ctx.Err() != nil || guard.calls.Load() == 0 || p.received.Load() != 0 {
+				t.Fatal("не подтверждён немедленный отказ XHTTP")
+			}
+			if len(snapshotTransportSockets(t, activeTransport.Load(), alpn == "h3")) != 0 {
+				t.Fatal("сокет сохранился после отказа")
 			}
 		})
 	}

@@ -1,5 +1,6 @@
 """Проверка Xray 26.12.22 без изменения зависимостей приложения. Linux, Go 1.27.1."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from pathlib import Path
 import shutil
@@ -28,7 +29,46 @@ def verify_manifest(work):
             raise SystemExit(f"Изменился {name} стенда Xray {VERSION}. Требуется сверка зависимостей.")
 
 
-def run(work, repeat):
+def compare_retention(work, env):
+    # Отдельные программы без -race. Измеряем кучу процесса Go, не RSS.
+    for source in (MODULE / "bridge" / "transport_retention_linux_test.go",
+                   HERE / "exchange" / "retention_xray_linux_test.go"):
+        shutil.copyfile(source, work / "exchange" / source.name)
+
+    cases = []
+    for version, module, package, cwd in (
+        (check_xray.expected_version(), MODULE, "./bridge", MODULE / "bridge"),
+        (VERSION, work, "./exchange", work),
+    ):
+        binary = work / f"retention-{version}.test"
+        subprocess.run(["go", "test", "-mod=readonly", "-trimpath", "-tags=dppass_retention",
+                        "-vet=all", "-c", "-o", binary, package], cwd=module, env=env, check=True)
+        for mode in ("grpc", "xhttp", "xhttp3"):
+            cases.append((version, binary, cwd, mode))
+
+    def measure(case):
+        version, binary, cwd, mode = case
+        timeout = 390 if mode == "xhttp" else 150
+        result = subprocess.run([binary, "-test.run=^TestTransportRetentionComparison$", f"-test.timeout={timeout}s"],
+                                cwd=cwd, env=dict(env, DPPASS_RETENTION_MODE=mode), timeout=timeout + 10,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        samples = [line for line in result.stdout.splitlines() if line.startswith(f"retention mode={mode} ")]
+        stages = [("active-server", n) for n in (3, 33, 63, 93)] + [("idle-2s", 93), ("idle-67s", 93)]
+        if mode == "xhttp":
+            stages.append(("idle-307s", 93))
+        if result.returncode or len(samples) != len(stages) or any(
+                f"stage={stage} sessions={count} " not in line for line, (stage, count) in zip(samples, stages)):
+            raise SystemExit(f"Не завершён замер {version} {mode}\n{result.stdout[-2000:]}")
+        return "\n".join(f"{version} {line}" for line in samples)
+
+    # Начинаем с длинных проверок таймера HTTP/2 у обеих версий.
+    cases.sort(key=lambda case: case[-1] != "xhttp")
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for report in pool.map(measure, cases):
+            print(report, flush=True)
+
+
+def run(work, repeat, retention):
     env = dict(check_xray.go_env(), GOWORK="off", CGO_ENABLED="1")
 
     def go(*args, **opts):
@@ -46,17 +86,23 @@ def run(work, repeat):
     shutil.copyfile(HERE / "route_components.go", work / "route_components.go")
     exchange = work / "exchange"
     exchange.mkdir()
-    for name in ("conntrack.go", "conntrack_test.go", "service_admission.go", "service_flows.go",
+    for name in ("config_input.go", "failure.go",
+                 "transport_session.go", "transport_session_linux.go", "transport_session_linux_test.go",
+                 "transport_peer_linux_test.go", "https_connect_fixture_test.go",
+                 "grpc_stream.go", "https_connect.go", "protect.go", "protector.go",
+                 "conntrack.go", "conntrack_test.go", "service_admission.go", "service_flows.go",
                  "service_admission_test.go", "service_flows_test.go", "service_udp_test.go",
                  "session_activity.go", "session_activity_test.go", "session_dns.go", "mixed_dns_fixture_test.go",
                  "hysteria_upstream.go", "probe.go", "proxy_config.go", "proxy_config_test.go",
                  "service_domain.go", "socks4_client.go", "socks4_outbound.go", "socks4_fixture_test.go",
                  "loopback_fixture_test.go", "http3_payload_linux_test.go", "proxy_dns_fixture_test.go"):
         shutil.copyfile(MODULE / "bridge" / name, exchange / name)
-    shutil.copyfile(MODULE.parents[1] / "tests/data/network/socks4-echo.json", work / "socks4-echo.json")
+    for name in ("socks4-echo.json", "xray-transport-session.json", "xhttp-packet-up.json", "https-connect-session.json"):
+        shutil.copyfile(MODULE.parents[1] / "tests/data/network" / name, work / name)
     shutil.copyfile(MODULE.parents[1] / "tests/data/xray/dns/mixed-udp-system/reality-1.json",
                     work / "mixed-dns.json")
-    for name in ("session_test.go", "dispatcher_xray.go", "outbound_xray.go", "candidate_test.go", "hysteria_test.go"):
+    for name in ("transport_xray.go", "transport_test.go", "session_test.go", "dispatcher_xray.go",
+                 "outbound_xray.go", "candidate_test.go", "hysteria_test.go"):
         shutil.copyfile(HERE / "exchange" / name, exchange / name)
 
     xray = work / "xray"
@@ -70,6 +116,8 @@ def run(work, repeat):
     go("test", "-mod=readonly", "-trimpath", "-race", "-vet=all", "-c", "-o", test, "./exchange")
     listed = subprocess.check_output([test, "-test.list=."], cwd=work, env=env, text=True)
     required = {"TestCandidateOutbounds", "TestDPpassProxyConfig", "TestCandidateSessionBoundary",
+                "TestCandidateTransportRollback", "TestCandidateXHTTPInput", "TestGRPCStreamShutdownCancelsBothDirections",
+                "TestTransportSessionGuardsStreamBeforeCacheLookup", "TestTransportSessionUnconfirmedDial",
                 "TestSessionActivityStop", "TestDispatchLinksEndTheConnection",
                 "TestServiceAdmissionRetiredDispatcher", "TestServiceAdmissionTunUDPChecksEachPeer"}
     missing = required.difference(listed.splitlines())
@@ -78,18 +126,21 @@ def run(work, repeat):
     # Системные сертификаты и контроллер сокетов привязаны к процессу.
     for _ in range(repeat):
         subprocess.run([test, "-test.timeout=90s", "-test.v"], cwd=work, env=env, check=True, timeout=100)
+    if retention:
+        compare_retention(work, env)
     verify_manifest(work)
-    print(f"Xray {VERSION}, Hysteria 2, SOCKS4/4a, диспетчер и DNS под -race, прогонов {repeat}")
+    print(f"Xray {VERSION}, Hysteria 2, SOCKS4/4a, HTTPS CONNECT, транспорты, диспетчер и DNS под -race, прогонов {repeat}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeat", type=int, default=1, help="число запусков теста TCP и UDP")
+    parser.add_argument("--retention", action="store_true", help="сравнить удержание настроек, горутин и памяти на двух версиях")
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or args.repeat < 1:
         parser.error("Нужны Linux и положительное число повторов")
     with tempfile.TemporaryDirectory(prefix="dppass-xray-") as directory:
-        run(Path(directory), args.repeat)
+        run(Path(directory), args.repeat, args.retention)
 
 
 if __name__ == "__main__":

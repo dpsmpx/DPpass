@@ -21,16 +21,13 @@ package bridge
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"sync"
 
 	"github.com/xtls/xray-core/common/platform"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/stats"
-	"github.com/xtls/xray-core/infra/conf"
 	"github.com/xtls/xray-core/infra/conf/serial"
 
 	// Регистрируем обработчики встроенного ядра Xray (D-135). Пакет conf
@@ -52,36 +49,6 @@ import (
 	_ "github.com/xtls/xray-core/transport/internet/udp"
 	_ "github.com/xtls/xray-core/transport/internet/websocket"
 )
-
-// Kind — вид отказа. Числа — договор с engine.xray.XrayFailure.Kind (Kotlin).
-type Kind uint8
-
-const (
-	// KindConfig — конфигурация не собрана, не прошла политику моста или не принята ядром.
-	KindConfig Kind = 1
-	// KindStart — конфигурация принята, но ядро не запустилось (или не остановилось).
-	KindStart Kind = 2
-	// KindRunning — ядро уже запущено: сначала Stop.
-	KindRunning Kind = 3
-	// KindContract — нарушен договор вызова: fd, MTU, защитник, каталог геоданных.
-	KindContract Kind = 4
-	// KindCleanup — native retirement is unconfirmed (5 is JNI partial).
-	KindCleanup Kind = 6
-)
-
-// Error — отказ моста. Текст ядра может содержать адреса и ключи из
-// конфигурации: вызывающий редактирует его, прежде чем показать.
-type Error struct {
-	Kind Kind
-	Err  error
-}
-
-func (e *Error) Error() string { return e.Err.Error() }
-func (e *Error) Unwrap() error { return e.Err }
-
-func fail(kind Kind, format string, args ...any) *Error {
-	return &Error{Kind: kind, Err: fmt.Errorf(format, args...)}
-}
 
 // Tun — вход TUN: fd платформы и MTU. FD < 0 — без fd: без TUN, а на
 // Windows — и с TUN, адаптер которого создаёт ядро (D-97).
@@ -418,74 +385,4 @@ func build(config []byte) (*core.Config, *tunInbound, error) {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
 	}
 	return cfg, tunIn, nil
-}
-
-// Build upstream applies environment values before the protobuf policy can
-// examine it. Executable configuration must be refused at the input boundary.
-func checkConfigInput(config *conf.Config) error {
-	if len(config.Env) != 0 || config.Geodata != nil {
-		return fail(KindConfig, "мост: настройки среды и загрузка геоданных запрещены (D-132)")
-	}
-	if (config.DNSConfig != nil && config.DNSConfig.Script != "") ||
-		(config.RouterConfig != nil && config.RouterConfig.Script != "") {
-		return fail(KindConfig, "мост: исполняемые настройки DNS и маршрутизации запрещены (D-132)")
-	}
-	checkStream := func(stream *conf.StreamConfig) error {
-		if stream == nil {
-			return nil
-		}
-		for _, xhttp := range []*conf.SplitHTTPConfig{stream.XHTTPSettings, stream.SplitHTTPSettings} {
-			if err := checkXHTTPInput(xhttp); err != nil {
-				return err
-			}
-		}
-		if stream.FinalMask == nil {
-			return nil
-		}
-		if len(stream.FinalMask.Tcp) != 0 {
-			return fail(KindConfig, "мост: параметры маски TCP не поддерживаются (D-132)")
-		}
-		for _, mask := range stream.FinalMask.Udp {
-			if mask.Type != "salamander" && mask.Type != "udphop" {
-				return fail(KindConfig, "мост: допустимы только маски UDP из IR (D-132)")
-			}
-		}
-		return nil
-	}
-	for _, inbound := range config.InboundConfigs {
-		if err := checkStream(inbound.StreamSetting); err != nil {
-			return err
-		}
-	}
-	for _, outbound := range config.OutboundConfigs {
-		if err := checkStream(outbound.StreamSetting); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// Xray 26.11.9 заменяет параметры XHTTP содержимым extra при Build.
-// Отдельный транспорт загрузки не входит в IR и не получил бы номер
-// сеанса от моста. Нулевое начало непустого диапазона приводит к panic
-// в packet-up уже после успешной проверки конфигурации ядром.
-func checkXHTTPInput(cfg *conf.SplitHTTPConfig) error {
-	if cfg == nil {
-		return nil
-	}
-	if cfg.Extra != nil {
-		var extra conf.SplitHTTPConfig
-		if err := json.Unmarshal(cfg.Extra, &extra); err != nil {
-			return fail(KindConfig, "мост: некорректные параметры extra XHTTP (D-132)")
-		}
-		cfg = &extra
-	}
-	if cfg.DownloadSettings != nil {
-		return fail(KindConfig, "мост: отдельный транспорт загрузки XHTTP не поддерживается (D-132)")
-	}
-	size := cfg.ScMaxEachPostBytes
-	if size.From < 0 || (size.From == 0 && size.To != 0) {
-		return fail(KindConfig, "мост: размер отправки XHTTP должен быть положительным (D-132)")
-	}
-	return nil
 }

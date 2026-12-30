@@ -140,6 +140,12 @@ func testCandidateHysteria(t *testing.T, protocol, host string, guard *socketGua
 				if len(guard.sockets) != 1 {
 					t.Errorf("ожидался один общий сокет, открыто %d", len(guard.sockets))
 				}
+				if protocol == "hysteria" {
+					owner := activeTransport.Load()
+					if owner == nil || len(snapshotTransportSockets(t, owner, true)) != 1 {
+						t.Fatal("не учтён физический сокет Hysteria 2")
+					}
+				}
 				closeDuringUDP(t, instance, targets[1], stop)
 			}
 			if (auth.accepted.Load() > accepted) != tc.wantEcho || (auth.refused.Load() > refused) != tc.wantRefusal {

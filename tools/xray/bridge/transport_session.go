@@ -20,7 +20,7 @@ type streamDial = func(context.Context, xnet.Destination, *internet.MemoryStream
 
 func useStreamDialer(stream *internet.StreamConfig, name string) {
 	for _, transport := range stream.TransportSettings {
-		if transport.ProtocolName == stream.ProtocolName {
+		if transport.GetUnifiedProtocolName() == stream.GetEffectiveProtocol() {
 			transport.ProtocolName = name
 		}
 	}
@@ -46,7 +46,7 @@ func beginTransportSession(cfg *core.Config) error {
 		}
 		stream := sender.StreamSettings
 		switch stream.GetEffectiveProtocol() {
-		case "grpc", "splithttp", "websocket", "httpupgrade", "hysteria", managedHTTPS:
+		case "grpc", xhttpNetwork, "websocket", "httpupgrade", "hysteria", managedHTTPS:
 		default:
 			continue
 		}

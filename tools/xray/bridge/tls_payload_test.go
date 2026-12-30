@@ -181,21 +181,6 @@ func waitGRPCListener(t *testing.T, port int) {
 	}
 }
 
-// The inbound must own both transports on the same loopback port.
-func dualPayloadPort(t *testing.T) int {
-	t.Helper()
-	for range 10 {
-		port := freeTCPPort(t)
-		pc, err := net.ListenPacket("udp4", fmt.Sprintf("127.0.0.1:%d", port))
-		if err == nil {
-			pc.Close()
-			return port
-		}
-	}
-	t.Fatal("no free TCP/UDP loopback port")
-	return 0
-}
-
 func TestShadowsocksProxyPayload(t *testing.T) {
 	setup(t)
 	armSockets(nil)

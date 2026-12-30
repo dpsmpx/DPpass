@@ -7,10 +7,8 @@ import (
 	"net"
 	"sync"
 
-	"github.com/xtls/xray-core/common"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/transport/internet"
-	"github.com/xtls/xray-core/transport/internet/grpc"
 	"github.com/xtls/xray-core/transport/internet/stat"
 )
 
@@ -19,19 +17,18 @@ import (
 // framing, but serialize shutdown with I/O on this logical stream only.
 const managedGRPC = "dppass-grpc"
 
-func init() {
-	common.Must(internet.RegisterProtocolConfigCreator(managedGRPC, func() interface{} { return &grpc.Config{} }))
-	common.Must(internet.RegisterTransportDialer(managedGRPC, guardStreamDial(dialGRPCStream)))
-}
-
-func dialGRPCStream(ctx context.Context, dest xnet.Destination, settings *internet.MemoryStreamConfig) (stat.Connection, error) {
-	stream, cancel := context.WithCancel(ctx)
-	conn, err := grpc.Dial(stream, dest, settings)
-	if err != nil {
-		cancel()
-		return nil, err
+// Сериализация CloseSend нужна на обеих версиях API. Состояние
+// клиента и его кеш при этом принадлежат конкретному ядру.
+func guardGRPCStream(dial streamDial) streamDial {
+	return func(ctx context.Context, dest xnet.Destination, settings *internet.MemoryStreamConfig) (stat.Connection, error) {
+		stream, cancel := context.WithCancel(ctx)
+		conn, err := dial(stream, dest, settings)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		return &grpcStream{Conn: conn, ctx: stream, cancel: cancel}, nil
 	}
-	return &grpcStream{Conn: conn, ctx: stream, cancel: cancel}, nil
 }
 
 type grpcStream struct {
