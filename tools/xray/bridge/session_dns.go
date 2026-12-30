@@ -12,31 +12,28 @@ import (
 
 	appdns "github.com/xtls/xray-core/app/dns"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/features/dns"
 )
 
-// ClassicNameServer оставляет UDP-канал открытым, а localdns.Client
+// ClassicNameServer оставляет UDP-канал открытым, а старый localdns.Client
 // не принимает отмену контекста Xray. Прекращаем приём LookupIP,
 // дожидаемся активных вызовов и только затем прерываем каналы.
 type sessionDNS struct {
-	dns.Client
-	flows   serviceAdmission
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	closed  bool
-	pending int
-	drained chan struct{}
-	once    sync.Once
-	err     error
+	resolverClient
+	lifetime context.Context // Контекст для API с отменяемым LookupIP.
+	flows    serviceAdmission
+	cancel   context.CancelFunc
+	lookups  sessionActivity
+	once     sync.Once
+	err      error
 }
 
 func (s *sessionDNS) IsOwnLink(ctx context.Context) bool {
-	r, ok := s.Client.(*appdns.DNS)
+	r, ok := s.resolverClient.(*appdns.DNS)
 	return ok && r.IsOwnLink(ctx)
 }
 
 func (s *sessionDNS) MayUseSystemResolver() bool {
-	r, ok := s.Client.(*appdns.DNS)
+	r, ok := s.resolverClient.(*appdns.DNS)
 	return !ok || r.MayUseSystemResolver()
 }
 
@@ -57,18 +54,18 @@ func singleDNSChoice(cfg *appdns.Config) bool {
 	return true
 }
 
-func newSessionDNS(ctx context.Context, cfg *appdns.Config) (dns.Client, error) {
+func managedDNSChoice(cfg *appdns.Config) (system, managed bool) {
 	// Фоновое обновление и параллельный поиск могут пережить LookupIP.
 	// Автопереназначение системного DNS запрещено до установки обёртки.
 	if cfg.EnableParallelQuery || cfg.ServeStale || cfg.Script != "" {
-		return appdns.New(ctx, cfg)
+		return false, false
 	}
-	system := len(cfg.NameServer) == 0
+	system = len(cfg.NameServer) == 0
 	var udp, other bool
 	for _, ns := range cfg.NameServer {
 		host := ns.GetAddress().GetAddress().GetDomain()
 		if ns.GetServeStale() {
-			return appdns.New(ctx, cfg)
+			return false, false
 		}
 		if strings.EqualFold(host, "localhost") {
 			system = true
@@ -81,37 +78,18 @@ func newSessionDNS(ctx context.Context, cfg *appdns.Config) (dns.Client, error) 
 	// У пустого раздела dns Xray сам добавит localhost. Несколько
 	// серверов с системным поиском допускаем только без перебора.
 	if (!udp && other) || (system && len(cfg.NameServer) > 1 && !singleDNSChoice(cfg)) {
-		return appdns.New(ctx, cfg)
+		return false, false
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	resolver, err := appdns.New(ctx, cfg)
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	if resolver.MayUseSystemResolver() != system {
-		cancel()
-		return nil, errors.New("мост: выбор системного резолвера не совпал с конфигурацией")
-	}
-	return &sessionDNS{Client: resolver, cancel: cancel, drained: make(chan struct{})}, nil
+	return system, true
 }
 
-func (s *sessionDNS) LookupIP(domain string, option dns.IPOption) ([]net.IP, uint32, error) {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
+// Не выдаём ответ, если во время поиска началась остановка сеанса.
+func (s *sessionDNS) lookup(resolve func() ([]net.IP, uint32, error)) ([]net.IP, uint32, error) {
+	if !s.lookups.begin() {
 		return nil, 0, net.ErrClosed
 	}
-	s.pending++
-	s.mu.Unlock()
-	ips, ttl, err := s.Client.LookupIP(domain, option)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pending--
-	if s.closed {
-		if s.pending == 0 {
-			close(s.drained)
-		}
+	ips, ttl, err := resolve()
+	if !s.lookups.end() {
 		return nil, 0, net.ErrClosed
 	}
 	return ips, ttl, err
@@ -119,19 +97,14 @@ func (s *sessionDNS) LookupIP(domain string, option dns.IPOption) ([]net.IP, uin
 
 func (s *sessionDNS) retire() error {
 	s.once.Do(func() {
-		s.mu.Lock()
-		s.closed = true
-		pending := s.pending
-		s.mu.Unlock()
+		drained := s.lookups.stop()
 		if s.cancel != nil {
 			s.cancel()
 		}
-		if pending != 0 {
-			select {
-			case <-s.drained:
-			case <-time.After(2 * time.Second):
-				s.err = errors.New("мост: остановка резолвера не подтверждена")
-			}
+		select {
+		case <-drained:
+		case <-time.After(2 * time.Second):
+			s.err = errors.New("мост: остановка резолвера не подтверждена")
 		}
 		s.flows.close()
 	})
@@ -139,5 +112,5 @@ func (s *sessionDNS) retire() error {
 }
 
 func (s *sessionDNS) Close() error {
-	return errors.Join(s.retire(), s.Client.Close())
+	return errors.Join(s.retire(), s.resolverClient.Close())
 }

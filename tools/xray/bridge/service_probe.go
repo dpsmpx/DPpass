@@ -26,8 +26,6 @@ import (
 const maxServiceProbeBytes = 16 * 1024
 const maxServiceProbeTime = 10 * time.Second
 
-type serviceProbeContextKey struct{}
-
 // Protected by the bridge lifecycle mutex. Never reuse a generation.
 var serviceProbeGeneration int64
 var serviceProbeExhausted bool

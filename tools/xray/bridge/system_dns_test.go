@@ -208,7 +208,7 @@ func (d delayedSystemDNS) LookupIP(name string, opt dns.IPOption) ([]net.IP, uin
 
 func TestSystemDNSLateSuccess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		resolver := &sessionDNS{Client: delayedSystemDNS{localdns.New()}, drained: make(chan struct{})}
+		resolver := &sessionDNS{resolverClient: delayedSystemDNS{localdns.New()}}
 		for _, name := range []string{"127.0.0.1", "127.0.0.2"} {
 			go func() {
 				ips, ttl, err := resolver.LookupIP(name, dns.IPOption{IPv4Enable: true})

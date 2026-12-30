@@ -35,7 +35,7 @@ func init() {
 		case *appdns.Config:
 			return newSessionDNS(ctx, cfg)
 		case *appdns.NameServer:
-			return &sessionDNS{Client: localdns.New(), drained: make(chan struct{})}, nil
+			return &sessionDNS{resolverClient: localdns.New()}, nil
 		default:
 			return nil, errors.New("мост: неизвестная конфигурация сессии")
 		}
@@ -54,7 +54,7 @@ func retireCoreSessions(inst *core.Instance) (<-chan struct{}, error) {
 				dnsErr := d.resolver.retire()
 				err = errors.Join(err, dnsErr)
 				if dnsErr != nil && d.resolver.MayUseSystemResolver() {
-					pendingDNS = d.resolver.drained
+					pendingDNS = d.resolver.lookups.stop()
 				}
 			}
 			if d.local != nil {

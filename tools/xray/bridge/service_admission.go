@@ -11,9 +11,11 @@ import (
 
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
-	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/routing"
 )
+
+// Локальный прокси подключения без VPN (D-95): SOCKS (и HTTP на том же
+// порту) с паролем, только на 127.0.0.1 и только без входа TUN.
+const localTag = "dppass:local" // XrayBackend.TAG_LOCAL
 
 const maxServiceAdmissionBytes = 2 * 1024 * 1024
 
@@ -48,7 +50,7 @@ type serviceAdmission struct {
 	mu sync.Mutex
 	live map[*serviceFlow]struct{}
 	overflow bool
-	closed bool
+	closed atomic.Bool
 }
 
 func (a *serviceAdmission) replace(raw []byte) error {
@@ -62,7 +64,7 @@ func (a *serviceAdmission) replace(raw []byte) error {
 	if old != nil { current = old.revision }
 	// An untracked flow admitted before policy activation cannot be
 	// proven closed. Keep the old revision; never claim full coverage.
-	if a.closed || expected != current || (a.overflow && len(next.rules) > 0) {
+	if a.closed.Load() || expected != current || (a.overflow && len(next.rules) > 0) {
 		a.mu.Unlock()
 		return errServicePolicy
 	}
@@ -82,6 +84,7 @@ func (a *serviceAdmission) replace(raw []byte) error {
 }
 
 func (a *serviceAdmission) blocks(ctx context.Context, dest xnet.Destination) bool {
+	if a.closed.Load() { return true }
 	p := a.policy.Load()
 	return a.covered(ctx) && p.blocksDestination(a.scope, dest)
 }
@@ -199,52 +202,4 @@ func parseServiceAdmission(raw []byte) (int64, string, *serviceAdmissionPolicy, 
 		p.rules = append(p.rules, r)
 	}
 	return expected, h[3], p, nil
-}
-
-// The comparison worker shares the Xray TUN dispatcher only. Never
-// derive scope from an untrusted policy header or a worker payload.
-func serviceAdmissionScope(cfg *core.Config, tunIn *tunInbound, worker bool) string {
-	for _, in := range cfg.Inbound {
-		if in.Tag == "tun-in" && tunIn != nil {
-			return "tun"
-		}
-		if !worker && in.Tag == localTag && tunIn == nil {
-			return "local"
-		}
-	}
-	return ""
-}
-
-func installInitialAdmission(inst *core.Instance, scope string, initial []byte) error {
-	d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher)
-	if !ok {
-		if initial == nil { return nil }
-		return fail(KindConfig, "service firewall: dispatcher unavailable")
-	}
-	d.admission.scope = scope
-	if initial != nil {
-		if err := d.admission.replace(initial); err != nil {
-			return fail(KindConfig, "service firewall: initial policy rejected")
-		}
-	}
-	return nil
-}
-
-// Native bridge lifecycle mutex fences the actual instance. A worker
-// without initial admission cannot acquire a firewall through an update.
-func SetServiceAdmission(raw []byte) error {
-	mu.Lock()
-	defer mu.Unlock()
-	return updateServiceAdmission(current, companion, raw)
-}
-
-func updateServiceAdmission(inst *core.Instance, worker coreCompanion, raw []byte) error {
-	if inst == nil { return fail(KindContract, "service firewall: core unavailable") }
-	d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher)
-	if !ok { return fail(KindContract, "service firewall: dispatcher unavailable") }
-	if worker != nil && (d.admission.scope != "tun" || d.admission.policy.Load() == nil || !worker.running()) {
-		return fail(KindContract, "service firewall: worker admission unavailable")
-	}
-	if err := d.admission.replace(raw); err != nil { return fail(KindContract, "service firewall: unsupported or stale policy") }
-	return nil
 }

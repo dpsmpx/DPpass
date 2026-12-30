@@ -9,7 +9,6 @@ import (
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/transport"
 )
 
 // A bounded live registry independent of the optional analyzer. Only
@@ -28,7 +27,7 @@ type serviceFlow struct {
 	readDone atomic.Bool
 	writeDone atomic.Bool
 	mu sync.Mutex
-	link *transport.Link
+	link *proxyLink
 	interrupted bool
 }
 
@@ -36,6 +35,9 @@ type serviceFlow struct {
 // before entering the inner dispatcher, including a pending Dispatch
 // that has not yet returned its pipe.
 func (a *serviceAdmission) admit(ctx context.Context, dest xnet.Destination) (context.Context, *serviceFlow, error) {
+	// После остановки запрещены и вызовы без метки входа, например
+	// запоздалая диагностическая проба от прежнего экземпляра.
+	if a.closed.Load() { return ctx, nil, errServiceAdmission }
 	if !a.covered(ctx) { return ctx, nil, nil }
 	return a.track(ctx, dest, false)
 }
@@ -43,7 +45,7 @@ func (a *serviceAdmission) admit(ctx context.Context, dest xnet.Destination) (co
 func (a *serviceAdmission) track(ctx context.Context, dest xnet.Destination, required bool) (context.Context, *serviceFlow, error) {
 	a.mu.Lock()
 	p := a.policy.Load()
-	if a.closed || p.blocksDestination(a.scope, dest) {
+	if a.closed.Load() || p.blocksDestination(a.scope, dest) {
 		a.mu.Unlock()
 		return ctx, nil, errServiceAdmission
 	}
@@ -69,7 +71,7 @@ func (a *serviceAdmission) track(ctx context.Context, dest xnet.Destination, req
 
 // Attach can race revocation before the inner Dispatch returns a link.
 // In that case the late pipe is interrupted before being exposed.
-func (f *serviceFlow) attach(link *transport.Link) bool {
+func (f *serviceFlow) attach(link *proxyLink) bool {
 	f.mu.Lock()
 	f.link = link
 	f.mu.Unlock()
@@ -120,7 +122,7 @@ func (f *serviceFlow) writeEnded() {
 
 func (a *serviceAdmission) close() {
 	a.mu.Lock()
-	a.closed = true
+	a.closed.Store(true)
 	live := make([]*serviceFlow, 0, len(a.live))
 	for f := range a.live {
 		f.revoked.Store(true)
@@ -132,8 +134,8 @@ func (a *serviceAdmission) close() {
 
 // The pipe guards also reject a buffer returned concurrently with
 // revocation. Bytes already handed to an outbound cannot be recalled.
-func (f *serviceFlow) wrap(link *transport.Link) *transport.Link {
-	return &transport.Link{
+func (f *serviceFlow) wrap(link *proxyLink) *proxyLink {
+	return &proxyLink{
 		Reader: &serviceFlowReader{Reader: link.Reader, flow: f},
 		Writer: &serviceFlowWriter{Writer: link.Writer, flow: f},
 	}

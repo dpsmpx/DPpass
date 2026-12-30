@@ -8,8 +8,6 @@ import (
 
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/transport"
-	"github.com/xtls/xray-core/transport/pipe"
 )
 
 func servicePacket(peer *xnet.Destination, id byte) *buf.Buffer {
@@ -27,9 +25,9 @@ func TestServiceAdmissionTunUDPChecksEachPeer(t *testing.T) {
 		t.Fatal("missing initial UDP flow", err)
 	}
 	defer flow.abort()
-	in, send := pipe.New(pipe.WithSizeLimit(4096))
-	recv, out := pipe.New(pipe.WithSizeLimit(4096))
-	link := &transport.Link{Reader: in, Writer: out}
+	in, send := serviceTestPipe(4096)
+	recv, out := serviceTestPipe(4096)
+	link := &proxyLink{Reader: in, Writer: out}
 	if !flow.attach(link) {
 		t.Fatal("attach")
 	}
@@ -87,7 +85,7 @@ func TestServiceAdmissionTunUDPDroppedBatchKeepsDeadlineAndEOF(t *testing.T) {
 		t.Fatal("admission", err)
 	}
 	defer flow.abort()
-	in, send := pipe.New(pipe.WithSizeLimit(4096))
+	in, send := serviceTestPipe(4096)
 	r := &serviceFlowReader{Reader: in, flow: flow}
 	drop := func() {
 		if err := send.WriteMultiBuffer(buf.MultiBuffer{servicePacket(&denied, 1)}); err != nil {

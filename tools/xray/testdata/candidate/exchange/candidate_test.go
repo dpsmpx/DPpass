@@ -69,6 +69,16 @@ func TestCandidateOutbounds(t *testing.T) {
 			stop()
 		})
 	}
+	t.Run("mixed-dns", func(t *testing.T) { testCandidateMixedDNS(t, guard) })
+	t.Run("pending-dns", func(t *testing.T) { testCandidatePendingDNS(t, guard) })
+	for _, tc := range []struct{ loopback, prefix string }{{"127.0.0.1:0", "127.0.0.1/32"}, {"[::1]:0", "::1/128"}} {
+		targets := loopbackEchoTargets(t, tc.loopback)
+		for i, network := range []string{"tcp", "udp"} {
+			t.Run("dispatch/"+tc.loopback+"/"+network, func(t *testing.T) {
+				testCandidateDispatch(t, guard, network, targets[i], tc.prefix)
+			})
+		}
+	}
 	if guard.unexpected.Load() {
 		t.Fatal("контроллер обнаружил посторонний внешний маршрут или лишние сокеты")
 	}
@@ -138,30 +148,34 @@ func (g *socketGuard) start(t *testing.T, config string, policy socketPolicy) (*
 	if err != nil {
 		t.Fatal(err)
 	}
-	instance, err := core.New(pb)
+	instance, err := newCandidateInstance(pb)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stop := sync.OnceFunc(func() {
-		done := make(chan error, 1)
-		go func() { done <- instance.Close() }()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Error(err)
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			defer g.policy.Store(nil)
+			done := make(chan error, 1)
+			go func() { done <- instance.Close() }()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("закрытие ядра не завершилось за 2 с")
 			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("закрытие ядра не завершилось за 2 с")
-		}
-		if len(sockets) == 0 {
-			t.Fatal("не наблюдался внешний сокет")
-		}
-		for len(sockets) > 0 {
-			if (<-sockets).Control(func(uintptr) {}) == nil {
-				t.Error("после Close остаётся открытым внешний сокет")
+			if len(sockets) == 0 {
+				t.Fatal("не наблюдался внешний сокет")
 			}
-		}
-	})
+			for len(sockets) > 0 {
+				if (<-sockets).Control(func(uintptr) {}) == nil {
+					t.Error("после Close остаётся открытым внешний сокет")
+				}
+			}
+		})
+	}
 	t.Cleanup(stop)
 	if len(sockets) != 0 {
 		t.Fatal("создание ядра открыло внешний сокет")

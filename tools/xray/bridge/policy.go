@@ -41,10 +41,6 @@ const (
 	minSharePort   = 1024
 )
 
-// Локальный прокси подключения без VPN (D-95): SOCKS (и HTTP на том же
-// порту) с паролем, только на 127.0.0.1 и только без входа TUN.
-const localTag = "dppass:local" // XrayBackend.TAG_LOCAL
-
 // tunInbound — вход TUN из собранной конфигурации (MTU — с умолчаниями Xray).
 type tunInbound struct {
 	MTU uint32

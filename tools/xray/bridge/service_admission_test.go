@@ -64,3 +64,29 @@ func TestServiceAdmissionConcurrentUpdates(t *testing.T) {
 	if err := a.replace([]byte("v1\t1\t2\tlocal")); err != nil { t.Fatal(err) }
 	wg.Wait()
 }
+
+// После остановки диспетчер должен отвергнуть и запоздалый вызов без
+// метки входа, даже если на него не распространялись правила сеанса.
+func TestServiceAdmissionRetiredDispatcher(t *testing.T) {
+	d := &trackingDispatcher{}
+	d.admission.scope = "tun"
+	d.admission.close()
+	dest := xnet.TCPDestination(xnet.LocalHostIP, 443)
+	for _, ctx := range []context.Context{
+		context.Background(), serviceContext("tun-in"), serviceContext("dns:remote"),
+		session.SetForcedOutboundTagToContext(context.Background(), proxyTag),
+	} {
+		if !d.admission.blocks(ctx, dest) {
+			t.Fatal("закрытый диспетчер разрешил предварительный допуск")
+		}
+		if link, err := d.Dispatch(ctx, dest); link != nil || !errors.Is(err, errServiceAdmission) {
+			t.Fatal("закрытый диспетчер пропустил соединение")
+		}
+		if err := d.DispatchLink(ctx, dest, servicePipe()); !errors.Is(err, errServiceAdmission) {
+			t.Fatal("закрытый диспетчер принял канал")
+		}
+	}
+	if err := d.admission.replace([]byte("v1\t0\t1\ttun")); !errors.Is(err, errServicePolicy) {
+		t.Fatal("закрытому диспетчеру установлены правила")
+	}
+}

@@ -9,14 +9,12 @@ import (
 
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/transport"
-	"github.com/xtls/xray-core/transport/pipe"
 )
 
-func servicePipe() *transport.Link {
-	r, _ := pipe.New(pipe.WithSizeLimit(64 * 1024))
-	_, w := pipe.New(pipe.WithSizeLimit(64 * 1024))
-	return &transport.Link{Reader: r, Writer: w}
+func servicePipe() *proxyLink {
+	r, _ := serviceTestPipe(64 * 1024)
+	_, w := serviceTestPipe(64 * 1024)
+	return &proxyLink{Reader: r, Writer: w}
 }
 
 func TestServiceAdmissionRevokesExistingAndLateLink(t *testing.T) {

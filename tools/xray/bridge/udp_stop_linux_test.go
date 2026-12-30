@@ -338,7 +338,10 @@ func TestUDPStopResolverCapacity(t *testing.T) {
 func TestUDPStopTimeoutStaysUnconfirmed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// Имитируем обработчики, которые не завершились по отмене.
-		resolver := &sessionDNS{cancel: func() {}, pending: 1, drained: make(chan struct{})}
+		resolver := &sessionDNS{cancel: func() {}}
+		if !resolver.lookups.begin() {
+			t.Fatal("резолвер не принял первый запрос")
+		}
 		server, peer := net.Pipe()
 		defer peer.Close()
 		client := &localClient{conn: server, cancel: func() {}}
