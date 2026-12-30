@@ -209,6 +209,11 @@ func (g *socketGuard) start(t *testing.T, config string, policy socketPolicy) (*
 
 func (g *socketGuard) startSession(t *testing.T, config string, policy socketPolicy, local bool) (*core.Instance, func()) {
 	t.Helper()
+	return g.openSession(t, config, policy, local, true)
+}
+
+func (g *socketGuard) openSession(t *testing.T, config string, policy socketPolicy, local, wantSocket bool) (*core.Instance, func()) {
+	t.Helper()
 	g.policy.Store(&policy)
 	t.Cleanup(func() { g.policy.Store(nil) })
 	sockets := g.sockets
@@ -237,8 +242,8 @@ func (g *socketGuard) startSession(t *testing.T, config string, policy socketPol
 			if activeTransport.Load() != nil {
 				t.Fatal("не завершено владение транспортом")
 			}
-			if len(sockets) == 0 {
-				t.Fatal("не наблюдался внешний сокет")
+			if (len(sockets) > 0) != wantSocket {
+				t.Errorf("ожидалось открытие сокета %t, открыто %d", wantSocket, len(sockets))
 			}
 			for len(sockets) > 0 {
 				if (<-sockets).Control(func(uintptr) {}) == nil {

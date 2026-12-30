@@ -85,6 +85,13 @@ POST по QUIC поверх UDP приложений через диспетче
 для Vision поверх TLS и REALITY проверяется политика UDP/443. Обычный
 Vision не доставляет пакет на сервер эха. С явным `vision_udp443`
 сервер эха на IPv4 получает одну датаграмму, а IPv6-цель отвечает по HTTP/3.
+На [стенде 26.12.22](../../research/XRAY_LOCAL_WORKER.md#сквозная-проверка-vless-с-reality)
+та же политика проверяется через REALITY. Обычный Vision в этой версии
+читает запрещённый поток до EOF или простоя. Тест требует явной ошибки
+от исходящего, нуля внешних сокетов и нуля доставок. Разрешённый
+режим должен передать одну датаграмму до сервера эха и выполнить
+десять отдельных запросов HTTP/3 для каждого адреса сервера профиля.
+
 Для Hysteria 2 внутреннее соединение HTTP/3 проверяется отдельно
 от QUIC самого туннеля.
 При остановке обоих клиентов проверяется закрытие внешнего сокета.
@@ -95,6 +102,8 @@ Vision не доставляет пакет на сервер эха. С явн�
 
 ```sh
 (cd tools/xray && go test -count=1 -timeout=210s ./bridge ./workerproc)
+python3 tools/xray/testdata/candidate/run.py --vless delivery
+python3 tools/xray/testdata/candidate/run.py --vless mixed
 python3 tools/xray/bridge/testdata/retention/run.py --race-matrix --udp-close-patch
 python3 tools/xray/bridge/testdata/retention/run.py --session-probe
 python3 tools/xray/bridge/testdata/retention/run.py --packet-probe

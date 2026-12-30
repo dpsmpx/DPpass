@@ -2,11 +2,13 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 HERE = Path(__file__).resolve().parent
 MODULE = HERE.parents[1]
@@ -70,7 +72,108 @@ def compare_retention(work, env):
             print(report, flush=True)
 
 
-def run(work, repeat, retention, v2fly):
+def vision_experiment(work, env):
+    """Меняются только временные исходники и отдельный файл модуля стенда."""
+    def verify(path, digest):
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise SystemExit(f"Изменился {path.name} эксперимента Vision")
+
+    def go(*args):
+        return subprocess.check_output(["go", *args], cwd=work, env=env, text=True).strip()
+
+    source = Path(go("list", "-mod=readonly", "-m", "-f", "{{.Dir}}", XRAY))
+    patch = MODULE.parents[1] / "docs/research/vision-filter-26.12.22.patch"
+    verify(source / "proxy/proxy.go", "bc08b18ee71dc39f142de90d3a31b71190412a4969d94365b80cfc527c98cc70")
+    verify(patch, "ed3804963d85d5c9db093527de73c0db7a3540dfe47fa84f4d0b1ab8d62e1956")
+    private = work / "vision-core"
+    shutil.copytree(source, private, copy_function=shutil.copyfile)
+    (private / "proxy").chmod(0o700)
+    subprocess.run(["git", "apply", "--no-index", "--unidiff-zero", patch], cwd=private, check=True)
+    verify(private / "proxy/proxy.go", "0b4df73737ad8d913b00d8b30e411f8bfd1091c190fd80e6bb7518155c92b54f")
+    for suffix in ("mod", "sum"):
+        shutil.copyfile(work / ("go." + suffix), work / ("vision." + suffix))
+    flag = "-modfile=vision.mod"
+    go("mod", "edit", flag, f"-replace={XRAY}@{PIN}=./vision-core")
+    if Path(go("list", "-mod=readonly", flag, "-m", "-f", "{{.Dir}}", XRAY)) != private:
+        raise SystemExit("Не выбрана отдельная копия Xray для эксперимента Vision")
+
+    def dependencies(*flags):
+        modules = go("list", "-mod=readonly", *flags, "-deps", "-test", "-race",
+                     "-f", "{{with .Module}}{{.Path}}@{{.Version}}{{end}}", "./peer", "./exchange")
+        return set(modules.splitlines())
+
+    if dependencies() != dependencies(flag):
+        raise SystemExit("Изменились версии зависимостей эксперимента Vision")
+    print("ЭКСПЕРИМЕНТ Vision на обеих сторонах, временная копия Xray", flush=True)
+    subprocess.run(["go", "test", "-mod=readonly", flag, "-trimpath", "-race", "-count=1",
+                    "-v", XRAY + "/proxy"], cwd=work, env=env, check=True)
+    return flag
+
+
+def pinned_vless_binary(work, env):
+    with open(check_xray.CATALOG, "rb") as f:
+        versions = tomllib.load(f)["versions"]
+    info = json.loads(subprocess.check_output(["go", "list", "-mod=readonly", "-m", "-json", XRAY],
+                                              cwd=MODULE, env=env))
+    if info.get("Version") != versions["xray-go-module"] or info.get("Replace"):
+        raise SystemExit("Для перекрёстной проверки нужен закреплённый модуль Xray без замены")
+    # Добавляем только точку входа сервера к тестам закреплённого моста.
+    # Код и файлы модуля в рабочей копии остаются прежними.
+    binary = work / "pinned.test"
+    overlay = work / "pinned.json"
+    files = {str(MODULE / "bridge/isolated_peer_test.go"): str(MODULE / "bridge/testdata/retention/peer_test.go.in")}
+    overlay.write_text(json.dumps({"Replace": files}), encoding="utf-8")
+    subprocess.run(["go", "test", "-mod=readonly", "-overlay", overlay, "-c", "-o", binary, "./bridge"],
+                   cwd=MODULE, env=env, check=True)
+    listed = subprocess.check_output([binary, "-test.list=."], cwd=work, env=env, text=True)
+    required = {"TestIsolatedPayloadPeer", "TestVisionProxyPayload", "TestVisionRealityUDP443RequiresExplicitClientFlow",
+                "TestVLESSRealityProxyPayload"}
+    if not required.issubset(listed.splitlines()):
+        raise SystemExit("Отсутствуют проверки VLESS закреплённого моста")
+    return binary
+
+
+def check_vless(work, env, repeat, mode):
+    # Сервер компонуется без адаптеров клиента. Оба процесса обязаны
+    # завершиться успешно, включая ошибки детектора при выходе сервера.
+    peer = work / "peer"
+    peer.mkdir()
+    shutil.copyfile(HERE / "peer/server_test.go", peer / "server_test.go")
+    shutil.copyfile(MODULE / "bridge/testdata/retention/peer_test.go.in", peer / "peer_test.go")
+    exchange = work / "exchange"
+    for name in ("probe_fixture_linux_test.go", "payload_matrix_linux_test.go",
+                 "isolated_payload_linux_test.go", "vless_fixture_linux_test.go"):
+        shutil.copyfile(MODULE / "bridge" / name, exchange / name)
+    shutil.copyfile(HERE / "exchange/vless_test.go", exchange / "vless_test.go")
+    flags = ["-race"] if mode in ("race", "race-experiment") else []
+    if mode == "race-experiment":
+        flags.append(vision_experiment(work, env))
+    for package, test in (("peer", "TestIsolatedPayloadPeer"), ("exchange", "TestCandidateVLESS")):
+        binary = work / (package + ".test")
+        subprocess.run(["go", "test", "-mod=readonly", "-trimpath", "-vet=all", *flags,
+                        "-c", "-o", binary, "./" + package], cwd=work, env=env, check=True)
+        listed = subprocess.check_output([binary, "-test.list=."], cwd=work, env=env, text=True)
+        if test not in listed.splitlines():
+            raise SystemExit(f"Отсутствует тест {test}")
+
+    def exchange_test(client, server, pattern):
+        client_env = dict(env, DPPASS_TLS_TEST_PEER=str(server))
+        subprocess.run([client, "-test.run=" + pattern, "-test.timeout=150s", "-test.v"],
+                       cwd=work, env=client_env, check=True, timeout=160)
+
+    peer_binary = work / "peer.test"
+    pinned = pinned_vless_binary(work, env) if mode == "mixed" else None
+    for _ in range(repeat):
+        if pinned:
+            print(f"Клиент {check_xray.expected_version()}, сервер {VERSION}", flush=True)
+            exchange_test(pinned, peer_binary, "^TestVisionProxyPayload$/^reality$")
+            exchange_test(pinned, peer_binary, "^(TestVisionRealityUDP443RequiresExplicitClientFlow|TestVLESSRealityProxyPayload)$")
+            print(f"Клиент {VERSION}, сервер {check_xray.expected_version()}", flush=True)
+        exchange_test(work / "exchange.test", pinned or peer_binary, "^TestCandidateVLESS$")
+    print(f"Xray {VERSION}, VLESS и Vision через REALITY, режим {mode}, прогонов {repeat}")
+
+
+def run(work, repeat, retention, v2fly, vless=None):
     env = dict(check_xray.go_env(), GOWORK="off", CGO_ENABLED="1")
 
     def go(*args, **opts):
@@ -124,6 +227,11 @@ def run(work, repeat, retention, v2fly):
     if check_xray.verify_corpus(str(xray), str(probe), VERSION, work):
         raise SystemExit(1)
 
+    if vless:
+        check_vless(work, env, repeat, vless)
+        verify_manifest(work)
+        return
+
     # Исполняется отдельным процессом через штатную проверку файла.
     shutil.copytree(HERE / "echo", work / "echo")
     echo = work / "echo-worker"
@@ -167,11 +275,17 @@ def main():
     parser.add_argument("--repeat", type=int, default=1, help="число запусков теста TCP и UDP")
     parser.add_argument("--retention", action="store_true", help="сравнить удержание настроек, горутин и памяти на двух версиях")
     parser.add_argument("--v2fly", action="store_true", help="проверить отдельный V2Fly и VMess/TLS на loopback")
+    parser.add_argument("--vless", choices=("delivery", "mixed", "race", "race-experiment"),
+                        help="отдельная проверка VLESS и Vision после корпуса. Режим mixed проверяет обе версии "
+                             "в обоих направлениях. Режимы race включают детектор "
+                             "на обеих сторонах, race-experiment применяет патч только к временной копии Xray")
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or args.repeat < 1:
         parser.error("Нужны Linux и положительное число повторов")
+    if args.vless and (args.retention or args.v2fly):
+        parser.error("--vless запускает отдельную проверку без --retention и --v2fly")
     with tempfile.TemporaryDirectory(prefix="dppass-xray-") as directory:
-        run(Path(directory), args.repeat, args.retention, args.v2fly)
+        run(Path(directory), args.repeat, args.retention, args.v2fly, args.vless)
 
 
 if __name__ == "__main__":

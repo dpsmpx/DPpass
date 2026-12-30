@@ -129,17 +129,27 @@ func (p *packetUpPeer) echoWithin(t *testing.T, c net.Conn, marker byte, timeout
 	}
 }
 
-// The inbound must own both transports on the same loopback port.
+// Серверу нужен один и тот же порт loopback для обоих транспортов.
 func dualPayloadPort(t *testing.T) int {
 	t.Helper()
+	return payloadPort(t, "127.0.0.1")
+}
+
+func payloadPort(t *testing.T, host string) int {
+	t.Helper()
 	for range 10 {
-		port := freeTCPPort(t)
-		pc, err := net.ListenPacket("udp4", fmt.Sprintf("127.0.0.1:%d", port))
+		l, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		pc, err := net.ListenPacket("udp", l.Addr().String())
+		_ = l.Close()
 		if err == nil {
 			pc.Close()
 			return port
 		}
 	}
-	t.Fatal("no free TCP/UDP loopback port")
+	t.Fatal("не найден свободный порт TCP и UDP на loopback")
 	return 0
 }

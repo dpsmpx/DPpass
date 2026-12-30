@@ -28,16 +28,6 @@ func readNetworkFixture(t *testing.T, name string) []byte {
 	return data
 }
 
-func freeTCPPort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
-}
-
 func listenTestTransport(ctx context.Context, dest xnet.Destination, settings *internet.MemoryStreamConfig, handle func(stat.Connection)) (internet.Listener, error) {
 	return core.Transports[settings.ProtocolName].Listen(ctx, dest.Address, dest.Port, settings, func(_ context.Context, c stat.Connection) { handle(c) })
 }

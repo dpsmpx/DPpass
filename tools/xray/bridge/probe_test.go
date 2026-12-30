@@ -4,7 +4,6 @@ package bridge
 
 import (
 	"crypto/x509"
-	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -24,13 +23,6 @@ import (
 // loopback. Проверяется договор пробы: путь — через proxy и защитника, в
 // обход правил; сертификат DoH проверяется; исходы различаются.
 
-// answerTo — ответ DNS на запрос q: тот же id и вопрос, флаг QR.
-func answerTo(q []byte) []byte {
-	a := append([]byte(nil), q...)
-	a[2] |= 0x80
-	return a
-}
-
 func udpDNS(t *testing.T, reply func(q []byte) []byte) int {
 	t.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -39,23 +31,6 @@ func udpDNS(t *testing.T, reply func(q []byte) []byte) int {
 	}
 	serveProbeUDP(t, pc, reply)
 	return pc.LocalAddr().(*net.UDPAddr).Port
-}
-
-func serveProbeUDP(t *testing.T, pc net.PacketConn, reply func([]byte) []byte) {
-	t.Helper()
-	t.Cleanup(func() { _ = pc.Close() })
-	go func() {
-		buf := make([]byte, 2048)
-		for {
-			n, from, err := pc.ReadFrom(buf)
-			if err != nil {
-				return
-			}
-			if a := reply(buf[:n]); a != nil {
-				_, _ = pc.WriteTo(a, from)
-			}
-		}
-	}()
 }
 
 func tcpDNS(t *testing.T) int {
@@ -71,33 +46,6 @@ func tcpDNSReply(t *testing.T, reply func([]byte) []byte) int {
 	}
 	serveProbeTCP(t, l, reply)
 	return l.Addr().(*net.TCPAddr).Port
-}
-
-func serveProbeTCP(t *testing.T, l net.Listener, reply func([]byte) []byte) {
-	t.Helper()
-	t.Cleanup(func() { _ = l.Close() })
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				c.SetDeadline(time.Now().Add(5 * time.Second))
-				var n uint16
-				if binary.Read(c, binary.BigEndian, &n) != nil {
-					return
-				}
-				q := make([]byte, n)
-				if _, err := io.ReadFull(c, q); err != nil {
-					return
-				}
-				a := reply(q)
-				_, _ = c.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(a))), a...))
-			}()
-		}
-	}()
 }
 
 // doh — сервер DoH на loopback с самоподписанным сертификатом; корни — его.

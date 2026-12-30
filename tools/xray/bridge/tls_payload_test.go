@@ -9,18 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
-	"strings"
-	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/routing"
 	"golang.org/x/sys/unix"
 )
@@ -308,22 +303,6 @@ func TestShadowsocksUDPPortReuse(t *testing.T) {
 	}
 }
 
-type payloadMode int
-
-const (
-	dualStackTCPUDP payloadMode = iota
-	dualStackShadowsocks
-	dualStackTCP
-	ipv4TCP
-)
-
-func (m payloadMode) supports(network, host string) bool {
-	if network == "udp" {
-		return m == dualStackTCPUDP || m == dualStackShadowsocks
-	}
-	return m != ipv4TCP || host == "127.0.0.1"
-}
-
 func startPayloadServer(t *testing.T, inbound string) (int, payloadCheck) {
 	t.Helper()
 	return startPayloadServerFor(t, inbound, dualStackTCPUDP, 4*time.Second)
@@ -331,255 +310,60 @@ func startPayloadServer(t *testing.T, inbound string) (int, payloadCheck) {
 
 func startPayloadServerFor(t *testing.T, inbound string, mode payloadMode, timeout time.Duration) (int, payloadCheck) {
 	t.Helper()
-	var rules, outbounds []string
-	type flow struct{ network, host string }
-	flows := []flow{{"tcp", "127.0.0.1"}, {"udp", "127.0.0.1"}, {"udp", "127.0.0.1"}, {"tcp", "::1"}, {"udp", "::1"}}
-	delivered := make([]atomic.Int32, len(flows))
-	route := func(i int, redirect string) {
-		tag := fmt.Sprintf("target%d", i)
-		rules = append(rules, fmt.Sprintf(`{"type":"field","port":%d,"outboundTag":%q}`, 10000+i, tag))
-		outbounds = append(outbounds, fmt.Sprintf(`{"tag":%q,"protocol":"freedom","settings":{
-                  "finalRules":[{"action":"allow","ip":["127.0.0.1/32","::1/128"]}],"redirect":%q}}`, tag, redirect))
-	}
-	for i, f := range flows {
-		route(i, markedTarget(t, f.network, net.JoinHostPort(f.host, "0"), byte(i+1), &delivered[i]))
-	}
-	// Реальные порты DNS знает только сервер профиля. TC с целым
-	// вопросом подтверждает доставку, с недостающей записью — нет.
-	wrongID := func(a []byte) { a[0] ^= 1 }
-	dnsCases := []struct {
-		network, host string
-		change        func([]byte)
-		want          ProbeOutcome
-	}{
-		{"udp", "127.0.0.1", nil, ProbeOK},
-		{"tcp", "127.0.0.1", nil, ProbeOK},
-		{"udp", "127.0.0.1", wrongID, ProbeBadAnswer},
-		{"tcp", "127.0.0.1", wrongID, ProbeBadAnswer},
-		{"udp", "::1", func(a []byte) { a[2] |= 2 }, ProbeOK},
-		{"tcp", "::1", nil, ProbeOK},
-		{"udp", "::1", func(a []byte) { a[2] |= 2; a[7] = 1 }, ProbeBadAnswer},
-		{"tcp", "::1", func(a []byte) { a[14] = 1 }, ProbeBadAnswer},
-	}
-	dnsHits := make([]atomic.Int32, len(dnsCases))
-	for i, d := range dnsCases {
-		reply := func(q []byte) []byte {
-			dnsHits[i].Add(1)
-			if len(q) < 17 {
-				return nil
-			}
-			a := answerTo(q)
-			if d.change != nil {
-				d.change(a)
-			}
-			return a
-		}
-		addr := net.JoinHostPort(d.host, "0")
-		if d.network == "udp" {
-			pc, err := net.ListenPacket(d.network, addr)
-			if err != nil {
-				t.Fatal(err)
-			}
-			serveProbeUDP(t, pc, reply)
-			route(10+i, pc.LocalAddr().String())
-		} else {
-			l, err := net.Listen(d.network, addr)
-			if err != nil {
-				t.Fatal(err)
-			}
-			serveProbeTCP(t, l, reply)
-			route(10+i, l.Addr().String())
-		}
-	}
-	var h3Targets []*h3PayloadTarget
-	if mode.supports("udp", "127.0.0.1") {
-		for i, ip := range []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback} {
-			target := newH3PayloadTarget(t, ip)
-			route(20+i, target.addr.String())
-			h3Targets = append(h3Targets, target)
-		}
-	}
-	// Allocate the inbound last. DNS and echo listeners also request
-	// ephemeral ports and could otherwise claim the selected UDP port.
-	port := dualPayloadPort(t)
-	startPayloadPeer(t, fmt.Sprintf(`{"log":{"loglevel":"none"},"inbounds":[{"listen":"127.0.0.1","port":%d,%s}],
-       "routing":{"rules":[%s]},"outbounds":[%s]}`, port, inbound, strings.Join(rules, ","), strings.Join(outbounds, ",")))
+	port, check := payloadMatrix(t, "127.0.0.1", inbound, mode, timeout)
 	return port, func(t *testing.T, config []byte, protect, ok bool) {
 		t.Helper()
-		protector := &recorder{allow: protect, fds: make(chan int, 32)}
-		var guard Protector = protector
-		if mode == dualStackShadowsocks && ok {
-			guard = shadowPortKeeper{Protector: protector, t: t}
-		}
-		if err := Start(config, NoTun, guard); err != nil {
-			t.Fatal(err)
-		}
-		managed := activeTransport.Load() != nil
-		t.Cleanup(func() {
-			if err := Stop(); err != nil {
-				t.Error(err)
-			}
-			if managed {
-				sockets := len(protector.fds)
-				for range sockets {
-					fd := <-protector.fds
-					if addr, err := unix.Getpeername(fd); err == nil {
-						if ip, ok := addr.(*unix.SockaddrInet4); ok && ip.Port == port {
-							t.Errorf("socket to test server still connected after Stop (fd=%d)", fd)
-						}
-					}
-				}
-			}
-			armSockets(nil)
-		})
-
-		expectedHits := make([]int32, len(dnsCases))
-		for i, d := range dnsCases {
-			expectedHits[i] = dnsHits[i].Load()
-			if ok && mode.supports(d.network, d.host) {
-				expectedHits[i]++
-			}
-		}
-		var wg sync.WaitGroup
-		for i, f := range flows {
-			wg.Go(func() {
-				before := delivered[i].Load()
-				allowed := ok && mode.supports(f.network, f.host)
-				dest, err := xnet.ParseDestination(f.network + ":" + net.JoinHostPort(f.host, fmt.Sprint(10000+i)))
-				if err != nil {
-					t.Error(err)
-					return
-				}
-				if err := markedExchange(current, dest, byte(i+1), timeout); (err == nil) != allowed || (delivered[i].Load() > before) != allowed {
-					t.Errorf("%s target %d: %v, deliveries %d, allowed %t", f.network, i, err, delivered[i].Load()-before, allowed)
-				}
-			})
-		}
-		generation := DNSProbeGeneration()
-		for i, d := range dnsCases {
-			target := d.network + "://" + net.JoinHostPort(d.host, fmt.Sprint(10010+i))
-			allowed := ok && mode.supports(d.network, d.host)
-			want := d.want
-			if !allowed {
-				want = ProbeUnreachable
-			}
-			wg.Go(func() {
-				result := ProbeDNSForGeneration(generation, target, timeout)
-				if result.Outcome != want || (result.Received > 0) != allowed {
-					t.Errorf("DNS %s: ожидался исход %d, получено %v", target, want, result)
-				}
-			})
-		}
-		wg.Wait()
-		for i, want := range expectedHits {
-			if got := dnsHits[i].Load(); got != want {
-				t.Errorf("DNS %s %s порт %d: принято %d запросов, ожидалось %d", dnsCases[i].network, dnsCases[i].host, 10010+i, got, want)
-			}
-		}
-		if ok {
-			for i, target := range h3Targets {
-				d := current.GetFeature(routing.DispatcherType()).(routing.Dispatcher)
-				target.check(t, d, xnet.UDPDestination(xnet.IPAddress(target.addr.IP), xnet.Port(10020+i)))
-			}
-		}
-		if len(protector.fds) == 0 {
-			t.Error("no protection callback")
-		}
+		check(t, startPinnedPayload(t, config, port, protect, mode == dualStackShadowsocks && ok), ok)
 	}
 }
 
-func markedTarget(t *testing.T, network, address string, mark byte, delivered *atomic.Int32) string {
+func startPinnedPayload(t *testing.T, config []byte, port int, protect, keepPort bool) payloadClient {
 	t.Helper()
-	if network == "tcp" {
-		l, err := net.Listen("tcp", address)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { l.Close() })
-		go func() {
-			for {
-				c, err := l.Accept()
-				if err != nil {
-					return
-				}
-				go func() {
-					defer c.Close()
-					c.SetDeadline(time.Now().Add(5 * time.Second))
-					b := make([]byte, 4096)
-					for {
-						n, err := c.Read(b)
-						if err != nil {
-							return
-						}
-						delivered.Add(1)
-						for j := range b[:n] {
-							b[j] ^= mark
-						}
-						if _, err = c.Write(b[:n]); err != nil {
-							return
-						}
-					}
-				}()
-			}
-		}()
-		return l.Addr().String()
+	protector := &recorder{allow: protect, fds: make(chan int, 32)}
+	var guard Protector = protector
+	if keepPort {
+		guard = shadowPortKeeper{Protector: protector, t: t}
 	}
-	l, err := net.ListenPacket("udp", address)
-	if err != nil {
+	if err := Start(config, NoTun, guard); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
-	go func() {
-		b := make([]byte, 4096)
-		for {
-			n, from, err := l.ReadFrom(b)
-			if err != nil {
-				return
-			}
-			delivered.Add(1)
-			for j := range b[:n] {
-				b[j] ^= mark
-			}
-			if _, err = l.WriteTo(b[:n], from); err != nil {
-				return
+	managed := activeTransport.Load() != nil
+	t.Cleanup(func() {
+		if err := Stop(); err != nil {
+			t.Error(err)
+		}
+		if len(protector.fds) == 0 {
+			t.Error("нет вызова защиты сокетов")
+		}
+		if managed {
+			sockets := len(protector.fds)
+			for range sockets {
+				fd := <-protector.fds
+				if addr, err := unix.Getpeername(fd); err == nil {
+					if ip, ok := addr.(*unix.SockaddrInet4); ok && ip.Port == port {
+						t.Errorf("socket to test server still connected after Stop (fd=%d)", fd)
+					}
+				}
 			}
 		}
-	}()
-	return l.LocalAddr().String()
+
+		armSockets(nil)
+	})
+
+	return pinnedPayloadClient()
 }
 
-func markedExchange(client *core.Instance, dest xnet.Destination, mark byte, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	c, err := core.Dial(ctx, client, dest)
-	if err != nil {
-		return err
+func pinnedPayloadClient() payloadClient {
+	generation := DNSProbeGeneration()
+	client := current
+	return payloadClient{
+		instance: client,
+		probeDNS: func(target string, timeout time.Duration) ProbeResult {
+			return ProbeDNSForGeneration(generation, target, timeout)
+		},
+		checkHTTP3: func(t *testing.T, target *h3PayloadTarget, dest xnet.Destination) {
+			d := client.GetFeature(routing.DispatcherType()).(routing.Dispatcher)
+			target.check(t, d, dest)
+		},
 	}
-	closeConn := sync.OnceFunc(func() { c.Close() })
-	defer closeConn()
-	stop := context.AfterFunc(ctx, closeConn)
-	defer stop()
-	for seq, size := range []int{32, 512, 1200, 2048, 32} {
-		msg := bytes.Repeat([]byte{byte(seq + 17)}, size)
-		if n, err := c.Write(msg); err != nil || n != size {
-			return fmt.Errorf("sequence %d write %d/%d: %v (context: %v)", seq, n, size, err, ctx.Err())
-		}
-		reply := make([]byte, size+1)
-		var n int
-		if dest.Network == xnet.Network_UDP {
-			n, err = c.Read(reply)
-		} else {
-			n, err = io.ReadFull(c, reply[:size])
-		}
-		if err != nil {
-			return fmt.Errorf("sequence %d read %d/%d: %w (context: %v)", seq, n, size, err, ctx.Err())
-		}
-		for j := range msg {
-			msg[j] ^= mark
-		}
-		if !bytes.Equal(msg, reply[:n]) {
-			return fmt.Errorf("unexpected payload at sequence %d, length %d", seq, n)
-		}
-	}
-	return nil
 }
