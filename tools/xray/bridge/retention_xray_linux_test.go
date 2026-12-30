@@ -10,7 +10,7 @@ import (
 	"github.com/xtls/xray-core/transport/internet"
 )
 
-func retentionOpener(t *testing.T, p *packetUpPeer, mode string) retentionDial {
+func retentionOpener(t *testing.T, p *packetUpPeer, mode string) (retentionDial, retentionProbe) {
 	setup(t)
 	if mode == "grpc" {
 		waitGRPCListener(t, int(p.dest.Port))
@@ -24,5 +24,5 @@ func retentionOpener(t *testing.T, p *packetUpPeer, mode string) retentionDial {
 				t.Fatal(err)
 			}
 		}
-	}
+	}, nil
 }

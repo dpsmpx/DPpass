@@ -21,6 +21,7 @@ import (
 // сеансов. Слабые ссылки позволяют наблюдать за самими настройками,
 // не продлевая их жизнь и не меняя код или кеши Xray.
 type retentionDial func(*testing.T, context.Context) (*internet.MemoryStreamConfig, net.Conn, func())
+type retentionProbe func(*testing.T, func(string))
 
 func TestTransportRetentionComparison(t *testing.T) {
 	mode := os.Getenv("DPPASS_RETENTION_MODE")
@@ -68,9 +69,11 @@ func TestTransportRetentionComparison(t *testing.T) {
 		}
 		fmt.Printf("retention mode=%s stage=%s sessions=%d live_settings=%d goroutines=%d heap_bytes=%d sockets=%d\n", mode, stage, len(refs), live, runtime.NumGoroutine(), m.HeapAlloc, sockets)
 	}
+	var probe retentionProbe
 	if !t.Run("server", func(t *testing.T) {
 		peer := newTransportPeer(t, string(fields[1:len(fields)-1]), alpn)
-		dial := retentionOpener(t, peer, mode)
+		var dial retentionDial
+		dial, probe = retentionOpener(t, peer, mode)
 		for i := 1; i <= 93; i++ {
 			if !t.Run(fmt.Sprint(i), func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -114,5 +117,8 @@ func TestTransportRetentionComparison(t *testing.T) {
 		// Даём таймерам отработать перед заключительным замером.
 		time.Sleep(240 * time.Second)
 		sample("idle-307s")
+	}
+	if probe != nil {
+		probe(t, sample)
 	}
 }

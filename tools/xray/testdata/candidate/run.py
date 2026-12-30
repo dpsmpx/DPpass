@@ -56,6 +56,8 @@ def compare_retention(work, env):
         stages = [("active-server", n) for n in (3, 33, 63, 93)] + [("idle-2s", 93), ("idle-67s", 93)]
         if mode == "xhttp":
             stages.append(("idle-307s", 93))
+        if version == VERSION:
+            stages.extend((stage, 93) for stage in ("control", "outbound-only", "dns-only", "detached"))
         if result.returncode or len(samples) != len(stages) or any(
                 f"stage={stage} sessions={count} " not in line for line, (stage, count) in zip(samples, stages)):
             raise SystemExit(f"Не завершён замер {version} {mode}\n{result.stdout[-2000:]}")
