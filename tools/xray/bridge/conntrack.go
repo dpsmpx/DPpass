@@ -229,7 +229,7 @@ func (d *trackingDispatcher) forcedRoute(ctx context.Context) string {
 
 // Dispatch — входы прокси (раздача, без VPN): ядро отдаёт входу свою пару
 // каналов; учёт — на стороне входа: запись — к серверу, чтение — ответ.
-func (d *trackingDispatcher) Dispatch(ctx context.Context, dest xnet.Destination) (*proxyLink, error) {
+func (d *trackingDispatcher) dispatch(ctx context.Context, dest xnet.Destination) (*proxyLink, error) {
 	ctx, flow, err := d.admission.admit(ctx, dest)
 	if err != nil {
 		return nil, err

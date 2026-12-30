@@ -70,7 +70,7 @@ def compare_retention(work, env):
             print(report, flush=True)
 
 
-def run(work, repeat, retention):
+def run(work, repeat, retention, v2fly):
     env = dict(check_xray.go_env(), GOWORK="off", CGO_ENABLED="1")
 
     def go(*args, **opts):
@@ -88,7 +88,14 @@ def run(work, repeat, retention):
     shutil.copyfile(HERE / "route_components.go", work / "route_components.go")
     exchange = work / "exchange"
     exchange.mkdir()
-    for name in ("config_input.go", "failure.go",
+    workerproc = work / "workerproc"
+    workerproc.mkdir()
+    for source in (MODULE / "workerproc").glob("*.go"):
+        if not source.name.endswith("_test.go"):
+            shutil.copyfile(source, workerproc / source.name)
+    for name in ("config_input.go", "failure.go", "service_candidate.go",
+                 "worker_udp.go", "worker_outbound.go", "worker_config_linux.go", "worker_companion_linux.go",
+                 "worker_binding_linux_test.go", "vmess_tls_linux_test.go",
                  "transport_session.go", "transport_session_linux.go", "transport_session_linux_test.go",
                  "transport_peer_linux_test.go", "https_connect_fixture_test.go",
                  "grpc_stream.go", "https_connect.go", "protect.go", "protector.go",
@@ -99,11 +106,13 @@ def run(work, repeat, retention):
                  "service_domain.go", "socks4_client.go", "socks4_outbound.go", "socks4_fixture_test.go",
                  "loopback_fixture_test.go", "http3_payload_linux_test.go", "proxy_dns_fixture_test.go"):
         shutil.copyfile(MODULE / "bridge" / name, exchange / name)
-    for name in ("socks4-echo.json", "xray-transport-session.json", "xhttp-packet-up.json", "https-connect-session.json"):
+    for name in ("socks4-echo.json", "xray-transport-session.json", "xhttp-packet-up.json",
+                 "https-connect-session.json", "xray-worker-binding.json", "vmess-tls-session.json"):
         shutil.copyfile(MODULE.parents[1] / "tests/data/network" / name, work / name)
     shutil.copyfile(MODULE.parents[1] / "tests/data/xray/dns/mixed-udp-system/reality-1.json",
                     work / "mixed-dns.json")
     for name in ("transport_xray.go", "transport_test.go", "session_test.go", "dispatcher_xray.go",
+                 "worker_xray.go", "worker_test.go", "route_xray.go", "route_test.go",
                  "outbound_xray.go", "candidate_test.go", "hysteria_test.go"):
         shutil.copyfile(HERE / "exchange" / name, exchange / name)
 
@@ -114,10 +123,16 @@ def run(work, repeat, retention):
     if check_xray.verify_corpus(str(xray), str(probe), VERSION, work):
         raise SystemExit(1)
 
+    # Исполняется отдельным процессом через штатную проверку файла.
+    shutil.copytree(HERE / "echo", work / "echo")
+    echo = work / "echo-worker"
+    go("build", "-mod=readonly", "-trimpath", "-o", echo, "./echo")
+    echo.chmod(0o555)
     test = work / "outbounds.test"
     go("test", "-mod=readonly", "-trimpath", "-race", "-vet=all", "-c", "-o", test, "./exchange")
     listed = subprocess.check_output([test, "-test.list=."], cwd=work, env=env, text=True)
     required = {"TestCandidateOutbounds", "TestDPpassProxyConfig", "TestCandidateSessionBoundary",
+                "TestWorkerOutboundExactPlaceholder", "TestVMessTLSSession",
                 "TestCandidateTransportRollback", "TestCandidateXHTTPInput", "TestGRPCStreamShutdownCancelsBothDirections",
                 "TestTransportSessionGuardsStreamBeforeCacheLookup", "TestTransportSessionUnconfirmedDial",
                 "TestSessionActivityStop", "TestDispatchLinksEndTheConnection",
@@ -128,21 +143,34 @@ def run(work, repeat, retention):
     # Системные сертификаты и контроллер сокетов привязаны к процессу.
     for _ in range(repeat):
         subprocess.run([test, "-test.timeout=90s", "-test.v"], cwd=work, env=env, check=True, timeout=100)
+    if v2fly:
+        # Модуль V2Fly собирается своим сценарием в отдельном каталоге.
+        # Компоновка обоих ядер в один процесс запрещена.
+        for source in (MODULE / "bridge" / "worker_real_link_linux_test.go",
+                       HERE / "exchange" / "real_worker_test.go"):
+            shutil.copyfile(source, exchange / source.name)
+        fixture = work / "worker-bridge.test"
+        go("test", "-mod=readonly", "-trimpath", "-race", "-vet=all", "-tags=dppass_v2fly_fixture",
+           "-c", "-o", fixture, "./exchange")
+        subprocess.run(["bash", MODULE.parent / "v2fly" / "check_candidate.sh", "--xray-fixture", fixture],
+                       env=env, check=True)
     if retention:
         compare_retention(work, env)
     verify_manifest(work)
-    print(f"Xray {VERSION}, Hysteria 2, SOCKS4/4a, HTTPS CONNECT, транспорты, диспетчер и DNS под -race, прогонов {repeat}")
+    print(f"Xray {VERSION}, Hysteria 2, SOCKS4/4a, HTTPS CONNECT, транспорты, диспетчер, DNS, "
+          f"локальные маршруты и IPC под -race, прогонов {repeat}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeat", type=int, default=1, help="число запусков теста TCP и UDP")
     parser.add_argument("--retention", action="store_true", help="сравнить удержание настроек, горутин и памяти на двух версиях")
+    parser.add_argument("--v2fly", action="store_true", help="проверить отдельный V2Fly и VMess/TLS на loopback")
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or args.repeat < 1:
         parser.error("Нужны Linux и положительное число повторов")
     with tempfile.TemporaryDirectory(prefix="dppass-xray-") as directory:
-        run(Path(directory), args.repeat, args.retention)
+        run(Path(directory), args.repeat, args.retention, args.v2fly)
 
 
 if __name__ == "__main__":

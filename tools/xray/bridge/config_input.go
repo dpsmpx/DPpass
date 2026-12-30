@@ -8,6 +8,28 @@ import (
 	"github.com/xtls/xray-core/infra/conf"
 )
 
+// D-152. Компилятор рабочего процесса задаёт у proxy только тег и
+// протокол. В 26.12.22 Build удаляет streamSettings у blackhole и
+// игнорирует старый mux. Проверка одного protobuf здесь недостаточна.
+func checkWorkerInput(config *conf.Config) error {
+	found := false
+	for i := range config.OutboundConfigs {
+		out := &config.OutboundConfigs[i]
+		if out.Tag != proxyTag {
+			continue
+		}
+		if found || out.Protocol != "blackhole" || out.Settings != nil || out.StreamSetting != nil ||
+			out.SendThrough != nil || out.ProxySettings != nil || hasOutboundMux(out) || out.TargetStrategy != "" {
+			return fail(KindConfig, "мост: для отдельного процесса требуется пустая заглушка proxy")
+		}
+		found = true
+	}
+	if !found {
+		return fail(KindConfig, "мост: отсутствует заглушка proxy для отдельного процесса")
+	}
+	return nil
+}
+
 // Build upstream applies environment values before the protobuf policy can
 // examine it. Executable configuration must be refused at the input boundary.
 func checkConfigInput(config *conf.Config) error {

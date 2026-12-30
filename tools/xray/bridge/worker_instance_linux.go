@@ -4,23 +4,14 @@ package bridge
 
 import (
 	"context"
-	"errors"
 
 	"github.com/dpsmpx/dppass/tools/xray/workerproc"
 	"github.com/xtls/xray-core/common"
-	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/routing"
 	"github.com/xtls/xray-core/features/stats"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
-
-type workerInstanceKey struct{}
-
-const workerInstanceMarker uint64 = 0x445050415353
-
-var errWorkerInstance = errors.New("worker instance: missing or invalid explicit generation")
 
 func init() {
 	common.Must(common.RegisterConfig((*wrapperspb.UInt64Value)(nil),
@@ -48,37 +39,6 @@ func init() {
 			}
 			return &workerOutbound{mux: mux, uplink: up, downlink: down}, nil
 		}))
-}
-
-// workerInstanceConfig copies an already policy-checked config. Only an
-// explicit blackhole placeholder can be replaced; an ordinary proxy must
-// never silently change backend. JSON cannot select the internal marker.
-// Sender settings are forbidden except the compiler's empty default.
-func workerInstanceConfig(cfg *core.Config) (*core.Config, error) {
-	if cfg == nil {
-		return nil, errWorkerInstance
-	}
-	copyCfg := proto.Clone(cfg).(*core.Config)
-	var selected *core.OutboundHandlerConfig
-	for _, out := range copyCfg.Outbound {
-		if out == nil {
-			return nil, errWorkerInstance
-		}
-		if out.Tag != "proxy" {
-			continue
-		}
-		if selected != nil || out.ProxySettings == nil ||
-			out.ProxySettings.Type != "xray.proxy.blackhole.Config" ||
-			(out.SenderSettings != nil && (out.SenderSettings.Type != "xray.app.proxyman.SenderConfig" || len(out.SenderSettings.Value) != 0)) {
-			return nil, errWorkerInstance
-		}
-		selected = out
-	}
-	if selected == nil {
-		return nil, errWorkerInstance
-	}
-	selected.ProxySettings = serial.ToTypedMessage(wrapperspb.UInt64(workerInstanceMarker))
-	return copyCfg, nil
 }
 
 // newWorkerCore is an internal integration boundary, not a public Start

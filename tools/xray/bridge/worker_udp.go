@@ -14,7 +14,6 @@ import (
 	"github.com/xtls/xray-core/common/log"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
-	"github.com/xtls/xray-core/transport"
 )
 
 // Xray TUN keys UDP by local socket. A VMess worker association, however,
@@ -68,7 +67,7 @@ type workerUDPPeer struct {
 
 // TimeoutWrapperReader does not forward Interrupt. In particular a TUN
 // reader blocked on an empty packet queue must wake up on worker retirement.
-func interruptWorkerUDP(link *transport.Link) {
+func interruptWorkerUDP(link *proxyLink) {
 	reader := link.Reader
 	if wrapped, ok := reader.(*buf.TimeoutWrapperReader); ok {
 		reader = wrapped.Reader
@@ -77,7 +76,7 @@ func interruptWorkerUDP(link *transport.Link) {
 	_ = common.Interrupt(link.Writer)
 }
 
-func (d *trackingDispatcher) dispatchWorkerUDP(ctx context.Context, first xnet.Destination, link *transport.Link) error {
+func (d *trackingDispatcher) dispatchWorkerUDP(ctx context.Context, first xnet.Destination, link *proxyLink) error {
 	router := d.workerUDP
 	if _, err := workerEndpoint(first); err != nil {
 		interruptWorkerUDP(link)
@@ -262,7 +261,7 @@ func workerPeerContext(ctx context.Context, dest xnet.Destination) context.Conte
 func (p *workerUDPPeer) run(key netip.AddrPort, flow *serviceFlow) {
 	s := p.socket
 	defer s.wg.Done()
-	_ = s.d.dispatchAdmittedLink(p.ctx, p.dest, &transport.Link{Reader: p, Writer: p}, flow)
+	_ = s.d.dispatchAdmittedLink(p.ctx, p.dest, &proxyLink{Reader: p, Writer: p}, flow)
 	p.cancel()
 	s.mu.Lock()
 	if s.peers[key] == p {

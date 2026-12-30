@@ -95,3 +95,7 @@ func (d *trackingDispatcher) DispatchLink(ctx context.Context, dest xnet.Destina
 	}
 	return d.dispatchLink(ctx, dest, link)
 }
+
+func (d *trackingDispatcher) Dispatch(ctx context.Context, dest xnet.Destination) (*proxyLink, error) {
+	return d.dispatch(ctx, dest)
+}

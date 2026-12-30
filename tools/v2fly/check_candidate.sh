@@ -2,6 +2,9 @@
 # Stand only, no APK/native packaging; Xray and V2Fly remain separate binaries.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if (( $# != 0 )); then
+  [[ $# == 2 && $1 == --xray-fixture && $2 == /* && -x $2 && -f $2 ]] || exit 2
+fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 revision=b53bebbb859f2970e99432d53047a1bb8620e987
@@ -27,6 +30,13 @@ if grep -q '^github.com/xtls/xray-core' <<< "$deps"; then
 fi
 # Record the actual linked dependency versions for the separate license audit.
 go list -deps -f '{{with .Module}}{{.Path}} {{.Version}}{{end}}' ./dppass-worker | sort -u
+# По явному запросу стенда нового API проверяем его тестовый мост.
+# Штатный запуск ниже по-прежнему проверяет закреплённый мост и JNI.
+if (( $# == 2 )); then
+  DPPASS_V2FLY_WORKER="$tmp/dppass-v2fly" DPPASS_XRAY_FIXTURE="$2" \
+    go test -v -count=1 -timeout=150s -run '^TestXrayToRealV2Fly$' ./dppass-worker
+  exit 0
+fi
 # Build the bridge in its own module; never import both cores in one binary.
 (cd "$root/tools/xray" && CGO_ENABLED=1 go test -c -tags dppass_v2fly_fixture -o "$tmp/dppass-xray-fixture" ./bridge)
 DPPASS_V2FLY_WORKER="$tmp/dppass-v2fly" DPPASS_XRAY_FIXTURE="$tmp/dppass-xray-fixture" go test -v -count=1 -timeout=150s ./dppass-worker

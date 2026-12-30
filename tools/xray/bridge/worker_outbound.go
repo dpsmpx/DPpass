@@ -14,10 +14,6 @@ import (
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
-	"github.com/xtls/xray-core/features/stats"
-	"github.com/xtls/xray-core/proxy"
-	"github.com/xtls/xray-core/transport"
-	"github.com/xtls/xray-core/transport/internet"
 )
 
 var errWorkerTarget = errors.New("worker outbound: unsupported destination")
@@ -28,10 +24,8 @@ const workerHalfCloseLimit = 5 * time.Second
 // It never dials a socket, resolves a name or falls back to Xray freedom.
 type workerOutbound struct {
 	mux *workerproc.ParentMux
-	uplink, downlink stats.Counter
+	uplink, downlink proxyCounter
 }
-
-var _ proxy.Outbound = (*workerOutbound)(nil)
 
 func workerEndpoint(target xnet.Destination) (netip.AddrPort,error) {
 	if !target.IsValid() || target.Address==nil || !target.Address.Family().IsIP() ||
@@ -47,7 +41,7 @@ func workerEndpoint(target xnet.Destination) (netip.AddrPort,error) {
 	return endpoint,nil
 }
 
-func (h *workerOutbound) Process(ctx context.Context, link *transport.Link, _ internet.Dialer) error {
+func (h *workerOutbound) process(ctx context.Context, link *proxyLink) error {
 	if h.mux==nil || link==nil || link.Reader==nil || link.Writer==nil {
 		return errWorkerTarget
 	}
@@ -127,7 +121,7 @@ func (h *workerOutbound) Process(ctx context.Context, link *transport.Link, _ in
 	return result
 }
 
-func workerCount(c stats.Counter,n int) {
+func workerCount(c proxyCounter,n int) {
 	if c!=nil && n>0 { c.Add(int64(n)) }
 }
 

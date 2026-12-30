@@ -7,10 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
-	"strconv"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -18,7 +17,7 @@ import (
 
 	"github.com/dpsmpx/dppass/tools/xray/workerproc"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/transport/internet"
 )
 
 type realWorkerProtector struct {
@@ -31,39 +30,12 @@ func (p *realWorkerProtector) Protect(int) bool {
 	return !p.deny
 }
 
-func fixturePort(t *testing.T, name string) xnet.Port {
-	t.Helper()
-	p, err := strconv.ParseUint(os.Getenv(name), 10, 16)
-	if err != nil || p == 0 {
-		t.Fatal("invalid fixture port", name)
-	}
-	return xnet.Port(p)
-}
-
 func realWorkerExchange(t *testing.T, ctx context.Context, target xnet.Destination, data []byte) ([]byte, error) {
 	t.Helper()
 	mu.Lock()
 	inst := current
 	mu.Unlock()
-	flow, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	conn, err := core.Dial(flow, inst, target)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	stop := context.AfterFunc(flow, func() { _ = conn.Close() })
-	defer stop()
-	n, err := conn.Write(data)
-	if err != nil {
-		return nil, err
-	}
-	if n != len(data) {
-		return nil, io.ErrShortWrite
-	}
-	out := make([]byte, len(data))
-	n, err = io.ReadFull(conn, out)
-	return out[:n], err
+	return exchangeWorkerPayload(t, ctx, inst, target, data)
 }
 
 // Invoked by the separate pinned V2Fly test binary, which owns all
@@ -72,6 +44,9 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 	setup(t)
 	exe := os.Getenv("DPPASS_FIXTURE_WORKER")
 	mode := os.Getenv("DPPASS_FIXTURE_MODE")
+	if mode == "xray-untrusted" {
+		watchRejectedVMessTLS(t)
+	}
 	baselineOnly := mode == "xray-denied" || mode == "xray-untrusted"
 	if exe == "" || (mode != "trusted" && mode != "denied" && mode != "untrusted" && !baselineOnly) {
 		t.Fatal("missing explicit fixture parameters")
@@ -194,6 +169,35 @@ func TestWorkerOutboundRealV2Fly(t *testing.T) {
 			checkRealTunAdmission(t, ctx, p, worker, payload, baseline, server, tcp, udp)
 		}
 	}
+}
+
+// Этот тест запущен в отдельном процессе. Контроллер видит каждый
+// физический сокет до connect, включая повторные попытки VMess.
+func watchRejectedVMessTLS(t *testing.T) {
+	t.Helper()
+	var lock sync.Mutex
+	var sockets []syscall.RawConn
+	if err := internet.RegisterDialerController(func(_, _ string, raw syscall.RawConn) error {
+		lock.Lock()
+		sockets = append(sockets, raw)
+		lock.Unlock()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		lock.Lock()
+		defer lock.Unlock()
+		open := 0
+		for _, raw := range sockets {
+			if raw.Control(func(uintptr) {}) == nil {
+				open++
+			}
+		}
+		if len(sockets) == 0 || open != 0 {
+			t.Errorf("VMess после отказа TLS: открыто %d из %d сокетов", open, len(sockets))
+		}
+	})
 }
 
 func fixtureXrayConfig(inbound string, server xnet.Destination) []byte {

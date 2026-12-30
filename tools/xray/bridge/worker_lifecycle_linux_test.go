@@ -165,3 +165,15 @@ func TestWorkerOutboundLifecycleRollback(t *testing.T) {
 		t.Fatal("ordinary start after rollback retry", err)
 	}
 }
+
+func TestWorkerOutboundRejectsTransportBeforeLaunch(t *testing.T) {
+	setup(t)
+	raw := []byte(strings.Replace(string(workerPlaceholder()), `"protocol": "blackhole"`,
+		`"protocol":"blackhole","streamSettings":{"network":"ws","wsSettings":{"path":"/echo"}}`, 1))
+	h, ctx := workerOutboundFixture(t, workerEcho)
+	w := &workerLifecycleFixture{mux: h.mux}
+	err := startWorkerCore(ctx, raw, NoTun, allowAll{}, w, []byte("test config"))
+	if err == nil || kindOf(t, err) != KindConfig || w.starts != 0 || Occupied() {
+		t.Fatal("процесс должен быть отклонён до запуска", err, w.starts)
+	}
+}

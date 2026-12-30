@@ -39,6 +39,19 @@ var (
 
 const managedHTTPS = "dppass-https-connect"
 
+func dialHTTPSConnect(ctx context.Context, dest xnet.Destination, stream *internet.MemoryStreamConfig) (stat.Connection, error) {
+	conn, err := dialTrackedTLS(ctx, dest, stream)
+	if err != nil {
+		return nil, err
+	}
+	secure, ok := conn.(tls.Interface)
+	if !ok || !connectProtocolAllowed(stream, secure.NegotiatedProtocol()) {
+		_ = conn.Close()
+		return nil, errHTTPSConnect
+	}
+	return conn, nil
+}
+
 // Без согласованного ALPN допустим только обычный HTTP/1.1. Проверяем
 // выбор и для отпечатков TLS, которые сами формируют список протоколов.
 func connectProtocolAllowed(stream *internet.MemoryStreamConfig, negotiated string) bool {

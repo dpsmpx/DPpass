@@ -8,6 +8,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/dpsmpx/dppass/tools/xray/workerproc"
 	"github.com/xtls/xray-core/app/dispatcher"
 	appdns "github.com/xtls/xray-core/app/dns"
 	"github.com/xtls/xray-core/app/dns/localdns"
@@ -20,15 +21,20 @@ import (
 	"github.com/xtls/xray-core/app/stats"
 	"github.com/xtls/xray-core/common"
 	xnet "github.com/xtls/xray-core/common/net"
+	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/transport/internet"
 )
 
 // В 26.12.22 core.New создаёт DNS и правила до возврата экземпляра.
 // Разделяем сборку, чтобы они с самого начала видели обёртки DPpass.
-// Стенд принимает конфигурации без слушателей, только с обычными
-// маршрутами. Локальные адаптивные маршруты и worker остаются отдельно.
+// Стенд принимает конфигурации без слушателей. Вид входа задаётся
+// владельцем сеанса и не выбирается из импортированного JSON.
 func newCandidateInstance(cfg *core.Config) (*core.Instance, error) {
+	return newCandidateSession(context.Background(), cfg, false)
+}
+
+func newCandidateSession(ctx context.Context, cfg *core.Config, local bool) (*core.Instance, error) {
 	if activeTransport.Load() != nil {
 		return nil, errors.New("стенд: транспорт предыдущей сессии ещё занят")
 	}
@@ -58,6 +64,15 @@ func newCandidateInstance(cfg *core.Config) (*core.Instance, error) {
 			if v.Script != "" {
 				return nil, errors.New("стенд: скрипт маршрутизации запрещён")
 			}
+			// Только статические метки. Иначе при ошибке балансировщика
+			// Xray также выберет выход по умолчанию.
+			if local {
+				for _, rule := range v.Rule {
+					if rule.GetBalancingTag() != "" || rule.GetTag() == "" || rule.GetWebhook() != nil {
+						return nil, errors.New("стенд: локальному маршруту нужна статическая метка")
+					}
+				}
+			}
 			routes = v
 		case *log.Config, *policy.Config, *stats.Config, *proxyman.InboundConfig, *proxyman.OutboundConfig:
 			base.App = append(base.App, msg)
@@ -70,7 +85,7 @@ func newCandidateInstance(cfg *core.Config) (*core.Instance, error) {
 	}
 	// Ядро создаёт только базовые компоненты без обработчиков и правил.
 	// До завершения сборки запуск и параллельный доступ к dialer исключены.
-	inst, err := core.New(base)
+	inst, err := core.NewWithContext(ctx, base)
 	if err != nil {
 		return nil, err
 	}
@@ -83,15 +98,25 @@ func newCandidateInstance(cfg *core.Config) (*core.Instance, error) {
 	if activeTransport.Load() != nil {
 		inst.AddComponents(transportLifetime{})
 	}
-	if err := attachCandidateSession(inst, dnsConfig, routes, cfg.Outbound); err != nil {
+	if err := attachCandidateSession(inst, dnsConfig, routes, cfg.Outbound, local); err != nil {
 		return nil, errors.Join(err, inst.Close())
 	}
 	return inst, nil
 }
 
-func attachCandidateSession(inst *core.Instance, cfg *appdns.Config, routes *router.Config, handlers []*core.OutboundHandlerConfig) error {
+func attachCandidateSession(inst *core.Instance, cfg *appdns.Config, routes *router.Config, handlers []*core.OutboundHandlerConfig, local bool) error {
 	d := &trackingDispatcher{inner: new(dispatcher.DefaultDispatcher), outbounds: inst.Outbound}
 	d.admission.scope = "tun"
+	if local {
+		d.admission.scope = "local"
+	}
+	if mux, _ := inst.Ctx.Value(workerInstanceKey{}).(*workerproc.ParentMux); mux != nil {
+		if local {
+			return errWorkerInstance
+		}
+		d.workerUDP = newWorkerUDPRouter(inst.Ctx, mux.Done())
+		context.AfterFunc(d.workerUDP.ctx, d.admission.close)
+	}
 	inst.Dispatcher = d
 	inst.AddComponents(d)
 	resolver, err := newCandidateDNS(inst.Ctx, cfg, d)
@@ -106,7 +131,7 @@ func attachCandidateSession(inst *core.Instance, cfg *appdns.Config, routes *rou
 			return err
 		}
 	}
-	d.inner.Init(&sessionOutbounds{Manager: inst.Outbound, activity: &d.handlers}, inst.Router, inst.Policy, inst.Stats, inst.FakeDNS)
+	d.inner.Init(&sessionOutbounds{Manager: inst.Outbound, dispatcher: d}, inst.Router, inst.Policy, inst.Stats, inst.FakeDNS)
 	internet.InitSystemDialer(resolver, inst.Outbound)
 	for _, h := range handlers {
 		if err := core.AddOutboundHandler(inst, h); err != nil {
@@ -117,18 +142,24 @@ func attachCandidateSession(inst *core.Instance, cfg *appdns.Config, routes *rou
 }
 
 type trackingDispatcher struct {
-	handlers  sessionActivity
-	admission serviceAdmission
-	resolver  *sessionDNS
-	inner     *dispatcher.DefaultDispatcher
-	outbounds outbound.Manager
+	workerUDP     *workerUDPRouter
+	serviceRoutes serviceRouteBook
+	handlers      sessionActivity
+	admission     serviceAdmission
+	resolver      *sessionDNS
+	inner         *dispatcher.DefaultDispatcher
+	outbounds     outbound.Manager
 }
 
 func (d *trackingDispatcher) Start() error { return d.inner.Start() }
 
 func (d *trackingDispatcher) Close() error {
 	drained := d.handlers.stop()
+	if d.workerUDP != nil {
+		d.workerUDP.cancel()
+	}
 	d.admission.close()
+	d.serviceRoutes.clear()
 	err := d.inner.Close()
 	select {
 	case <-drained:
@@ -139,7 +170,17 @@ func (d *trackingDispatcher) Close() error {
 }
 
 func (d *trackingDispatcher) DispatchLink(ctx context.Context, dest xnet.Destination, link *proxyLink) error {
-	return d.dispatchLink(ctx, dest, link)
+	if d.workerUDP != nil {
+		if d.workerUDP.ctx.Err() != nil || !d.handlers.begin() {
+			interruptWorkerUDP(link)
+			return errWorkerInstance
+		}
+		defer d.handlers.end()
+		if in := session.InboundFromContext(ctx); in != nil && in.Tag == "tun-in" && dest.Network == xnet.Network_UDP {
+			return d.dispatchWorkerUDP(ctx, dest, link)
+		}
+	}
+	return d.dispatchLink(d.routeContext(ctx), dest, link)
 }
 
 type resolverClient interface {
@@ -198,7 +239,7 @@ func (s *sessionDNS) LookupIP(ctx context.Context, domain string, opt dns.IPOpti
 // исходящего обработчика. Дожидаемся именно этого момента.
 type sessionOutbounds struct {
 	outbound.Manager
-	activity *sessionActivity
+	dispatcher *trackingDispatcher
 }
 
 func (m *sessionOutbounds) GetHandler(tag string) outbound.Handler {
@@ -213,20 +254,21 @@ func (m *sessionOutbounds) wrap(handler outbound.Handler) outbound.Handler {
 	if handler == nil {
 		return nil
 	}
-	return &sessionHandler{Handler: handler, activity: m.activity}
+	return &sessionHandler{Handler: handler, dispatcher: m.dispatcher}
 }
 
 type sessionHandler struct {
 	outbound.Handler
-	activity *sessionActivity
+	dispatcher *trackingDispatcher
 }
 
 func (h *sessionHandler) Dispatch(ctx context.Context, link *proxyLink) {
-	if !h.activity.begin() {
+	d := h.dispatcher
+	if (d.workerUDP != nil && d.workerUDP.ctx.Err() != nil) || !d.handlers.begin() {
 		common.Interrupt(link.Reader)
 		common.Interrupt(link.Writer)
 		return
 	}
-	defer h.activity.end()
-	h.Handler.Dispatch(ctx, link)
+	defer d.handlers.end()
+	d.selectHandler(ctx, h.Handler).Dispatch(ctx, link)
 }

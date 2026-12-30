@@ -151,7 +151,7 @@ func startCore(config []byte, tun Tun, p Protector, next coreCompanion) error {
 }
 
 func startCoreWithAdmission(config []byte, tun Tun, p Protector, next coreCompanion, initial []byte) error {
-	cfg, tunIn, err := build(config)
+	cfg, tunIn, err := buildForSession(config, next != nil)
 	if err != nil {
 		return err
 	}
@@ -359,6 +359,10 @@ func DisplayTraffic() (up, down int64, ok bool) {
 
 // build разбирает JSON, собирает конфигурацию и применяет политику моста.
 func build(config []byte) (*core.Config, *tunInbound, error) {
+	return buildForSession(config, false)
+}
+
+func buildForSession(config []byte, worker bool) (*core.Config, *tunInbound, error) {
 	if len(config) == 0 {
 		return nil, nil, fail(KindConfig, "пустая конфигурация")
 	}
@@ -368,6 +372,11 @@ func build(config []byte) (*core.Config, *tunInbound, error) {
 	}
 	if err := checkConfigInput(jc); err != nil {
 		return nil, nil, err
+	}
+	if worker {
+		if err := checkWorkerInput(jc); err != nil {
+			return nil, nil, err
+		}
 	}
 	settings, err := prepareProxySettings(jc)
 	if err != nil {

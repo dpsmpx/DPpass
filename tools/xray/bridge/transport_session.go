@@ -10,11 +10,15 @@ import (
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/core"
+	vmess "github.com/xtls/xray-core/proxy/vmess/outbound"
 	"github.com/xtls/xray-core/transport/internet"
 	"github.com/xtls/xray-core/transport/internet/stat"
+	"github.com/xtls/xray-core/transport/internet/tls"
 )
 
 var transportSerial atomic.Uint64
+
+const managedVMessTLS = "dppass-vmess-tls"
 
 type streamDial = func(context.Context, xnet.Destination, *internet.MemoryStreamConfig) (stat.Connection, error)
 
@@ -46,6 +50,15 @@ func beginTransportSession(cfg *core.Config) error {
 		}
 		stream := sender.StreamSettings
 		switch stream.GetEffectiveProtocol() {
+		case rawNetwork:
+			// Только штатный VMess поверх TCP с TLS. Внутренний
+			// наблюдатель не должен заменить маски другого транспорта.
+			if out.ProxySettings.GetType() != serial.GetMessageType(&vmess.Config{}) ||
+				stream.SecurityType != serial.GetMessageType(&tls.Config{}) ||
+				len(stream.Tcpmasks) != 0 || len(stream.Udpmasks) != 0 {
+				continue
+			}
+			useStreamDialer(stream, managedVMessTLS)
 		case "grpc", xhttpNetwork, "websocket", "httpupgrade", "hysteria", managedHTTPS:
 		default:
 			continue

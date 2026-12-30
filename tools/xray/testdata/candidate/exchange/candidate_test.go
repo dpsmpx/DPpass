@@ -116,6 +116,8 @@ func TestCandidateOutbounds(t *testing.T) {
 			stop()
 		})
 	}
+	t.Run("local-route", func(t *testing.T) { testCandidateLocal(t, guard) })
+	t.Run("worker", func(t *testing.T) { testCandidateWorker(t) })
 	t.Run("mixed-dns", func(t *testing.T) { testCandidateMixedDNS(t, guard) })
 	t.Run("pending-dns", func(t *testing.T) { testCandidatePendingDNS(t, guard) })
 	for _, tc := range []struct{ loopback, prefix string }{{"127.0.0.1:0", "127.0.0.1/32"}, {"[::1]:0", "::1/128"}} {
@@ -175,12 +177,21 @@ func candidateTraffic(t *testing.T, instance *core.Instance) (int64, int64) {
 }
 
 func candidateConfig(config string) (*core.Config, error) {
+	return candidateSessionConfig(config, false)
+}
+
+func candidateSessionConfig(config string, worker bool) (*core.Config, error) {
 	jc, err := serial.DecodeJSONConfig(strings.NewReader(config))
 	if err != nil {
 		return nil, err
 	}
 	if err := checkConfigInput(jc); err != nil {
 		return nil, err
+	}
+	if worker {
+		if err := checkWorkerInput(jc); err != nil {
+			return nil, err
+		}
 	}
 	settings, err := prepareProxySettings(jc)
 	if err != nil {
@@ -191,6 +202,11 @@ func candidateConfig(config string) (*core.Config, error) {
 
 func (g *socketGuard) start(t *testing.T, config string, policy socketPolicy) (*core.Instance, func()) {
 	t.Helper()
+	return g.startSession(t, config, policy, false)
+}
+
+func (g *socketGuard) startSession(t *testing.T, config string, policy socketPolicy, local bool) (*core.Instance, func()) {
+	t.Helper()
 	g.policy.Store(&policy)
 	t.Cleanup(func() { g.policy.Store(nil) })
 	sockets := g.sockets
@@ -198,7 +214,7 @@ func (g *socketGuard) start(t *testing.T, config string, policy socketPolicy) (*
 	if err != nil {
 		t.Fatal(err)
 	}
-	instance, err := newCandidateInstance(pb)
+	instance, err := newCandidateSession(t.Context(), pb, local)
 	if err != nil {
 		t.Fatal(err)
 	}

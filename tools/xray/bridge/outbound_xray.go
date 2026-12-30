@@ -62,3 +62,9 @@ func (h *upstreamHysteria) Process(ctx context.Context, link *transport.Link, _ 
 func (s *socks4Outbound) Process(ctx context.Context, link *transport.Link, dialer internet.Dialer) error {
 	return s.process(ctx, link, dialer)
 }
+
+var _ proxy.Outbound = (*workerOutbound)(nil)
+
+func (h *workerOutbound) Process(ctx context.Context, link *transport.Link, _ internet.Dialer) error {
+	return h.process(ctx, link)
+}

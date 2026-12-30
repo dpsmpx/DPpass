@@ -19,7 +19,6 @@ import (
 	"github.com/xtls/xray-core/transport/internet"
 	"github.com/xtls/xray-core/transport/internet/raw"
 	"github.com/xtls/xray-core/transport/internet/stat"
-	"github.com/xtls/xray-core/transport/internet/tls"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -32,6 +31,7 @@ func init() {
 	registerTransport(managedGRPC, "grpc", sessionDialer("grpc"))
 	registerTransport(managedXHTTP, xhttpNetwork, sessionDialer(xhttpNetwork))
 	registerTransport(managedHTTPS, rawNetwork, internet.DialerFromFunc(dialHTTPSConnect))
+	registerTransport(managedVMessTLS, rawNetwork, internet.DialerFromFunc(dialTrackedTLS))
 	registerOutbound(func() proto.Message { return new(serial.TypedMessage) },
 		func(parent *outbound.Handler, p proxyPolicy, message proto.Message) (proxy.Outbound, error) {
 			msg := message.(*serial.TypedMessage)
@@ -119,7 +119,7 @@ func (*connectSocket) WrapConnServer(context.Context, net.Conn) (net.Conn, error
 	return nil, errHTTPSConfig
 }
 
-func dialHTTPSConnect(ctx context.Context, dest xnet.Destination, stream *internet.MemoryStreamConfig) (stat.Connection, error) {
+func dialTrackedTLS(ctx context.Context, dest xnet.Destination, stream *internet.MemoryStreamConfig) (stat.Connection, error) {
 	if stream.HasMasks() {
 		return nil, errHTTPSConfig
 	}
@@ -133,11 +133,6 @@ func dialHTTPSConnect(ctx context.Context, dest xnet.Destination, stream *intern
 			_ = pending.conn.Close()
 		}
 		return nil, err
-	}
-	secure, ok := conn.(tls.Interface)
-	if !ok || !connectProtocolAllowed(stream, secure.NegotiatedProtocol()) {
-		_ = conn.Close()
-		return nil, errHTTPSConnect
 	}
 	return conn, nil
 }

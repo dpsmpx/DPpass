@@ -17,7 +17,6 @@ import (
 	"github.com/xtls/xray-core/transport/internet/grpc"
 	"github.com/xtls/xray-core/transport/internet/stat"
 	"github.com/xtls/xray-core/transport/internet/tcp"
-	"github.com/xtls/xray-core/transport/internet/tls"
 )
 
 const xhttpNetwork = "splithttp"
@@ -30,13 +29,15 @@ func init() {
 	common.Must(internet.RegisterTransportDialer(managedGRPC, guardStreamDial(guardGRPCStream(grpc.Dial))))
 	common.Must(internet.RegisterProtocolConfigCreator(managedHTTPS, func() interface{} { return &tcp.Config{} }))
 	common.Must(internet.RegisterTransportDialer(managedHTTPS, dialHTTPSConnect))
+	common.Must(internet.RegisterProtocolConfigCreator(managedVMessTLS, func() interface{} { return &tcp.Config{} }))
+	common.Must(internet.RegisterTransportDialer(managedVMessTLS, dialTrackedTLS))
 }
 
 // При ошибке рукопожатия tcp.Dial возвращает только ошибку. Сохраняем
 // сокет до завершения TLS, чтобы сразу закрыть его и при таком исходе.
 // Временная копия настроек нужна отдельно для каждого вызова. Списки
 // масок пусты, создание самого сокета остаётся за DialSystem Xray.
-func dialHTTPSConnect(ctx context.Context, dest xnet.Destination, stream *internet.MemoryStreamConfig) (stat.Connection, error) {
+func dialTrackedTLS(ctx context.Context, dest xnet.Destination, stream *internet.MemoryStreamConfig) (stat.Connection, error) {
 	local := *stream
 	var pending net.Conn
 	capture := func(ctx context.Context, target xnet.Destination) (net.Conn, error) {
@@ -48,13 +49,6 @@ func dialHTTPSConnect(ctx context.Context, dest xnet.Destination, stream *intern
 	conn, err := tcp.Dial(ctx, dest, &local)
 	if err != nil && pending != nil {
 		_ = pending.Close()
-	}
-	if err == nil {
-		secure, ok := conn.(tls.Interface)
-		if !ok || !connectProtocolAllowed(stream, secure.NegotiatedProtocol()) {
-			_ = conn.Close()
-			return nil, errHTTPSConnect
-		}
 	}
 	return conn, err
 }
