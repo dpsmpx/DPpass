@@ -32,7 +32,8 @@ Android SDK: aapt2 и dexdump):
     сборки дали одно и то же (D-27: сборка детерминирована);
   * уведомления о сторонних компонентах (D-43): `assets/notices/NOTICES.txt`
     есть и называет каждый компонент APK из матрицы лицензий
-    (`tools/legal/notices.py --list`) с его версией;
+    (`tools/legal/notices.py --list`) с его версией. Для модулей с
+    проверенными вложенными лицензиями сверяется SHA-256 всего блока;
   * размер: APK одного ABI (D-28: выпуск — по APK на ABI) оценивается
     как содержимое этого APK без библиотек других ABI (пустоты, которые
     оставляет пошаговая упаковка AGP, не считаются) и не превышает
@@ -485,7 +486,7 @@ def check_notices(apk, problems):
         problems.extend(f"{NOTICES_ASSET}: {problem}"
                         for problem in notice_checks.check_catalog(text, items, notices.expected_markers(items)))
         problems.extend(notice_checks.check_assets(z))
-    return f"уведомления — {len(items)} строк матрицы, ссылки на тексты и дополнительные assets"
+    return f"уведомления — {len(items)} строк матрицы, ссылки, SHA-256 проверенных блоков и дополнительные assets"
 
 
 

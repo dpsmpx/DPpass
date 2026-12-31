@@ -63,6 +63,43 @@ class NoticeSourcesTest(unittest.TestCase):
         with patch.object(notice_sources, "MAX_TOTAL", 15), self.assertRaises(ValueError):
             notice_sources.bundle(self.root)
 
+    def test_reviewed_modules(self):
+        self.assertEqual(notice_sources.NESTED.keys(), notice_sources.REVIEWED.keys())
+        for paths in notice_sources.NESTED.values():
+            self.assertEqual(len(paths), len(set(paths)))
+            for path in paths:
+                self.assertEqual(self.root / path, notice_sources.nested_path(self.root, path))
+
+    @patch.dict(notice_sources.NESTED, {"m": ("a/LICENSE", "b/LICENSE", "c/LICENSE")})
+    def test_nested_paths_and_text_already_in_root(self):
+        self.write("LICENSE", b"primary\nfirst\nnot second")
+        for directory, text in zip("abcd", (b"first", b"second", b"third", b"unused")):
+            (self.root / directory).mkdir()
+            self.write(directory + "/LICENSE", text)
+        base, full = notice_sources.bundle(self.root, "m")
+        self.assertEqual("primary\nfirst\nnot second\n", base)
+        self.assertEqual(base + "\n--- b/LICENSE ---\nsecond\n\n--- c/LICENSE ---\nthird\n", full)
+        self.assertEqual((base, base), notice_sources.bundle(self.root, "other"))
+
+    @patch.dict(notice_sources.NESTED, {"m": ("a/LICENSE",)})
+    def test_required_nested_file(self):
+        self.write("LICENSE", b"base")
+        (self.root / "a").mkdir()
+        for raw in (None, b"", b"\xff", b"\x00", b"oversize"):
+            if raw is not None:
+                self.write("a/LICENSE", raw)
+            with self.subTest(raw=raw), patch.object(notice_sources, "MAX_TOTAL", 10), self.assertRaises(ValueError):
+                notice_sources.bundle(self.root, "m")
+
+    def test_invalid_nested_path(self):
+        (self.root / "dir").symlink_to(self.root, target_is_directory=True)
+        (self.root / "pkg").mkdir()
+        (self.root / "pkg/LICENSE").symlink_to(self.root / "LICENSE")
+        for path in ("LICENSE", "../LICENSE", "/a/LICENSE", "a/../LICENSE", "a/b.txt",
+                     "a//LICENSE", "a\\b/LICENSE", "dir/LICENSE", "pkg/LICENSE"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                notice_sources.nested_path(self.root, path)
+
 
 if __name__ == "__main__":
     unittest.main()

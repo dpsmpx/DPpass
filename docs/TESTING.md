@@ -433,6 +433,7 @@ Android есть два независимых режима того же сте
 ```sh
 python3 tools/xray/testdata/candidate/run.py --tun --repeat 3
 python3 tools/xray/testdata/candidate/test_android.py
+python3 -m unittest discover -s tools/hostcheck -p 'test_notice*.py'
 python3 tools/xray/testdata/candidate/run.py --android
 ```
 
@@ -449,7 +450,13 @@ python3 tools/xray/testdata/candidate/run.py --android
 собирает библиотеку с `localdpi_native`, проверяет ELF и имена JNI.
 Стенд сравнивает параметры сборки и модули в каждой библиотеке с
 ожидаемыми версиями и суммами, затем выводит разницу размеров в байтах.
-Проверки метаданных в `test_android.py` запускаются и без NDK.
+Для обеих версий список и версии внешних модулей в `go list -deps`
+должны совпасть с данными библиотеки. У закреплённой версии проверяются
+также версии из §1.7 матрицы. Изменения списка вложенных файлов,
+текстов уведомлений или состава модулей между версиями требуют
+[повторной сверки](legal/NOTICE_AUDIT_2026-12-15.md#модули-xray-в-android-jni-на-31-декабря-2026).
+Отдельно проверяются два файла HTTP/2 у кандидата.
+Тесты метаданных и уведомлений на временных файлах запускаются без NDK.
 Временные файлы удаляются после прогона. APK не создаётся.
 
 В `TestCandidateOutbounds` проверяются также

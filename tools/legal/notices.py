@@ -17,7 +17,7 @@
   * среда выполнения Go — статически в библиотеке ядра (§1.5): `LICENSE`
     из `GOROOT` той версии Go, что собирает ядро.
 
-Тексты лицензий модулей Go — из `LICENSE` в архиве модуля той версии,
+Тексты лицензий модулей Go — из корня и проверенных подкаталогов архива той версии,
 что закреплена в `tools/xray/go.sum` (`go mod download` со сверкой
 sum.golang.org, `goenv.py`, T10). Одинаковые тексты — один раз, с
 номером. Для библиотек Kotlin (Apache-2.0) — тот же текст Apache-2.0 из
@@ -136,9 +136,9 @@ def module_dir(module, version, env):
     return json.loads(r.stdout)["Dir"]
 
 
-def license_text(directory):
+def license_text(directory, module=None):
     try:
-        return notice_sources.bundle(directory)
+        return notice_sources.bundle(directory, module)
     except (OSError, ValueError) as e:
         raise SystemExit(f"✗ notices: {directory}: {e}") from e
 
@@ -188,22 +188,15 @@ def build(out_dir, jars=None):
         return texts[h][0]
 
     for kind, name, version, license_ in items:
-        if kind not in ("go", "xray"):
+        if kind != "go":
             continue
-        module = name if kind == "go" else "github.com/xtls/xray-core"
-        mod_version = version
-        if kind == "xray":
-            # Версия модуля ядра — из §1.7 (псевдоверсия для тега).
-            mod_version = next(v for k, n, v, _ in items if k == "go" and n == module)
-        bundle = license_text(module_dir(module, mod_version, env))
+        bundle = license_text(module_dir(name, version, env), name)
         if bundle is None:
-            raise SystemExit(f"✗ notices: у {module}@{mod_version} нет файла лицензии в архиве модуля")
+            raise SystemExit(f"✗ notices: у {name}@{version} нет файла лицензии в архиве модуля")
         primary, t = bundle
         if "Apache License" in primary and "Version 2.0" in primary and apache is None:
             apache = primary
-        if kind == "xray":
-            continue
-        source = MPL_SOURCE.get(module)
+        source = MPL_SOURCE.get(name)
         note = None if source is None else "исходный код этой версии: " + source.format(
             version=version, revision=version.rsplit("-", 1)[-1],
         )
@@ -222,11 +215,11 @@ def build(out_dir, jars=None):
                 note = "\n  ".join(notice)
             head.append((name, version, license_, number(apache) if "Apache-2.0" in license_ else None, note))
         elif kind == "xray":
-            mod_version = next(v for k, n, v, _ in items if k == "go" and n == "github.com/xtls/xray-core")
-            bundle = license_text(module_dir("github.com/xtls/xray-core", mod_version, env))
-            if bundle is None:
+            # Тег ядра и псевдоверсия модуля ссылаются на один полный блок.
+            ref = next((n for m, _, _, n, _ in entries if m == notice_sources.XRAY), None)
+            if ref is None:
                 raise SystemExit("✗ notices: нет лицензии Xray")
-            head.append((name, version, license_, number(bundle[1]), "исходный код этой версии: " + XRAY_SOURCE.format(version=version)))
+            head.append((name, version, license_, ref, "исходный код этой версии: " + XRAY_SOURCE.format(version=version)))
     # Среда выполнения Go статически входит в библиотеку ядра (матрица, §1.5): её лицензия — тоже.
     goroot = subprocess.run(["go", "env", "GOROOT"], cwd=TOOL, env=env, capture_output=True, text=True).stdout.strip()
     goversion = subprocess.run(["go", "env", "GOVERSION"], cwd=TOOL, env=env, capture_output=True, text=True).stdout.strip()
@@ -241,7 +234,7 @@ def build(out_dir, jars=None):
         "",
         "Собрано из docs/legal/THIRD_PARTY_MATRIX.md (D-43): реестр компонентов и лицензий.",
         "Тексты Go — корневые LICENSE, NOTICE, COPYING, COPYRIGHT и PATENTS закреплённых модулей.",
-        "Реестр консервативный; точный состав и вложенные лицензии требуют отдельной проверки.",
+        "Каталог охватывает несколько платформ и включает проверенные лицензии вложенных пакетов.",
         "",
         "== Приложение и ядро ==",
         "",
@@ -268,7 +261,7 @@ def build(out_dir, jars=None):
     target = os.path.join(out_dir, SET_DIR)
     os.makedirs(target, exist_ok=True)
     path = os.path.join(target, FILE)
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(rendered)
     print(f"✓ уведомления: {len(head) + len(entries)} компонентов, {len(data)} источника геоданных, {len(texts)} текстов лицензий — {os.path.relpath(path, PROJ)}")
 

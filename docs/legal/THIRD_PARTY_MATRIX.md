@@ -137,14 +137,18 @@ APK проверяет `check_apk.py`. Транзитивные зависимо
 29 декабря 2026 года отдельно сопоставлены корневые тексты лицензий
 12 модулей с изменёнными версиями. Все совпали побайтно с версиями
 из таблицы. Для Xray действует MPL-2.0. Сборки стенда не распространяются.
+31 декабря 2026 года [сверка Android JNI](NOTICE_AUDIT_2026-12-15.md#модули-xray-в-android-jni-на-31-декабря-2026)
+охватила также вложенные тексты в каталогах пакетов и их родителях.
 Проверка состава и уведомлений APK при смене зависимостей остаётся
 обязательной по D-18.
 
 Всё, что `tools/xray/go.mod` требует для сборки upstream `xray`,
 собственного `dppass-xray-probe` (D-24) и библиотеки ядра
-`libdppassxray` (D-25). **Распространяются в APK:** библиотека ядра
-статически компонует все модули таблицы, кроме помеченных «в сборку не
-входит», Для каждой платформы состав определяется `go list -deps ./jni`. В `cli` модули не попадают. Состав и версии задаёт Xray 26.11.9;
+`libdppassxray` (D-25). Общий каталог уведомлений включает 56 модулей.
+В Android JNI на каждом из трёх ABI обнаружено 49 внешних модулей.
+Состав определяют по `go version -m -json` готовой библиотеки и сверяют
+с `go list -deps ./jni` для той же цели. В `cli` модули не попадают.
+Состав и версии задаёт Xray 26.11.9,
 DPpass их не выбирает, но записывает и сверяет каждую. «Кто
 использует» — пакет, через который модуль попадает в сборку
 (`go mod why -m`). Модули с пометкой «в сборку не входит» есть в графе
@@ -153,7 +157,7 @@ DPpass их не выбирает, но записывает и сверяет �
 
 | Модуль | Версия | Лицензия | Кто использует | Статус |
 |---|---|---|---|---|
-| `github.com/xtls/xray-core` | `v1.260327.1-0.20261109052709-676eaf66f8f0` | MPL-2.0 | само ядро (тег `v26.11.9`, §1.6) | разрешён |
+| `github.com/xtls/xray-core` | `v1.260327.1-0.20261109052709-676eaf66f8f0` | MPL-2.0, connectip — MIT | само ядро (тег `v26.11.9`, §1.6) | разрешён |
 | `google.golang.org/protobuf` | `v1.36.12` | BSD-3-Clause | `dppass-xray-probe` (синтетические геоданные), сборщик набора геоданных `dppass-geodata` (D-27), конфигурация ядра | разрешён |
 | `github.com/andybalholm/brotli` | `v1.2.3` | MIT | `app/dns` | разрешён |
 | `github.com/apernet/hysteria/core/v2` | `v2.12.2` | MIT | клиент Hysteria 2 (D-134), сервер только на стенде | разрешён |
@@ -181,10 +185,10 @@ DPpass их не выбирает, но записывает и сверяет �
 | `github.com/pion/transport/v4` | `v4.1.0` | MIT; части — BSD-3-Clause | `transport/internet/finalmask/realm` | разрешён |
 | `github.com/pires/go-proxyproto` | `v0.16.0` | Apache-2.0 | `transport/internet` | разрешён |
 | `github.com/quic-go/qpack` | `v0.6.0` | MIT | `transport/internet/masque` | разрешён |
-| `github.com/refraction-networking/utls` | `v1.8.3-0.20261108164504-a13c59ffe98b` | BSD-3-Clause | `app/dns`, отпечаток TLS | разрешён |
+| `github.com/refraction-networking/utls` | `v1.8.3-0.20261108164504-a13c59ffe98b` | BSD-3-Clause | `app/dns`, отпечаток TLS, включая `dicttls` | разрешён |
 | `github.com/robfig/cron/v3` | `v3.0.1` | MIT | `infra/conf` | разрешён |
 | `github.com/stretchr/objx` | `v0.5.3` | MIT | импортируется `testify/mock` | разрешён |
-| `github.com/stretchr/testify` | `v1.12.1` | MIT | mock-типы включены в исходный пакет клиента Hysteria 2 v2.12.2 | разрешён |
+| `github.com/stretchr/testify` | `v1.12.1` | MIT, части — BSD-3-Clause и ISC | mock-типы включены в исходный пакет клиента Hysteria 2 v2.12.2 | разрешён |
 | `github.com/vishvananda/netlink` | `v1.3.1` | Apache-2.0 | `proxy/wireguard` | разрешён |
 | `github.com/vishvananda/netns` | `v0.0.5` | Apache-2.0 | `proxy/wireguard` | разрешён |
 | `github.com/wlynxg/anet` | `v0.0.5` | BSD-3-Clause | `transport/internet/finalmask/realm` | разрешён |

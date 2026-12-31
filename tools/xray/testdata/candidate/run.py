@@ -290,6 +290,8 @@ def verify_android_build(info, abi, pin, sums):
 
 
 def compare_android(work, env, abis):
+    import android_notices
+
     stage_bridge(work)
     # Сохраняем расположение входов native.py и относительных include
     # из localdpi/native. Готовая библиотека не попадает во входы Gradle.
@@ -308,9 +310,13 @@ def compare_android(work, env, abis):
     ndk, _ = native.ndk_dir(versions)
     sdk = Path(ndk).absolute().parents[1]
     pins = ((MODULE, versions["xray-go-module"]), (work, PIN))
+    subprocess.run(["go", "mod", "verify"], cwd=MODULE, env=env, check=True)
     for abi in abis:
+        arch, extra, triple, _, _ = native.ABIS[abi]
+        cc = Path(ndk) / "toolchains/llvm/prebuilt/linux-x86_64/bin" / f"{triple}{versions['android-minSdk']}-clang"
         sizes = []
         graphs = []
+        bundles = []
         for module, pin in pins:
             sums = set((module / "go.sum").read_text().splitlines())
             with tempfile.TemporaryDirectory(dir=root) as output:
@@ -324,8 +330,14 @@ def compare_android(work, env, abis):
                 info = json.loads(subprocess.check_output(["go", "version", "-m", "-json", library],
                                                           cwd=module, env=env))
                 graphs.append(verify_android_build(info, abi, pin, sums))
+                target = dict(build_env, GOOS="android", GOARCH=arch, CC=str(cc), **extra)
+                texts, count = android_notices.audit(module, target, graphs[-1], module == work)
+                bundles.append(texts)
+                print(f"{abi}: сверено модулей {len(texts)}, вложенных уведомлений {count}", flush=True)
                 sizes.append(library.stat().st_size)
         before, after = graphs
+        if bundles[0] != bundles[1]:
+            raise ValueError(f"{abi}: изменился состав модулей или содержимое уведомлений, требуется сверка D-18")
         print(f"{abi}: модулей {len(before)} → {len(after)}")
         for path in sorted(before.keys() | after.keys()):
             if before.get(path) != after.get(path):

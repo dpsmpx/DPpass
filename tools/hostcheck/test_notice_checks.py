@@ -5,9 +5,11 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "legal"))
 import notice_checks
+import notice_sources
 
 ITEMS = [("maven", "example:library", "1.0", "Apache-2.0"),
          ("data", "example data", "2026", "CC BY 4.0")]
@@ -27,6 +29,20 @@ ALPINE = {"assets/alpine/rootfs.tgz": "archive", "assets/alpine/NOTICE.txt": "PR
 class NoticeChecksTest(unittest.TestCase):
     def test_complete_catalog(self):
         self.assertEqual([], notice_checks.check_catalog(CATALOG, ITEMS, ["source marker"]))
+
+    def test_reviewed_text_and_both_xray_references(self):
+        module = notice_sources.XRAY
+        items = ITEMS + [("xray", "XTLS/Xray-core", "1", "MPL"), ("go", module, "v1", "MPL")]
+        rows = [f"* {name} {version} — MPL; текст [3]\n" for _, name, version, _ in items[-2:]]
+        block = "main\n\n--- pkg/LICENSE ---\nextra"
+        catalog = "".join(rows) + CATALOG + f"--- [3] ---\n{block}\n"
+        with patch.dict(notice_sources.REVIEWED, {module: notice_sources.digest(block)}):
+            self.assertEqual([], notice_checks.check_catalog(catalog, items))
+            for bad in [catalog.replace(block, "main"), catalog.replace("extra", "other"),
+                        *(catalog.replace(row, row.replace("[3]", "[1]")) for row in rows)]:
+                with self.subTest(text=bad):
+                    problems = notice_checks.check_catalog(bad, items)
+                    self.assertTrue(any("changed license bundle" in p for p in problems))
 
     def test_wrong_version_license_and_missing_reference(self):
         for old, new in [("1.0", "1.1"), ("Apache-2.0", "MIT"), ("; текст [1]", ""),

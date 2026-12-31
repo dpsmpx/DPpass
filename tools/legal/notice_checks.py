@@ -6,6 +6,8 @@ import tarfile
 from collections import Counter
 from pathlib import Path
 
+import notice_sources
+
 MAX_NOTICE = 8 << 20
 MAX_DATABASE = 2 << 20
 HEADING = re.compile(r"(?m)^--- \[([1-9][0-9]*)\] ---[ \t]*$")
@@ -22,19 +24,22 @@ def check_catalog(text, items, extra_markers=()):
     for number, count in numbers.items():
         if count != 1 or not texts[number].strip():
             problems.append(f"invalid license text [{number}]")
-    expected = [(f"* {name} {version} — {license_}", kind != "data")
-                for kind, name, version, license_ in items]
     used = set()
-    for prefix, requires_text in expected:
+    for kind, name, version, license_ in items:
+        prefix = f"* {name} {version} — {license_}"
         rows = [line for line in head if line == prefix or line.startswith(prefix + "; текст [")]
         if len(rows) != 1:
             problems.append(f"missing or duplicate notice: {prefix}")
             continue
         ref = REFERENCE.search(rows[0])
-        if requires_text and (not ref or not texts.get(ref[1], "").strip()):
+        if kind != "data" and (not ref or not texts.get(ref[1], "").strip()):
             problems.append(f"missing license text: {prefix}")
         if ref:
             used.add(ref[1])
+            module = notice_sources.XRAY if kind == "xray" else name
+            expected = notice_sources.REVIEWED.get(module)
+            if expected and notice_sources.digest(texts.get(ref[1], "")) != expected:
+                problems.append(f"changed license bundle: {prefix}")
     runtime = [line for line in head if line.startswith("* Go (среда выполнения) ")]
     if len(runtime) != 1 or not re.fullmatch(r"\* Go \(среда выполнения\) go\S+ — BSD-3-Clause; текст \[[1-9][0-9]*\]", runtime[0]):
         problems.append("missing or malformed Go runtime notice")
