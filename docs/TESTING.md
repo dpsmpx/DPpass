@@ -427,6 +427,31 @@ python3 tools/xray/testdata/candidate/run.py --bridge --repeat 3
 `PASS` от Go и `JNI 26.12.22 OK` от новой JVM. Проверка не требует
 права на создание TUN и не заменяет проверку Android.
 
+Для проверки реального интерфейса Linux и отдельного сравнения библиотек
+Android есть два независимых режима того же стенда.
+
+```sh
+python3 tools/xray/testdata/candidate/run.py --tun --repeat 3
+python3 tools/xray/testdata/candidate/test_android.py
+python3 tools/xray/testdata/candidate/run.py --android
+```
+
+Для `--tun` требуются `/dev/net/tun`, `ip`, `unshare`, IPv6 и разрешение
+создавать пользовательские и сетевые пространства имён. Каждый прогон
+поднимает только loopback и тестовый TUN внутри нового пространства.
+При недоступном TUN или запрете `unshare` проверка завершится ошибкой.
+Проверяются обе версии Xray под `-race`, без ADB и внешних серверов.
+
+Для `--android` установить NDK из `gradle/libs.versions.toml` и задать
+`ANDROID_HOME` либо `sdk.dir` в `local.properties`. Без аргумента
+собираются обе версии на каждом из трёх ABI. Для одной пары указать
+например `--android arm64-v8a`. После проверки корпуса `native.py`
+собирает библиотеку с `localdpi_native`, проверяет ELF и имена JNI.
+Стенд сравнивает параметры сборки и модули в каждой библиотеке с
+ожидаемыми версиями и суммами, затем выводит разницу размеров в байтах.
+Проверки метаданных в `test_android.py` запускаются и без NDK.
+Временные файлы удаляются после прогона. APK не создаётся.
+
 В `TestCandidateOutbounds` проверяются также
 [диспетчер и DNS сеанса](research/HYSTERIA_UDP_RACE.md#диспетчер-и-dns-сеанса)
 и [жизненный цикл транспортов](research/TRANSPORT_RETENTION.md#транспорты-xray-261222).

@@ -175,13 +175,8 @@ def check_vless(work, env, repeat, mode):
     print(f"Xray {VERSION}, VLESS и Vision через REALITY, режим {mode}, прогонов {repeat}")
 
 
-def check_bridge(work, env, repeat):
-    """Мост приложения без тестового входа. Заменяем только адаптеры API."""
-    headers = native.jni_headers()
-    jdk = Path(headers[0]).parent / "bin"
-    machine = native.HOST_MACHINES.get(os.uname().machine)
-    if machine is None:
-        raise SystemExit("Неизвестная архитектура JVM хоста")
+def stage_bridge(work):
+    """Один набор исходников для JVM и Android. Меняются только адаптеры API."""
     for package in ("jni", "localdpi", "zapret2"):
         shutil.copytree(MODULE / package, work / package,
                         ignore=shutil.ignore_patterns("*_test.go", "testdata"))
@@ -194,13 +189,54 @@ def check_bridge(work, env, repeat):
             shutil.copyfile(source, bridge / source.name)
     for name in ("dispatcher_xray.go", "route_xray.go", "outbound_xray.go", "transport_xray.go", "worker_xray.go"):
         shutil.copyfile(HERE / "exchange" / name, bridge / name)
-    for name in ("bridge_xray.go", "service_pipe_test.go"):
-        shutil.copyfile(HERE / "bridge" / name, bridge / name)
+    shutil.copyfile(HERE / "bridge/bridge_xray.go", bridge / "bridge_xray.go")
+
+
+def stage_bridge_tests(work):
+    stage_bridge(work)
+    bridge = work / "bridge"
+    shutil.copyfile(HERE / "bridge/service_pipe_test.go", bridge / "service_pipe_test.go")
     for name in ("bridge_test.go", "policy_off_test.go", "conntrack_test.go", "dns_generation_test.go",
                  "probe_fixture_linux_test.go", "probe_test.go", "service_admission_test.go", "service_flows_test.go",
                  "service_udp_test.go", "service_probe_linux_test.go", "udp_local_linux_test.go"):
         shutil.copyfile(MODULE / "bridge" / name, bridge / name)
 
+
+def check_tun(work, env, repeat):
+    """Полный вход Linux. Все изменения интерфейсов ограничены новым netns."""
+    stage_bridge_tests(work)
+    fixture = "tun_session_linux_test.go"
+    shutil.copyfile(MODULE / "bridge" / fixture, work / "bridge" / fixture)
+    script = """
+        ip link set lo up
+        ip tuntap add dev dp-test0 mode tun
+        ip addr add 192.0.2.1/30 dev dp-test0
+        ip -6 addr add 2001:db8::1/64 dev dp-test0 nodad
+        ip link set dp-test0 mtu 1500 up
+        exec "$1" -test.run='^TestTunSessionUDP$' -test.v -test.timeout=30s
+    """
+    for module, version in ((work, VERSION), (MODULE, check_xray.expected_version())):
+        binary = work / f"tun-{version}.test"
+        subprocess.run(["go", "test", "-mod=readonly", "-trimpath", "-race", "-vet=all",
+                        "-tags=dppass_tun_fixture", "-c", "-o", binary, "./bridge"],
+                       cwd=module, env=env, check=True)
+        listed = subprocess.check_output([binary, "-test.list=."], cwd=work, env=env, text=True)
+        if "TestTunSessionUDP" not in listed.splitlines():
+            raise SystemExit("Отсутствует проверка TUN")
+        tun_env = dict(env, DPPASS_TEST_XRAY_VERSION=version)
+        for _ in range(repeat):
+            subprocess.run(["unshare", "--user", "--map-root-user", "--net", "--",
+                            "sh", "-ec", script, "tun", binary], cwd=work, env=tun_env, check=True, timeout=40)
+        print(f"Xray {version}, TUN Linux и UDP под -race, прогонов {repeat}", flush=True)
+
+
+def check_bridge(work, env, repeat):
+    headers = native.jni_headers()
+    jdk = Path(headers[0]).parent / "bin"
+    machine = native.HOST_MACHINES.get(os.uname().machine)
+    if machine is None:
+        raise SystemExit("Неизвестная архитектура JVM хоста")
+    stage_bridge_tests(work)
     binary = work / "bridge.test"
     subprocess.run(["go", "test", "-mod=readonly", "-race", "-trimpath", "-vet=all", "-c", "-o", binary,
                     "./bridge"], cwd=work, env=env, check=True)
@@ -230,7 +266,75 @@ def check_bridge(work, env, repeat):
     print(f"Xray {VERSION}, мост Linux под -race, функций JNI {exports}, прогонов Go и JVM {repeat}")
 
 
-def run(work, repeat, retention, v2fly, vless=None, bridge=False):
+def verify_android_build(info, abi, pin, sums):
+    """Проверяем саму .so, включая фактический модуль ядра после компоновки."""
+    settings = {s["Key"]: s["Value"] for s in info["Settings"]}
+    arch, extra, _, _, _ = native.ABIS[abi]
+    expected = {"GOOS": "android", "GOARCH": arch, "CGO_ENABLED": "1",
+                "-buildmode": "c-shared", "-tags": "localdpi_native", "-trimpath": "true"}
+    if info["Path"] != "github.com/dpsmpx/dppass/tools/xray/jni" or not expected.items() <= settings.items():
+        raise ValueError(f"{abi}: неверные параметры сборки JNI")
+    if "GOARM" in extra and settings.get("GOARM", "").split(",")[0] != extra["GOARM"]:
+        raise ValueError(f"{abi}: ожидался ARMv7")
+    modules = {}
+    for dep in info["Deps"]:
+        path, version = dep["Path"], dep["Version"]
+        if "Replace" in dep or path in modules:
+            raise ValueError(f"{abi}: замена или повтор зависимости {path}")
+        if f"{path} {version} {dep.get('Sum', '')}" not in sums:
+            raise ValueError(f"{abi}: нет суммы {path}@{version} в go.sum")
+        modules[path] = version
+    if modules.get(XRAY) != pin:
+        raise ValueError(f"{abi}: в JNI ожидался модуль {XRAY}@{pin}")
+    return modules
+
+
+def compare_android(work, env, abis):
+    stage_bridge(work)
+    # Сохраняем расположение входов native.py и относительных include
+    # из localdpi/native. Готовая библиотека не попадает во входы Gradle.
+    root = work.parents[1]
+    for source in (MODULE / "native.py", MODULE / "goenv.py", Path(native.CATALOG), Path(native.KOTLIN_JNI),
+                   *(MODULE.parent / "localdpi" / name for name in (
+                       "packet_inspect.c", "packet_inspect.h", "vendor/byedpi/packets.c",
+                       "vendor/byedpi/packets.h", "vendor/byedpi/LICENSE"))):
+        target = root / source.relative_to(MODULE.parents[1])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+
+    versions = native.catalog_versions()
+    # sdk.dir может быть задан только в local.properties проекта.
+    # Передаём сборщикам один путь к SDK, не копируя локальные настройки.
+    ndk, _ = native.ndk_dir(versions)
+    sdk = Path(ndk).absolute().parents[1]
+    pins = ((MODULE, versions["xray-go-module"]), (work, PIN))
+    for abi in abis:
+        sizes = []
+        graphs = []
+        for module, pin in pins:
+            sums = set((module / "go.sum").read_text().splitlines())
+            with tempfile.TemporaryDirectory(dir=root) as output:
+                print(f"Android {abi}, {pin}", flush=True)
+                # Сборщик всё равно применяет -a из-за внешних исходников C.
+                # Не накапливаем кэши шести полных пересборок в системе.
+                build_env = dict(env, ANDROID_HOME=str(sdk), GOCACHE=str(Path(output) / "cache"))
+                subprocess.run([sys.executable, "native.py", "android", "--out", output, "--abi", abi,
+                                "--experimental-localdpi-native"], cwd=module, env=build_env, check=True)
+                library = Path(output) / abi / native.LIBRARY
+                info = json.loads(subprocess.check_output(["go", "version", "-m", "-json", library],
+                                                          cwd=module, env=env))
+                graphs.append(verify_android_build(info, abi, pin, sums))
+                sizes.append(library.stat().st_size)
+        before, after = graphs
+        print(f"{abi}: модулей {len(before)} → {len(after)}")
+        for path in sorted(before.keys() | after.keys()):
+            if before.get(path) != after.get(path):
+                print(f"  {path}: {before.get(path, '—')} → {after.get(path, '—')}")
+        print(f"{abi}: {check_xray.expected_version()} {sizes[0]}, {VERSION} {sizes[1]}, "
+              f"изменение {sizes[1] - sizes[0]:+d} байт", flush=True)
+
+
+def run(work, repeat, retention, v2fly, vless=None, bridge=False, android=None, tun=False):
     env = dict(check_xray.go_env(), GOWORK="off", CGO_ENABLED="1")
 
     def go(*args, **opts):
@@ -284,6 +388,14 @@ def run(work, repeat, retention, v2fly, vless=None, bridge=False):
     if check_xray.verify_corpus(str(xray), str(probe), VERSION, work):
         raise SystemExit(1)
 
+    if tun:
+        check_tun(work, env, repeat)
+        verify_manifest(work)
+        return
+    if android:
+        compare_android(work, env, native.ABIS if android == "all" else [android])
+        verify_manifest(work)
+        return
     if bridge:
         check_bridge(work, env, repeat)
         verify_manifest(work)
@@ -336,20 +448,28 @@ def main():
     parser.add_argument("--repeat", type=int, default=1, help="число запусков теста TCP и UDP")
     parser.add_argument("--retention", action="store_true", help="сравнить удержание настроек, горутин и памяти на двух версиях")
     parser.add_argument("--v2fly", action="store_true", help="проверить отдельный V2Fly и VMess/TLS на loopback")
-    parser.add_argument("--bridge", action="store_true", help="проверить мост и JNI в JVM Linux после корпуса")
-    parser.add_argument("--vless", choices=("delivery", "mixed", "race", "race-experiment"),
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--bridge", action="store_true", help="проверить мост и JNI в JVM Linux после корпуса")
+    modes.add_argument("--tun", action="store_true", help="проверить UDP через TUN обеих версий в отдельном netns")
+    modes.add_argument("--android", nargs="?", const="all", choices=["all", *native.ABIS],
+                        help="сравнить JNI обеих версий на Android для выбранного ABI или всех трёх")
+    modes.add_argument("--vless", choices=("delivery", "mixed", "race", "race-experiment"),
                         help="отдельная проверка VLESS и Vision после корпуса. Режим mixed проверяет обе версии "
                              "в обоих направлениях. Режимы race включают детектор "
                              "на обеих сторонах, race-experiment применяет патч только к временной копии Xray")
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or args.repeat < 1:
         parser.error("Нужны Linux и положительное число повторов")
-    if args.bridge and (args.vless or args.retention or args.v2fly):
-        parser.error("--bridge запускает отдельную проверку без --vless, --retention и --v2fly")
-    if args.vless and (args.retention or args.v2fly):
-        parser.error("--vless запускает отдельную проверку без --retention и --v2fly")
+    if args.android and args.repeat != 1:
+        parser.error("--android выполняет сборку без повторов")
+    if (args.android or args.tun or args.bridge or args.vless) and (args.retention or args.v2fly):
+        parser.error("Выбранный режим выполняется отдельно от --retention и --v2fly")
     with tempfile.TemporaryDirectory(prefix="dppass-xray-") as directory:
-        run(Path(directory), args.repeat, args.retention, args.v2fly, args.vless, args.bridge)
+        work = Path(directory)
+        if args.android:
+            work = work / "tools/xray"
+            work.mkdir(parents=True)
+        run(work, **vars(args))
 
 
 if __name__ == "__main__":

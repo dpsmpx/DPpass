@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"github.com/xtls/xray-core/app/dispatcher"
 	appdns "github.com/xtls/xray-core/app/dns"
 	xnet "github.com/xtls/xray-core/common/net"
 	xdns "github.com/xtls/xray-core/features/dns"
@@ -149,6 +150,42 @@ func TestUDPStopResolverCapacity(t *testing.T) {
 	dest := xnet.UDPDestination(xnet.LocalHostIP, 53)
 	if _, flow, err := gate.track(context.Background(), dest, true); flow != nil || err == nil {
 		t.Fatal("разрешён неучтённый DNS-канал")
+	}
+}
+
+func TestTunUDPDispatcherClose(t *testing.T) {
+	for _, timeout := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			d := &trackingDispatcher{inner: new(dispatcher.DefaultDispatcher)}
+			if !d.tunUDP.begin() {
+				t.Fatal("первый вызов не принят")
+			}
+			done := make(chan error, 1)
+			start := time.Now()
+			go func() { done <- d.Close() }()
+			synctest.Wait()
+			if !d.admission.closed.Load() || d.tunUDP.begin() {
+				t.Fatal("после начала остановки возможен новый вызов")
+			}
+			select {
+			case <-done:
+				t.Fatal("остановка завершилась до возврата обработчика")
+			default:
+			}
+			if timeout {
+				if err := <-done; err == nil || time.Since(start) != 2*time.Second {
+					t.Fatalf("не подтверждён тайм-аут UDP: %v", err)
+				}
+			}
+			if d.tunUDP.end() {
+				t.Fatal("сеанс жив после отзыва")
+			}
+			if !timeout {
+				if err := <-done; err != nil || time.Since(start) != 0 {
+					t.Fatalf("остановка не подтверждена после возврата: %v", err)
+				}
+			}
+		})
 	}
 }
 

@@ -2,6 +2,8 @@ package bridge
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/xtls/xray-core/app/dispatcher"
 	appdns "github.com/xtls/xray-core/app/dns"
@@ -21,6 +23,7 @@ import (
 // trackingDispatcher — диспетчер ядра с учётом соединений.
 type trackingDispatcher struct {
 	local         *localProxy
+	tunUDP        sessionActivity
 	workerUDP     *workerUDPRouter
 	admission     serviceAdmission
 	resolver      *sessionDNS
@@ -78,19 +81,37 @@ func (*trackingDispatcher) Type() interface{} { return routing.DispatcherType() 
 func (d *trackingDispatcher) Start() error { return d.inner.Start() }
 
 func (d *trackingDispatcher) Close() error {
+	drained := d.tunUDP.stop()
 	if d.workerUDP != nil {
 		d.workerUDP.cancel()
 	}
 	d.admission.close()
-	return d.inner.Close()
+	err := d.inner.Close()
+	// Отмена потока лишь будит обработчик. Выходной сокет освобождается
+	// при возврате из DispatchLink. До этого запускать новый сеанс нельзя.
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-drained:
+		return err
+	case <-timer.C:
+		return errors.Join(err, errors.New("остановка UDP через TUN не подтверждена"))
+	}
 }
 
 // DispatchLink — вход TUN и тестовый вход: каналы входа ядро передаёт
 // исходящему; чтение — от программы к серверу, запись — ответ.
 func (d *trackingDispatcher) DispatchLink(ctx context.Context, dest xnet.Destination, link *transport.Link) error {
-	if d.workerUDP != nil && dest.Network == xnet.Network_UDP {
+	if dest.Network == xnet.Network_UDP {
 		if in := session.InboundFromContext(ctx); in != nil && in.Tag == "tun-in" {
-			return d.dispatchWorkerUDP(ctx, dest, link)
+			if !d.tunUDP.begin() {
+				interruptWorkerUDP(link)
+				return errServiceAdmission
+			}
+			defer d.tunUDP.end()
+			if d.workerUDP != nil {
+				return d.dispatchWorkerUDP(ctx, dest, link)
+			}
 		}
 	}
 	return d.dispatchLink(ctx, dest, link)
