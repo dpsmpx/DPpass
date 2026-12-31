@@ -1,0 +1,29 @@
+// Laboratory overlay for Xray 26.11.9, never linked into the product.
+package grpc
+
+import (
+    "errors"
+
+    "github.com/xtls/xray-core/transport/internet"
+    "google.golang.org/grpc"
+)
+
+func LabDialers(retire func(*internet.MemoryStreamConfig) bool) (int, error) {
+    globalDialerAccess.Lock()
+    var retired []*grpc.ClientConn
+    for key, client := range globalDialerMap {
+        if retire(key.MemoryStreamConfig) {
+            delete(globalDialerMap, key)
+            retired = append(retired, client)
+        }
+    }
+    remaining := len(globalDialerMap)
+    globalDialerAccess.Unlock()
+    var err error
+    for _, client := range retired {
+        if client != nil {
+            err = errors.Join(err, client.Close())
+        }
+    }
+    return remaining, err
+}

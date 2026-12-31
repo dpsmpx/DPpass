@@ -1,0 +1,52 @@
+package udp
+
+import (
+    "context"
+    "errors"
+    "sync"
+    "testing"
+
+    "github.com/xtls/xray-core/common/net"
+    "github.com/xtls/xray-core/features/routing"
+    "github.com/xtls/xray-core/transport"
+)
+
+// No listeners, timers or cache cleanup. Reject replacement connections.
+type closedRoute struct{ routing.Dispatcher }
+
+var errRetired = errors.New("route retired")
+
+func (closedRoute) Dispatch(context.Context, net.Destination) (*transport.Link, error) {
+    return nil, errRetired
+}
+
+func TestTerminationAndNextPacket(t *testing.T) {
+    ctx, cancel := context.WithCancel(context.Background())
+    defer cancel()
+    entry := &connEntry{link: &transport.Link{}, cancel: cancel}
+    d := NewDispatcher(closedRoute{}, nil)
+    d.conn = entry
+    dest := net.UDPDestination(net.LocalHostIP, 53)
+    next := func() (*connEntry, error) { return d.getInboundRay(context.Background(), dest) }
+    if c, err := next(); err != nil || c != entry {
+        t.Fatal("expected current entry")
+    }
+    start := make(chan struct{})
+    var wg sync.WaitGroup
+    wg.Go(func() { <-start; entry.terminate() })
+    wg.Go(func() {
+        <-start
+        c, err := next()
+        if !(c == entry && err == nil || c == nil && errors.Is(err, errRetired)) {
+            t.Errorf("unexpected lookup result %v", err)
+        }
+    })
+    close(start)
+    wg.Wait()
+    if ctx.Err() != context.Canceled {
+        t.Fatal("previous entry not cancelled")
+    }
+    if c, err := next(); c != nil || !errors.Is(err, errRetired) {
+        t.Fatal("retired entry reused")
+    }
+}

@@ -1,0 +1,44 @@
+Experimental change to XTLS/Xray-core v26.12.22, proxy/proxy.go.
+Source https://github.com/XTLS/Xray-core/blob/cb0b20ee851d7fd68a903756b0c6ae3cd6486349/proxy/proxy.go
+SPDX-License-Identifier: MPL-2.0
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+--- a/proxy/proxy.go
++++ b/proxy/proxy.go
+@@ -15,0 +16 @@
++	"sync"
+@@ -93,0 +95,4 @@
++	// Both directions update the same TLS filter. Never hold this mutex
++	// across a transport read or write.
++	filterMu sync.Mutex
++
+@@ -223,0 +229 @@
++	w.trafficState.filterMu.Lock()
+@@ -246,0 +253 @@
++	w.trafficState.filterMu.Unlock()
+@@ -349,0 +357 @@
++	w.trafficState.filterMu.Lock()
+@@ -352,0 +361,3 @@
++	isTLS, enableXtls := w.trafficState.IsTLS, w.trafficState.EnableXtls
++	endPadding := !w.trafficState.IsTLS12orAbove && w.trafficState.NumberOfPacketToFilter <= 1
++	w.trafficState.filterMu.Unlock()
+@@ -362 +373 @@
+-			isComplete := w.trafficState.IsTLS && end > 0
++			isComplete := isTLS && end > 0
+@@ -374 +385 @@
+-			longPadding := w.trafficState.IsTLS
++			longPadding := isTLS
+@@ -377 +388 @@
+-					if w.trafficState.EnableXtls {
++					if enableXtls {
+@@ -383 +394 @@
+-						if w.trafficState.EnableXtls {
++						if enableXtls {
+@@ -391 +402 @@
+-				} else if !w.trafficState.IsTLS12orAbove && w.trafficState.NumberOfPacketToFilter <= 1 { // For compatibility with earlier vision receiver, we finish padding 1 packet early
++				} else if endPadding { // For compatibility with earlier vision receiver, we finish padding 1 packet early
+@@ -399 +410 @@
+-					if w.trafficState.EnableXtls {
++					if enableXtls {

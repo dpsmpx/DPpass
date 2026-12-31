@@ -14,7 +14,8 @@ import java.nio.file.LinkOption
 
 /** Ручные наблюдения для офлайн-сводки A8, в формате summarize_media_field.py. */
 internal object DptsMediaField {
-    const val FORMAT = "dppass_media_field_v1"
+    const val FORMAT = "dppass_media_field_v2"
+    const val LEGACY_FORMAT = "dppass_media_field_v1"
     const val MAX_BYTES = 16 * 1024
 
     interface Choice {
@@ -53,6 +54,9 @@ internal object DptsMediaField {
         DIRECT("direct", R.string.dpts_field_direct),
         ZAPRET2("zapret2_vpn", R.string.dpts_field_zapret2),
         BYEDPI("byedpi_vpn", R.string.dpts_field_byedpi),
+        VPN_AUTO("vpn_auto", R.string.dpts_field_vpn_auto),
+        ROOT_AUTO("root_auto", R.string.dpts_field_root_auto),
+        SUBSCRIPTION("subscription", R.string.dpts_field_subscription),
     }
 
     enum class Check(override val wire: String, override val label: Int) : Choice {
@@ -76,6 +80,9 @@ internal object DptsMediaField {
 
         val decisive: Boolean get() = this == PASS || this == FAIL
     }
+
+    private val legacyModes = listOf(Mode.DIRECT, Mode.ZAPRET2, Mode.BYEDPI)
+    private val currentModes = listOf(Mode.DIRECT, Mode.VPN_AUTO, Mode.ROOT_AUTO, Mode.SUBSCRIPTION)
 
     private val prerequisites = mapOf(
         Check.VIDEO_30S to Check.VIDEO_START,
@@ -102,15 +109,22 @@ internal object DptsMediaField {
         }
     }
 
-    data class Draft(val context: Context = Context(), val runs: List<Run> = Mode.entries.map { Run(it) }) {
+    data class Draft(
+        val context: Context = Context(),
+        val runs: List<Run> = currentModes.map { Run(it) },
+        val format: String = FORMAT,
+    ) {
+        val legacy: Boolean get() = format == LEGACY_FORMAT
         fun changeContext(next: Context): Draft {
+            if (legacy) return this
             val changed = next.copy(stability = context.stability) != context
             val confirmAgain = changed && context.stability == Stability.YES && runs.any { it.observations.isNotEmpty() }
             return copy(context = if (confirmAgain) next.copy(stability = Stability.UNKNOWN) else next)
         }
 
         fun record(mode: Mode, check: Check, status: Status): Draft? {
-            val run = runs.first { it.mode == mode }
+            if (legacy) return null
+            val run = runs.firstOrNull { it.mode == mode } ?: return null
             if (!run.allows(check, status)) return null
             val observations = if (status == Status.NOT_RUN) run.observations - check else run.observations + (check to status)
             val updated = runs.map { if (it.mode == mode) run.copy(observations = observations) else it }
@@ -122,12 +136,12 @@ internal object DptsMediaField {
 
     fun encode(draft: Draft): String = Json.write(
         Json.obj(
-            "format" to JsonString(FORMAT),
+            "format" to JsonString(draft.format),
             "context" to Json.obj(
                 "network" to JsonString(draft.context.network.wire),
                 "private_dns" to JsonString(draft.context.privateDns.wire),
                 "stable" to JsonString(draft.context.stability.wire),
-                "zapret2_quic_to_tcp" to JsonString(draft.context.quicToTcp.wire),
+                (if (draft.legacy) "zapret2_quic_to_tcp" else "vpn_auto_quic_to_tcp") to JsonString(draft.context.quicToTcp.wire),
             ),
             "runs" to JsonArray(
                 draft.runs.map { run ->
@@ -143,26 +157,29 @@ internal object DptsMediaField {
     fun decode(text: String): Draft? = try {
         require(text.length <= MAX_BYTES && text.encodeToByteArray().size <= MAX_BYTES)
         val root = Json.parse(text, maxDepth = 5).exactObject("format", "context", "runs")
-        require(root["format"] == JsonString(FORMAT))
-        val contextFields = root["context"].exactObject("network", "private_dns", "stable", "zapret2_quic_to_tcp")
+        val format = requireNotNull((root["format"] as? JsonString)?.value)
+        require(format == FORMAT || format == LEGACY_FORMAT)
+        val modes = if (format == LEGACY_FORMAT) legacyModes else currentModes
+        val quicKey = if (format == LEGACY_FORMAT) "zapret2_quic_to_tcp" else "vpn_auto_quic_to_tcp"
+        val contextFields = root["context"].exactObject("network", "private_dns", "stable", quicKey)
         val context = Context(
             contextFields["network"].choice(Network.entries),
             contextFields["private_dns"].choice(PrivateDns.entries),
             contextFields["stable"].choice(Stability.entries),
-            contextFields["zapret2_quic_to_tcp"].choice(QuicToTcp.entries),
+            contextFields[quicKey].choice(QuicToTcp.entries),
         )
         val items = requireNotNull(root["runs"] as? JsonArray).items
-        require(items.size == Mode.entries.size)
+        require(items.size == modes.size)
         val runs = items.map { item ->
             val runFields = item.exactObject("mode", "observations")
             val observations = runFields["observations"].exactObject(*Check.entries.map { it.wire }.toTypedArray())
             val statuses = Check.entries.associateWith { observations[it.wire].choice(Status.entries) }
-            Run(runFields["mode"].choice(Mode.entries), statuses.filterValues { it != Status.NOT_RUN }).also { run ->
+            Run(runFields["mode"].choice(modes), statuses.filterValues { it != Status.NOT_RUN }).also { run ->
                 require(prerequisites.all { (followup, start) -> !run[followup].decisive || run[start] == Status.PASS })
             }
         }
-        require(runs.map { it.mode }.distinct().size == Mode.entries.size)
-        Draft(context, runs)
+        require(runs.map { it.mode }.distinct().size == modes.size)
+        Draft(context, runs, format)
     } catch (_: IllegalArgumentException) {
         null
     } catch (_: JsonParseException) {

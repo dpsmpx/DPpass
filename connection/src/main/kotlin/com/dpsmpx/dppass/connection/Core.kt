@@ -24,9 +24,9 @@ import com.dpsmpx.dppass.engine.CapabilityChecker
 import com.dpsmpx.dppass.engine.DesyncTrick
 import com.dpsmpx.dppass.engine.EngineCapabilities
 import com.dpsmpx.dppass.engine.EngineSession
-import com.dpsmpx.dppass.engine.LocalProxySpec
 import com.dpsmpx.dppass.engine.ProxyEngine
-import com.dpsmpx.dppass.engine.ShareSpec
+import com.dpsmpx.dppass.engine.ServiceFirewallScope
+import com.dpsmpx.dppass.engine.ServiceFirewallStarter
 import com.dpsmpx.dppass.engine.SocketProtector
 import com.dpsmpx.dppass.engine.SystemTun
 import com.dpsmpx.dppass.engine.TunInput
@@ -156,6 +156,20 @@ class DPpassCore(
     /** Анализатор соединений ядра и журнал уникальных соединений (D-106). */
     val analyzer: ConnectionAnalyzer = ConnectionAnalyzer(engine, store, quarantine, clock)
 
+    /** B3 saved service policy intent and opt-in ephemeral aggregates. */
+    val serviceProfiles = ServiceProfiles(store, clock)
+
+    /** Explicit service-policy session binding; does not change ordinary starts by itself. */
+    val serviceFirewall = ServiceFirewallController(serviceProfiles, engine as? ServiceFirewallStarter)
+
+    /** In-memory scheduler and explicit session-bound executor; no automatic transport registered. */
+    val serviceProbes = ServiceProbeScheduler(serviceProfiles)
+    val serviceProbeExecutor = ServiceProbeExecutor(serviceProfiles, serviceProbes)
+    val serviceProbeController = ServiceProbeController(
+        serviceProfiles, serviceProbes, serviceProbeExecutor,
+        configurationRevision = { activation.state.active?.revision },
+    )
+
     fun restore(): List<Diagnostic> = activation.restore().also { it.forEach(log::diagnostic) }
 
     /** Android startup awaits ongoing activation, rather than reporting a transient race as fatal. */
@@ -219,6 +233,7 @@ class DPpassCore(
         expectedState: ActivationState? = null,
         relatedCommit: (() -> Outcome<Unit>)? = null,
         relatedBookBytes: ByteArray? = null,
+        allowPartial: Boolean = false,
     ): Pair<Subscription, ActivationResult> {
         val ir = base.copy(
             profiles = candidate.profiles,
@@ -228,6 +243,7 @@ class DPpassCore(
         val r = activation.activate(
             ir, "subscription:${candidate.subscription.id}#${candidate.revision.number}", candidate.revision.checksum,
             expectedState = expectedState, relatedCommit = relatedCommit, relatedBookBytes = relatedBookBytes,
+            allowPartial = allowPartial,
         )
         logActivation(r)
         val sub = when (r) {
@@ -265,16 +281,13 @@ class DPpassCore(
         checker: HealthChecker,
         tun: TunInput?,
         preferred: ProfileId? = null,
-        /** Раздача туннеля другим устройствам (D-51); null — без раздачи. */
-        share: ShareSpec? = null,
+        listeners: PreparedListeners? = null,
         /** Режим сети по свежей проверке (D-64): порядок плана и контекст опыта попыток. */
         regime: NetworkAssessment? = null,
         /** Разбивать ClientHello к серверу (D-68): выбор пользователя, по умолчанию — нет. */
         splitClientHello: Boolean = false,
         /** Сайты напрямую с разбиением (D-72): список пользователя, по умолчанию пуст. */
         splitSites: SplitSites = SplitSites.NONE,
-        /** Подключение без VPN (D-95): локальный прокси вместо [tun]; null — через VPN. */
-        local: LocalProxySpec? = null,
         /** TUN, который создаёт само ядро (Windows, D-97): вместо [tun]. */
         systemTun: SystemTun? = null,
         /**
@@ -292,7 +305,8 @@ class DPpassCore(
         rerank: ((ConnectionPlan) -> ConnectionPlan)? = null,
         pause: suspend (Long) -> Unit,
     ): ConnectionReport? {
-        val ir = activation.state.activeConfig ?: return null
+        val configuration = activation.state
+        val ir = configuration.activeConfig ?: return null
         val full = plan(assessment, preferred, regime) ?: return null
         val plan = if (pinned && preferred != null) {
             pinTo(full, preferred)
@@ -313,8 +327,40 @@ class DPpassCore(
                 full
             }
         }
-        val orchestrator = ConnectionOrchestrator(compiler, engine, checker, health, clock, log, policy, stability, assessment ?: regime, splitMemory, pause)
-        return orchestrator.connect(ir, plan, tun, share, splitClientHello, splitSites, local, systemTun)
+        val local = listeners?.local
+        val share = listeners?.share
+        val orchestrator = ConnectionOrchestrator(
+            compiler, engine, checker, health, clock, log, policy, stability, assessment ?: regime, splitMemory,
+            listenerProblem = { listeners?.problem(localProxy, this.share) }, pause = pause,
+        )
+        val saved = serviceProfiles.state()
+        if (saved is Outcome.Failure) return ConnectionReport.Failed(saved.errors.first(), emptyList(), plan)
+        val serviceState = checkNotNull(saved.valueOrNull())
+        val firewall = if (serviceState.firewallEnabled) {
+            val scope = when {
+                tun != null || systemTun != null -> ServiceFirewallScope.TUN_IP
+                local != null -> ServiceFirewallScope.LOCAL_DESTINATION
+                else -> return ConnectionReport.Failed(
+                    Diagnostic.error(DiagCode.BACKEND_REJECTED_CONFIG, "нет поддерживаемого входа фаервола"), emptyList(), plan,
+                )
+            }
+            ServiceFirewallStartRequest(serviceFirewall, scope, serviceState.revision)
+        } else {
+            null
+        }
+        val candidates = if (serviceState.alternativeProbesEnabled && serviceState.learningEnabled &&
+            local != null && share == null && tun == null && systemTun == null && !splitClientHello && splitSites.isEmpty
+        ) {
+            compiler.eligibleServiceProbeCandidates(ir, full.attempts.map { it.profile.id })
+        } else {
+            emptyList()
+        }
+        val report = orchestrator.connect(ir, plan, tun, share, splitClientHello, splitSites, local, systemTun, firewall, candidates)
+        if (report is ConnectionReport.Connected) {
+            serviceFirewall.publish(report.firewall)
+            return report.copy(configurationRevision = configuration.active?.revision)
+        }
+        return report
     }
 
     /**
@@ -376,11 +422,28 @@ class DPpassCore(
         plan(null, regime = regime)?.attempts?.firstOrNull { it.profile.id != profileId }?.profile
 
     /** Сохранить адаптивную модель (D-44): вызывает сервис при остановке и периодически. */
-    fun persistStability(): Outcome<Unit> = stabilityStore.save(stability)
+    fun persistStability(): Outcome<Unit> = synchronized(stability) { stabilityStore.save(stability) }
+
+    /** UI hint only: export revalidates the snapshot at execution time. */
+    fun portableAdvisorExportAvailable(): Boolean = stability.portableAdvisor(clock.nowMillis()) != null
+
+    /** UI hint only: import rechecks freshness and both local stores. */
+    fun portableAdvisorIsFresh(preview: PortableSubscriptionPreview): Boolean =
+        preview.advisorIsFresh(clock.nowMillis())
+
+    /** Explicit offline import; callers must hold the platform archive gate. */
+    fun importPortableAdvisor(preview: PortableSubscriptionPreview): Outcome<Unit> {
+        val model = preview.advisor
+            ?: return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "в архиве нет совместимой модели")
+        return stability.importPortableAdvisor(model, clock.nowMillis(), stabilityStore::savePortableIfAbsent)
+    }
 
     fun tunnelSpec(): Outcome<TunnelSpec>? = activation.state.activeConfig?.let(::tunnelSpecFor)
 
     fun tunnelSpecFor(ir: ConfigIr): Outcome<TunnelSpec> = TunnelSpecBuilder.build(ir, selfPackage, platform)
+
+    /** Explicit personal VPN runtime, isolated from the active subscription. */
+    fun personalVpnClientRuntime(pairs: PersonalVpnClientPairStore): PersonalVpnClientRuntime = PersonalVpnClientRuntime(this, pairs)
 
     /**
      * Конфигурация подключения через устройство раздачи (D-55): единственный
@@ -403,20 +466,26 @@ class DPpassCore(
         at: IpAddress,
         checker: HealthChecker,
         tun: TunInput?,
-        share: ShareSpec? = null,
-        /** Без VPN (D-95): локальный прокси вместо [tun]. */
-        local: LocalProxySpec? = null,
+        listeners: PreparedListeners? = null,
         /** TUN, который создаёт ядро (Windows, D-97), — вместо [tun]; сокеты ядра — к сети устройства (D-102). */
         systemTun: SystemTun? = null,
         pause: suspend (Long) -> Unit,
     ): ConnectionReport {
+        val target = relays.checkTarget(device, at)
+        if (target is Outcome.Failure) {
+            val reason = target.errors.first()
+            return ConnectionReport.Failed(reason, emptyList(), ConnectionPlan(emptyList(), emptyList(), reason.code, reason.message))
+        }
         val ir = relayConfig(device, at)
         val plan = CandidatePlanner.plan(
             ir, compiler.capabilities, null, health, health.lastGood(), clock.nowMillis(), policy, device.profileId, latency::millis, stability,
         )
         log.info("relay_connect", "device" to Safe(device.id), "port" to device.port)
-        val orchestrator = ConnectionOrchestrator(compiler, engine, checker, health, clock, log, policy, stability, null, pause = pause)
-        val report = orchestrator.connect(ir, plan, tun, share, local = local, systemTun = systemTun)
+        val orchestrator = ConnectionOrchestrator(
+            compiler, engine, checker, health, clock, log, policy, stability,
+            listenerProblem = { listeners?.problem(localProxy, share) }, pause = pause,
+        )
+        val report = orchestrator.connect(ir, plan, tun, listeners?.share, local = listeners?.local, systemTun = systemTun)
         // Вход раздачи ответил, а данные не пошли (D-59): сбоит туннель того телефона, а не сервер.
         val failure = (report as? ConnectionReport.Failed)?.attempts?.singleOrNull()?.failure
         if (report !is ConnectionReport.Failed || failure == null || failure.code !in RELAY_HEALTH_CODES) return report

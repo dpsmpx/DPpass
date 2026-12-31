@@ -1,0 +1,91 @@
+name: DP trusted Windows CI
+on:
+  push:
+    branches:
+      - ci/dp-windows
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dp-windows-ci
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: powershell
+
+jobs:
+  portable:
+    if: github.repository == 'dpsmpx/DPpass' && github.event_name == 'push' && github.ref == 'refs/heads/ci/dp-windows'
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 150
+    steps:
+      - name: Require DP runner before checkout
+        id: identity
+        env:
+          EXPECTED_RUNNER: DP
+          ACTUAL_RUNNER: ${{ runner.name }}
+        run: |
+          if ($env:ACTUAL_RUNNER -cne $env:EXPECTED_RUNNER) {
+            throw 'This workflow must execute on DP only'
+          }
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        id: java
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Kotlin formatting gate
+        id: formatting
+        run: |
+          & .\gradlew.bat --no-daemon --console=plain ktlintCheck
+          exit $LASTEXITCODE
+      - name: Portable JVM regression suite
+        id: jvm
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && steps.checkout.outcome == 'success' && steps.java.outcome == 'success' }}
+        run: |
+          & .\gradlew.bat --no-daemon --console=plain --continue :diagnostics:test :core:test :routing:test :config:test :engine:test :network:test :storage:test :subscriptions:test :tunnel:test :connection:test :cli:test :desktop:compileKotlin :desktop:compileTestKotlin :tests:integration:test :tests:regression:test :tests:fuzz:test :cli:installDist :build-logic:test
+          exit $LASTEXITCODE
+      - name: WSL full hostcheck (Linux and Android)
+        id: wsl
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && steps.checkout.outcome == 'success' && steps.java.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & wsl.exe --exec bash -c 'test "$(uname -s)" = Linux'
+          if ($LASTEXITCODE -ne 0) { throw 'WSL Linux distribution is not accessible to DP' }
+          $bundle = Join-Path $env:RUNNER_TEMP "dppass-$env:GITHUB_RUN_ID.bundle"
+          $script = Join-Path $env:RUNNER_TEMP "dppass-wsl-$env:GITHUB_RUN_ID.sh"
+          $report = Join-Path $env:RUNNER_TEMP "dppass-report-$env:GITHUB_RUN_ID"
+          New-Item -ItemType Directory -Path $report -Force | Out-Null
+          try {
+            & git bundle create $bundle HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'Could not bundle exact source revision' }
+            $source = 'HEAD' + ':' + 'tools/ci/dp-wsl-hostcheck.sh'
+            $lines = & git show $source
+            if ($LASTEXITCODE -ne 0) { throw 'Could not read committed WSL script' }
+            [IO.File]::WriteAllText($script, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+            $linuxBundle = (& wsl.exe --exec wslpath -a $bundle).Trim()
+            $linuxScript = (& wsl.exe --exec wslpath -a $script).Trim()
+            $linuxReport = (& wsl.exe --exec wslpath -a $report).Trim()
+            & wsl.exe --exec bash $linuxScript $linuxBundle $env:GITHUB_SHA $linuxReport
+            $result = $LASTEXITCODE
+          } finally {
+            Remove-Item -LiteralPath $bundle, $script -Force -ErrorAction SilentlyContinue
+          }
+          exit $result
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.wsl.outcome != 'skipped' }}
+        with:
+          name: dp-wsl-hostcheck-report
+          path: ${{ runner.temp }}/dppass-report-${{ github.run_id }}/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Report scope
+        if: always()
+        run: |
+          'DP Windows portable suite and WSL full hostcheck are distinct gates; signing and physical-device acceptance remain separate.' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append

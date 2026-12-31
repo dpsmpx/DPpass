@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -25,6 +27,7 @@ import (
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/core"
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 // Проверка здоровья по полезной нагрузке (D-15, D-32): один запрос DNS к
@@ -80,16 +83,8 @@ type ProbeResult struct {
 	Err      error
 }
 
-// ProbeDNS — запрос «. NS» к target через proxy работающего ядра.
-// target — https://хост[:порт]/путь (DoH), udp://хост:порт или tcp://хост:порт.
-func ProbeDNS(target string, timeout time.Duration) ProbeResult {
-	mu.Lock()
-	inst := current
-	mu.Unlock()
-	if inst == nil {
-		return ProbeResult{Outcome: ProbeNotRunning, Err: errors.New("ядро не запущено")}
-	}
-	if target == localControlTarget { return probeLocalControl(inst, timeout) }
+// Вход в сетевую часть пробы после выбора экземпляра и проверки режима.
+func probeProxyDNS(inst *core.Instance, target string, timeout time.Duration) ProbeResult {
 	u, err := url.Parse(target)
 	if err != nil || timeout <= 0 {
 		return ProbeResult{Outcome: ProbeContract, Err: fmt.Errorf("цель пробы %q или время %v не поняты", target, timeout)}
@@ -261,17 +256,51 @@ func probeDoH(ctx context.Context, inst *core.Instance, u *url.URL, host string,
 	if err := req.Write(tc); err != nil {
 		return nil, err
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(tc), req)
+	return readDoHResponse(tc, req)
+}
+
+// Ограничение относится к строке статуса и заголовкам вместе. Прочитанное
+// с опережением начало тела остаётся в буфере и учитывается при чтении тела.
+const maxDoHHeaders = 64 << 10
+
+func readDoHResponse(r io.Reader, req *http.Request) ([]byte, error) {
+	source := &io.LimitedReader{R: r, N: maxDoHHeaders}
+	resp, err := http.ReadResponse(bufio.NewReader(source), req)
 	if err != nil {
-		return nil, err
+		// Парсер HTTP может включать содержимое заголовков в ошибку.
+		return nil, badAnswer("некорректный или слишком большой заголовок ответа DoH")
 	}
-	defer resp.Body.Close()
+	defer func() {
+		// Соединение одноразовое. Close не должен дочитывать отвергнутое
+		// тело из сети до истечения срока пробы.
+		source.N = 0
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return nil, badAnswer("сервер DoH ответил HTTP %d", resp.StatusCode)
 	}
+	types := resp.Header.Values("Content-Type")
+	if len(types) != 1 {
+		return nil, badAnswer("ожидался один Content-Type в ответе DoH")
+	}
+	media, _, err := mime.ParseMediaType(types[0])
+	if err != nil || media != "application/dns-message" {
+		return nil, badAnswer("неверный тип ответа DoH")
+	}
+	if enc := resp.Header.Values("Content-Encoding"); len(enc) > 1 || len(enc) == 1 && !strings.EqualFold(enc[0], "identity") {
+		return nil, badAnswer("неподдержанное кодирование ответа DoH")
+	}
+	if resp.ContentLength > maxDNSMessage {
+		return nil, badAnswer("ответ DoH длиннее DNS-сообщения")
+	}
+	// Лимит тела действует после удаления HTTP-обрамления (chunked).
+	source.N = math.MaxInt64
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDNSMessage+1))
 	if err != nil {
-		return nil, err
+		return nil, badAnswer("не удалось прочитать тело ответа DoH")
+	}
+	if len(body) > maxDNSMessage {
+		return nil, badAnswer("ответ DoH длиннее DNS-сообщения")
 	}
 	return body, nil
 }
@@ -286,6 +315,10 @@ func probePlain(ctx context.Context, inst *core.Instance, scheme, host string, p
 		return nil, err
 	}
 	defer conn.Close()
+	return exchangePlainDNS(conn, network, query)
+}
+
+func exchangePlainDNS(conn net.Conn, network xnet.Network, query []byte) ([]byte, error) {
 	if network == xnet.Network_UDP {
 		if _, err := conn.Write(query); err != nil {
 			return nil, err
@@ -338,8 +371,19 @@ func checkAnswer(m []byte, id uint16) error {
 		return badAnswer("ответ DNS с чужим id")
 	case m[2]&0x80 == 0:
 		return badAnswer("пришёл не ответ DNS (нет флага QR)")
+	case m[2]&0x78 != 0:
+		return badAnswer("ответ DNS на другую операцию")
 	case binary.BigEndian.Uint16(m[4:6]) != 1 || !bytes.Equal(m[12:17], []byte{0, 0, 2, 0, 1}):
 		return badAnswer("ответ DNS не на наш вопрос")
+	}
+	// D-32 проверяет доставку одного ответа. TC допускает отсутствие
+	// части записей в ответе, но все объявленные записи должны поместиться
+	// в сообщение. Не выделяем память под указанные сервером количества
+	// и не повторяем запрос по другому транспорту.
+	var parser dnsmessage.Parser
+	if _, err := parser.Start(m); err != nil || parser.SkipAllQuestions() != nil ||
+		parser.SkipAllAnswers() != nil || parser.SkipAllAuthorities() != nil || parser.SkipAllAdditionals() != nil {
+		return badAnswer("неполные секции ответа DNS")
 	}
 	return nil
 }

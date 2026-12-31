@@ -1,0 +1,21 @@
+Experimental change to XTLS/Xray-core v26.11.9, transport/internet/hysteria/conn.go.
+Source https://github.com/XTLS/Xray-core/blob/676eaf66f8f05d4d558ee7a74b4736623d3feeb9/transport/internet/hysteria/conn.go
+SPDX-License-Identifier: MPL-2.0
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+--- a/transport/internet/hysteria/conn.go
++++ b/transport/internet/hysteria/conn.go
+@@ -7,0 +8 @@
++	"sync/atomic"
+@@ -98 +99 @@
+-	closed bool
++	closed atomic.Bool
+@@ -132 +133 @@
+-	if c.closed {
++	if c.closed.Load() {
+@@ -182,2 +183 @@
+-	if !udpConn.closed {
+-		udpConn.closed = true
++	if !udpConn.closed.Swap(true) {

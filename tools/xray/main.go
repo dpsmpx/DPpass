@@ -34,8 +34,6 @@ import (
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/platform"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/features/routing"
 	"github.com/xtls/xray-core/infra/conf/serial"
 	"google.golang.org/protobuf/proto"
 
@@ -205,13 +203,9 @@ func cmdRoute(args []string) error {
 		return fmt.Errorf("%s: %w", p.Config, err)
 	}
 	defer instance.Close()
-	router, ok := instance.GetFeature(routing.RouterType()).(routing.Router)
-	if !ok {
-		return errors.New("в конфигурации нет маршрутизатора")
-	}
-	outbounds, ok := instance.GetFeature(outbound.ManagerType()).(outbound.Manager)
-	if !ok {
-		return errors.New("в конфигурации нет исходящих")
+	router, outbounds, err := routeComponents(instance)
+	if err != nil {
+		return err
 	}
 
 	mismatches := 0
@@ -259,7 +253,7 @@ func (q probeQuery) String() string {
 // context — запрос как его увидел бы маршрутизатор: адрес назначения, имя
 // (если известно), порт и сеть. Резолва нет (GetSkipDNSResolve): решение не
 // должно зависеть от настоящего DNS, а проверка — ходить в сеть.
-func (q probeQuery) context(inbound string) (routing.Context, error) {
+func (q probeQuery) context(inbound string) (*query, error) {
 	c := &query{inbound: inbound, domain: q.Domain, port: xnet.Port(q.Port)}
 	if q.IP != "" {
 		ip, err := netip.ParseAddr(q.IP)
@@ -280,7 +274,7 @@ func (q probeQuery) context(inbound string) (routing.Context, error) {
 	return c, nil
 }
 
-// query реализует routing.Context (features/routing/context.go) для одного запроса.
+// query реализует routing.Context для одного запроса.
 type query struct {
 	inbound string
 	domain  string

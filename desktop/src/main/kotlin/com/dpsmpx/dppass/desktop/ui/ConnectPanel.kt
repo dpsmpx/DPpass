@@ -126,19 +126,21 @@ class ConnectPanel(
             is SessionStatus.Connecting -> Triple(p.primaryContainer, p.primary, "Подключаю…")
             is SessionStatus.Connected -> Triple(p.successContainer, p.success, "Подключено")
             SessionStatus.Disconnecting -> Triple(p.surfaceVariant, p.primary, "Отключаю…")
+            is SessionStatus.CleanupRequired -> Triple(p.errorContainer, p.error, "Остановка не подтверждена")
             is SessionStatus.Failed -> Triple(p.errorContainer, p.error, "Не подключилось")
             is SessionStatus.Blocked -> Triple(p.errorContainer, p.error, blockedTitle(s.why))
         }
         power.fill = fill
         power.ring = ring
-        power.isEnabled = s !is SessionStatus.Disconnecting
+        val cleanup = s as? SessionStatus.CleanupRequired
+        power.isEnabled = s !is SessionStatus.Disconnecting && cleanup?.restartRequired != true
         state.text = title
-        reason.show(((s as? SessionStatus.Failed)?.reason ?: (s as? SessionStatus.Blocked)?.reason)?.let(Widgets::describe))
+        reason.show(cleanup?.message ?: ((s as? SessionStatus.Failed)?.reason ?: (s as? SessionStatus.Blocked)?.reason)?.let(Widgets::describe))
         val settings = graph.core.localProxy.current().valueOrNull()
         val on = settings?.enabled == true
         // Предложить без VPN (D-95): туннель не поднялся — или его заведомо не поднять (нет прав на туннель).
         val failed = (s as? SessionStatus.Failed)?.reason
-        localOffer.isVisible = (failed != null && LocalProxyOffer.applies(failed, on)) || (!on && !tunnelAllowed)
+        localOffer.isVisible = cleanup == null && ((failed != null && LocalProxyOffer.applies(failed, on)) || (!on && !tunnelAllowed))
         local.text = LocalProxyDialog.line(settings, session.localProxy.value) ?: " "
         renderDetails()
     }
@@ -146,8 +148,9 @@ class ConnectPanel(
     /** «Подключиться без VPN» (D-95): нажатие — согласие; режим включается и сразу подключает. */
     private fun connectWithoutVpn() {
         when (val r = graph.core.localProxy.setEnabled(true)) {
-            is Outcome.Failure -> reason.show("Не сохранено: ${r.errors.first().message}")
+            is Outcome.Failure -> reason.show("Настройки прокси не подтверждены. ${r.errors.first().message}")
             is Outcome.Success -> {
+                r.diagnostics.forEach(graph.core.log::diagnostic)
                 graph.core.log.info("local_proxy_switched", "enabled" to true, "from" to Safe("offer"))
                 session.connect(prefs.selectedServer)
                 render(last)
@@ -218,7 +221,7 @@ class ConnectPanel(
     }
 
     /** Выбранное устройство раздачи (D-85): подключение пойдёт только через него. */
-    private fun relayName(): String? = prefs.selectedRelay?.let(graph.core.relays::find)?.name
+    private fun relayName(): String? = prefs.selectedRelay?.let { graph.core.relays.find(it)?.name ?: "выбранное устройство недоступно" }
 
     private fun selectedName(): String? {
         val id = prefs.selectedServer ?: return null
@@ -228,6 +231,7 @@ class ConnectPanel(
     private fun toggle() {
         when (last) {
             is SessionStatus.Connected, is SessionStatus.Connecting, is SessionStatus.Blocked -> session.disconnect()
+            is SessionStatus.CleanupRequired -> session.disconnect()
             SessionStatus.Disconnecting -> Unit
             else -> session.connect(prefs.selectedServer)
         }

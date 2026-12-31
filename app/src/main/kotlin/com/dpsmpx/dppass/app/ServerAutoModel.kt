@@ -10,6 +10,7 @@ import com.dpsmpx.dppass.connection.HealthState
 import com.dpsmpx.dppass.connection.ServerAutoOrdering
 import com.dpsmpx.dppass.connection.ServerAutoScore
 import com.dpsmpx.dppass.connection.ServerLearningEvidence
+import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.diagnostics.Safe
 import com.dpsmpx.dppass.network.NetworkType
 import org.json.JSONArray
@@ -317,6 +318,10 @@ object ServerAutoModel {
                 model.put("sparse", weights).put("sparse_recency", recency)
             }
             model.put("observations", ModelNumericFields.addObservations(model.optLong("observations", 0), learned))
+            // Persist provenance with the exact trained snapshot, not with a
+            // regenerated model or a failed/stale training transaction.
+            val trainedMillis = Clock.SYSTEM.nowMillis()
+            if (trainedMillis > 0) model.put("trained_millis", trainedMillis) else model.remove("trained_millis")
             // Revalidate and atomically persist only the numeric model,
             // not the server IDs or training examples.
             val updated = model.toString().encodeToByteArray()

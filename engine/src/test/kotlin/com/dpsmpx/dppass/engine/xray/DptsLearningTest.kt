@@ -280,6 +280,34 @@ class DptsLearningTest {
         assertTrue(DptsLearning.confirmedWinners(plan, contaminatedControl).isEmpty())
     }
 
+    @Test fun prematureOrExpiredControlTimeoutCannotTrain() {
+        val plan = DptsScript.compile(source)
+        val rows = observations(plan)
+        fun timed(elapsed: Long) = rows.map { row ->
+            if (row.strategy != "plain") row else row.copy(result = row.result.copy(elapsedMillis = elapsed))
+        }
+        for (elapsed in listOf(-1L, 0L, 4999L, Zapret2SiteSearch.TTL_MS, Long.MAX_VALUE)) {
+            val evidence = DptsLearning.analyze(plan, timed(elapsed))
+            assertEquals(2, evidence.elapsedInvalidPairs)
+            assertEquals("invalid_elapsed_evidence", evidence.reason)
+            assertEquals(6, evidence.htmlVerified)
+            assertTrue(evidence.winners.isEmpty())
+        }
+        // Native timing includes setup and scheduler delay around the deadline.
+        assertEquals(listOf("tlsrec-split"), DptsLearning.confirmedWinners(plan, timed(5001)))
+        val partial = rows.mapIndexed { i, row ->
+            if (row.strategy == "plain" && plan.probes[i].ipIndex == 1 && row.attempt == 2) {
+                row.copy(result = row.result.copy(elapsedMillis = 100))
+            } else {
+                row
+            }
+        }
+        val evidence = DptsLearning.analyze(plan, partial)
+        assertEquals(1, evidence.elapsedInvalidPairs)
+        assertEquals(listOf(DptsLearning.AddressProof(0, "h1", "tlsrec-split")), evidence.addressProofs)
+        assertTrue(evidence.winners.isEmpty())
+    }
+
     @Test fun successfulReplyOutsideItsDeclaredBudgetCannotTrain() {
         val plan = DptsScript.compile(source)
         val rows = observations(plan)

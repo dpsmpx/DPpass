@@ -1,0 +1,8 @@
+{
+  "format":"dppass.config","format_version":2,
+  "profiles":[{"id":"t1","name":"T1","server":"203.0.113.41","port":443,
+    "protocol":{"type":"trojan","password":"test-password-41"},
+    "security":{"type":"tls","server_name":"t1.example.com"}}],
+  "routing":{"rules":[{"id":"providerads","action":"block","domain_suffix":["ads.example.com"]}]},
+  "dns":{"servers":[{"id":"p-doh","type":"https","url":"https://dns.example.net/dns-query","route":"tunnel"}],"default":"p-doh"}
+}

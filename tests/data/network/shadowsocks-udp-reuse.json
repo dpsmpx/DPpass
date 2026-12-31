@@ -1,0 +1,4 @@
+[
+  {"network":"udp4","listen":"127.0.0.1:0"},
+  {"network":"udp6","listen":"[::1]:0"}
+]

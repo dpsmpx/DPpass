@@ -7,6 +7,7 @@ internal object RootPidfdCleanup {
         "( test ! -L $file && { test ! -e $file || test -f $file; } )"
 
     internal const val MAX_HELPER_BYTES = RootHelperDeployment.MAX_BYTES
+    internal const val LAUNCH_PROBE_REJECTED = "ROOT: pidfd not available"
 
     // Caller supplies a shell-quoted path and its own trusted failure action.
     // Refuse nonregular, foreign-owned or writable-by-others helpers.
@@ -28,7 +29,7 @@ internal object RootPidfdCleanup {
             regularOrAbsent(marker) + " || exit 1",
             "if test -e $marker; then test \"\$(cat $marker)\" = v1 || exit 1; fi",
             helperAdmission(helper),
-            "$helper probe || { echo 'ROOT: pidfd not available'; exit 1; }",
+            "$helper probe || { echo '$LAUNCH_PROBE_REJECTED'; exit 1; }",
             "tmp=\$(mktemp " + quote("$directory/.pidfd.required.XXXXXX") + ") || exit 1",
             "trap 'rm -f \"\$tmp\"' EXIT",
             "printf '%s\\n' v1 > \"\$tmp\" || exit 1",

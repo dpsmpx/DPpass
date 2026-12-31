@@ -5,7 +5,12 @@ import com.dpsmpx.dppass.config.ServerProfile
 import com.dpsmpx.dppass.connection.ConnectionReport
 import com.dpsmpx.dppass.connection.Degradation
 import com.dpsmpx.dppass.connection.HealthChecker
+import com.dpsmpx.dppass.connection.NetworkContext
+import com.dpsmpx.dppass.connection.PreparedListeners
 import com.dpsmpx.dppass.connection.ServerlessSettings
+import com.dpsmpx.dppass.connection.ServiceExecutor
+import com.dpsmpx.dppass.connection.ServiceFlowSampler
+import com.dpsmpx.dppass.connection.ServiceProbeScope
 import com.dpsmpx.dppass.connection.SubscriptionRun
 import com.dpsmpx.dppass.connection.UsageAlert
 import com.dpsmpx.dppass.connection.UsageMeter
@@ -24,6 +29,7 @@ import com.dpsmpx.dppass.engine.TrafficStats
 import com.dpsmpx.dppass.network.NetworkAssessment
 import com.dpsmpx.dppass.network.NetworkChangeChecks
 import com.dpsmpx.dppass.network.NetworkType
+import com.dpsmpx.dppass.network.RestrictionClass
 import com.dpsmpx.dppass.routing.SplitSites
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -42,67 +48,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
-
-/** Состояние туннеля для окна. */
-sealed interface SessionStatus {
-    data object Disconnected : SessionStatus
-
-    data class Connecting(val server: String?) : SessionStatus
-
-    data class Connected(val profileId: ProfileId, val server: String, val sinceMillis: Long) : SessionStatus
-
-    data object Disconnecting : SessionStatus
-
-    data class Failed(val reason: Diagnostic) : SessionStatus
-
-    /**
-     * Туннель стоит, а соединения нет (D-115): сеть пропала, идёт восстановление
-     * или сервер не отвечает. Весь трафик заблокирован до восстановления или
-     * «Отключить»; сервер — [server], сам он не меняется. [attempts] — сколько
-     * попыток уже не удалось, [reason] — причина последней.
-     */
-    data class Blocked(
-        val profileId: ProfileId,
-        val server: String,
-        val why: BlockReason,
-        val attempts: Int = 0,
-        val reason: Diagnostic? = null,
-    ) : SessionStatus
-}
-
-/** Почему туннель стоит без соединения (D-115). */
-enum class BlockReason {
-    /** Сети ПК нет: ждём её. */
-    NO_NETWORK,
-
-    /** Сеть есть: соединяемся с тем же сервером. */
-    RECONNECTING,
-
-    /** Сеть есть, а сервер не отвечает: попытки идут дальше по расписанию. */
-    UNREACHABLE,
-}
-
-/**
- * Сбой сервера сеанса (D-58, D-78): [asked] — вопрос, перейти ли с [from] на
- * [to]; иначе — сообщение, что DPpass перешёл сам (автопереключение).
- * [unreachable] — соединение не восстановилось за несколько попыток (D-115):
- * трафик заблокирован, сервер сам не меняется; [to] — замена, которую можно
- * предложить (null — предложить нечего, тогда и [asked] — false).
- */
-data class ServerNotice(
-    val from: ServerProfile,
-    val to: ServerProfile?,
-    val reason: Diagnostic,
-    val asked: Boolean,
-    val unreachable: Boolean = false,
-)
-
-/**
- * Раздача сеанса для окна (D-84): на каких адресах точки доступа открыт вход;
- * [refused] — ядро не открыло вход, и туннель работает без раздачи;
- * [absent] — почему точки доступа не нашлось, по словам системы (D-84, D-101).
- */
-data class ShareStatus(val endpoints: List<ShareSpec.Endpoint>, val refused: Boolean, val absent: String)
 
 /**
  * Сеанс туннеля на ПК (D-74, D-97) — путь `DPpassVpnService` без Android:
@@ -195,6 +140,7 @@ class DesktopSession(
     private val recovery = RecoveryJobSlot()
 
     private val lock = Mutex()
+    private val archiveImport = AtomicBoolean(false)
 
     // Окно зовёт с потока EDT, автообновление (D-77) — из фона.
     @Volatile
@@ -202,11 +148,9 @@ class DesktopSession(
 
     private val disconnectRequested = AtomicBoolean(false)
 
-    @Volatile
-    private var session: EngineSession? = null
-
-    @Volatile
-    private var tunnel: DesktopTunnel? = null
+    private val resources = DesktopSessionResources()
+    private val session: EngineSession? get() = resources.session
+    private val tunnel: DesktopTunnel? get() = resources.tunnel
 
     /** Трафик сеанса; null — ядро не запущено. */
     fun traffic(): TrafficStats? = session?.stats()
@@ -227,12 +171,39 @@ class DesktopSession(
     @Volatile
     private var usageMeter: UsageMeter? = null
 
+    @Synchronized
     fun connect(preferred: ProfileId?) {
-        if (disconnectRequested.get() || job?.isActive == true) return
+        if (resources.occupied || archiveImport.get() || disconnectRequested.get() || job?.isActive == true) return
         job = scope.launch {
             lock.withLock {
-                if (!disconnectRequested.get()) connectNow(preferred)
+                if (!archiveImport.get() && !disconnectRequested.get()) connectNow(preferred)
             }
+        }
+    }
+
+    /** Hold the same session lock as connect/reconnect until offline restore finishes. */
+    @Synchronized
+    private fun beginArchiveImport(): Boolean {
+        if (archiveImport.get() || disconnectRequested.get() || job?.isActive == true || !lock.tryLock()) return false
+        if (on || resources.occupied ||
+            (state.value != SessionStatus.Disconnected && state.value !is SessionStatus.Failed)
+        ) {
+            lock.unlock()
+            return false
+        }
+        archiveImport.set(true)
+        return true
+    }
+
+    internal suspend fun <T> withArchiveImport(block: suspend () -> Outcome<T>): Outcome<T> {
+        if (!beginArchiveImport()) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "остановите подключение перед импортом архива")
+        }
+        return try {
+            block()
+        } finally {
+            lock.unlock()
+            archiveImport.set(false)
         }
     }
 
@@ -273,7 +244,7 @@ class DesktopSession(
     fun reconnect(preferred: ProfileId?) = reconnectGuarded(preferred) { true }
 
     private fun reconnectGuarded(preferred: ProfileId?, stillCurrent: () -> Boolean) {
-        fun allowed() = !disconnectRequested.get() && stillCurrent()
+        fun allowed() = resources.problem == null && !archiveImport.get() && !disconnectRequested.get() && stillCurrent()
         if (!allowed()) return
         val running = job
         job = scope.launch {
@@ -284,7 +255,7 @@ class DesktopSession(
             stopRecovery()
             lock.withLock {
                 if (!on || !allowed()) return@withLock
-                stopNow()
+                if (!stopNow()) return@withLock
                 currentCoroutineContext().ensureActive()
                 if (!disconnectRequested.get()) connectNow(preferred)
             }
@@ -325,7 +296,7 @@ class DesktopSession(
     }
 
     private fun restart() {
-        if (disconnectRequested.get()) return
+        if (resources.problem != null || archiveImport.get() || disconnectRequested.get()) return
         if (!canRestartInPlace()) {
             if (on) reconnect(prefs.selectedServer) else connect(prefs.selectedServer)
             return
@@ -371,6 +342,7 @@ class DesktopSession(
     }
 
     fun disconnect() {
+        if (resources.problem?.restartRequired == true) return
         if (!disconnectRequested.compareAndSet(false, true)) return
         noticeState.value = null
         val running = job
@@ -392,19 +364,16 @@ class DesktopSession(
         }
     }
 
-    /**
-     * Выход процесса: без корутин и блокировок — поток `Runtime.addShutdownHook`.
-     * Ядро останавливается мостом напрямую, затем TUN и правила.
-     */
-    fun shutdownNow() {
+    /** Выход JVM. Нет глобального Stop, даже если результат старта неизвестен. */
+    suspend fun shutdownNow() {
+        job?.cancel()
         recovery.cancel()
+        usageTick?.cancel()
         watch?.cancel()
         networkWatch?.cancel()
         shareWatch?.cancel()
-        if (session != null) graph.runtime?.stop()
-        tunnel?.close()
-        session = null
-        tunnel = null
+        session?.let { graph.core.serviceProbeController.unbind(it) }
+        resources.shutdown()
         on = false
         // Опыт адаптивной модели — на диск (D-44).
         graph.core.persistStability()
@@ -416,12 +385,16 @@ class DesktopSession(
      * окно ведёт восстановление. Отказ — причина; подключено — null.
      */
     private suspend fun connectNow(preferred: ProfileId?, recovering: Boolean = false): Diagnostic? {
+        if (resources.problem != null) throw CancellationException("требуется завершить очистку")
         if (session != null) return null
         val core = graph.core
         if (!recovering) state.value = SessionStatus.Connecting(null)
         // Устройство раздачи (D-55, D-85): выбрано — подключение только через него, по адресу, где оно ответило.
         // Восстановление (D-115) через устройство не идёт: у него путь свой.
-        val relay = if (recovering) null else prefs.selectedRelay?.let(core.relays::find)
+        val relay = when (val selected = core.relays.resolve(prefs.selectedRelay, recovering)) {
+            is Outcome.Failure -> return refuse(recovering, selected.errors.first())
+            is Outcome.Success -> selected.value
+        }
         val target = relay?.let { d ->
             val relays = graph.relayNetworks ?: return refuse(
                 recovering,
@@ -436,10 +409,12 @@ class DesktopSession(
             }
         }
         // Без VPN (D-95): локальный прокси вместо TUN — и прав на туннель не нужно; порт занят — новый.
-        val local = when (val l = withContext(Dispatchers.IO) { core.localProxy.prepare() }) {
+        val localSettings = when (val l = withContext(Dispatchers.IO) { core.localProxy.prepareSettings() }) {
             is Outcome.Failure -> return refuse(recovering, l.errors.first())
             is Outcome.Success -> l.value.also { l.diagnostics.forEach(core.log::diagnostic) }
         }
+        val local = localSettings.spec()
+        core.relays.selectionProblem(prefs.selectedRelay, relay)?.let { return refuse(recovering, it) }
         // Восстановление — только тем же путём, что и сеанс: TUN стоит — через него, без VPN — без него.
         if (recovering && (local == null) != (tunnel != null)) {
             val why = "режим подключения сменился — нужно переподключение, а не восстановление"
@@ -478,10 +453,10 @@ class DesktopSession(
         val finder = shares
         val scan = if (shareSettings?.enabled == true && finder != null) withContext(Dispatchers.IO) { finder.find() } else null
         if (scan != null && scan.endpoints.isEmpty()) core.log.info("share_no_tether", "seen" to Safe(scan.seen))
-        val share = if (scan != null) shareSettings?.spec(scan.endpoints) else null
+        val listeners = PreparedListeners(localSettings, shareSettings, scan?.endpoints.orEmpty())
+        val share = listeners.share
         val shareSubnets = share?.endpoints.orEmpty().map { it.subnet }
-        val pending = PendingTunnel()
-        try {
+        return withPendingTunnel(recovering) { pending ->
             val handle = if (recovering) {
                 tunnel
             } else {
@@ -489,7 +464,7 @@ class DesktopSession(
                     when (val t = pending.acquire { graph.tunnels.establish(tunSpec, shareSubnets, target?.iface) }) {
                         is Outcome.Failure -> {
                             t.errors.drop(1).forEach(core.log::diagnostic)
-                            return refuse(recovering, t.errors.first())
+                            return@withPendingTunnel t.errors.first()
                         }
                         is Outcome.Success -> t.value
                     }
@@ -499,17 +474,18 @@ class DesktopSession(
             if (local != null) core.log.info("local_proxy_up", "port" to local.port)
             // Проба здоровья (D-32) блокирует поток — не дольше своего срока, меньше срока плана.
             val probeTimeout = (core.policy.healthTimeoutMillis - PROBE_MARGIN_MILLIS).toInt()
-            val checker = HealthChecker { _, profile ->
+            val checker = HealthChecker { owner, profile ->
                 if (!recovering) state.value = SessionStatus.Connecting(profile.name)
-                withContext(Dispatchers.IO) { graph.engine.probeHealth(ir.dns, probeTimeout) }
+                withContext(Dispatchers.IO) { graph.engine.probeHealth(owner, ir.dns, probeTimeout) }
             }
             // Белый список по свежей проверке в этой сети (D-64, D-79): порядок плана и опыт попыток — его.
             // Через устройство раздачи путь идёт по своей сети — режим оператора ни при чём (D-55).
             val regime = if (relay == null) graph.networkCheck.regime() else null
             regime?.let { core.log.info("network_regime", "class" to it.restriction) }
             val failingUnderRegime = regime?.let(core::failingUnder).orEmpty()
+            core.relays.selectionProblem(prefs.selectedRelay, relay)?.let { return@withPendingTunnel it }
             val report = if (relay != null && target != null) {
-                core.connectVia(relay, target.address, checker, handle?.tunInput, share, local, handle?.systemTun) { delay(it) }
+                core.connectVia(relay, target.address, checker, handle?.tunInput, listeners, handle?.systemTun) { delay(it) }
             } else {
                 // Разбиение ClientHello к серверу (D-68, D-81) — выбор пользователя; отказ сервера — повтор без него (D-69, ядро).
                 // К устройству раздачи — нет.
@@ -523,13 +499,12 @@ class DesktopSession(
                 if (strict != null) core.log.info("server_pinned", "profile" to Safe(strict.value))
                 val first = strict ?: preferred
                 val tun = handle?.tunInput
-                core.connect(null, checker, tun, first, share, regime, split, sites, local, handle?.systemTun, pinned = strict != null) { delay(it) }
+                core.connect(null, checker, tun, first, listeners, regime, split, sites, handle?.systemTun, pinned = strict != null) { delay(it) }
             }
             when (report) {
                 is ConnectionReport.Connected -> {
                     val previous = current
-                    session = report.session
-                    if (!recovering) tunnel = pending.take()
+                    if (!resources.accept(report.session, pending)) return@withPendingTunnel null
                     on = true
                     localState.value = local
                     val profile = ir.profiles.firstOrNull { it.id == report.profileId }
@@ -566,6 +541,13 @@ class DesktopSession(
                             (state.value as? SessionStatus.Blocked)?.attempts ?: 0,
                         )
                     }
+                    if (relay == null && local != null) {
+                        core.serviceProbeController.bind(report.session, report.configurationRevision) {
+                            val net = graph.networkCheck.observeNetwork()
+                            if (net.key == null || state.value !is SessionStatus.Connected) return@bind null
+                            ServiceProbeScope(NetworkContext(net.type, RestrictionClass.UNKNOWN), net.generation, ServiceExecutor.XRAY)
+                        }
+                    }
                     startUsage(report.session)
                     if (!recovering) startWatch(ctx)
                     // Через устройство раздачи режим сети не берётся (D-55): смена сети ПК ему не повод; пропала
@@ -587,21 +569,57 @@ class DesktopSession(
                         core.log.info("share", "endpoints" to offered.size, "refused" to refused)
                         finder?.let { startShareWatch(it, offered) }
                     }
-                    return null
+                    null
                 }
                 is ConnectionReport.Failed -> {
-                    return refuse(recovering, report.reason)
+                    report.reason
                 }
                 null -> {
-                    return refuse(recovering, Diagnostic.error(DiagCode.PROFILES_EMPTY, "нет активной конфигурации — подключаться не к чему"))
+                    Diagnostic.error(DiagCode.PROFILES_EMPTY, "нет активной конфигурации — подключаться не к чему")
                 }
             }
-        } catch (e: CancellationException) {
-            if (!recovering) state.value = SessionStatus.Disconnected
-            throw e
-        } finally {
-            pending.closeUnclaimed()
         }
+    }
+
+    /** Публикуем отказ или отключение только после проверки владельца и закрытия свободного TUN. */
+    private suspend fun withPendingTunnel(recovering: Boolean, start: suspend (PendingTunnel) -> Diagnostic?): Diagnostic? {
+        val pending = PendingTunnel()
+        var cancelled = false
+        val failure = try {
+            start(pending)
+        } catch (e: CancellationException) {
+            cancelled = true
+            throw e
+        } catch (e: LinkageError) {
+            if (!graph.engine.ordinaryCleanupPending()) throw e
+            null
+        } catch (e: Exception) {
+            if (!graph.engine.ordinaryCleanupPending()) throw e
+            null
+        } finally {
+            val uncertain = session == null && graph.engine.ordinaryCleanupPending()
+            resources.finishAttempt(pending, uncertain)
+            if (resources.problem != null) {
+                showCleanupRequired()
+            } else if (cancelled && !recovering && session == null) {
+                state.value = SessionStatus.Disconnected
+            }
+        }
+        if (failure != null) {
+            if (resources.problem != null) graph.core.log.diagnostic(failure) else refuse(recovering, failure)
+        }
+        return failure
+    }
+
+    private fun showCleanupRequired() {
+        val problem = resources.problem ?: return
+        on = false
+        current = null
+        localState.value = null
+        shareState.value = null
+        noticeState.value = null
+        state.value = problem
+        graph.core.log.warning("desktop_cleanup_pending", "reason" to Safe(problem.name))
     }
 
     /** Отказ подключения: при восстановлении (D-115) — только в журнал, туннель и окно — у восстановления. */
@@ -622,28 +640,26 @@ class DesktopSession(
             is Outcome.Failure -> return fail(s.errors.first())
             is Outcome.Success -> s.value
         }
-        val pending = PendingTunnel()
-        try {
+        withPendingTunnel(recovering = false) { pending ->
             val handle = when (val t = pending.acquire { graph.tunnels.establish(spec, emptyList(), null) }) {
                 is Outcome.Failure -> {
                     t.errors.drop(1).forEach(core.log::diagnostic)
-                    return fail(t.errors.first())
+                    return@withPendingTunnel t.errors.first()
                 }
                 is Outcome.Success -> t.value
             }
             currentCoroutineContext().ensureActive()
             core.log.info("split_sites", "n" to sites.size)
             val probeTimeout = (core.policy.healthTimeoutMillis - PROBE_MARGIN_MILLIS).toInt()
-            val result = core.connectServerless(handle.tunInput, sites, settings, handle.systemTun) { _, dns ->
-                withContext(Dispatchers.IO) { graph.engine.probeServerless(dns, probeTimeout) }
+            val result = core.connectServerless(handle.tunInput, sites, settings, handle.systemTun) { owner, dns ->
+                withContext(Dispatchers.IO) { graph.engine.probeServerless(owner, dns, probeTimeout) }
             }
             when (result) {
                 is Outcome.Failure -> {
-                    fail(result.errors.first())
+                    result.errors.first()
                 }
                 is Outcome.Success -> {
-                    session = result.value
-                    tunnel = pending.take()
+                    if (!resources.accept(result.value, pending)) return@withPendingTunnel null
                     on = true
                     // Сервера нет — восстанавливать соединение не с кем (D-115): наблюдателя нет, как и прежде.
                     current = null
@@ -659,13 +675,9 @@ class DesktopSession(
                         { sessionRegime = it },
                     )
                     networkWatch = scope.launch(Dispatchers.IO) { net.run { delay(it) } }
+                    null
                 }
             }
-        } catch (e: CancellationException) {
-            state.value = SessionStatus.Disconnected
-            throw e
-        } finally {
-            pending.closeUnclaimed()
         }
     }
 
@@ -683,11 +695,13 @@ class DesktopSession(
 
     /** Наблюдатель сеанса (D-78): пробы через сервер; пропажа сети и подтверждённый сбой — [onWatch]. */
     private fun startWatch(ctx: Current) {
+        val owner = session ?: return
+        fun ownsSession() = !disconnectRequested.get() && on && current === ctx && session === owner
         val w = SessionWatch(
             graph.core,
             ctx.profileId,
             ctx.profile,
-            { graph.engine.probeHealth(ctx.ir.dns, ctx.probeTimeout) },
+            { graph.engine.probeHealth(owner, ctx.ir.dns, ctx.probeTimeout) },
             // Закреплённый сервер (D-115) — тот, о замене которого спрашивать.
             { pinTarget() ?: prefs.selectedServer },
             { prefs.autoSwitch },
@@ -699,8 +713,12 @@ class DesktopSession(
             // Через устройство раздачи сеть своя (D-55): «сеть ПК пропала» к нему не относится.
             networkUp = if (ctx.viaRelay) ({ true }) else ::networkUp,
             networkGeneration = { if (ctx.viaRelay) 0L else graph.networkCheck.observeNetwork().generation },
+            ownsSession = ::ownsSession,
         )
-        watch = scope.launch { onWatch(ctx, withContext(Dispatchers.IO) { w.run { delay(it) } }) }
+        watch = scope.launch {
+            val end = withContext(Dispatchers.IO) { w.run { delay(it) } }
+            if (ownsSession()) onWatch(ctx, end)
+        }
     }
 
     private fun onWatch(ctx: Current, end: SessionWatch.End) {
@@ -829,10 +847,12 @@ class DesktopSession(
         // Пользователь мог выбрать другой сервер, пока туннель стоял без соединения: пробуется он.
         val ctx = current?.let(::retarget)
         if (!on || ctx == null) return Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "туннель отключён — восстанавливать нечего")
-        stopCore()
+        if (!stopCore()) throw CancellationException("остановка ядра не подтверждена")
         currentCoroutineContext().ensureActive()
         if (disconnectRequested.get()) return Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "отключение запрошено")
-        return connectNow(prefs.selectedServer ?: ctx.profileId, recovering = true)
+        val result = connectNow(prefs.selectedServer ?: ctx.profileId, recovering = true)
+        if (resources.problem != null) throw CancellationException("запуск ядра не подтверждён")
+        return result
     }
 
     /** Called under lock, only publish after the same live route is observed. */
@@ -858,8 +878,10 @@ class DesktopSession(
     /** Проба через работающее ядро (D-32); null — ядро сейчас не работает. */
     private suspend fun probeNow(): Outcome<Unit>? {
         val ctx = current ?: return null
-        if (session == null) return null
-        return withContext(Dispatchers.IO) { graph.engine.probeHealth(ctx.ir.dns, ctx.probeTimeout) }
+        val owner = session ?: return null
+        val result = withContext(Dispatchers.IO) { graph.engine.probeHealth(owner, ctx.ir.dns, ctx.probeTimeout) }
+        currentCoroutineContext().ensureActive()
+        return result.takeIf { current === ctx && session === owner }
     }
 
     /** Есть ли сеть ПК под туннелем (D-115): маршрут по умолчанию мимо него, как у [NetworkWatch]. */
@@ -908,13 +930,38 @@ class DesktopSession(
         usageTick?.cancel()
         val meter = UsageMeter().also { usageMeter = it }
         usageTick = scope.launch(Dispatchers.IO) {
+            val serviceSampler = ServiceFlowSampler(graph.core.serviceProfiles)
             var ticks = 0L
+            var automaticProbe: Job? = null
             while (true) {
                 delay(USAGE_TICK_MILLIS)
+                graph.core.serviceProbeController.reconcileRoutes()
+                if (automaticProbe?.isActive != true && graph.core.serviceProbeController.automaticDue(s)) {
+                    automaticProbe = launch { graph.core.serviceProbeController.automaticStep(s) }
+                }
                 recordUsage(s, meter)
                 // Журнал уникальных соединений (D-106) — и с закрытой вкладкой: раз в 10 с, пока он включён.
-                if (++ticks % ANALYZER_EVERY_TICKS == 0L && graph.core.analyzer.settings().let { it.enabled && it.keepUnique }) {
-                    graph.core.analyzer.poll(graph.owners)
+                if (++ticks % ANALYZER_EVERY_TICKS == 0L) {
+                    val core = graph.core
+                    val settings = core.analyzer.settings()
+                    val learning = settings.enabled && current?.viaRelay == false && core.serviceProfiles.learningRevision() != null
+                    if (learning) {
+                        val net = graph.networkCheck.observeNetwork()
+                        if (net.key != null) {
+                            // A restriction assessment may belong to a prior network.
+                            // Use the actual observed generation and unknown restriction.
+                            val context = NetworkContext(net.type, RestrictionClass.UNKNOWN)
+                            core.analyzer.poll(graph.owners) { snapshot ->
+                                serviceSampler.sample(snapshot, graph.owners, context, net.generation, ServiceExecutor.XRAY, Clock.MONOTONIC.nowMillis())
+                            }
+                        } else {
+                            serviceSampler.reset()
+                            if (settings.keepUnique) core.analyzer.poll(graph.owners)
+                        }
+                    } else {
+                        serviceSampler.reset()
+                        if (settings.enabled && settings.keepUnique) core.analyzer.poll(graph.owners)
+                    }
                 }
             }
         }
@@ -931,7 +978,7 @@ class DesktopSession(
      * Остановить ядро, оставив туннель (D-115): трафик сеанса — в учёт, наблюдатели —
      * стоп. TUN, маршруты и правила снимает только [stopNow].
      */
-    private suspend fun stopCore(): Unit = withContext(NonCancellable) {
+    private suspend fun stopCore(): Boolean = withContext(NonCancellable) {
         val workers = arrayOf(usageTick, watch, networkWatch, shareWatch)
         usageTick = null
         watch = null
@@ -956,12 +1003,15 @@ class DesktopSession(
                 graph.core.analyzer.flush().diagnostics.forEach(graph.core.log::diagnostic)
             }
         }
-        val s = session ?: return@withContext
-        s.stop()
-        session = null
+        session?.let { graph.core.serviceProbeController.unbind(it) }
+        if (!resources.stopEngine()) {
+            showCleanupRequired()
+            return@withContext false
+        }
         withContext(Dispatchers.IO) {
             stopAccounting("session_stability_flush_failed") { graph.core.persistStability() }
         }
+        true
     }
 
     private fun stopAccounting(event: String, action: () -> Unit) {
@@ -972,22 +1022,25 @@ class DesktopSession(
         }
     }
 
-    private suspend fun stopNow(): Unit = withContext(NonCancellable) {
+    private suspend fun stopNow(): Boolean = withContext(NonCancellable) {
         // Туннель может стоять и без ядра — восстановление не удалось (D-115): снять и его.
-        val held = session != null || tunnel != null
+        val held = resources.occupied
         if (held) state.value = SessionStatus.Disconnecting
-        stopCore()
+        if (!stopCore()) return@withContext false
         localState.value = null
         current = null
         on = false
         if (!held) {
             if (state.value !is SessionStatus.Failed) state.value = SessionStatus.Disconnected
-            return@withContext
+            return@withContext true
         }
-        withContext(NonCancellable + Dispatchers.IO) { tunnel?.close() }
-        tunnel = null
+        if (!withContext(Dispatchers.IO) { resources.closeTunnel() }) {
+            showCleanupRequired()
+            return@withContext false
+        }
         graph.core.log.info("disconnected")
         state.value = SessionStatus.Disconnected
+        true
     }
 
     /** Проверка после смены сети (D-80): выбор пользователя — там, где пробы идут мимо туннеля (на Windows нет, D-97). */

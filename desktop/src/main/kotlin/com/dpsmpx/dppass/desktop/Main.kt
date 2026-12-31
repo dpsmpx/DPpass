@@ -45,11 +45,14 @@ fun main(args: Array<String>) {
         }
     }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val graph = DesktopGraph.build(paths)
     // Одни настройки на окно и сеанс: оба их пишут (DesktopPrefs).
     val prefs = DesktopPrefs(File(paths.data, "settings.properties"))
+    val graph = DesktopGraph.build(paths, prefs)
     val session = DesktopSession(graph, scope, prefs)
     // Выход — ядро и правила маршрутизации убираются и при закрытии окна, и по сигналу.
-    Runtime.getRuntime().addShutdownHook(Thread(session::shutdownNow, "dppass-shutdown"))
+    val shutdown = Thread({
+        CoroutineScope(Dispatchers.IO).future { session.shutdownNow() }.get()
+    }, "dppass-shutdown")
+    Runtime.getRuntime().addShutdownHook(shutdown)
     SwingUtilities.invokeLater { DesktopWindow(graph, session, prefs, scope).show() }
 }

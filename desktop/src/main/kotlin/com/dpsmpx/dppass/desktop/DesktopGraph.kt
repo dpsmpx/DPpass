@@ -37,7 +37,7 @@ import java.io.File
 class DesktopGraph(
     val core: DPpassCore,
     val engine: XrayProxyEngine,
-    /** Мост ядра — для остановки при выходе без корутин (`Runtime.addShutdownHook`). */
+    /** Мост для сведений о версии. Остановкой распоряжается владелец сессии. */
     val runtime: XrayRuntime?,
     /** Система ПК (D-74, D-97): можно ли поднять туннель, какая сеть. */
     val host: DesktopHost,
@@ -81,7 +81,7 @@ class DesktopGraph(
          */
         fun sessionLine(): String = "session_start version=$VERSION java=${Runtime.version().feature()} arch=${System.getProperty("os.arch")}"
 
-        fun build(paths: DesktopPaths): DesktopGraph {
+        fun build(paths: DesktopPaths, prefs: DesktopPrefs = DesktopPrefs(File(paths.data, "settings.properties"))): DesktopGraph {
             val sink = MemoryLogSink(LOG_CAPACITY)
             val logger = Logger("desktop", sink, Clock.SYSTEM::nowMillis)
             val problems = mutableListOf<Diagnostic>()
@@ -111,11 +111,11 @@ class DesktopGraph(
             val loaded = runtime is Outcome.Success
             val parts = if (paths.windows) windows(loaded, logger) else linux(SystemLinuxPlatform(), loaded, logger)
             // Ключ данных — в своём каталоге (D-19); поверх существующих записей новый не создаётся.
-            val keys = WrappedKeyProvider(FileBlobStore(paths.keys), parts.keyWrapper, dataPresent = { StorageReset.hasData(data) })
+            val keys = WrappedKeyProvider(FileBlobStore(paths.keys), parts.keyWrapper, data = data)
             val engine = XrayProxyEngine(runtime)
             val core = DPpassCore(
                 // На ПК ядро перехватывает DNS на порт 53 любого адреса (D-74, D-97).
-                compiler = XrayCompiler(geodata = geoCodes, dnsHijackAnyAddress = true),
+                compiler = XrayCompiler(geodata = geoCodes, dnsHijackAnyAddress = true, blockAdult = { prefs.blockAdult }),
                 engine = engine,
                 store = EncryptingBlobStore(data, keys),
                 clock = Clock.SYSTEM,

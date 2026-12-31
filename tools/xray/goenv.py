@@ -25,7 +25,10 @@ def go_env(base=None):
         raise UnsafeGoEnv("GOSUMDB=off: сверка модулей Go выключена — сборка не запускается (T10)")
     if "-insecure" in env.get("GOFLAGS", ""):
         raise UnsafeGoEnv("GOFLAGS содержит -insecure — сборка не запускается (T10)")
-    env["GOFLAGS"] = "-mod=readonly"
+    # Exact source revision is checked by hostcheck; binaries must not depend
+    # on implicit Git metadata (including temporary bundle checkouts in WSL).
+    # Match the explicit -buildvcs=false already used for native artifacts.
+    env["GOFLAGS"] = "-mod=readonly -buildvcs=false"
     # Версию toolchain задаёт go.mod; local запретил бы её скачать, а чужая версия — не та сборка.
     env["GOTOOLCHAIN"] = "auto"
     return env

@@ -40,22 +40,20 @@ class Zapret2BackendTest {
         }
     }
 
-    @Test fun experimentalSocketRequiresDistinctExplicitSelection() {
-        val basic = Zapret2Backend.of("root-socket")
-        val auto = Zapret2Backend.of("root-socket-auto-test")
-        assertEquals(Zapret2Backend.ROOT_SOCKET, basic)
-        assertEquals(Zapret2Backend.ROOT_SOCKET_AUTO, auto)
-        assertTrue(auto.rooted)
-        assertFalse(auto.vpn)
-        assertTrue(Zapret2Backend.requiresRootConfirmation(basic, auto))
+    @Test fun persistedVpnMigratesButLegacyCommandDoesNot() {
+        assertEquals(Zapret2Backend.VPN_SERVICE, Zapret2Backend.stored("byedpi-vpn"))
+        assertEquals(Zapret2Backend.OFF, Zapret2Backend.of("byedpi-vpn"))
+        assertEquals(Zapret2Backend.ROOT_SOCKET_AUTO, Zapret2Backend.stored("root-socket-auto-test"))
     }
 
-    @Test fun rememberedRootSocketRemainsASpecificPrivilegedChoice() {
-        val rootSocket = Zapret2Backend.preferredLocal(Zapret2Backend.OFF, "root-socket")
-        assertEquals(Zapret2Backend.ROOT_SOCKET, rootSocket)
-        assertTrue(rootSocket.rooted)
-        assertFalse(rootSocket.vpn)
-        assertFalse(rootSocket.byedpi)
-        assertTrue(Zapret2Backend.requiresRootConfirmation(Zapret2Backend.OFF, rootSocket))
+    @Test fun retiredRootPreferencesRequireANewExplicitRootChoice() {
+        for (old in listOf("root", "root-socket", "byedpi-root")) {
+            assertEquals(Zapret2Backend.OFF, Zapret2Backend.stored(old))
+            val rootSocket = Zapret2Backend.preferredLocal(Zapret2Backend.OFF, old)
+            assertEquals(Zapret2Backend.ROOT_SOCKET_AUTO, rootSocket)
+            assertTrue(rootSocket.rooted)
+            assertFalse(rootSocket.vpn)
+            assertTrue(Zapret2Backend.requiresRootConfirmation(Zapret2Backend.OFF, rootSocket))
+        }
     }
 }

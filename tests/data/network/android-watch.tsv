@@ -1,0 +1,6 @@
+scenario	before_loss_ms	after_return_ms	ready
+immediate-loss	0	0	false
+loss-before-deadline	19999	1	false
+loss-at-deadline	20000	0	false
+return-before-deadline	10000	19999	false
+stable-after-return	19999	20000	true

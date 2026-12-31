@@ -80,6 +80,7 @@ func TestWindowsPolicyAcceptsOnlyCompilerSystemTun(t *testing.T) {
 		t.Fatalf("интерфейс сети устройства раздачи должен проходить: %v", err)
 	}
 	bad := map[string]string{
+		"перехват DNS":      good + `, "autoSystemDnsToGateway": true`,
 		"чужое имя":         strings.Replace(good, `"dppass0"`, `"other"`, 1),
 		"без маршрутов":     `"name": "dppass0", "mtu": 1500, "gateway": ["172.19.0.1/30"], "dns": ["172.19.0.2"]`,
 		"без фильтра DNS":   strings.Replace(good, `["dns", "misconfigtun"]`, `["misconfigtun"]`, 1),
@@ -91,6 +92,16 @@ func TestWindowsPolicyAcceptsOnlyCompilerSystemTun(t *testing.T) {
 	for name, settings := range bad {
 		if _, _, err := build(config(settings)); err == nil || !strings.Contains(err.Error(), "мост:") {
 			t.Errorf("%s: политика должна отвергнуть вход TUN, получено %v", name, err)
+		}
+	}
+	for _, present := range []string{
+		`["853", "windnsclient", "misconfigtun"]`,
+		`["53", "windnsclient", "misconfigtun"]`,
+		`["53", "853", "misconfigtun"]`,
+	} {
+		incomplete := strings.Replace(good, `["dns", "misconfigtun"]`, present, 1)
+		if _, _, err := build(config(incomplete)); err == nil || !strings.Contains(err.Error(), "мост:") {
+			t.Errorf("неполный набор фильтров %s: %v", present, err)
 		}
 	}
 }

@@ -60,9 +60,17 @@ class DesktopWindow(
             servers.refresh()
             connect.render(session.status.value)
         }
-        subscriptions = SubscriptionsPanel(graph, scope, changed, { run ->
-            session.reconnectAfterSubscriptionUpdate(run)
-        }) { session.reconnectIfConnected() }
+        lateinit var portable: PortableArchiveFlow
+        subscriptions = SubscriptionsPanel(
+            graph, scope, changed,
+            applied = { run -> session.reconnectAfterSubscriptionUpdate(run) },
+            portableBackup = { portable.menu() },
+            reconnect = { session.reconnectIfConnected() },
+        )
+        portable = PortableArchiveFlow(frame, graph, prefs, session, scope) {
+            subscriptions.reload()
+            changed()
+        }
         val import = ImportFlow(graph, scope, { frame }, subscriptions, changed, {
             relays?.let {
                 it.reload()
@@ -134,7 +142,7 @@ class DesktopWindow(
                 relaysPanel?.render()
                 servers.refresh()
                 // Подключение или его отказ мог сменить «последний удачный» и паузы серверов (D-15).
-                if (s is SessionStatus.Failed) log.reload()
+                if (s is SessionStatus.Failed || s is SessionStatus.CleanupRequired) log.reload()
             }
         }
         frame.isVisible = true
@@ -145,6 +153,12 @@ class DesktopWindow(
             JMenu("Импорт").apply {
                 add(item("Из буфера обмена", KeyEvent.VK_V) { import.fromClipboard() })
                 add(item("Из файла…", KeyEvent.VK_O) { import.fromFile() })
+                addSeparator()
+                add(
+                    JMenuItem("Совместимость протоколов…").apply {
+                        addActionListener { ProtocolSupportDialog.show(frame) }
+                    },
+                )
             },
         )
         add(
@@ -156,6 +170,15 @@ class DesktopWindow(
                         addActionListener {
                             prefs.autoSwitch = isSelected
                             graph.core.log.info("auto_switch", "on" to isSelected)
+                        }
+                    },
+                )
+                add(
+                    JCheckBoxMenuItem("Блокировать сайты для взрослых", prefs.blockAdult).apply {
+                        toolTipText = "Известные домены 18+ в Xray. Не фильтрует отдельные публикации или приложения вне туннеля."
+                        addActionListener {
+                            prefs.blockAdult = isSelected
+                            session.reconnectIfConnected()
                         }
                     },
                 )
@@ -180,6 +203,12 @@ class DesktopWindow(
                         addActionListener { SiteListsDialog.show(frame, graph.core, scope, { session.reconnectIfConnected() }) }
                     },
                 )
+                val serviceProfiles = ServiceProfilesDialog(
+                    frame, graph.core.serviceProfiles, scope, graph.core.serviceFirewall, graph.core.serviceProbeController,
+                ) {
+                    graph.core.activation.state.activeConfig?.profiles.orEmpty().associate { it.id to it.name }
+                }
+                add(JMenuItem("Адаптивные профили…").apply { addActionListener { serviceProfiles.show() } })
                 // Подключение без VPN (D-95): локальный прокси с паролем вместо TUN.
                 add(
                     JMenuItem("Подключение без VPN…").apply {
@@ -238,6 +267,15 @@ class DesktopWindow(
                         },
                     )
                 }
+            },
+        )
+        add(
+            JMenu("Справка").apply {
+                add(
+                    JMenuItem("О программе…").apply {
+                        addActionListener { AboutDialog.show(frame, graph.paths.install, graph.paths.windows, scope) }
+                    },
+                )
             },
         )
     }

@@ -8,7 +8,7 @@ import com.dpsmpx.dppass.storage.Quarantine
 
 /**
  * Хранение адаптивной модели (D-44): агрегаты и веса обобщения в
- * зашифрованном хранилище (D-19), запись `adaptive/state` версии 1.
+ * зашифрованном хранилище (D-19), запись `adaptive/state` версий 1 и 2.
  * Переживает перезапуск процесса. Повреждение — карантин (D-06), не
  * затирает: модель начинается с пустой.
  *
@@ -37,12 +37,27 @@ class StabilityBook(
         return Outcome.Success(StabilityModel(), listOfNotNull((q as? Outcome.Success)?.let { reason }) + (q as? Outcome.Failure)?.diagnostics.orEmpty())
     }
 
+    /** Refuse any existing persisted data, including corrupt or unreadable data. */
+    internal fun savePortableIfAbsent(model: StabilityModel): Outcome<Unit> {
+        val store = blobs ?: return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "хранилище модели недоступно")
+        val existing = store.read(KEY)
+        if (existing is Outcome.Failure) return existing
+        if (existing.valueOrNull() != null || existing.diagnostics.isNotEmpty()) {
+            return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "локальное хранилище модели не пусто")
+        }
+        return save(model)
+    }
+
     fun save(model: StabilityModel): Outcome<Unit> {
         val store = blobs ?: return Outcome.Success(Unit)
-        val (records, weights) = model.snapshot()
+        val (records, weights, trained) = model.persistenceSnapshot()
         val body = buildString {
-            append(HEADER).append('\n')
+            append(if (trained == null) HEADER else HEADER_V2).append('\n')
             append(weights.joinToString(",")).append('\n')
+            if (trained != null) {
+                append("advisor-training:").append(PortableAdvisor.SCHEMA)
+                    .append(':').append(trained).append('\n')
+            }
             for ((key, s) in records.toSortedMap()) {
                 // Разделитель полей — табуляция: её нет ни в ключе (он на '|' и '~'),
                 // ни в числах, поэтому поля не сталкиваются с содержимым ключа.
@@ -62,8 +77,24 @@ class StabilityBook(
 
     private fun parse(text: String): StabilityModel? {
         val lines = text.lineSequence().iterator()
-        if (!lines.hasNext() || lines.next() != HEADER) return null
-        val weights = if (lines.hasNext()) AdaptiveCodec.weights(lines.next()) else DoubleArray(TransportAdvisor.FEATURES)
+        if (!lines.hasNext()) return null
+        val header = lines.next()
+        if (header != HEADER && header != HEADER_V2) return null
+        val weightLine = if (lines.hasNext()) lines.next() else ""
+        val weights = AdaptiveCodec.weights(weightLine)
+        val trained = if (header == HEADER_V2) {
+            // Do not turn repaired/invalid weights into portable evidence.
+            val raw = weightLine.split(',').map { it.toDoubleOrNull() }
+            val validWeights = raw.size == TransportAdvisor.FEATURES &&
+                raw.all { it != null && it.isFinite() && it in -TransportAdvisor.CLAMP..TransportAdvisor.CLAMP }
+            val metadata = if (lines.hasNext()) lines.next() else return null
+            val prefix = "advisor-training:${PortableAdvisor.SCHEMA}:"
+            if (!metadata.startsWith(prefix)) return null
+            val timestamp = metadata.removePrefix(prefix).toLongOrNull()?.takeIf { it >= 0 } ?: return null
+            timestamp.takeIf { validWeights }
+        } else {
+            null
+        }
         val records = LinkedHashMap<String, StabilityStats>()
         var n = 0
         for (line in lines) {
@@ -86,12 +117,13 @@ class StabilityBook(
                 lastUpdatedMillis = AdaptiveCodec.long(p[12], 0),
             )
         }
-        return StabilityModel(records, TransportAdvisor(weights))
+        return StabilityModel(records, TransportAdvisor(weights), trained)
     }
 
     companion object {
         const val KEY: String = "adaptive/state"
         const val HEADER: String = "dppass-adaptive-v1"
+        const val HEADER_V2: String = "dppass-adaptive-v2"
         const val SEP: String = "\t"
     }
 }

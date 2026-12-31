@@ -5,6 +5,7 @@ package bridge
 import (
 	"encoding/binary"
 	"errors"
+	"time"
 
 	"github.com/dpsmpx/dppass/tools/xray/localdpi"
 )
@@ -19,6 +20,7 @@ func RankRootSocketModel(raw []byte) (byte, error) {
 		return 0, err
 	}
 	var preferPass byte
+	nowMillis := time.Now().UnixMilli()
 	for network := int32(0); network < 3; network++ {
 		for _, host := range []string{"", "http:"} {
 			context := nnContext(host, false, network)
@@ -33,6 +35,8 @@ func RankRootSocketModel(raw []byte) (byte, error) {
 			}
 			splitScore, _ := nnForwardWithKeys(w, host, split, false, network, nil)
 			passScore, _ := nnForwardWithKeys(w, host, pass, false, network, nil)
+			splitScore += portableContextScore(w, host, split, false, network, nowMillis)
+			passScore += portableContextScore(w, host, pass, false, network, nowMillis)
 			if splitScore < passScore {
 				preferPass |= 1 << (network*2 + int32(transport-localdpi.TLS))
 			}

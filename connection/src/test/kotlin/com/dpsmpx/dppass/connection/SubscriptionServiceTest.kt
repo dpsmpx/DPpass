@@ -1,5 +1,9 @@
 package com.dpsmpx.dppass.connection
 
+import com.dpsmpx.dppass.connection.SubscriptionFlowFixtures.Fetcher
+import com.dpsmpx.dppass.connection.SubscriptionFlowFixtures.LINKS
+import com.dpsmpx.dppass.connection.SubscriptionFlowFixtures.URL
+import com.dpsmpx.dppass.connection.SubscriptionFlowFixtures.added
 import com.dpsmpx.dppass.core.Ids
 import com.dpsmpx.dppass.core.ManualClock
 import com.dpsmpx.dppass.core.SubscriptionId
@@ -10,7 +14,6 @@ import com.dpsmpx.dppass.diagnostics.Secret
 import com.dpsmpx.dppass.engine.mock.MockBackendCompiler
 import com.dpsmpx.dppass.engine.mock.MockProxyEngine
 import com.dpsmpx.dppass.routing.DnsTransport
-import com.dpsmpx.dppass.storage.BlobStore
 import com.dpsmpx.dppass.storage.EncryptingBlobStore
 import com.dpsmpx.dppass.storage.InMemoryBlobStore
 import com.dpsmpx.dppass.storage.KeyProvider
@@ -19,7 +22,6 @@ import com.dpsmpx.dppass.subscriptions.DeviceId
 import com.dpsmpx.dppass.subscriptions.FetchedPayload
 import com.dpsmpx.dppass.subscriptions.Subscription
 import com.dpsmpx.dppass.subscriptions.SubscriptionFetcher
-import com.dpsmpx.dppass.subscriptions.SubscriptionRequest
 import com.dpsmpx.dppass.subscriptions.SubscriptionSource
 import com.dpsmpx.dppass.subscriptions.SubscriptionsState
 import com.dpsmpx.dppass.subscriptions.TrafficInfo
@@ -37,10 +39,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-
-private const val URL = "https://sub.example.com/api/sub/token-0123456789"
-private const val LINKS = "vless://00000000-0000-4000-8000-000000000031@203.0.113.31:443?security=tls&sni=a.example.com#A\n" +
-    "trojan://test-password-1@198.51.100.32:443?sni=b.example.com#B\n"
 
 class SubscriptionBookTest {
     private val clock = ManualClock(1_000)
@@ -149,14 +147,6 @@ class SubscriptionFlowTest {
     private val blobs = InMemoryBlobStore()
 
     private fun core() = DPpassCore(MockBackendCompiler(), MockProxyEngine(), blobs, clock, "com.dpsmpx.dppass", PlatformTraits(true))
-
-    private class Fetcher(var body: String, var headers: Map<String, String> = emptyMap()) : SubscriptionFetcher {
-        val requests = mutableListOf<SubscriptionRequest>()
-        override suspend fun fetch(request: SubscriptionRequest, policy: com.dpsmpx.dppass.subscriptions.FetchPolicy) =
-            Outcome.Success(FetchedPayload(body.toByteArray(), headers, 0)).also { requests += request }
-    }
-
-    private fun added(core: DPpassCore): SubscriptionId = core.subscriptions.add(URL, null).valueOrNull()!!.id
 
     @Test
     fun deletionAndRecreationAcrossProcessDoNotRecycleIdentity() = runBlocking {
@@ -472,202 +462,6 @@ class SubscriptionFlowTest {
         assertTrue(core.activation.state === chosen)
     }
 
-    private class FailingBookStore(private val delegate: InMemoryBlobStore = InMemoryBlobStore()) : BlobStore by delegate {
-        var failBook = false
-        var failCompensation = false
-        var bookFailed = false
-        var bookWrites = 0
-        var crashBeforeBook = false
-        var crashAfterBook = false
-        var failJournalDelete = false
-
-        override fun delete(key: String): Outcome<Unit> =
-            if (key == SubscriptionCommitJournal.KEY && failJournalDelete) {
-                Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "test journal cleanup")
-            } else {
-                delegate.delete(key)
-            }
-
-        override fun write(key: String, bytes: ByteArray): Outcome<Unit> {
-            if (key == SubscriptionBook.KEY) {
-                bookWrites++
-                if (crashBeforeBook) throw AssertionError("simulated process death")
-                if (crashAfterBook) {
-                    delegate.write(key, bytes)
-                    throw AssertionError("simulated process death")
-                }
-                if (failBook) {
-                    bookFailed = true
-                    return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "test book failure")
-                }
-            }
-            if (key == ActivationStore.KEY && bookFailed && failCompensation) {
-                return Outcome.failure(DiagCode.STORAGE_WRITE_FAILED, "test compensation failure")
-            }
-            return delegate.write(key, bytes)
-        }
-    }
-
-    private fun coreWith(store: BlobStore) =
-        DPpassCore(MockBackendCompiler(), MockProxyEngine(), store, clock, "com.dpsmpx.dppass", PlatformTraits(true))
-
-    @Test
-    fun failedBookWriteRestoresExactPriorActivationIncludingRollbackTarget() = runBlocking {
-        val store = FailingBookStore()
-        val core = coreWith(store)
-        val id = added(core)
-        val fetcher = Fetcher(LINKS)
-        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
-        fetcher.body = LINKS.substringBefore('\n')
-        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
-        val prior = core.activation.state
-        assertTrue(prior.previous != null && prior.previousConfig != null)
-        val book = core.subscriptions.state().valueOrNull()!!
-        fetcher.body = LINKS
-        store.failBook = true
-        assertIs<Outcome.Failure>(core.subscriptions.refresh(id, fetcher, "test"))
-        assertTrue(core.activation.state === prior)
-        assertEquals(book, core.subscriptions.state().valueOrNull())
-        val restarted = coreWith(store)
-        restarted.restore()
-        assertEquals(prior, restarted.activation.state)
-        assertEquals(book, restarted.subscriptions.state().valueOrNull())
-    }
-
-    @Test
-    fun failedFirstBookWriteRestoresEmptyActivation() = runBlocking {
-        val store = FailingBookStore()
-        val core = coreWith(store)
-        val id = added(core)
-        store.failBook = true
-        assertIs<Outcome.Failure>(core.subscriptions.refresh(id, Fetcher(LINKS), "test"))
-        assertEquals(ActivationState.EMPTY, core.activation.state)
-        val restarted = coreWith(store)
-        restarted.restore()
-        assertEquals(ActivationState.EMPTY, restarted.activation.state)
-        assertNull(restarted.subscriptions.state().valueOrNull()!!.activeId)
-    }
-
-    @Test
-    fun doubleWriteFailureReportsActualActivationWithoutInventingSavedBook() = runBlocking {
-        val store = FailingBookStore()
-        val core = coreWith(store)
-        val id = added(core)
-        val fetcher = Fetcher(LINKS)
-        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
-        val connected = core.activation.state.activeConfig!!.profiles.last().id
-        val prior = core.subscriptions.state().valueOrNull()!!
-        store.failBook = true
-        store.failCompensation = true
-        fetcher.body = LINKS.substringBefore('\n')
-        val run = core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!
-        assertTrue(run.applied)
-        assertTrue(run.needsReconnect(connected))
-        assertEquals(prior.find(id), run.subscription)
-        assertEquals(prior, core.subscriptions.state().valueOrNull())
-        assertTrue(run.diagnostics.any { it.code == DiagCode.STORAGE_WRITE_FAILED })
-        assertTrue(core.subscriptions.rename(id, "blocked").isSuccess.not())
-        store.failCompensation = false
-        store.failBook = false
-        val restarted = coreWith(store)
-        restarted.restore()
-        assertEquals(2, restarted.activation.state.activeConfig!!.profiles.size)
-        assertEquals(prior, restarted.subscriptions.state().valueOrNull())
-    }
-
-    @Test
-    fun interruptedBeforeBookRestoresPreviousActivationOnRestart() = runBlocking {
-        val store = FailingBookStore()
-        val core = coreWith(store)
-        val id = added(core)
-        val fetcher = Fetcher(LINKS)
-        assertTrue(core.subscriptions.refresh(id, fetcher, "test").valueOrNull()!!.applied)
-        val prior = core.activation.state
-        val book = core.subscriptions.state().valueOrNull()
-        store.crashBeforeBook = true
-        fetcher.body = LINKS.substringBefore('\n')
-        kotlin.test.assertFailsWith<AssertionError> { core.subscriptions.refresh(id, fetcher, "test") }
-        store.crashBeforeBook = false
-        val restarted = coreWith(store)
-        restarted.restore()
-        assertEquals(prior, restarted.activation.state)
-        assertEquals(book, restarted.subscriptions.state().valueOrNull())
-        assertNull(store.read(SubscriptionCommitJournal.KEY).valueOrNull())
-    }
-
-    @Test
-    fun interruptedAfterBookKeepsBothNewRecords() = runBlocking {
-        val store = FailingBookStore()
-        val core = coreWith(store)
-        val id = added(core)
-        store.crashAfterBook = true
-        kotlin.test.assertFailsWith<AssertionError> { core.subscriptions.refresh(id, Fetcher(LINKS), "test") }
-        store.crashAfterBook = false
-        val restarted = coreWith(store)
-        restarted.restore()
-        assertEquals(id, restarted.appliedSubscription()?.id)
-        assertEquals(2, restarted.activation.state.activeConfig!!.profiles.size)
-        assertNull(store.read(SubscriptionCommitJournal.KEY).valueOrNull())
-    }
-
-    @Test
-    fun coldBookReaderCannotCacheInterruptedCommitBeforeRestore() = runBlocking {
-        val store = FailingBookStore()
-        val core = coreWith(store)
-        val id = added(core)
-        store.crashAfterBook = true
-        kotlin.test.assertFailsWith<AssertionError> { core.subscriptions.refresh(id, Fetcher(LINKS), "test") }
-        store.crashAfterBook = false
-        val restarted = coreWith(store)
-        assertIs<Outcome.Failure>(restarted.subscriptions.state())
-        restarted.restore()
-        assertEquals(id, restarted.subscriptions.state().valueOrNull()!!.activeId)
-    }
-
-    @Test
-    fun cleanupFailureDuringRestoreIsReportedAndColdBookReadBlocked() = runBlocking {
-        val store = FailingBookStore()
-        val core = coreWith(store)
-        val id = added(core)
-        store.failJournalDelete = true
-        assertTrue(core.subscriptions.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!.applied)
-        val restarted = coreWith(store)
-        assertTrue(restarted.restore().any { it.code == DiagCode.STORAGE_WRITE_FAILED })
-        assertIs<Outcome.Failure>(restarted.subscriptions.state())
-        store.failJournalDelete = false
-        val recovered = coreWith(store)
-        recovered.restore()
-        assertEquals(id, recovered.subscriptions.state().valueOrNull()!!.activeId)
-    }
-
-    @Test
-    fun unclearedJournalBlocksLaterMutationsUntilRestart() = runBlocking {
-        val store = FailingBookStore()
-        val core = coreWith(store)
-        val id = added(core)
-        store.failJournalDelete = true
-        val run = core.subscriptions.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!
-        assertTrue(run.applied)
-        assertIs<Outcome.Failure>(core.subscriptions.rename(id, "blocked"))
-        store.failJournalDelete = false
-        val restarted = coreWith(store)
-        restarted.restore()
-        assertEquals(id, restarted.appliedSubscription()?.id)
-        assertTrue(restarted.subscriptions.rename(id, "allowed").isSuccess)
-    }
-
-    @Test
-    fun successfulActivationWritesBookOnlyOnce() = runBlocking {
-        val store = FailingBookStore()
-        val core = coreWith(store)
-        val id = added(core)
-        val before = store.bookWrites
-        val run = core.subscriptions.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!
-        assertTrue(run.applied)
-        assertEquals(before + 1, store.bookWrites)
-        assertEquals(run.subscription, core.subscriptions.state().valueOrNull()!!.find(id))
-    }
-
     @Test
     fun manuallyReapplyingSameBodyAfterOwnDocumentActuallyActivates() = runBlocking {
         val core = core()
@@ -802,7 +596,7 @@ class SkippedEntriesTest {
     fun lastParsedBodyKeepsItsSkippedEntriesWithReasons() = runBlocking {
         val core = core()
         // Синтетика: две годные ссылки, схема, которой DPpass нет, и ссылка без «секрет@хост:порт».
-        val body = LINKS + "vmess://synthetic-vmess-body\n" + "trojan://203.0.113.40:443\n"
+        val body = LINKS + "tuic://synthetic-tuic-body\n" + "trojan://203.0.113.40:443\n"
         val sub = core.subscriptions.addInline(body, "Мои").valueOrNull()!!
         assertNull(core.subscriptions.skipped(sub.id), "до разбора — ничего не известно")
         val offline = SubscriptionFetcher { _, _ -> Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "свои серверы сеть не зовут") }
@@ -813,16 +607,71 @@ class SkippedEntriesTest {
         assertEquals(listOf("entry[2]", "entry[3]"), skipped.entries.map { it.path })
         assertTrue(skipped.entries.all { it.code == DiagCode.SUBSCRIPTION_ENTRY_SKIPPED }, skipped.entries.joinToString { it.render() })
         // Причина — в causes, без текста ссылки (в нём бывают секреты).
-        val vmess = skipped.entries.first().causes.flatMap { listOf(it) + it.causes }
-        assertTrue(vmess.any { "vmess://" in it.message }, vmess.toString())
+        val tuic = skipped.entries.first().causes.flatMap { listOf(it) + it.causes }
+        assertTrue(tuic.any { "tuic://" in it.message }, tuic.toString())
         assertTrue(
-            skipped.entries.none { e -> (listOf(e) + e.causes).any { "synthetic-vmess-body" in it.message } },
+            skipped.entries.none { e -> (listOf(e) + e.causes).any { "synthetic-tuic-body" in it.message } },
             skipped.entries.joinToString { it.render() },
         )
 
         // Подписку удалили — и её список.
         assertTrue(core.subscriptions.remove(sub.id).isSuccess)
         assertNull(core.subscriptions.skipped(sub.id))
+    }
+
+    @Test
+    fun unchangedBase64AfterRestartRebuildsAllSkippedRowsWithoutActivation() = runBlocking {
+        val first = core()
+        val id = added(first)
+        val mask = "%7B%22tcp%22%3A%5B%7B%22type%22%3A%22fragment%22%7D%5D%7D"
+        val base = LINKS.lineSequence().first().substringBefore('#')
+        val body = buildString {
+            append(LINKS)
+            repeat(8) { i ->
+                append("$base&fm=$mask")
+                if (i < 2) append("&vcn=private-value")
+                appendLine()
+            }
+            appendLine("$base#Repeated")
+        }
+        val source = Fetcher(Base64.getEncoder().encodeToString(body.toByteArray()))
+        val applied = first.subscriptions.refresh(id, source, "test").valueOrNull()!!
+        assertTrue(applied.applied)
+        val restarted = core()
+        restarted.restore()
+        val active = restarted.activation.state
+        assertNull(restarted.subscriptions.skipped(id))
+        clock.advance(10_000)
+        val run = restarted.subscriptions.refresh(id, source, "test").valueOrNull()!!
+        assertIs<UpdateResult.Unchanged>(run.update)
+        assertNull(run.activation)
+        assertTrue(active === restarted.activation.state)
+        assertEquals(applied.subscription.lastSuccessful, run.subscription.lastSuccessful)
+        assertEquals(2, source.requests.size)
+        val report = restarted.subscriptions.skipped(id)!!
+        assertEquals(clock.nowMillis(), report.atMillis)
+        assertEquals(first.subscriptions.skipped(id)!!.entries, report.entries)
+        assertEquals((2..10).map { "entry[$it]" }, report.entries.map { it.path })
+        assertTrue(report.entries.flatMap { it.renderWithCauses() }.none { "private-value" in it })
+    }
+
+    @Test
+    fun failedFetchKeepsLastReportAndReviewedCleanBodyClearsObsoleteFailures() = runBlocking {
+        val core = core()
+        val id = added(core)
+        val service = core.subscriptions
+        assertTrue(service.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!.applied)
+        val rejected = service.refresh(id, Fetcher("tuic://synthetic-tuic-body\n"), "test").valueOrNull()!!
+        assertIs<UpdateResult.Failed>(rejected.update)
+        val skipped = service.skipped(id)!!
+        assertEquals(1, skipped.entries.size)
+        val offline = SubscriptionFetcher { _, _ -> Outcome.failure(DiagCode.SUBSCRIPTION_FETCH_FAILED, "нет сети") }
+        service.refresh(id, offline, "test")
+        assertTrue(skipped === service.skipped(id))
+        val restored = service.refresh(id, Fetcher(LINKS), "test").valueOrNull()!!
+        assertIs<UpdateResult.Unchanged>(restored.update)
+        assertNull(restored.activation)
+        assertTrue(service.skipped(id)!!.entries.isEmpty())
     }
 
     @Test
@@ -837,7 +686,7 @@ class SkippedEntriesTest {
             listOf(DiagCode.SUBSCRIPTION_ENTRY_SKIPPED, DiagCode.PROFILE_EXCLUDED_UNSUPPORTED),
             SkippedEntries.of(allSkipped, 1)!!.entries.map { it.code },
         )
-        // Не загрузилось или не изменилось — тело не разбиралось: прежний список в силе.
+        // Без загрузки или без повторной сверки профилей прежний список остаётся в силе.
         assertNull(SkippedEntries.of(UpdateResult.Failed(s, listOf(Diagnostic.error(DiagCode.SUBSCRIPTION_FETCH_FAILED, "нет сети"))), 1))
         assertNull(SkippedEntries.of(UpdateResult.Unchanged(s, emptyList()), 1))
     }

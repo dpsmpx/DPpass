@@ -41,6 +41,33 @@ type Capabilities struct {
     supported map[Support]struct{}
 }
 
+// RuntimeCapabilities registers the methods implemented by the compiled
+// executor. The caller still owns OS permission checks and session admission.
+func RuntimeCapabilities(kind ExecutorKind, rootAuthorized bool) (Capabilities, error) {
+    var entries []Support
+    for _, transport := range []Transport{TLS, HTTP, QUIC} {
+        for _, id := range Candidates(transport) {
+            entry := Support{Transport: transport, MethodID: id}
+            if executorImplements(kind, entry) {
+                entries = append(entries, entry)
+            }
+        }
+    }
+    return NewCapabilities(kind, rootAuthorized, entries)
+}
+
+func executorImplements(kind ExecutorKind, entry Support) bool {
+    if !kind.valid(true) || (kind == RootSocket && entry.Transport == QUIC) {
+        return false
+    }
+    for _, m := range methods {
+        if m.id == entry.MethodID {
+            return m.executors & (1 << (kind - 1)) != 0
+        }
+    }
+    return false
+}
+
 // NewCapabilities fails closed for unknown methods, incompatible transport,
 // duplicates and unauthorized root. The input slice is not retained.
 func NewCapabilities(kind ExecutorKind, rootAuthorized bool, entries []Support) (Capabilities, error) {
@@ -49,8 +76,8 @@ func NewCapabilities(kind ExecutorKind, rootAuthorized bool, entries []Support) 
     }
     out := Capabilities{kind: kind, supported: make(map[Support]struct{}, len(entries))}
     for _, entry := range entries {
-        if !SupportsMethod(entry.Transport,entry.MethodID) {
-            return Capabilities{}, fmt.Errorf("unsupported method/transport")
+        if !SupportsMethod(entry.Transport,entry.MethodID) || !executorImplements(kind, entry) {
+            return Capabilities{}, fmt.Errorf("unsupported executor/method/transport")
         }
         if _, duplicate := out.supported[entry]; duplicate {
             return Capabilities{}, fmt.Errorf("duplicate method/transport")
@@ -87,7 +114,7 @@ type FlowIdentity struct {
 }
 
 func (f FlowIdentity) Matches(c Capabilities, generation uint64) bool {
-    return f.Executor == c.Kind() && f.Generation == generation &&
+    return f.Executor == c.Kind() && generation != 0 && f.Generation == generation &&
         c.Allows(f.Transport,f.MethodID)
 }
 

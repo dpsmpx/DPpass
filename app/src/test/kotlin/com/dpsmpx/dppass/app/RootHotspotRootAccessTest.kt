@@ -37,6 +37,20 @@ class RootHotspotRootAccessTest {
         assertThrows(IllegalArgumentException::class.java) { RootHotspotRootAccess(timeoutMillis = 0) }
     }
 
+    @Test fun ipv6NeighborObservationIsFixedAndCannotMutate() {
+        val calls = mutableListOf<String>()
+        val access = RootHotspotRootAccess({ args, _ ->
+            calls += args.last()
+            RootCommandRunner.CompleteResult(0, "")
+        })
+        access.read(listOf("ip", "-6", "neigh", "show"))
+        assertTrue(calls.single().endsWith("\nip -6 neigh show"))
+        assertThrows(IllegalArgumentException::class.java) {
+            access.read(listOf("ip", "-6", "neigh", "flush", "all"))
+        }
+        assertEquals(1, calls.size)
+    }
+
     @Test fun baselineRequiresExactSuccessMarker() {
         assertTrue(access(0, "baseline_available\n").baseline())
         assertFalse(access(1, "baseline_available\n").baseline())

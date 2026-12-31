@@ -6,7 +6,11 @@ import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Logger
 import com.dpsmpx.dppass.diagnostics.MemoryLogSink
 import com.dpsmpx.dppass.diagnostics.Outcome
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -269,6 +273,58 @@ class SessionRecoveryTest {
             w.calls.filter { it.startsWith("attempt") },
         )
         assertEquals(listOf(1, 2, 3), w.failures)
+    }
+
+    @Test
+    fun oneMissingSampleResetsFailuresEvenWhenNextReadAlreadySeesSameRoute() {
+        val cases = File(System.getProperty("dppass.repoRoot"), "tests/data/network/recovery-outage.tsv")
+        for (row in cases.readLines().drop(1)) {
+            val (phase, probe, restart, loss, next) = row.split('\t')
+            var missed = false
+            val w = World(
+                network = { time ->
+                    if (time == loss.toLong() && !missed) {
+                        missed = true
+                        false
+                    } else {
+                        true
+                    }
+                },
+                probeMillis = probe.toLong(), restartMillis = restart.toLong(),
+                restart = { if (missed) Outcome.Success(Unit) else fail("old") },
+            )
+            assertTrue(w.run(), phase)
+            assertTrue(missed, phase)
+            assertEquals(1, w.waiting, phase)
+            assertEquals("attempt1@$next", w.calls.last { it.startsWith("attempt") }, phase)
+            assertTrue(w.notified.isEmpty(), phase)
+        }
+    }
+
+    @Test
+    fun cancellationDuringProbeDoesNotRestartOrPublish() = runBlocking {
+        var restarted = false
+        val events = object : SessionRecovery.Events {
+            override fun waitingNetwork() = error("отменено")
+            override fun attempting(attempt: Int) = Unit
+            override fun failed(reason: Diagnostic, attempts: Int) = error("отменено")
+            override fun unreachable(reason: Diagnostic, attempts: Int) = error("отменено")
+        }
+        val recovery = SessionRecovery(
+            log, { true },
+            {
+                currentCoroutineContext().cancel()
+                fail("late")
+            },
+            {
+                restarted = true
+                Outcome.Success(Unit)
+            },
+            events,
+        )
+        launch { recovery.run({}) }.join()
+        assertTrue(!restarted)
+        assertTrue(sink.snapshot().none { it.event == "recovery_done" })
     }
 
     @Test

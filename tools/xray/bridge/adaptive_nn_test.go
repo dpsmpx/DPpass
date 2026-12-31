@@ -475,3 +475,22 @@ func TestStrategySparseRenewalTinyQuota(t *testing.T) {
     nnLearnSparse(w,0,[]string{"0","9"},0.1)
     if len(w.Sparse)!=3 {t.Fatal("duplicate weight count")}
 }
+
+func TestContextTrainingProvenanceFollowsAcceptedHeadOnly(t *testing.T) {
+    w,err:=parseAdaptiveNN(generatedTestModel(t,32))
+    if err!=nil {t.Fatal(err)}
+    n:=adaptiveNeural{weights:w,network:1}
+    n.learnObservationAtIndex("example.test",0,1,false)
+    if n.dirty || w.ContextTrainedMillis!=nil {t.Fatal("inconclusive observation stamped")}
+    n.learnObservationAtIndex("example.test",0,adaptivePayloadThreshold,false)
+    if len(w.ContextTrainedMillis)!=9 || w.ContextTrainedMillis[0]<=0 {t.Fatal("missing training stamp")}
+    first:=w.ContextTrainedMillis[0]
+    n.network=2
+    n.learnObservationAtIndex("example.test",0,adaptivePayloadThreshold,false)
+    if w.ContextTrainedMillis[0]!=first || w.ContextTrainedMillis[3]<=0 {t.Fatal("cross-context timestamp")}
+    for i,stamp:=range w.ContextTrainedMillis {
+        if i!=0 && i!=3 && stamp!=0 {t.Fatal("untrained context stamped",i)}
+    }
+    restored,err:=parseAdaptiveNN(n.export())
+    if err!=nil || restored.ContextTrainedMillis[0]!=first || restored.ContextTrainedMillis[3]<=0 {t.Fatal("lost provenance",err)}
+}

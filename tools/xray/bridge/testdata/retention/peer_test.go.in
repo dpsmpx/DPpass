@@ -1,0 +1,25 @@
+// Added only to the separate race-instrumented server executable.
+package bridge
+
+import (
+    "encoding/json"
+    "io"
+    "os"
+    "testing"
+)
+
+func TestIsolatedPayloadPeer(t *testing.T) {
+    var config json.RawMessage
+    if err := json.NewDecoder(os.Stdin).Decode(&config); err != nil {
+        t.Fatal(err)
+    }
+    startTestXray(t, string(config))
+    ready := os.NewFile(3, "ready")
+    if _, err := ready.Write([]byte{1}); err != nil {
+        t.Fatal(err)
+    }
+    ready.Close()
+    if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+        t.Fatal(err)
+    }
+}

@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -179,11 +180,13 @@ class RootPidfdCleanupTest {
         val marker = File(dir, "pidfd.required")
         val calls = File(dir, "probe")
         val launch = RootPidfdCleanup.requireForLaunch(dir.path)
-        fun run() = RootCommandRunner.run(listOf("/bin/sh", "-c", launch), timeoutMillis = 5000).exitCode
+        fun runScript() = RootCommandRunner.run(listOf("/bin/sh", "-c", launch), timeoutMillis = 5000)
+        fun run() = runScript().exitCode
         fun install(version: String, probeResult: Int) {
             helper.writeText(
                 "#!/bin/sh\ncase \"\$1\" in --version) echo $version;; " +
-                    "probe) touch '" + calls.path + "'; exit $probeResult;; *) exit 99;; esac\n",
+                    "probe) touch '${calls.path}'; if test $probeResult -ne 0; then " +
+                    "echo 'pidfd_reason=namespace_unverified' >&2; echo unproven; fi; exit $probeResult;; *) exit 99;; esac\n",
             )
             Files.setPosixFilePermissions(
                 helper.toPath(),
@@ -203,8 +206,10 @@ class RootPidfdCleanupTest {
             )
             assertFalse(run() == 0)
             assertFalse(calls.exists())
-            install("dppass-root-pidfd/1", 1)
-            assertFalse(run() == 0)
+            install("dppass-root-pidfd/1", 2)
+            val refusal = runScript()
+            assertFalse(refusal.exitCode == 0)
+            assertEquals(RootPidfdUnavailable.Reason.NAMESPACE_UNVERIFIED, RootPidfdUnavailable.fromLaunchOutput(refusal.outputTail)?.failure)
             assertTrue(calls.delete())
             assertFalse(marker.exists())
             install("dppass-root-pidfd/1", 0)
@@ -227,6 +232,16 @@ class RootPidfdCleanupTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test fun classifiesPidfdOnlyWhenTheLaunchProbeRejectedStartup() {
+        val terminal = RootPidfdCleanup.LAUNCH_PROBE_REJECTED
+        for (reason in RootPidfdUnavailable.Reason.entries) {
+            assertEquals(reason, RootPidfdUnavailable.fromLaunchOutput("pidfd_reason=${reason.wire}\nunproven\n$terminal\n")?.failure)
+        }
+        assertEquals(RootPidfdUnavailable.Reason.UNKNOWN, RootPidfdUnavailable.fromLaunchOutput("unproven\n$terminal\n")?.failure)
+        assertNull(RootPidfdUnavailable.fromLaunchOutput("pidfd_reason=open_denied\nROOT: pidfd unavailable\n"))
+        assertNull(RootPidfdUnavailable.fromLaunchOutput("$terminal\nROOT: peer cleanup failed\n"))
     }
 
     @Test fun strictRecordedIdentityWithoutHelperNeverUsesLegacyCleanup() {

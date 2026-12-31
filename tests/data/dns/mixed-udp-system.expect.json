@@ -1,0 +1,9 @@
+{
+  "load": {
+    "outcome": "ok",
+    "codes": []
+  },
+  "xray": {
+    "outcome": "compiled"
+  }
+}

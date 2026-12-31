@@ -25,6 +25,7 @@ enum class FailureKind {
     SUBSCRIPTION_INVALID,
     STORAGE_FAILED,
     INTERNAL,
+    ROOT_PIDFD_UNAVAILABLE,
 }
 
 enum class Severity { INFO, WARNING, ERROR }
@@ -269,4 +270,11 @@ enum class DiagCode(val kind: FailureKind, val defaultSeverity: Severity) {
     STORAGE_DATA_KEY_LOST(FailureKind.STORAGE_FAILED, Severity.ERROR),
 
     INTERNAL_ERROR(FailureKind.INTERNAL, Severity.ERROR),
+
+    /** Проверка pidfd отказала до запуска локального ROOT-исполнителя. */
+    ROOT_PIDFD_UNAVAILABLE(FailureKind.ROOT_PIDFD_UNAVAILABLE, Severity.ERROR),
+
+    /** Причины пропуска записи. Значения параметров поставщика в сообщение не входят. */
+    SHARE_LINK_TCP_FRAGMENT_REJECTED(FailureKind.SUBSCRIPTION_INVALID, Severity.INFO),
+    SHARE_LINK_CERT_NAME_UNSUPPORTED(FailureKind.SUBSCRIPTION_INVALID, Severity.INFO),
 }

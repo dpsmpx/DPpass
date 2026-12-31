@@ -19,10 +19,7 @@ internal class PendingTunnel {
     fun take(): DesktopTunnel? = pending.also { pending = null }
 
     suspend fun closeUnclaimed() {
-        withContext(NonCancellable + Dispatchers.IO) {
-            val handle = pending
-            pending = null
-            handle?.close()
-        }
+        val handle = take() ?: return
+        withContext(NonCancellable + Dispatchers.IO) { handle.close() }
     }
 }

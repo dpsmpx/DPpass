@@ -14,6 +14,7 @@ internal data class ModelSnapshotStamp(
     val observations: Long,
     val contextCounts: List<Long>,
     val calibrationCounts: List<Long>,
+    val contextualProvenance: Boolean = false,
 ) {
     fun canReplaceWith(next: ModelSnapshotStamp): Boolean {
         if (format != next.format || seed != next.seed ||
@@ -23,6 +24,7 @@ internal data class ModelSnapshotStamp(
             return false
         }
         if (!nondecreasing(contextCounts, next.contextCounts)) return false
+        if (contextualProvenance && !next.contextualProvenance) return false
         // Optional calibration may appear for the first time; once present
         // it must not disappear or lose any recorded observations.
         return calibrationCounts.isEmpty() ||

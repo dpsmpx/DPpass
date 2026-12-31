@@ -1,0 +1,42 @@
+{
+  "format": "dppass.config",
+  "format_version": 1,
+  "name": "Test config",
+  "profiles": [
+    {
+      "id": "reality-1",
+      "name": "Reality 1",
+      "server": "203.0.113.10",
+      "port": 443,
+      "protocol": {
+        "type": "vless",
+        "id": "00000000-0000-4000-8000-000000000001",
+        "flow": "vision"
+      },
+      "transport": {
+        "type": "tcp"
+      },
+      "security": {
+        "type": "reality",
+        "server_name": "www.example.com",
+        "public_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "short_id": "01234567",
+        "fingerprint": "chrome"
+      },
+      "hints": {
+        "priority": 10
+      }
+    }
+  ],
+  "dns": {
+    "servers": [
+      {
+        "id": "remote",
+        "type": "tcp",
+        "address": "[2001:db8::53]5353",
+        "route": "tunnel"
+      }
+    ],
+    "default": "remote"
+  }
+}

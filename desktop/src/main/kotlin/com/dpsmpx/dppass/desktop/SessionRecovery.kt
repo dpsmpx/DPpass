@@ -6,6 +6,8 @@ import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Logger
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Safe
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Восстановление сеанса на ПК (D-115, к D-113 и D-111): сеть пропала или
@@ -66,6 +68,7 @@ class SessionRecovery(
      * по расписанию, а не сразу.
      */
     suspend fun run(sleep: suspend (Long) -> Unit, degraded: Diagnostic? = null, failedBefore: Int = 0) {
+        val context = currentCoroutineContext()
         var failed = failedBefore
         var down = false
         var settle = degraded == null
@@ -88,34 +91,49 @@ class SessionRecovery(
             events.evidenceReset()
         }
 
+        // Даже однократное отсутствие маршрута обрывает серию. Второй
+        // опрос уже может застать ту же сеть и то же поколение (D-218).
+        fun observedLoss(next: Long) {
+            generation = next
+            if (down) return
+            down = true
+            resetEvidence()
+            log.info("recovery_waiting_network")
+            events.waitingNetwork()
+        }
+
         fun sameNetwork(): Boolean {
+            context.ensureActive()
             val up = networkUp()
             val next = networkGeneration()
+            context.ensureActive()
+            if (!up) {
+                observedLoss(next)
+                return false
+            }
             if (next != generation) {
                 resetForGeneration(next)
                 return false
             }
-            return up
+            return true
         }
 
         suspend fun confirmed(): Boolean {
-            if (confirm(generation)) return true
-            resetForGeneration(networkGeneration())
+            val accepted = confirm(generation)
+            context.ensureActive()
+            if (accepted) return true
+            val next = networkGeneration()
+            context.ensureActive()
+            resetForGeneration(next)
             return false
         }
 
         while (true) {
+            context.ensureActive()
             if (!networkUp()) {
-                // A definite outage invalidates failure evidence even if the
-                // route returns with the same key/generation. Observe the
-                // missing route too, rather than only sampling live routes.
-                generation = networkGeneration()
-                if (!down) {
-                    resetEvidence()
-                    log.info("recovery_waiting_network")
-                    events.waitingNetwork()
-                }
-                down = true
+                val next = networkGeneration()
+                context.ensureActive()
+                observedLoss(next)
                 sleep(NETWORK_POLL_MILLIS)
                 continue
             }
@@ -124,6 +142,7 @@ class SessionRecovery(
                 down = false
             }
             val observed = networkGeneration()
+            context.ensureActive()
             if (observed != generation) resetForGeneration(observed)
             val wait = when {
                 settle -> SETTLE_MILLIS
@@ -137,6 +156,7 @@ class SessionRecovery(
             val attempt = failed + 1
             events.attempting(attempt)
             log.info("recovery_attempt", "n" to attempt)
+            context.ensureActive()
             if (!skipProbe) {
                 val p = probe()
                 // Even a live route can have changed during a successful or
@@ -166,6 +186,7 @@ class SessionRecovery(
             val reason = last ?: Diagnostic.error(DiagCode.HEALTH_CHECK_FAILED, "сервер не ответил на пробу через туннель")
             log.warning("recovery_failed", "n" to failed, "code" to Safe(reason.code.name), "reason" to reason.message)
             events.failed(reason, failed)
+            context.ensureActive()
             if (failed == NOTIFY_AFTER) events.unreachable(reason, failed)
         }
     }

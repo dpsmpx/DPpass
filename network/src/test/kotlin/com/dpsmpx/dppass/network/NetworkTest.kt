@@ -278,6 +278,27 @@ class NetworkChangeChecksTest {
     }
 
     @Test
+    fun losingTheNetworkInvalidatesTheTimerEvenWhenTheSameHandleReturns() {
+        val file = java.io.File(System.getProperty("dppass.repoRoot"), "tests/data/network/android-watch.tsv")
+        for (row in file.readLines().drop(1)) {
+            val (scenario, beforeLoss, afterReturn, ready) = row.split('\t')
+            val clock = ManualClock()
+            val changes = NetworkChangeChecks(clock)
+            changes.onNetwork(1)
+            assertTrue(changes.onNetwork(2))
+            clock.advance(beforeLoss.toLong())
+            changes.onNetworkLost()
+            changes.onNetworkLost()
+            clock.advance(30_000)
+            assertNull(changes.waitMillis(2), scenario)
+            assertFalse(changes.tryStart(2), scenario)
+            assertTrue(changes.onNetwork(2), scenario)
+            clock.advance(afterReturn.toLong())
+            assertEquals(ready.toBooleanStrict(), changes.tryStart(2), scenario)
+        }
+    }
+
+    @Test
     fun notMoreThanTheLimitPerHourWhenTheNetworkFlaps() {
         val clock = ManualClock(1_000)
         val c = NetworkChangeChecks(clock, settleMillis = 0, maxPerHour = 4)

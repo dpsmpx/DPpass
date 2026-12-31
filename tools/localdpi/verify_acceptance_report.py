@@ -70,7 +70,13 @@ def manifest_fields(text):
     return m
 
 
-def verify(manifest, report, expected_version=None):
+def fits_budget(durations):
+    # Local probes run serially. Only the last one may use the scheduling margin.
+    budget = len(CASES) * 5000
+    return sum(durations[:-1]) < budget and sum(durations) < budget + 5000
+
+
+def verify(manifest, report, expected_version=None, *, timings=None):
     """Return (matched, reason); malformed or ambiguous input raises ValueError."""
     m = manifest_fields(manifest)
     lines = report.splitlines()
@@ -102,10 +108,12 @@ def verify(manifest, report, expected_version=None):
     rows = [line for line in lines if re.match(r"^(HTTP|TLS [^:]+) / ", line)]
     if len(rows) != len(CASES):
         return False, "unexpected_case_rows"
+    durations = []
     for row, (label, applied) in zip(rows, CASES):
         prefix = f"{label}: verified; applied={applied}; skipped=0; elapsed_ms="
         if not row.startswith(prefix) or not re.fullmatch(r"[0-9]{1,8}", row[len(prefix):]):
             return False, "case_not_verified"
+        durations.append(int(row[len(prefix):]))
     for prefix, expected in (
         ("Verified: ", "Verified: 12/12"),
         ("HTTP: ", "HTTP: 4/4"),
@@ -115,6 +123,10 @@ def verify(manifest, report, expected_version=None):
     ):
         if one(lines, prefix) != expected:
             return False, "aggregate_not_verified"
+    if not fits_budget(durations):
+        return False, "case_budget_expired"
+    if timings is not None:
+        timings.extend(durations)
     return True, "reported_local_fixtures_match_candidate"
 
 
@@ -124,7 +136,7 @@ CSV_HEADER = ("format,suite,run_state,interruption,budget_ms,extra_rows,acceptan
               "expected_outcome,observation,outcome,applied_delta,skipped_delta,elapsed_ms,verified").split(",")
 
 
-def verify_csv(manifest, report, expected_version=None):
+def verify_csv(manifest, report, expected_version=None, *, timings=None):
     """Verify only the combined local fixture export, not live network evidence."""
     m = manifest_fields(manifest)
     if len(report.encode("utf-8")) > MAX_INPUT:
@@ -165,6 +177,7 @@ def verify_csv(manifest, report, expected_version=None):
         return False, "unexpected_case_budget_or_count"
     if first["acceptance"] != "PASS":
         return False, "aggregate_not_verified"
+    durations = []
     for index, (row, (label, applied)) in enumerate(zip(rows, CASES), 1):
         group, method = label.split(" / ")
         target = "local_http_hostcase" if group == "HTTP" else "local_tls" + group[-3:].replace(".", "")
@@ -179,6 +192,11 @@ def verify_csv(manifest, report, expected_version=None):
             return False, "case_not_verified"
         if not re.fullmatch(r"[0-9]{1,8}", row["elapsed_ms"]):
             return False, "case_not_verified"
+        durations.append(int(row["elapsed_ms"]))
+    if not fits_budget(durations):
+        return False, "case_budget_expired"
+    if timings is not None:
+        timings.extend(durations)
     return True, "reported_local_fixtures_match_candidate"
 
 

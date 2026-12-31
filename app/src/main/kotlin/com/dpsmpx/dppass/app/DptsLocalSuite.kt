@@ -82,15 +82,32 @@ internal enum class DptsLocalSuite(
     }
 
     val budgetMs: Long get() = cases.size * 5000L
+    fun mayStartProbe(elapsedMs: Long): Boolean = elapsedMs in 0 until budgetMs
+    fun mayFinishProbe(elapsedMs: Long): Boolean = elapsedMs in 0 until (budgetMs + 5000L)
+
+    // Native durations exclude scheduling and JNI overhead. They can disprove
+    // a completed run but cannot replace the runner's monotonic clock.
+    private fun timingFailure(rows: List<Zapret2GoogleProbe>): DptsInterruption? {
+        if (rows.size != cases.size) return null
+        var elapsed = 0L
+        for (row in rows) {
+            if (row.elapsedMillis < 0) return DptsInterruption.EXECUTION_ERROR
+            if (!mayStartProbe(elapsed) || !mayFinishProbe(row.elapsedMillis)) return DptsInterruption.BUDGET_EXPIRED
+            elapsed += row.elapsedMillis
+            if (!mayFinishProbe(elapsed)) return DptsInterruption.BUDGET_EXPIRED
+        }
+        return null
+    }
 
     /** Separate schema from network matrices: local fixtures are never live evidence. */
     fun csv(
         rows: List<Zapret2GoogleProbe>, interruption: DptsInterruption? = null,
         buildIdentity: DptsBuildIdentity? = null,
     ): String = buildString {
-        val completed = interruption == null && rows.size == cases.size
+        val failure = interruption ?: timingFailure(rows)
+        val completed = failure == null && rows.size == cases.size
         val state = if (completed) "completed" else "interrupted"
-        val reason = if (completed) "" else interruption?.wire ?: "incomplete_rows"
+        val reason = if (completed) "" else failure?.wire ?: "incomplete_rows"
         val extra = (rows.size - cases.size).coerceAtLeast(0)
         val acceptance = completed && cases.indices.all { cases[it].verified(rows[it]) }
         val singleApk = buildIdentity?.let {
@@ -132,12 +149,13 @@ internal enum class DptsLocalSuite(
             if (cases.any { it.target == "local_http_hostcase" }) appendLine("Exact HTTP request bytes, Host value and body.")
             if (cases.any { it.target.startsWith("local_tls") }) appendLine("Fresh private trust anchor, fixed TLS versions and application bytes.")
             appendLine("budget_ms=$budgetMs")
-            val completed = interruption == null && rows.size == cases.size
+            val failure = interruption ?: timingFailure(rows)
+            val completed = failure == null && rows.size == cases.size
             appendLine(
                 if (completed) {
                     "RUN: completed; training_eligible=false"
                 } else {
-                    "RUN: interrupted; reason=${interruption?.wire ?: "incomplete_rows"}; training_eligible=false"
+                    "RUN: interrupted; reason=${failure?.wire ?: "incomplete_rows"}; training_eligible=false"
                 },
             )
             appendLine(

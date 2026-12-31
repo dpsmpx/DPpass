@@ -1,9 +1,6 @@
 package com.dpsmpx.dppass.app.ui
 
-import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
-import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
@@ -16,12 +13,6 @@ import com.google.zxing.common.HybridBinarizer
  * проверяется на компьютере.
  */
 internal object QrFrame {
-    private val HINTS: Map<DecodeHintType, Any> = mapOf(
-        DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-        // Светлый код на тёмном фоне (тёмная тема в приложении поставщика).
-        DecodeHintType.ALSO_INVERTED to true,
-    )
-
     /**
      * Текст первого QR-кода в кадре; null — в этом кадре его нет (или он
      * пустой). [luma] — яркость по строкам с шагом [rowStride]: у камеры
@@ -33,7 +24,7 @@ internal object QrFrame {
         width: Int,
         height: Int,
         rowStride: Int = width,
-        read: (BinaryBitmap) -> String = { MultiFormatReader().decode(it, HINTS).text },
+        read: (BinaryBitmap) -> String = QrDecoder::frame,
     ): String? {
         require(width > 0 && height > 0 && rowStride >= width && luma.size >= rowStride.toLong() * (height - 1) + width)
         val source = PlanarYUVLuminanceSource(luma, rowStride, height, 0, 0, width, height, false)

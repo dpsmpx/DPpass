@@ -58,27 +58,22 @@ func localNativeHTTPDiagnostic(tag,network string,first []byte,diagnostic bool) 
         (tag==TagPrefix+"http-hostcase" || tag==TagPrefix+"http-host-combined") && IsLocalHTTPFixture(first)
 }
 
-// On the exact tagged loopback fixture, the composed method must execute
-// the original ByeDPI Host-name operation. The second, portable operation
-// preserves framing and authority. No partial rewrite or fallback on failure.
+// The same checked Host-name operation is used by both local HTTP plans.
+// Neither stage routes an ordinary request around a selected Alpine planner.
 func encodeHTTPHostCombined(first []byte, diagnostic bool) ([]byte,bool) {
-    if diagnostic && IsLocalHTTPFixture(first) {
-        named,ok:=native.HTTPHostCase(first)
-        if !ok {return nil,false}
-        return localdpi.HTTPHostOWSTab(named)
+    named, ok := encodeHTTPHostNameCase(first, diagnostic)
+    if !ok {
+        return nil, false
     }
-    return localdpi.HTTPHostCombined(first)
+    return localdpi.HTTPHostOWSTab(named)
 }
 
 func encodeHTTPHostNameCase(first []byte, diagnostic bool) ([]byte,bool) {
-    if diagnostic {
-        if IsLocalHTTPFixture(first) {
-            // A native candidate must not pass its own self-test by falling
-            // back to the portable encoder. Plan validation rejects a
-            // missing rewrite of an eligible input.
-            return native.HTTPHostCase(first)
-        }
-        if payload,ok:=native.HTTPHostCase(first);ok {return payload,true}
+    payload, ok := native.HTTPHostCase(first)
+    if ok || (diagnostic && IsLocalHTTPFixture(first)) {
+        // The fixed self-test requires native execution. Other requests can
+        // use the byte-identical portable reference outside native's domain.
+        return payload, ok
     }
     return localdpi.HTTPHostNameCase(first)
 }

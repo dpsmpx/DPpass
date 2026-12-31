@@ -10,29 +10,17 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/xtls/xray-core/app/dispatcher"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/common/session"
-	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/dns"
-	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/features/routing"
-	"github.com/xtls/xray-core/features/stats"
-	"github.com/xtls/xray-core/transport"
 )
 
 // Учёт соединений ядра (D-106): анализатор видит каждое соединение, которое
 // ядро ведёт, — откуда, куда, имя сайта после распознавания, маршрут
 // (исходящий), байты и порции данных в обе стороны, время до первого байта
-// ответа, простой и итог. Исходники Xray не меняются: вместо диспетчера ядра
-// (`app.dispatcher.Config`) мост ставит свою обёртку над тем же
-// `dispatcher.DefaultDispatcher` (маркер — `dispatcher.SessionConfig`,
-// для которого у Xray своей фабрики нет). Выключен учёт — обёртка лишь
-// передаёт вызов: одна атомарная проверка на соединение.
+// ответа, простой и итог. Мост оборачивает dispatcher.DefaultDispatcher.
+// При выключенном учёте продолжают действовать правила допуска и отзыв потоков.
 //
 // Данные — только в памяти моста: открытые и закрытые за последние
 // [connRetain]. На диск мост ничего не пишет; что хранить дольше, решает
@@ -225,43 +213,8 @@ func (c *trackedConn) finish(failed bool) {
 	})
 }
 
-// trackingDispatcher — диспетчер ядра с учётом соединений.
-type trackingDispatcher struct {
-	inner     *dispatcher.DefaultDispatcher
-	outbounds outbound.Manager
-}
-
-func init() {
-	// Маркер обёртки — сообщение, у которого в Xray нет своей фабрики.
-	common.Must(common.RegisterConfig((*dispatcher.SessionConfig)(nil), func(ctx context.Context, _ interface{}) (interface{}, error) {
-		d := &trackingDispatcher{inner: new(dispatcher.DefaultDispatcher)}
-		// Те же зависимости, что у фабрики Xray: и порядок готовности тот же.
-		if err := core.RequireFeatures(ctx, func(om outbound.Manager, router routing.Router, pm policy.Manager, sm stats.Manager, _ dns.Client) error {
-			d.outbounds = om
-			return d.inner.Init(&dispatcher.Config{}, om, router, pm, sm)
-		}); err != nil {
-			return nil, err
-		}
-		return d, nil
-	}))
-}
-
-// withConnTracking ставит обёртку вместо диспетчера ядра. Политика моста
-// проверила конфигурацию до этого: заменяется только `app.dispatcher.Config`.
-func withConnTracking(cfg *core.Config) *core.Config {
-	for i, app := range cfg.App {
-		if app.Type == serial.GetMessageType(&dispatcher.Config{}) {
-			cfg.App[i] = serial.ToTypedMessage(&dispatcher.SessionConfig{})
-		}
-	}
-	return cfg
-}
-
-func (*trackingDispatcher) Type() interface{} { return routing.DispatcherType() }
-
-func (d *trackingDispatcher) Start() error { return d.inner.Start() }
-
-func (d *trackingDispatcher) Close() error { return d.inner.Close() }
+// Для служебной пробы не сохраняем адреса в анализаторе.
+type serviceProbeContextKey struct{}
 
 // Forced routing is known before asynchronous dispatch. Preserve it when a
 // caller closes its pipe before we can safely read the dispatcher's session.
@@ -276,31 +229,81 @@ func (d *trackingDispatcher) forcedRoute(ctx context.Context) string {
 
 // Dispatch — входы прокси (раздача, без VPN): ядро отдаёт входу свою пару
 // каналов; учёт — на стороне входа: запись — к серверу, чтение — ответ.
-func (d *trackingDispatcher) Dispatch(ctx context.Context, dest xnet.Destination) (*transport.Link, error) {
-	ctx, c := tracker.open(ctx, dest, d.forcedRoute(ctx))
-	link, err := d.inner.Dispatch(ctx, dest)
-	if c == nil {
-		return link, err
-	}
+func (d *trackingDispatcher) dispatch(ctx context.Context, dest xnet.Destination) (*proxyLink, error) {
+	ctx, flow, err := d.admission.admit(ctx, dest)
 	if err != nil {
-		c.finish(true)
+		return nil, err
+	}
+	// ClassicNameServer переиспользует UDP-канал вне контекста запроса.
+	// Отдельный реестр живёт до Stop, не входит в лимит пользовательских
+	// правил и не даёт старому резолверу открыть канал после Stop.
+	if flow == nil && dest.Network == xnet.Network_UDP && d.resolver != nil && d.resolver.IsOwnLink(ctx) {
+		ctx, flow, err = d.resolver.flows.track(ctx, dest, true)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var c *trackedConn
+	if ctx.Value(serviceProbeContextKey{}) == nil {
+		ctx, c = tracker.open(ctx, dest, d.forcedRoute(ctx))
+	}
+	link, err := d.inner.Dispatch(ctx, dest)
+	if err != nil || link == nil {
+		if c != nil {
+			c.finish(true)
+		}
+		if flow != nil {
+			if link != nil {
+				flow.attach(link)
+				flow.abort()
+			} else {
+				flow.finish()
+			}
+		}
 		return link, err
 	}
-	return &transport.Link{
-		Reader: &countingReader{Reader: link.Reader, c: c, up: false, ends: true},
-		Writer: &countingWriter{Writer: link.Writer, c: c, up: true, owned: true},
-	}, nil
+	if c != nil {
+		link = &proxyLink{
+			Reader: &countingReader{Reader: link.Reader, c: c, up: false, ends: true},
+			Writer: &countingWriter{Writer: link.Writer, c: c, up: true, owned: true},
+		}
+	}
+	if flow != nil {
+		if !flow.attach(link) {
+			flow.abort()
+			return nil, errServiceAdmission
+		}
+		link = flow.wrap(link)
+	}
+	return link, nil
 }
 
-// DispatchLink — вход TUN и тестовый вход: каналы входа ядро передаёт
-// исходящему; чтение — от программы к серверу, запись — ответ.
-func (d *trackingDispatcher) DispatchLink(ctx context.Context, dest xnet.Destination, link *transport.Link) error {
+func (d *trackingDispatcher) dispatchLink(ctx context.Context, dest xnet.Destination, link *proxyLink) error {
+	ctx, flow, admissionErr := d.admission.admit(ctx, dest)
+	if admissionErr != nil {
+		common.Interrupt(link.Reader)
+		common.Interrupt(link.Writer)
+		return admissionErr
+	}
+	return d.dispatchAdmittedLink(ctx, dest, link, flow)
+}
+
+// Every admitted peer follows the same tracking and routing path.
+func (d *trackingDispatcher) dispatchAdmittedLink(ctx context.Context, dest xnet.Destination, link *proxyLink, flow *serviceFlow) error {
+	if flow != nil {
+		defer flow.finish()
+		if !flow.attach(link) {
+			flow.abort()
+			return errServiceAdmission
+		}
+		link = flow.wrap(link)
+	}
 	ctx, c := tracker.open(ctx, dest, d.forcedRoute(ctx))
 	if c == nil {
 		return d.inner.DispatchLink(ctx, dest, link)
 	}
 	w := &countingWriter{Writer: link.Writer, c: c, up: false, ends: true}
-	err := d.inner.DispatchLink(ctx, dest, &transport.Link{
+	err := d.inner.DispatchLink(ctx, dest, &proxyLink{
 		Reader: &countingReader{Reader: link.Reader, c: c, up: true},
 		Writer: w,
 	})

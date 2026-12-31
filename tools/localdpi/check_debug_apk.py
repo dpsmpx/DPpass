@@ -100,6 +100,28 @@ def check_apks(baseline_path, native_path, inspect=check_go_library):
     return sha256(native_lib)
 
 
+def check_unified_apk(apk_path, inspect=check_go_library):
+    """Verify the in-process native library and the only privileged executables shipped."""
+    with ZipFile(apk_path) as apk:
+        require(read_unique(apk, LICENSE) == (ROOT / "vendor/byedpi/LICENSE").read_bytes(),
+                "native license differs from pinned source")
+        require(read_unique(apk, SOURCE) == (ROOT / "notice-assets/localdpi/SOURCE.txt").read_bytes(),
+                "native source notice differs")
+        for name in apk.namelist():
+            require(not (name in REFERENCE or name.startswith("assets/alpine/")
+                         or name.rsplit("/", 1)[-1] in ("nfqws2", "ciadpi")),
+                    f"legacy reference artifact in unified APK: {name}")
+        for folder in ("root-pidfd", "root-socket", "root-packet"):
+            base = f"assets/{folder}/arm64-v8a/helper"
+            helper = read_unique(apk, base + ".bin")
+            check_elf(helper)
+            require(read_unique(apk, base + ".sha256") == (sha256(helper) + "\n").encode("ascii"),
+                    f"invalid packaged ROOT helper checksum: {folder}")
+        library = read_unique(apk, LIB)
+        inspect(library, True)
+    return sha256(library)
+
+
 def write_manifest(path, commit, apk_path, library_digest):
     require(re.fullmatch(r"[0-9a-f]{40}", commit) is not None, "invalid commit SHA")
     require(re.fullmatch(r"[0-9a-f]{64}", library_digest) is not None, "invalid library SHA-256")
@@ -121,14 +143,17 @@ def write_manifest(path, commit, apk_path, library_digest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("baseline", type=Path)
+    parser.add_argument("baseline", type=Path, nargs="?")
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--unified", action="store_true")
     parser.add_argument("--commit")
     parser.add_argument("--manifest", type=Path)
     args = parser.parse_args()
     if bool(args.commit) != bool(args.manifest):
         parser.error("--commit and --manifest must be supplied together")
-    library_digest = check_apks(args.baseline, args.candidate)
+    if args.unified == (args.baseline is not None):
+        parser.error("provide a baseline for candidate comparison or use --unified")
+    library_digest = check_unified_apk(args.candidate) if args.unified else check_apks(args.baseline, args.candidate)
     if args.manifest is not None:
         write_manifest(args.manifest, args.commit, args.candidate, library_digest)
     print("Verified native local DPI candidate APK, actual Go build settings and MIT provenance")

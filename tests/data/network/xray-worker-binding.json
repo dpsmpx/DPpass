@@ -1,0 +1,14 @@
+{
+  "placeholder": {"tag":"proxy","protocol":"blackhole"},
+  "rejected": [
+    {"tag":"proxy","protocol":"freedom"},
+    {"tag":"proxy","protocol":"blackhole","settings":{"response":{"type":"http"}}},
+    {"tag":"proxy","protocol":"blackhole","sendThrough":"127.0.0.1"},
+    {"tag":"direct","protocol":"blackhole"}
+  ],
+  "beforeBuild": [
+    {"tag":"proxy","protocol":"blackhole","streamSettings":{"network":"ws","wsSettings":{"path":"/echo"}}},
+    {"tag":"proxy","protocol":"blackhole","mux":{"enabled":true}},
+    {"tag":"proxy","protocol":"blackhole","targetStrategy":"AsIs"}
+  ]
+}

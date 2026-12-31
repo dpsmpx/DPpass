@@ -1,0 +1,64 @@
+{
+  "format": "dppass.config",
+  "format_version": 1,
+  "name": "UDP through profile with a system DNS rule",
+  "profiles": [
+    {
+      "id": "reality-1",
+      "name": "Reality 1",
+      "server": "203.0.113.10",
+      "port": 443,
+      "protocol": {
+        "type": "vless",
+        "id": "00000000-0000-4000-8000-000000000001",
+        "flow": "vision"
+      },
+      "transport": {
+        "type": "tcp"
+      },
+      "security": {
+        "type": "reality",
+        "server_name": "www.example.com",
+        "public_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "short_id": "01234567",
+        "fingerprint": "chrome"
+      },
+      "hints": {
+        "priority": 10
+      }
+    }
+  ],
+  "dns": {
+    "servers": [
+      {
+        "id": "remote",
+        "type": "udp",
+        "address": "127.0.0.1:10553",
+        "route": "tunnel"
+      },
+      {
+        "id": "local",
+        "type": "system",
+        "route": "direct"
+      }
+    ],
+    "default": "remote",
+    "rules": [
+      {
+        "domain_suffix": [
+          "via.example.org"
+        ],
+        "server": "remote"
+      },
+      {
+        "domain": [
+          "localhost",
+          "direct.example.org"
+        ],
+        "server": "local"
+      }
+    ],
+    "strategy": "ipv4_only",
+    "leak_protection": true
+  }
+}

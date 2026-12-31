@@ -3,6 +3,7 @@
 package bridge
 
 import (
+	"errors"
 	"sync"
 	"syscall"
 
@@ -11,24 +12,17 @@ import (
 )
 
 var (
-	guardMu sync.RWMutex
-	guard   Protector = denyAll{}
-
+	guardMu  sync.RWMutex
+	guard    Protector = denyAll{}
 	hookOnce sync.Once
 	hookErr  error
 	// deadFD — сокет AF_UNIX, которым подменяется незащищённый сокет (poison).
 	deadFD = -1
 )
 
-func setGuard(p Protector) {
-	guardMu.Lock()
-	guard = p
-	guardMu.Unlock()
-}
-
-// installHook ставит хук на сокеты системного dialer Xray — один раз на
+// installProtectedDialer ставит хук на сокеты системного dialer Xray — один раз на
 // процесс: снять хук Xray не позволяет (BACKEND_STRATEGY.md, §6).
-func installHook() error {
+func installProtectedDialer(wrap func()) error {
 	hookOnce.Do(func() {
 		fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
 		if err != nil {
@@ -40,24 +34,32 @@ func installHook() error {
 		// Обёртка набирателя для эксперимента (D-116) — после хука: хук
 		// регистрируется, пока набиратель стандартный, а обёртка зовёт его же.
 		if hookErr == nil {
-			installDesyncDialer()
+			wrap()
 		}
 	})
 	return hookErr
 }
 
 // control вызывается для каждого исходящего сокета ядра до connect и
-// bind. Ошибку хука Xray только журналирует и соединяет дальше, поэтому
-// отказ защитника не возвращается ошибкой, а делает сокет непригодным.
+// bind. В обеих проверяемых версиях Xray ошибка контроллера
+// прерывает dial. Дополнительно обезвреживаем сокет до возврата,
+// чтобы отказ защиты сохранялся и при игнорировании ошибки (D-25).
 func control(_, _ string, c syscall.RawConn) error {
-	return c.Control(func(fd uintptr) {
+	var protected bool
+	if err := c.Control(func(fd uintptr) {
 		guardMu.RLock()
-		ok := guard.Protect(int(fd))
+		protected = guard.Protect(int(fd))
 		guardMu.RUnlock()
-		if !ok {
+		if !protected {
 			poison(int(fd))
 		}
-	})
+	}); err != nil {
+		return err
+	}
+	if !protected {
+		return errors.New("мост: отказ защиты сокета")
+	}
+	return nil
 }
 
 // poison ставит на место fd сокет AF_UNIX (dup3): connect и bind с

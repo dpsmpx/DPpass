@@ -28,6 +28,16 @@ class AddressTest {
     }
 
     @Test
+    fun ipv6OnlyAllowsAsciiHexAndAnIpv4Tail() {
+        assertEquals("2001:db8::c000:201", IpAddress.parse("2001:DB8:0:0:0:0:192.0.2.1").toString())
+        assertEquals("2001:db8::c000:201", IpAddress.parse("2001:db8::192.0.2.1").toString())
+        for (invalid in listOf("192.0.2.1::", "2001:db8:192.0.2.1::1", "192.0.2.1::192.0.2.2", "2001:db8::\u0661")) {
+            assertNull(IpAddress.parse(invalid), invalid)
+            assertNull(Host.parse(invalid), invalid)
+        }
+    }
+
+    @Test
     fun domainNormalization() {
         assertEquals("example.com", Host.normalizeDomain("Example.COM."))
         assertNull(Host.normalizeDomain("bad_domain.example"))

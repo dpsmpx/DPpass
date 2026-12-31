@@ -127,5 +127,8 @@ class RouteEvaluator(
         /** Коды набора геоданных (D-27) для автосплита (D-45); те же, что в PolicyBuilder. */
         const val SITE_RU: String = "category-ru"
         const val IP_RU: String = "ru"
+
+        /** Категория фильтра доменов 18+ в наборе D-27. */
+        const val SITE_ADULT: String = "category-porn"
     }
 }

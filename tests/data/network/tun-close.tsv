@@ -1,0 +1,7 @@
+scenario	old_close	next	confirmed
+normal	ok	ok	true
+proxy	ok	none	true
+proxy-old-failed	fail	none	false
+old-failed	fail	ok	false
+new-failed	ok	fail	false
+both-failed	fail	fail	false

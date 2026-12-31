@@ -29,3 +29,11 @@
 
 # JNI PTY from DPmetaApp/dpai; name is used by exported C JNI entrypoints.
 -keep class com.dpsmpx.dpai.android.linux.NativeCalls { native <methods>; }
+
+# Explicit personal VPN relay JNI callback (D-190).
+-keep interface com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector {
+    boolean relaySocketBound(int);
+}
+-keepclassmembers class * implements com.dpsmpx.dppass.engine.PersonalVpnRelaySocketProtector {
+    boolean relaySocketBound(int);
+}

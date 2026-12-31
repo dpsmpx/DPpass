@@ -53,6 +53,14 @@ class NetworkChangeChecks(
         changedAt = null
     }
 
+    /** D-210. Остановка или переход на раздачу снимает ожидание, сохраняя часовой лимит. */
+    @Synchronized
+    fun forgetNetwork() {
+        network = null
+        changedAt = null
+        lost = false
+    }
+
     /**
      * Сколько ждать до проверки сети [network] (0 — пора); null — проверять
      * её не нужно: сеть уже другая или смены не было.

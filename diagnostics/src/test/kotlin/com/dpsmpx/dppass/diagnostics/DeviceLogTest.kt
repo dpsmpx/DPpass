@@ -8,6 +8,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -99,9 +100,37 @@ class FileLogSinkTest {
         second.startSession(listOf("second run"))
         assertEquals("first run", File(dir, FileLogSink.PREVIOUS).readLines().first())
         assertEquals("second run", File(dir, FileLogSink.CURRENT).readLines().single())
+        second.close()
         val third = FileLogSink(dir, { 0L }, { it.run() })
         third.startSession(listOf("third run"))
         assertEquals("second run", File(dir, FileLogSink.PREVIOUS).readLines().first(), "позапрошлый сеанс удалён")
+        assertNull(third.failure)
+        third.close()
+    }
+
+    @Test
+    fun blockedPreviousFileDoesNotAppendNewSessionToOldLog() {
+        val current = File(dir, FileLogSink.CURRENT).apply { writeText("old session\n") }
+        val blocked = File(dir, FileLogSink.PREVIOUS).apply { mkdir() }
+        File(blocked, "occupied").writeText("preserve")
+        val sink = FileLogSink(dir, { 0L }, { it.run() })
+        sink.startSession(listOf("new session"))
+        sink.emit(event(1))
+        assertNotNull(sink.failure)
+        assertEquals("old session\n", current.readText())
+        assertEquals("preserve", File(blocked, "occupied").readText())
+        sink.close()
+    }
+
+    @Test
+    fun sameSinkCanRotateAnOpenSession() {
+        val sink = FileLogSink(dir, { 0L }, { it.run() })
+        sink.startSession(listOf("first run"))
+        sink.startSession(listOf("second run"))
+        assertNull(sink.failure)
+        assertEquals(listOf("first run"), File(dir, FileLogSink.PREVIOUS).readLines())
+        assertEquals(listOf("second run"), File(dir, FileLogSink.CURRENT).readLines())
+        sink.close()
     }
 
     @Test
@@ -151,6 +180,7 @@ class LogExportTest {
         previous.startSession(listOf("old session"))
         previous.emit(event(1, "before crash"))
         CrashRecord.append(dir, CrashRecord.render("main", IllegalStateException("boom"), 0L))
+        previous.close()
         val now = FileLogSink(dir, { 0L }, { it.run() })
         now.startSession(listOf("new session"))
         val text = LogExport.text(dir, "DPpass")
@@ -162,6 +192,7 @@ class LogExportTest {
         assertTrue("before crash" in text)
         LogExport.clearCrash(dir)
         assertFalse("=== Падение ===" in LogExport.text(dir, "DPpass"))
+        now.close()
     }
 
     @Test

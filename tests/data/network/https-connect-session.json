@@ -1,0 +1,9 @@
+{
+  "address": "127.0.0.1",
+  "target": "127.0.0.1:10000",
+  "otherTarget": "[::1]:10001",
+  "pendingTarget": "127.0.0.1:10002",
+  "wrongName": "invalid.example.test",
+  "alpn": ["h2", "http/1.1"],
+  "strictALPN": ["h2"]
+}

@@ -66,6 +66,8 @@ sealed interface RouteWhy {
     /** «Блокировать рекламу» (D-38). */
     data object Ads : RouteWhy
 
+    data object Adult : RouteWhy
+
     /** «Российское напрямую»: сайт из `geosite:category-ru`. */
     data object RuSites : RouteWhy
 

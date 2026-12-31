@@ -1,0 +1,151 @@
+// Только для Xray с лабораторной точкой остановки перед ротацией.
+package bridge
+
+import (
+    "context"
+    "errors"
+    "net"
+    "sync"
+    "testing"
+    "time"
+
+    "github.com/xtls/xray-core/transport/internet"
+    "github.com/xtls/xray-core/transport/internet/splithttp"
+)
+
+func TestPacketRotationLab(t *testing.T) {
+    for _, alpn := range []string{"h2", "h3"} {
+        for _, mode := range []string{"control", "guard", "pending"} {
+            t.Run(alpn+"/"+mode, func(t *testing.T) { packetRotationLab(t, alpn, mode) })
+        }
+    }
+}
+
+func packetRotationLab(t *testing.T, alpn, mode string) {
+    t.Cleanup(func() {
+        splithttp.LabDialers(func(*internet.MemoryStreamConfig) bool { return true })
+    })
+    peer := newPacketUpPeer(t, alpn)
+    ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+    defer cancel()
+    old := peer.start(t, new(packetUpCounter))
+    owner := activeTransport.Load()
+    oldID := transportOwnerID(old.SocketSettings)
+    entries := func(remove uint64, want int) {
+        t.Helper()
+        n := splithttp.LabDialers(func(s *internet.MemoryStreamConfig) bool {
+            return remove != 0 && transportOwnerID(s.SocketSettings) == remove
+        })
+        if n != want {
+            t.Fatalf("после очистки сеанса %d в кэше %d записей, ожидалось %d", remove, n, want)
+        }
+    }
+    paused, resume := make(chan struct{}), make(chan struct{})
+    release := sync.OnceFunc(func() { close(resume) })
+    defer release()
+    pause := func() {
+        close(paused)
+        select {
+        case <-resume:
+        case <-ctx.Done():
+        }
+    }
+    result := make(chan error, 1)
+    left := make(chan struct{})
+    hook := splithttp.LabPacketHooks{
+        Enter: func(opt *internet.SocketConfig) (func(), error) {
+            if mode != "pending" {
+                pause()
+            }
+            if mode == "control" {
+                return func() {}, nil
+            }
+            s, err := beginTransportDial(opt)
+            if err != nil {
+                return nil, err
+            }
+            if mode == "pending" {
+                pause()
+            }
+            return func() { close(left); s.dials.Done() }, nil
+        },
+        Result: func(err error) { result <- err },
+    }
+    a := peer.dial(t, splithttp.LabPacketContext(ctx, hook), old)
+    if n, err := a.Write([]byte{1}); n != 1 || err != nil {
+        t.Fatalf("запись в очередь: %v", err)
+    }
+    select {
+    case <-paused:
+    case <-ctx.Done():
+        t.Fatal("не достигнута ротация клиента")
+    }
+    entries(0, 1)
+    checkPost := func(expected int64) {
+        t.Helper()
+        select {
+        case err := <-result:
+            if err == nil || peer.received.Load() != expected {
+                t.Fatalf("запоздавшая отправка: %v, байтов %d", err, peer.received.Load())
+            }
+            if mode == "guard" && !errors.Is(err, net.ErrClosed) {
+                t.Fatalf("ожидался отказ до обращения к кэшу: %v", err)
+            }
+        case <-ctx.Done():
+            t.Fatal("фоновая отправка не завершилась")
+        }
+    }
+    if mode == "pending" {
+        // Уже допущенный выбор клиента входит в общее ожидание Stop.
+        stopped := make(chan error, 1)
+        go func() { stopped <- Stop() }()
+        select {
+        case <-owner.ctx.Done():
+        case <-ctx.Done():
+            t.Fatal("владелец остался активным")
+        }
+        release()
+        if err := <-stopped; err != nil {
+            t.Fatal(err)
+        }
+        select {
+        case <-left:
+        default:
+            t.Fatal("Stop не дождался допущенной ротации")
+        }
+        checkPost(0)
+        entries(oldID, 0)
+    } else {
+        if err := Stop(); err != nil {
+            t.Fatal(err)
+        }
+    }
+    guard := new(packetUpCounter)
+    current := peer.start(t, guard)
+    b := peer.dial(t, ctx, current)
+    peer.echo(t, b, 2)
+    if mode != "pending" {
+        entries(0, 2)
+        entries(oldID, 1)
+        before := guard.calls.Load()
+        delivered := peer.received.Load()
+        release()
+        checkPost(delivered)
+        if guard.calls.Load() != before {
+            t.Fatal("старый запрос дошёл до нового защитника")
+        }
+        want := 1
+        if mode == "control" {
+            want = 2
+        }
+        entries(0, want)
+        t.Logf("после запоздалой ротации записей %d, обращений к новому защитнику 0", want)
+        entries(oldID, 1)
+    }
+    entries(0, 1)
+    peer.echo(t, b, 3)
+    if err := Stop(); err != nil {
+        t.Fatal(err)
+    }
+    entries(transportOwnerID(current.SocketSettings), 0)
+}

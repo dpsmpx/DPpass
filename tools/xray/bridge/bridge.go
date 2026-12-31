@@ -21,48 +21,14 @@ package bridge
 
 import (
 	"bytes"
-	"fmt"
+	"errors"
 	"os"
 	"sync"
 
 	"github.com/xtls/xray-core/common/platform"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/stats"
 	"github.com/xtls/xray-core/infra/conf/serial"
-
-	// Обработчики, транспорты и службы — те же, что у `xray`, которым
-	// шаг hostcheck «Xray» проверяет эталоны компилятора: конфигурацию
-	// принимает та же программа, что её запускает (D-24).
-	_ "github.com/xtls/xray-core/main/distro/all"
 )
-
-// Kind — вид отказа. Числа — договор с engine.xray.XrayFailure.Kind (Kotlin).
-type Kind uint8
-
-const (
-	// KindConfig — конфигурация не собрана, не прошла политику моста или не принята ядром.
-	KindConfig Kind = 1
-	// KindStart — конфигурация принята, но ядро не запустилось (или не остановилось).
-	KindStart Kind = 2
-	// KindRunning — ядро уже запущено: сначала Stop.
-	KindRunning Kind = 3
-	// KindContract — нарушен договор вызова: fd, MTU, защитник, каталог геоданных.
-	KindContract Kind = 4
-)
-
-// Error — отказ моста. Текст ядра может содержать адреса и ключи из
-// конфигурации: вызывающий редактирует его, прежде чем показать.
-type Error struct {
-	Kind Kind
-	Err  error
-}
-
-func (e *Error) Error() string { return e.Err.Error() }
-func (e *Error) Unwrap() error { return e.Err }
-
-func fail(kind Kind, format string, args ...any) *Error {
-	return &Error{Kind: kind, Err: fmt.Errorf(format, args...)}
-}
 
 // Tun — вход TUN: fd платформы и MTU. FD < 0 — без fd: без TUN, а на
 // Windows — и с TUN, адаптер которого создаёт ядро (D-97).
@@ -77,15 +43,11 @@ var NoTun = Tun{FD: -1}
 var (
 	mu       sync.Mutex
 	current  *core.Instance
-	uplink   stats.Counter
-	downlink stats.Counter
+	uplink   proxyCounter
+	downlink proxyCounter
 	assets   string
-)
-
-// Счётчики исходящего proxy: TrafficStats DPpass — трафик через сервер (D-25).
-const (
-	uplinkCounter   = "outbound>>>proxy>>>traffic>>>uplink"
-	downlinkCounter = "outbound>>>proxy>>>traffic>>>downlink"
+	companion coreCompanion // retained until worker shutdown is confirmed
+	cleanupUncertain error // sticky: a failed core.Close cannot prove retirement
 )
 
 // Version — версия ядра, вкомпилированного в мост (сверяется с XrayBackend.VERSION).
@@ -100,7 +62,7 @@ func SetAssetDir(dir string) error {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if current != nil {
+	if current != nil || companion != nil || cleanupUncertain != nil {
 		return fail(KindRunning, "каталог геоданных не меняется у запущенного ядра")
 	}
 	if err := os.Setenv(platform.AssetLocation, dir); err != nil {
@@ -124,15 +86,15 @@ func Validate(config []byte) (full bool, err error) {
 	if assets == "" {
 		return false, fail(KindContract, "каталог геоданных не задан (SetAssetDir)")
 	}
-	if current != nil {
+	if current != nil || companion != nil || cleanupUncertain != nil {
 		return false, nil
 	}
-	inst, err := core.New(cfg)
+	inst, err := newValidationCore(cfg)
 	if err != nil {
 		return false, &Error{Kind: KindConfig, Err: err}
 	}
 	if err := inst.Close(); err != nil {
-		return false, &Error{Kind: KindStart, Err: err}
+		return false, quarantineCleanup(err)
 	}
 	return true, nil
 }
@@ -142,12 +104,48 @@ func Validate(config []byte) (full bool, err error) {
 // (protect.go). С TUN защитник обязателен; без TUN и без защитника сокеты
 // не трогаются. На Windows защитника нет: сокеты привязывает ядро (D-97).
 func Start(config []byte, tun Tun, p Protector) error {
-	cfg, tunIn, err := build(config)
+	return startCore(config, tun, p, nil)
+}
+
+// StartWithServiceAdmission installs an explicitly supplied session-local
+// policy before core.Start can open listeners or accept TUN dispatches.
+// Never retry without the policy after an error.
+func StartWithServiceAdmission(config []byte, tun Tun, p Protector, policy []byte) error {
+	if len(policy) == 0 {
+		return fail(KindConfig, "service firewall: missing initial policy")
+	}
+	return startCoreWithAdmission(config, tun, p, nil, policy)
+}
+
+// coreCompanion is an internal platform-owned backend generation. All methods
+// are called under mu; no subscription can construct or select it.
+type coreCompanion interface {
+	newCore(*core.Config) (*core.Instance, error)
+	retire()
+	stop() error
+	running() bool
+}
+
+func startCore(config []byte, tun Tun, p Protector, next coreCompanion) error {
+	return startCoreWithAdmission(config, tun, p, next, nil)
+}
+
+func startCoreWithAdmission(config []byte, tun Tun, p Protector, next coreCompanion, initial []byte) error {
+	cfg, tunIn, err := buildForSession(config, next != nil)
 	if err != nil {
 		return err
 	}
 	if err := checkTun(tunIn, tun, p); err != nil {
 		return err
+	}
+	// Derive the supported scope from validated inbounds; never trust the
+	// policy header to select an inbound or broaden coverage.
+	scope := serviceAdmissionScope(cfg, tunIn, next != nil)
+	if initial != nil {
+		expected, requested, _, err := parseServiceAdmission(initial)
+		if err != nil || expected != 0 || scope == "" || requested != scope {
+			return fail(KindConfig, "service firewall: invalid initial policy or scope")
+		}
 	}
 	if err := installHook(); err != nil {
 		return &Error{Kind: KindStart, Err: err}
@@ -158,38 +156,96 @@ func Start(config []byte, tun Tun, p Protector) error {
 	if assets == "" {
 		return fail(KindContract, "каталог геоданных не задан (SetAssetDir)")
 	}
-	if current != nil {
+	if current != nil || companion != nil || cleanupUncertain != nil {
 		return fail(KindRunning, "ядро уже запущено; сначала Stop")
 	}
 	coreFD, err := attachTun(tun)
 	if err != nil {
 		return &Error{Kind: KindStart, Err: err}
 	}
-	// Учёт соединений (D-106): обёртка диспетчера — всегда, учёт — по SetConnTracking.
-	inst, err := core.New(withConnTracking(cfg))
-	if err != nil {
-		detachTun(coreFD, tun)
-		return &Error{Kind: KindConfig, Err: err}
+	if err := beginTransportSession(cfg); err != nil {
+		return rollbackCoreStart(nil, coreFD, tun, &Error{Kind: KindConfig, Err: err})
 	}
-	sm, _ := inst.GetFeature(stats.ManagerType()).(stats.Manager)
-	var up, down stats.Counter
+	// Учёт соединений (D-106): обёртка диспетчера — всегда, учёт — по SetConnTracking.
+	var inst *core.Instance
+	if next == nil {
+		inst, err = newBridgeCore(cfg)
+	} else {
+		companion = next
+		inst, err = next.newCore(cfg)
+	}
+	if err != nil {
+		return rollbackCoreStart(inst, coreFD, tun, &Error{Kind: KindConfig, Err: err})
+	}
+	sm := sessionStats(inst)
+	var up, down proxyCounter
 	if sm != nil {
 		up, down = sm.GetCounter(uplinkCounter), sm.GetCounter(downlinkCounter)
 	}
 	if up == nil || down == nil {
-		_ = inst.Close()
-		detachTun(coreFD, tun)
-		return fail(KindConfig, "нет счётчиков исходящего proxy (stats и policy.system.statsOutbound*): конфигурация собрана не компилятором DPpass")
+		return rollbackCoreStart(inst, coreFD, tun, fail(KindConfig, "нет счётчиков исходящего proxy (stats и policy.system.statsOutbound*): конфигурация собрана не компилятором DPpass"))
+	}
+	// Publish only to this instance, before any inbound is started.
+	// An unavailable dispatcher or rejected revision cannot open listeners.
+	if next == nil || initial != nil {
+		if err := installInitialAdmission(inst, scope, initial); err != nil {
+			return rollbackCoreStart(inst, coreFD, tun, err)
+		}
 	}
 	// Защитник — до Start: исходящие соединения могут начаться сразу.
 	armSockets(p)
 	if err := inst.Start(); err != nil {
-		_ = inst.Close()
-		disarmSockets()
-		detachTun(coreFD, tun)
-		return &Error{Kind: KindStart, Err: err}
+		return rollbackCoreStart(inst, coreFD, tun, &Error{Kind: KindStart, Err: err})
+	}
+	if next != nil && !next.running() {
+		return rollbackCoreStart(inst, coreFD, tun, fail(KindStart, "worker generation retired during startup"))
 	}
 	current, uplink, downlink = inst, up, down
+	advanceServiceProbeGeneration()
+	return nil
+}
+
+// rollbackCoreStart is called under mu. A failed worker Stop must not make
+// the bridge available for a second core (including ordinary Xray Start).
+func rollbackCoreStart(inst *core.Instance, coreFD int, tun Tun, cause error) error {
+	if companion != nil {
+		companion.retire()
+	}
+	retirePersonalRelay()
+	pendingDNS, closeErr := retireCoreSessions(inst)
+	if inst != nil {
+		closeErr = errors.Join(closeErr, inst.Close())
+	}
+	disarmSessionSockets(pendingDNS)
+	detachTun(coreFD, tun)
+	unsetErr := clearTunEnv()
+	stopErr := stopCompanion()
+	if closeErr != nil || unsetErr != nil {
+		return quarantineCleanup(errors.Join(cause, closeErr, unsetErr, stopErr))
+	}
+	if stopErr != nil {
+		return &Error{Kind: KindStart, Err: errors.Join(cause, stopErr)}
+	}
+	return cause
+}
+
+// Called under mu. A second Stop on an empty current pointer cannot
+// prove that a previous failing core.Close actually retired all workers.
+func quarantineCleanup(err error) error {
+	if cleanupUncertain == nil {
+		cleanupUncertain = &Error{Kind: KindCleanup, Err: err}
+	}
+	return cleanupUncertain
+}
+
+func stopCompanion() error {
+	if companion == nil {
+		return nil
+	}
+	if err := companion.stop(); err != nil {
+		return err
+	}
+	companion = nil
 	return nil
 }
 
@@ -201,28 +257,44 @@ func Start(config []byte, tun Tun, p Protector) error {
 func Stop() error {
 	mu.Lock()
 	defer mu.Unlock()
-	if current == nil {
-		return nil
+	if current == nil && companion == nil {
+		return cleanupUncertain
 	}
-	err := current.Close()
-	current, uplink, downlink = nil, nil, nil
-	// Сокеты, которые остановленное ядро ещё успело бы открыть, не уходят никуда.
-	disarmSockets()
+	if companion != nil {
+		companion.retire()
+	}
+	retirePersonalRelay()
+	pendingDNS, err := retireCoreSessions(current)
+	if current != nil {
+		if serviceProbeCancel != nil { serviceProbeCancel() }
+		err = errors.Join(err, current.Close())
+		current, uplink, downlink = nil, nil, nil
+	}
+	// Deny new sockets before releasing the companion's ownership.
+	disarmSessionSockets(pendingDNS)
 	unsetErr := clearTunEnv()
-	if err != nil {
-		return &Error{Kind: KindStart, Err: err}
+	stopErr := stopCompanion()
+	if err != nil || unsetErr != nil {
+		return quarantineCleanup(errors.Join(err, unsetErr, stopErr))
 	}
-	if unsetErr != nil {
-		return &Error{Kind: KindStart, Err: unsetErr}
+	if stopErr != nil {
+		return &Error{Kind: KindStart, Err: stopErr}
 	}
-	return nil
+	return cleanupUncertain
+}
+
+// Occupied includes a retained worker whose exit is not confirmed.
+func Occupied() bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return current != nil || companion != nil || cleanupUncertain != nil
 }
 
 // Running — запущено ли ядро.
 func Running() bool {
 	mu.Lock()
 	defer mu.Unlock()
-	return current != nil
+	return current != nil && (companion == nil || companion.running())
 }
 
 // Traffic — байты через исходящий proxy с запуска; ok=false — ядро не запущено.
@@ -232,19 +304,33 @@ func Traffic() (up, down int64, ok bool) {
 	if current == nil {
 		return 0, 0, false
 	}
-	return uplink.Value(), downlink.Value(), true
+	up, down = uplink.Value(), downlink.Value()
+	if sm := sessionStats(current); sm != nil {
+		for i := 0; i < 4; i++ {
+			u, d := serviceOutboundTraffic(sm, serviceRouteTag(i))
+			up += u
+			down += d
+		}
+	}
+	return up, down, true
+}
+
+func serviceOutboundTraffic(sm bridgeStats, tag string) (up, down int64) {
+	if c := sm.GetCounter("outbound>>>"+tag+">>>traffic>>>uplink"); c != nil { up = c.Value() }
+	if c := sm.GetCounter("outbound>>>"+tag+">>>traffic>>>downlink"); c != nil { down = c.Value() }
+	return
 }
 
 // DisplayTraffic aggregates terminal user-data outbounds for the home screen.
-// The existing proxy-only Traffic accounting and subscription usage remain
-// unchanged. Internal dialer/diagnostic/DNS outbounds are not added twice.
+// Include alternative proxy slots exactly once, like main proxy traffic.
+// Internal dialers and DNS outbounds are not added twice.
 func DisplayTraffic() (up, down int64, ok bool) {
     mu.Lock()
     defer mu.Unlock()
     if current == nil { return 0, 0, false }
-    sm, _ := current.GetFeature(stats.ManagerType()).(stats.Manager)
+    sm := sessionStats(current)
     if sm == nil { return 0, 0, false }
-    for _, tag := range []string{"proxy", "direct", "dppass:direct-split", "dppass:direct-share"} {
+    for _, tag := range []string{"proxy", "direct", "dppass:direct-split", "dppass:direct-share", serviceRouteTag(0), serviceRouteTag(1), serviceRouteTag(2), serviceRouteTag(3)} {
         if c := sm.GetCounter("outbound>>>"+tag+">>>traffic>>>uplink"); c != nil { up += c.Value() }
         if c := sm.GetCounter("outbound>>>"+tag+">>>traffic>>>downlink"); c != nil { down += c.Value() }
     }
@@ -253,6 +339,10 @@ func DisplayTraffic() (up, down int64, ok bool) {
 
 // build разбирает JSON, собирает конфигурацию и применяет политику моста.
 func build(config []byte) (*core.Config, *tunInbound, error) {
+	return buildForSession(config, false)
+}
+
+func buildForSession(config []byte, worker bool) (*core.Config, *tunInbound, error) {
 	if len(config) == 0 {
 		return nil, nil, fail(KindConfig, "пустая конфигурация")
 	}
@@ -260,12 +350,27 @@ func build(config []byte) (*core.Config, *tunInbound, error) {
 	if err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
 	}
-	cfg, err := jc.Build()
+	if err := checkConfigInput(jc); err != nil {
+		return nil, nil, err
+	}
+	if worker {
+		if err := checkWorkerInput(jc); err != nil {
+			return nil, nil, err
+		}
+	}
+	settings, err := prepareProxySettings(jc)
+	if err != nil {
+		return nil, nil, &Error{Kind: KindConfig, Err: err}
+	}
+	cfg, err := buildProxyConfig(jc, settings)
 	if err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
 	}
 	tunIn, err := checkPolicy(cfg)
 	if err != nil {
+		return nil, nil, &Error{Kind: KindConfig, Err: err}
+	}
+	if err := prepareHTTPSConnect(cfg); err != nil {
 		return nil, nil, &Error{Kind: KindConfig, Err: err}
 	}
 	return cfg, tunIn, nil

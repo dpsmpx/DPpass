@@ -1,0 +1,20 @@
+{
+  "log": {"loglevel":"none"},
+  "stats": {},
+  "policy": {"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}},
+  "outbounds": [{
+    "tag": "proxy",
+    "protocol": "vmess",
+    "settings": {
+      "address": "127.0.0.1",
+      "port": 443,
+      "id": "00000000-0000-4000-8000-000000000001",
+      "security": "aes-128-gcm"
+    },
+    "streamSettings": {
+      "network": "tcp",
+      "security": "tls",
+      "tlsSettings": {"serverName":"untrusted.example.test","alpn":["test-vmess"]}
+    }
+  }]
+}

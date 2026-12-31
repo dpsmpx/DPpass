@@ -1,0 +1,41 @@
+// Дополнение только для изолированного опыта с packet-up.
+// SPDX-License-Identifier: MPL-2.0
+package splithttp
+
+import (
+    "context"
+
+    "github.com/xtls/xray-core/common/net"
+    "github.com/xtls/xray-core/transport/internet"
+)
+
+type labPacketKey struct{}
+
+type LabPacketHooks struct {
+    Enter  func(*internet.SocketConfig) (func(), error)
+    Result func(error)
+}
+
+func LabPacketContext(ctx context.Context, hooks LabPacketHooks) context.Context {
+    return context.WithValue(ctx, labPacketKey{}, hooks)
+}
+
+// Удерживаем допуск только во время выбора клиента. Запрос HTTP может
+// ждать сеть, его физический сокет отдельно учитывает мост DPpass.
+func labRotate(ctx context.Context, dest net.Destination, stream *internet.MemoryStreamConfig) (DialerClient, *XmuxClient, error) {
+    if h, ok := ctx.Value(labPacketKey{}).(LabPacketHooks); ok {
+        leave, err := h.Enter(stream.SocketSettings)
+        if err != nil {
+            return nil, nil, err
+        }
+        defer leave()
+    }
+    client, xmux := getHTTPClient(ctx, dest, stream)
+    return client, xmux, nil
+}
+
+func labPacketResult(ctx context.Context, err error) {
+    if h, ok := ctx.Value(labPacketKey{}).(LabPacketHooks); ok {
+        h.Result(err)
+    }
+}

@@ -1,7 +1,8 @@
 # Инвентаризация локального DPI-движка 0.9
 
-Дата: 24 ноября 2026. Предварительный результат A2, не завершённый
-аудит каждого файла и не перечень уже реализованных функций.
+Первичная карта от 24 ноября 2026. Итог A2 от 3 декабря 2026
+зафиксирован в разделе «Точки входа закреплённых исходников».
+Инвентаризация оценивает возможности и допустимость переноса методов.
 
 ## Проверенные источники
 
@@ -57,7 +58,7 @@
 - Перед удалением исходных бинарников проверять фактическое поведение
   Android ROOT/VpnService и обновление поверх подписанного APK.
 
-## Следующие незакрытые части A2
+## Вопросы первичной инвентаризации
 
 - Полный просмотр нативного nfqws2 и Lua-библиотек, ByeDPI headers,
   proxy/event loop и платформенных веток; происхождение каждого файла.
@@ -160,3 +161,35 @@ independent portable composition. Native failure cannot report a
 portable success on this path. The fixed fixture is the only new
 native dispatch exception; other requests and portable builds retain
 the selected planner. No new upstream source or AUTO admission.
+
+## A2 — точки входа закреплённых исходников
+
+Сверены полные деревья ByeDPI `7efde1b1296eaaa187b70e951894dde17527489c`
+и Zapret2 v1.0.7 (`038c97e5819df10f8e8c22a2f1fffe57f2f7379b`).
+Для ByeDPI таблица опирается на параметры методов в `main.c` и их
+разделение между `desync.c` и `packets.c`. Для Zapret2 разобраны точки
+входа `zapret-antidpi.lua`, `zapret-obfs.lua`, `zapret-auto.lua` и
+пакетная граница `nfq2/{desync,protocol,lua}.c`.
+
+| Точки входа | Отношение к DPpass | Допуск |
+|---|---|---|
+| ByeDPI `split`, Zapret2 `multisplit`, `tcpseg` | Частичные аналоги `split`. Общая часть сохраняет полезные байты, пакетный `tcpseg` имеет отдельную семантику | VpnService и ROOT Socket только для реализованного `split`; `split-1` только TLS VpnService |
+| ByeDPI `disorder`; Zapret2 `multidisorder`, `multidisorder_legacy` | Частичные аналоги, в том числе разные точки вмешательства в соединение | Существующий профиль VpnService |
+| ByeDPI `fake` и его параметры `fake-sni`, `fake-data`, `fake-offset`, `fake-tls-mod`, `ttl`; Zapret2 `fake`, `hostfakesplit`, `fakedsplit`, `fakeddisorder` | Частичные аналоги текущих фиксированных профилей. Параметры upstream не образуют совместимый профиль | Только уже зарегистрированные `fake-3` и `fake-5` VpnService |
+| ByeDPI `tlsrec`, `tlsminor`; Zapret2 `tls_client_hello_clone` | Побайтовый эквивалент проверяется для кодирования одной TLS-записи исходным `part_tls`. Смена версии и клонирование имеют другую семантику | `tlsrec-split` в VpnService; нативная реализация в tagged-сборке; составные операции ограничены локальными эталонами |
+| ByeDPI `mod-http`; Zapret2 `http_domcase`, `http_hostcase`, `http_methodeol`, `http_unixeol` | Частичные аналоги. Нативный `MH_HMIX` и составная операция проверяются отдельно на разрешённой форме HTTP | Диагностические операции; автоматические кандидаты HTTP задаёт каталог сокетного планировщика |
+| ByeDPI `oob`, `disoob`, `oob-data`, `md5sig`, `drop-sack`, `tfo`; Zapret2 `oob`, `synack_split`, `synack`, `syndata`, `rst` | Уникальные режимы сокетов и пакетов с отдельными условиями платформы и привилегий | Без допуска в общий AUTO |
+| ByeDPI `udp-fake`; Zapret2 `udplen`, `dht_dn`, `wgobfs`, `ippxor`, `udp2icmp`, `synhide` | Общий UDP и модификации пакетов имеют другие входы. QUIC допускается только по отдельному контракту | QUIC VpnService для зарегистрированных методов; остальные вне AUTO |
+| Zapret2 `wsize`, `wssize`, `pktmod`, `drop`, `send`, `send_timer_delayed` | Пакетные методы, отдельные от модели сокетов. Реализован узкий вариант `wsize` с эталоном pinned Lua | Явный режим ROOT Packet при доступном NFQUEUE; автоматический сокетный выбор исключён |
+| ByeDPI `auto`, `auto-mode`, `cache-ttl`, `timeout`, `round` и фильтры `proto`, `hosts`, `ipset`, `pf`; Zapret2 `standard_failure_detector`, `standard_success_detector`, `automate_failure_check`, `circular`, `condition`, `per_instance_condition`, `stopif`, `repeater` и `cond_*` | Политика допуска, обратной связи и переключения. Используются собственные поколения сети, пределы разведки и признаки результата DPpass | Самостоятельные upstream-контроллеры в общий планировщик не импортируются |
+
+У VpnService возможности ограничены обычными защищёнными сокетами.
+ROOT Socket требует предварительного допуска приложения, запуска
+помощника с effective UID 0 и доступности его перенаправления.
+ROOT Packet дополнительно требует работающей очереди NFQUEUE.
+Переносимая сборка каталога не создаёт возможностей Windows, Linux
+или Android без регистрации соответствующего местного исполнителя.
+Сопоставление на уровне функций не присваивает неподтверждённым
+операциям статус эквивалента. Происхождение импортированных файлов
+зафиксировано в [vendor ByeDPI](../../tools/localdpi/vendor/byedpi/README.md)
+и [vendor Zapret2](../../tools/localdpi/vendor/zapret2/README.md).

@@ -2,6 +2,7 @@ package com.dpsmpx.dppass.app.ui
 
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.text.TextUtils
@@ -9,11 +10,22 @@ import android.text.format.DateUtils
 import android.view.View
 import com.dpsmpx.dppass.R
 import com.dpsmpx.dppass.app.TunnelStatus
+import com.dpsmpx.dppass.connection.appliedRevision
 import com.dpsmpx.dppass.core.Clock
 import com.dpsmpx.dppass.core.SubscriptionId
 import com.dpsmpx.dppass.diagnostics.DiagCode
+import com.dpsmpx.dppass.diagnostics.Diagnostic
 import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.subscriptions.UpdatePolicy
+
+/** Одна запись может иметь обе причины. Внутри каждой группы считаем её только один раз. */
+internal fun Context.subscriptionSkipHints(entries: List<Diagnostic>): List<String> = buildList {
+    fun Diagnostic.hasReason(reason: DiagCode): Boolean = code == reason || causes.any { it.hasReason(reason) }
+    val fragment = entries.count { it.hasReason(DiagCode.SHARE_LINK_TCP_FRAGMENT_REJECTED) }
+    val cert = entries.count { it.hasReason(DiagCode.SHARE_LINK_CERT_NAME_UNSUPPORTED) }
+    if (fragment > 0) add(getString(R.string.subs_skipped_fragment, fragment))
+    if (cert > 0) add(getString(R.string.subs_skipped_vcn, cert))
+}
 
 /**
  * «Подписки» (D-36, D-39, D-42): список, добавление, применение,
@@ -59,6 +71,12 @@ class SubscriptionsScreen(host: Host) : Screen(host) {
             addView(error)
             addView(empty, Ui.matchWidth())
             addView(list, Ui.matchWidth())
+            addView(
+                Ui.button(context, R.string.portable_title, Ui.Style.OUTLINE, R.drawable.ic_key).apply {
+                    setOnClickListener { host.portableSubscriptions() }
+                },
+                Ui.matchWidth(),
+            )
             addView(history, Ui.matchWidth())
         },
         topDp = 4,
@@ -77,7 +95,9 @@ class SubscriptionsScreen(host: Host) : Screen(host) {
             }
         }
         error.visibility = View.GONE
-        val rows = SubscriptionList.rows(state, ConfigSource.of(core.activation.state.active?.source), Clock.SYSTEM.nowMillis()) { id ->
+        val applied = state.appliedRevision(core.activation.state)
+        val source = applied?.let { ConfigSource.FromSubscription(it.id) } ?: ConfigSource.None
+        val rows = SubscriptionList.rows(state, source, Clock.SYSTEM.nowMillis()) { id ->
             core.subscriptions.skipped(id)?.entries?.size
         }
         empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
@@ -206,9 +226,15 @@ class SubscriptionsScreen(host: Host) : Screen(host) {
         r.profileCount?.let { n -> parts += context.resources.getQuantityString(R.plurals.servers_count, n, n) }
         parts += r.updatedAtMillis?.let { at ->
             context.getString(R.string.subs_updated, DateUtils.getRelativeTimeSpanString(at, Clock.SYSTEM.nowMillis(), DateUtils.MINUTE_IN_MILLIS))
-        } ?: context.getString(R.string.subs_never)
+        } ?: context.getString(
+            if (host.graph?.core?.subscriptions?.isRestoredSnapshot(r.id) == true) R.string.subs_restored_snapshot else R.string.subs_never,
+        )
         if (!r.inline) {
-            parts += r.autoUpdateMinutes?.let { context.getString(R.string.subs_auto_every, it / 60) } ?: context.getString(R.string.subs_auto_off)
+            parts += when {
+                r.autoUpdatePaused -> context.getString(R.string.subs_auto_paused)
+                r.autoUpdateMinutes != null -> context.getString(R.string.subs_auto_every, r.autoUpdateMinutes / 60)
+                else -> context.getString(R.string.subs_auto_off)
+            }
             // Срок следующего автообновления (D-39) — только у применённой: остальные сами не обновляются.
             r.nextUpdateInMillis?.let { wait ->
                 val now = Clock.SYSTEM.nowMillis()
@@ -234,6 +260,7 @@ class SubscriptionsScreen(host: Host) : Screen(host) {
         }
         val body = Ui.column(context, 12).apply {
             addView(Ui.text(context, R.style.Text_DPpass_Caption, context.getString(R.string.subs_skipped_note, dateTime(report.atMillis))))
+            context.subscriptionSkipHints(report.entries).forEach { addView(Ui.text(context, R.style.Text_DPpass_Secondary, it)) }
             addView(items, Ui.matchWidth())
         }
         Ui.sheet(context, context.getString(R.string.subs_skipped_title, r.name), body).show()
@@ -288,6 +315,12 @@ class SubscriptionsScreen(host: Host) : Screen(host) {
     }
 
     private fun interval(r: SubscriptionRow) {
+        if (host.graph?.core?.subscriptions?.requiresManualRefreshBeforeAutoUpdate(r.id) == true) {
+            AlertDialog.Builder(context).setTitle(R.string.subs_auto_title)
+                .setMessage(R.string.subs_auto_manual_first)
+                .setPositiveButton(android.R.string.ok, null).show()
+            return
+        }
         val items = Ui.listCard(context)
         lateinit var sheet: android.app.Dialog
         UpdatePolicy.CHOICES_MINUTES.forEachIndexed { i, minutes ->

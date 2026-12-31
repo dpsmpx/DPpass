@@ -21,6 +21,13 @@ class ModelJsonPreflightTest {
     }
 
     @Test
+    fun acceptsTrainingProvenanceButRejectsDuplicateOrUnknownFields() {
+        assertTrue(accepts("""{"format":"dppass-server-mlp-v4","trained_millis":1760000000000,"observations":4}"""))
+        assertFalse(accepts("""{"trained_millis":1,"trained_millis":2}"""))
+        assertFalse(accepts("""{"trained_millis":1,"server_id":"private"}"""))
+    }
+
+    @Test
     fun rejectsAmbiguousMalformedOrExcessivelyNestedDocuments() {
         for (json in listOf(
             """{"format":"first","format":"second"}""",

@@ -59,8 +59,8 @@ func armSockets(p Protector) {
 	}
 }
 
-// disarmSockets — после остановки сокеты ядра не уходят никуда.
-func disarmSockets() { setGuard(denyAll{}); resetPassiveQuality(false) }
+// disarmSessionSockets — после остановки сокеты ядра не уходят никуда.
+func disarmSessionSockets(_ <-chan struct{}) { setGuard(denyAll{}); resetPassiveQuality(false) }
 
 func clearTunEnv() error { return os.Unsetenv(platform.TunFdKey) }
 
@@ -71,7 +71,7 @@ func clearTunEnv() error { return os.Unsetenv(platform.TunFdKey) }
 // VpnService.
 func checkTunFields(tag string, tc *tun.Config) error {
 	if len(tc.Gateway) > 0 || len(tc.DNS) > 0 || len(tc.AutoSystemRoutingTable) > 0 || tc.AutoOutboundsInterface != "" ||
-		tc.AutoSystemDnsToGateway || len(tc.AutoSystemWfpBlockLeak) > 0 {
+		len(tc.AutoSystemWfpBlockLeak) > 0 {
 		return fmt.Errorf("мост: вход TUN %q настраивает систему (адреса, маршруты, DNS) — так только на Windows (D-97)", tag)
 	}
 	return nil

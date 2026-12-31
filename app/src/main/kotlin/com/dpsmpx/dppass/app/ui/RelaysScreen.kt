@@ -52,14 +52,18 @@ class RelaysScreen(host: Host) : SubScreen(host, R.string.relays_title) {
         body.removeAllViews()
         body.addView(caption(R.string.relays_intro))
         val core = host.graph?.core ?: return
+        val selected = host.prefs.selectedRelay
         val devices = when (val l = core.relays.list()) {
             is Outcome.Failure -> {
                 body.addView(Ui.card(context).apply { addView(Ui.text(context, R.style.Text_DPpass_Secondary, l.errors.first().message)) }, Ui.matchWidth())
+                if (selected != null) {
+                    body.addView(Ui.button(context, R.string.relays_off, Ui.Style.TONAL, R.drawable.ic_lan).apply { setOnClickListener { choose(null) } })
+                }
                 return
             }
             is Outcome.Success -> l.value
         }
-        val selected = host.prefs.selectedRelay?.takeIf { id -> devices.any { it.id == id } }
+        if (selected != null && devices.none { it.id == selected }) body.addView(caption(R.string.relays_unavailable))
 
         // ---- доверенные устройства ----
         body.addView(Ui.section(context, context.getString(R.string.relays_devices)))
@@ -263,15 +267,17 @@ class RelaysScreen(host: Host) : SubScreen(host, R.string.relays_title) {
     }
 
     private fun confirmDelete(d: RelayDevice) {
+        val selected = host.prefs.selectedRelay == d.id
+        val warning = if (selected) "\n\n" + context.getString(R.string.relays_delete_selected) else ""
         Ui.secure(
             AlertDialog.Builder(context)
-                .setMessage(context.getString(R.string.relays_delete_confirm, d.name))
+                .setMessage(context.getString(R.string.relays_delete_confirm, d.name) + warning)
                 .setPositiveButton(R.string.relays_delete) { _, _ ->
                     val core = host.graph?.core ?: return@setPositiveButton
                     when (val r = core.relays.remove(d.id)) {
                         is Outcome.Failure -> host.problem(context.getString(Ui.kind(r.errors.first().kind)), r.errors.first())
                         is Outcome.Success -> {
-                            if (host.prefs.selectedRelay == d.id) choose(null)
+                            if (selected && host.prefs.selectedRelay == d.id) choose(null)
                             host.changed()
                         }
                     }

@@ -1,0 +1,4 @@
+phase	probe_ms	restart_ms	loss_ms	next_attempt_ms
+backoff	0	0	18000	21000
+probe	1000	0	10000	13000
+restart	0	1000	10000	13000

@@ -1,0 +1,5 @@
+fault	book_writes	applied
+drop_activation	0	false
+drop_book	1	false
+fail_after_activation	0	false
+fail_after_book	1	true

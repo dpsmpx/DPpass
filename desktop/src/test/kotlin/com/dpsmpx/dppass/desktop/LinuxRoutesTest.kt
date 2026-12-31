@@ -12,6 +12,7 @@ import com.dpsmpx.dppass.tunnel.TunnelSpecBuilder
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -35,6 +36,7 @@ private class FakePlatform(
     var netAdmin: Boolean = true,
     var ipv6: Boolean = true,
     var tunFd: Int = 42,
+    var closeResult: Int = 0,
     val failOn: (List<String>) -> Boolean = { false },
 ) : LinuxPlatform {
     val calls = mutableListOf<String>()
@@ -45,7 +47,7 @@ private class FakePlatform(
 
     override fun openTun(name: String): Int = tunFd.also { calls += "open $name" }
 
-    override fun closeFd(fd: Int): Int = 0.also { calls += "close $fd" }
+    override fun closeFd(fd: Int): Int = closeResult.also { calls += "close $fd" }
 
     override fun markSocket(fd: Int, mark: Int): Int = 0.also { calls += "mark $fd 0x${mark.toString(16)}" }
 
@@ -172,6 +174,48 @@ class LinuxRoutesTest {
             assertEquals(1, p.calls.count { it.startsWith("close") })
             assertTrue(p.calls.dropLast(1).all { " del " in it || " flush " in it })
         }
+    }
+
+    @Test
+    fun failedCloseIsNotRetriedAndPreventsAnotherOpen() = runBlocking {
+        val platform = FakePlatform(closeResult = -5)
+        val provider = provider(platform)
+        val handle = checkNotNull(provider.establish(spec()).valueOrNull())
+        assertFailsWith<IllegalStateException> { handle.close() }
+        handle.close()
+        assertIs<Outcome.Failure>(provider.establish(spec()))
+        assertEquals(1, platform.calls.count { it == "close 42" })
+        assertEquals(1, platform.calls.count { it.startsWith("open ") })
+    }
+
+    @Test
+    fun rollbackReportsUnconfirmedCloseAndPreservesOriginalError() = runBlocking {
+        val platform = FakePlatform(closeResult = -5, failOn = { it.contains("ipproto") })
+        val provider = provider(platform)
+        val result = assertIs<Outcome.Failure>(provider.establish(spec()))
+        assertTrue("перезапуск" in result.errors.first().message)
+        assertTrue("ipproto" in result.errors.first().causes.single().message)
+        assertIs<Outcome.Failure>(provider.establish(spec()))
+        assertEquals(1, platform.calls.count { it == "close 42" })
+        assertEquals(1, platform.calls.count { it.startsWith("open ") })
+    }
+
+    @Test
+    fun routeFailureDoesNotLeakOrDoubleCloseDescriptor() = runBlocking {
+        var broken = true
+        val platform = FakePlatform {
+            if (broken) error("test")
+            false
+        }
+        val provider = provider(platform)
+        assertIs<Outcome.Failure>(provider.establish(spec()))
+        assertTrue(platform.calls.none { it.startsWith("open ") })
+        broken = false
+        val handle = checkNotNull(provider.establish(spec()).valueOrNull())
+        broken = true
+        assertFailsWith<IllegalStateException> { handle.close() }
+        handle.close()
+        assertEquals(1, platform.calls.count { it == "close 42" })
     }
 
     @Test

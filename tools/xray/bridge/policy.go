@@ -41,10 +41,6 @@ const (
 	minSharePort   = 1024
 )
 
-// Локальный прокси подключения без VPN (D-95): SOCKS (и HTTP на том же
-// порту) с паролем, только на 127.0.0.1 и только без входа TUN.
-const localTag = "dppass:local" // XrayBackend.TAG_LOCAL
-
 // tunInbound — вход TUN из собранной конфигурации (MTU — с умолчаниями Xray).
 type tunInbound struct {
 	MTU uint32
@@ -105,6 +101,12 @@ func checkPolicy(cfg *core.Config) (*tunInbound, error) {
 		}
 		// Адаптер и маршруты системы вход TUN ставит сам только на Windows (D-97):
 		// там — только своё имя и свои значения, на Android и Linux — ничего.
+		// В Xray 26.11.9 проверка петли при переназначении DNS ищет
+		// конкретный тип *appdns.DNS. Запрещаем опцию на всех платформах
+		// до установки sessionDNS, в том числе при смешанной политике.
+		if tc.AutoSystemDnsToGateway {
+			return nil, fmt.Errorf("мост: вход TUN %q с autoSystemDnsToGateway не допускается (D-74, D-97)", in.Tag)
+		}
 		if err := checkTunFields(in.Tag, tc); err != nil {
 			return nil, err
 		}

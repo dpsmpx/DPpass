@@ -19,12 +19,7 @@ type tcpPlanner struct {
 }
 
 func newTCPPlanner(rootAuthorized bool) (*tcpPlanner, error) {
-	caps, err := localdpi.NewCapabilities(localdpi.RootSocket, rootAuthorized, []localdpi.Support{
-		{Transport: localdpi.TLS, MethodID: "split"},
-		{Transport: localdpi.TLS, MethodID: "pass"},
-		{Transport: localdpi.HTTP, MethodID: "split"},
-		{Transport: localdpi.HTTP, MethodID: "pass"},
-	})
+	caps, err := localdpi.RuntimeCapabilities(localdpi.RootSocket, rootAuthorized)
 	if err != nil {
 		return nil, err
 	}
@@ -59,11 +54,15 @@ func (p *tcpPlanner) decide(first []byte, flow *observedFlow) (firstDecision, er
 	if len(candidates) == 0 {
 		return firstDecision{}, nil
 	}
-	if candidates[0] == "pass" ||
-		(flow != nil && p.capabilities.Allows(transport, "pass") && flow.preferPass(transport)) {
+	policy := localdpi.AutoPolicy{}
+	if flow != nil {
+		policy = flow.autoPolicy(transport)
+	}
+	choice := p.capabilities.ChooseAuto(transport, candidates, policy)
+	if choice.Method == "pass" {
 		return firstDecision{transport: transport, method: "pass"}, nil
 	}
-	if candidates[0] != "split" {
+	if choice.Method != "split" {
 		return firstDecision{}, errors.New("unsupported ROOT socket TCP plan")
 	}
 	plan, err := zapret2.BuildValidatedPlan(zapret2.TagPrefix+"split", "tcp", first)

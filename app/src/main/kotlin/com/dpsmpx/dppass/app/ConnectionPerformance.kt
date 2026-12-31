@@ -11,12 +11,8 @@ internal class ConnectionPerformance(private val started: Long) {
         LOCAL_PROXY,
         SERVERLESS,
         LOCAL_VPN,
-        BYEDPI_VPN,
-        ROOT_SOCKET,
         ROOT_SOCKET_AUTO,
         ROOT_PACKET,
-        ROOT_ZAPRET2,
-        ROOT_BYEDPI,
     }
 
     fun ready(mode: Mode, now: Long = Clock.MONOTONIC.nowMillis()): Ready? {

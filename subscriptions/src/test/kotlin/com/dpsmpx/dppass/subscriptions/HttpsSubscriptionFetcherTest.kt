@@ -206,6 +206,266 @@ class HttpsSubscriptionFetcherTest {
     }
 
     @Test
+    fun malformedInitialAuthorityNeverOpensConnection() {
+        for (address in listOf(
+            "https:/token",
+            "https:///token",
+            "https:token",
+            "https://sub.example.test:/token",
+            "https://sub.example.test:0/token",
+            "https://sub.example.test:65536/token",
+        )) {
+            val (result, opened) = fetch(request(address))
+            assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, result.errors.single().code)
+            assertTrue(opened.isEmpty())
+        }
+    }
+
+    @Test
+    fun initialUserInfoAndFragmentAreRejectedWithoutLeakingSecrets() {
+        for (address in listOf(
+            "https://user:fixture-secret@sub.example.test/token",
+            "https://sub.example.test/token#fixture-secret",
+        )) {
+            val (result, opened) = fetch(request(address, Secret("device-id")))
+            assertIs<Outcome.Failure>(result)
+            assertFalse("fixture-secret" in result.errors.single().message)
+            assertTrue(opened.isEmpty())
+        }
+    }
+
+    @Test
+    fun initialWhitespaceAndControlsAreNotSilentlyTrimmed() {
+        for (address in listOf(
+            " https://sub.example.test/token",
+            "https://sub.example.test/token ",
+            "https://sub.example.test/\u0000token",
+            "https://sub.example.test/token\n",
+        )) {
+            val (result, opened) = fetch(request(address))
+            assertIs<Outcome.Failure>(result)
+            assertTrue(opened.isEmpty())
+        }
+    }
+
+    @Test
+    fun malformedRedirectDoesNotOpenSecondConnection() {
+        val first = URL("https://sub.example.test/token")
+        for (location in listOf(
+            "https:next",
+            "///next",
+            "https://other.example.test:0/next",
+            "https://other.example.test:65536/next",
+            "https://other.example.test:/next",
+            "https://user:fixture-secret@other.example.test/next",
+            "/next#fixture-secret",
+            "/next\r\n",
+        )) {
+            val (result, opened) = fetch(request(first.toString()), FakeConnection(first, 302, mapOf("Location" to location)))
+            assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, result.errors.single().code)
+            assertFalse("fixture-secret" in result.errors.single().message)
+            assertEquals(listOf(first), opened)
+        }
+    }
+
+    @Test
+    fun duplicateLocationWithDifferentCaseIsRejected() {
+        val url = URL("https://sub.example.test/token")
+        val response = FakeConnection(url, 302, mapOf("Location" to "/one", "location" to "/two"))
+        val (result, opened) = fetch(request(url.toString()), response)
+        assertIs<Outcome.Failure>(result)
+        assertEquals(listOf(url), opened)
+    }
+
+    @Test
+    fun caseInsensitiveLocationStillWorks() {
+        val first = URL("https://sub.example.test/token")
+        val next = URL("https://sub.example.test/next")
+        val (result, opened) = fetch(
+            request(first.toString()),
+            FakeConnection(first, 302, mapOf("lOcAtIoN" to "/next")),
+            FakeConnection(next, 200),
+        )
+        assertIs<Outcome.Success<*>>(result)
+        assertEquals(listOf(first, next), opened)
+    }
+
+    @Test
+    fun duplicateControlHeadersFailBeforeBodyIsRead() {
+        val url = URL("https://sub.example.test/token")
+        for (name in listOf("routing", "x-hwid-not-supported", "x-hwid-max-devices-reached")) {
+            val (result, opened) = fetch(
+                request(url.toString()),
+                FakeConnection(url, 200, mapOf(name to "true", name.uppercase() to "false")) {
+                    error("ambiguous response body must not be read")
+                },
+            )
+            assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, result.errors.single().code)
+            assertEquals(listOf(url), opened)
+        }
+    }
+
+    @Test
+    fun repeatedInformationalHeadersAreNotSilentlyOverwritten() {
+        val url = URL("https://sub.example.test/token")
+        val (result, _) = fetch(
+            request(url.toString()),
+            FakeConnection(url, 200, mapOf("X-Fixture" to "one", "x-fixture" to "two")),
+        )
+        assertEquals("one, two", result.valueOrNull()!!.headers["x-fixture"])
+    }
+
+    @Test
+    fun validExplicitPortAndEncodedPathStillWork() {
+        val url = URL("https://sub.example.test:8443/a%20b?token=a%2Bb")
+        val (result, opened) = fetch(request(url.toString()), FakeConnection(url, 200))
+        assertIs<Outcome.Success<*>>(result)
+        assertEquals(listOf(url), opened)
+    }
+
+    @Test
+    fun redirectToDifferentPortDoesNotReceiveDeviceIdentifier() {
+        val first = URL("https://sub.example.test/token")
+        val next = URL("https://sub.example.test:8443/next")
+        val a = FakeConnection(first, 302, mapOf("Location" to next.toString()))
+        val b = FakeConnection(next, 200)
+        val (result, opened) = fetch(request(first.toString(), Secret("id")), a, b)
+        assertIs<Outcome.Success<*>>(result)
+        assertEquals(listOf(first, next), opened)
+        assertEquals("id", a.sent[SubscriptionRequest.DEVICE_ID_HEADER])
+        assertFalse(SubscriptionRequest.DEVICE_ID_HEADER in b.sent)
+    }
+
+    @Test
+    fun queryOnlyRedirectPreservesEncodedPathAndPort() {
+        val first = URL("https://sub.example.test:8443/a%20b/token?old=1")
+        for (query in listOf("?new=2", "?", "?token=a%2Bb")) {
+            val next = URL("https://sub.example.test:8443/a%20b/token$query")
+            val a = FakeConnection(first, 302, mapOf("Location" to query))
+            val b = FakeConnection(next, 200)
+            val (result, opened) = fetch(request(first.toString(), Secret("id")), a, b)
+            assertIs<Outcome.Success<*>>(result)
+            assertEquals(listOf(first.toExternalForm(), next.toExternalForm()), opened.map { it.toExternalForm() })
+            assertEquals("id", b.sent[SubscriptionRequest.DEVICE_ID_HEADER])
+        }
+    }
+
+    @Test
+    fun queryOnlyRedirectNeverReinterpretsPathAsAuthority() {
+        val first = URL("https://sub.example.test//other.example.test/token")
+        val next = URL("https://sub.example.test//other.example.test/token?new=2")
+        val a = FakeConnection(first, 302, mapOf("Location" to "?new=2"))
+        val b = FakeConnection(next, 200)
+        val (result, opened) = fetch(request(first.toString(), Secret("id")), a, b)
+        assertIs<Outcome.Success<*>>(result)
+        assertEquals(listOf(first.toExternalForm(), next.toExternalForm()), opened.map { it.toExternalForm() })
+        assertEquals("id", b.sent[SubscriptionRequest.DEVICE_ID_HEADER])
+    }
+
+    @Test
+    fun exactDeclaredLengthAcceptedIncludingZero() {
+        val url = URL("https://sub.example.test/token")
+        for (body in listOf("", "complete", "тест")) {
+            val bytes = body.toByteArray()
+            val (result, _) = fetch(
+                request(url.toString()),
+                FakeConnection(url, 200, mapOf("Content-Length" to bytes.size.toString())) { ByteArrayInputStream(bytes) },
+            )
+            assertIs<Outcome.Success<*>>(result)
+            assertTrue(bytes.contentEquals(result.valueOrNull()!!.bytes))
+        }
+    }
+
+    @Test
+    fun prematureEofOrExcessBodyCannotBecomeCandidate() {
+        val url = URL("https://sub.example.test/token")
+        for (declared in listOf("7", "9", "0")) {
+            val (result, _) = fetch(
+                request(url.toString()),
+                FakeConnection(url, 200, mapOf("Content-Length" to declared)) {
+                    ByteArrayInputStream("complete".toByteArray())
+                },
+            )
+            assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, result.errors.single().code)
+        }
+    }
+
+    @Test
+    fun malformedAndAmbiguousContentLengthsFailBeforeReading() {
+        val url = URL("https://sub.example.test/token")
+        val invalid = listOf("", "-1", "+1", "1, 1", "1 2", "9223372036854775808", "١", "1\r\n")
+        val headers = invalid.map { mapOf("Content-Length" to it) } + listOf(
+            mapOf("Content-Length" to "1", "content-length" to "2"),
+            mapOf("Content-Length" to "1", "content-length" to "1"),
+            mapOf("Content-Length" to "1", "Transfer-Encoding" to "chunked"),
+        )
+        for (header in headers) {
+            val (result, _) = fetch(
+                request(url.toString()),
+                FakeConnection(url, 200, header) { error("ambiguous response body must not be read") },
+            )
+            assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, result.errors.single().code)
+        }
+    }
+
+    @Test
+    fun declaredOversizeFailsBeforeReading() {
+        val url = URL("https://sub.example.test/token")
+        val (result, _) = fetch(
+            request(url.toString()),
+            FakeConnection(url, 200, mapOf("Content-Length" to "5")) { error("oversize response body must not be read") },
+            p = FetchPolicy(maxBytes = 4),
+        )
+        assertEquals(DiagCode.SUBSCRIPTION_TOO_LARGE, result.errors.single().code)
+    }
+
+    @Test
+    fun responseWithoutLengthStillUsesStreamingLimit() {
+        val url = URL("https://sub.example.test/token")
+        val (result, _) = fetch(
+            request(url.toString()),
+            FakeConnection(url, 200, mapOf("Transfer-Encoding" to "chunked")) { ByteArrayInputStream("complete".toByteArray()) },
+            p = FetchPolicy(maxBytes = 8),
+        )
+        assertEquals("complete", result.valueOrNull()!!.bytes.toString(Charsets.UTF_8))
+    }
+
+    @Test
+    fun ambiguousDeviceRefusalFlagNeverReadsBody() {
+        val url = URL("https://sub.example.test/token")
+        for (name in listOf("x-hwid-not-supported", "x-hwid-max-devices-reached")) {
+            for (value in listOf("true, false", "true, true", "1", "yes", "true\r", "\ntrue")) {
+                val (result, _) = fetch(
+                    request(url.toString()),
+                    FakeConnection(url, 200, mapOf(name to value)) { error("ambiguous response must not be read") },
+                )
+                assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, result.errors.single().code)
+            }
+        }
+    }
+
+    @Test
+    fun deviceRefusalOnErrorStatusAcceptsCaseAndHttpWhitespace() {
+        val url = URL("https://sub.example.test/token")
+        for (name in listOf("X-HWID-NOT-SUPPORTED", "X-HWID-MAX-DEVICES-REACHED")) {
+            val (result, _) = fetch(request(url.toString()), FakeConnection(url, 404, mapOf(name to " \tTRUE\t ")))
+            assertIs<Outcome.Success<*>>(result)
+        }
+    }
+
+    @Test
+    fun falseOrAbsentDeviceRefusalDoesNotMakeHttpErrorSuccessful() {
+        val url = URL("https://sub.example.test/token")
+        for (value in listOf("", "FALSE", " \tfalse\t ")) {
+            val (result, _) = fetch(
+                request(url.toString()),
+                FakeConnection(url, 404, mapOf("x-hwid-not-supported" to value)) { error("HTTP error must not be read") },
+            )
+            assertEquals(DiagCode.SUBSCRIPTION_FETCH_FAILED, result.errors.single().code)
+        }
+    }
+
+    @Test
     fun sendsExactlyTheRequestHeaders() {
         val url = URL("https://sub.example.com/token-1")
         val plain = FakeConnection(url, 200)

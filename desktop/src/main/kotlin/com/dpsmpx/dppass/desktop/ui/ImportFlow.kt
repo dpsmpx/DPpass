@@ -16,8 +16,17 @@ import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.UnsupportedFlavorException
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.nio.charset.CharacterCodingException
 import javax.swing.JFileChooser
 import javax.swing.JOptionPane
+
+/** Check actual stream length even if the file changed after selection. */
+internal fun readImportText(input: InputStream): String? {
+    val bytes = input.readNBytes(ImportClassifier.MAX_BYTES + 1)
+    if (bytes.size > ImportClassifier.MAX_BYTES) return null
+    return bytes.decodeToString(throwOnInvalidSequence = true)
+}
 
 /**
  * Импорт (D-42): текст из буфера обмена или файла — данные чужой программы
@@ -55,25 +64,48 @@ class ImportFlow(
         val f: File = chooser.selectedFile
         if (f.length() > ImportClassifier.MAX_BYTES) return info("Файл больше ${ImportClassifier.MAX_BYTES} байт — столько DPpass не примет.")
         val text = try {
-            f.readText()
-        } catch (e: IOException) {
-            return info("Файл не прочитан: ${e.message}")
+            f.inputStream().use(::readImportText) ?: return info("Файл превышает лимит в ${ImportClassifier.MAX_BYTES} байт.")
+        } catch (_: CharacterCodingException) {
+            return info("Файл содержит некорректный UTF-8.")
+        } catch (_: IOException) {
+            return info("Не удалось прочитать файл.")
         }
         handle(text)
     }
 
     private fun handle(text: String) {
-        when (val kind = ImportClassifier.classify(text)) {
+        scope.launch(Edt) {
+            val kind = withContext(Dispatchers.Default) { ImportClassifier.classify(text, graph.core.profileFilter()) }
+            showPreview(text, kind)
+        }
+    }
+
+    private fun showPreview(text: String, kind: ImportKind) {
+        when (kind) {
             ImportKind.Empty -> info("Пусто — импортировать нечего.")
             ImportKind.OwnDocument -> confirmDocument(text)
             is ImportKind.SubscriptionUrl -> subscriptions.addByUrl(kind.url)
             is ImportKind.Links -> {
                 val skipped = kind.problems.take(PROBLEMS_SHOWN).joinToString("\n") { "• " + it.message }
-                val question = "Ссылки на серверы: разобралось ${kind.usable} из ${kind.total}." +
-                    (if (skipped.isEmpty()) "" else "\n\nНе разобрались:\n$skipped") +
+                val summary = if (kind.truncated) {
+                    "Профили серверов: разобралось ${kind.usable} из ${kind.total} рассмотренных записей."
+                } else {
+                    "Профили серверов: разобралось ${kind.usable} из ${kind.total}."
+                }
+                val counts = kind.counts
+                val checked = if (counts.eligible == kind.usable) {
+                    ""
+                } else {
+                    "\nПодходят для импорта ${counts.eligible}. Ошибок в профилях ${counts.invalid}, повторов ${counts.duplicates}, " +
+                        "сверх лимита профилей ${counts.overLimit}, без поддержки ядра ${counts.unsupported}."
+                }
+                val question = summary + checked +
+                    (if (kind.skipped > 0) "\nНе удалось разобрать записей: ${kind.skipped}." else "") +
+                    (if (kind.truncated) "\nДостигнут лимит записей; остальные не проверялись." else "") +
+                    (if (skipped.isEmpty()) "" else "\n\nЗамечания импорта:\n$skipped") +
                     "\n\nДобавить их как «Свои серверы» и применить?"
                 when {
-                    kind.usable == 0 -> info(question.substringBefore("\n\nДобавить"))
+                    counts.eligible == 0 -> info(question.substringBefore("\n\nДобавить"))
                     confirm(question) -> addInline(text)
                 }
             }
@@ -87,7 +119,7 @@ class ImportFlow(
             }
             is ImportKind.Unrecognized -> {
                 val why = kind.reason?.let { "\n\n" + it.message }.orEmpty()
-                info("Не распознано: ни документ DPpass, ни адрес подписки, ни ссылки.$why")
+                info("Не распознано: документ DPpass, адрес подписки или поддерживаемый формат серверов.$why")
             }
         }
     }

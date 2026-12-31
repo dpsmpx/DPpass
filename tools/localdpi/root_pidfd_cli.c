@@ -54,8 +54,10 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (argc == 2 && strcmp(argv[1], "probe") == 0) {
-        enum dppass_pidfd_result result = dppass_pidfd_probe();
+        const char *reason;
+        enum dppass_pidfd_result result = dppass_pidfd_probe(&reason);
         if (result == DPPASS_PIDFD_EXITED) { puts("supported"); return 0; }
+        fprintf(stderr, "pidfd_reason=%s\n", reason);
         return report(result);
     }
     if (argc == 5 && strcmp(argv[1], "gone") == 0) {

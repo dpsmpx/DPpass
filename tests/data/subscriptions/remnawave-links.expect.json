@@ -1,9 +1,7 @@
 {
   "outcome": "ready",
-  "profiles": 9,
+  "profiles": 10,
   "codes": [
-    "SUBSCRIPTION_DIRECTIVE_IGNORED",
-    "SUBSCRIPTION_ENTRY_SKIPPED",
-    "SHARE_LINK_PARAM_UNSUPPORTED"
+    "SUBSCRIPTION_DIRECTIVE_IGNORED"
   ]
 }

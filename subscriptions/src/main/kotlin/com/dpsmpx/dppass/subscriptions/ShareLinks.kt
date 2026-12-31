@@ -2,11 +2,14 @@ package com.dpsmpx.dppass.subscriptions
 
 import com.dpsmpx.dppass.config.BbrProfile
 import com.dpsmpx.dppass.config.CandidateHints
+import com.dpsmpx.dppass.config.ConfigValidator
 import com.dpsmpx.dppass.config.CountRange
 import com.dpsmpx.dppass.config.HopMode
+import com.dpsmpx.dppass.config.Hysteria2Backend
 import com.dpsmpx.dppass.config.Hysteria2Congestion
 import com.dpsmpx.dppass.config.Hysteria2Hop
 import com.dpsmpx.dppass.config.Hysteria2Quic
+import com.dpsmpx.dppass.config.PlainProxyKind
 import com.dpsmpx.dppass.config.ProtocolSpec
 import com.dpsmpx.dppass.config.SecuritySpec
 import com.dpsmpx.dppass.config.ServerProfile
@@ -14,6 +17,7 @@ import com.dpsmpx.dppass.config.ShadowsocksMethod
 import com.dpsmpx.dppass.config.TlsFingerprint
 import com.dpsmpx.dppass.config.TransportSpec
 import com.dpsmpx.dppass.config.VlessFlow
+import com.dpsmpx.dppass.config.VmessCipher
 import com.dpsmpx.dppass.config.XHttpExtra
 import com.dpsmpx.dppass.config.XHttpMode
 import com.dpsmpx.dppass.config.Xmux
@@ -35,9 +39,17 @@ import com.dpsmpx.dppass.diagnostics.Outcome
 import com.dpsmpx.dppass.diagnostics.Secret
 import java.util.Base64
 
+// Внешние документы задают метод и пароль раздельно. До сборки SIP002
+// проверяем границу полей и возможность передачи строки без замены байтов.
+internal fun shadowsocksCredentials(method: String, password: String): String {
+    require(method.isNotEmpty() && method.none { it == ':' || it.isWhitespace() })
+    require(password.isNotEmpty() && password.none { it.isISOControl() })
+    return "$method:$password".requireValidUnicode()
+}
+
 /**
  * Ссылки вида `vless://…`, `trojan://…`, `hysteria2://…` (`hy2://…`) и
- * `ss://…` (только Shadowsocks-2022, D-16) → профиль IR.
+ * `ss://…` (Shadowsocks-2022 и классический AEAD, D-131) → профиль IR.
  *
  * Это чужой формат без строгой спецификации, поэтому правило строже
  * обычного: известный параметр переводится в IR; известный «по
@@ -50,16 +62,15 @@ import java.util.Base64
  * UUID и ключи.
  */
 object ShareLinkParser {
-    private val SUPPORTED = setOf("vless", "trojan", "hysteria2", "hy2", "ss")
-    private val KNOWN_OTHER = setOf("vmess", "tuic", "wireguard", "wg", "socks", "http", "https", "anytls", "naive+https")
-
-    private val HYSTERIA2_PARAMS = setOf("sni", "obfs", "obfs-password", "insecure", "fm")
-
-    /** Старые AEAD Shadowsocks: без защиты от повтора, в IR v1 их нет (D-16). */
-    private val SS_LEGACY = setOf(
-        "aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "chacha20-poly1305",
-        "xchacha20-ietf-poly1305", "xchacha20-poly1305",
+    private val PLAIN_PROXIES = PlainProxyKind.entries.associateBy { it.wire }
+    private val SUPPORTED = setOf("vless", "trojan", "hysteria2", "hy2", "ss", "vmess", "https-proxy") + PLAIN_PROXIES.keys
+    private val KNOWN_OTHER = setOf(
+        "tuic", "wireguard", "wg", "amneziawg", "awg", "openvpn", "ovpn", "socks", "http", "https",
+        "anytls", "naive+https", "naive+quic", "shadowtls", "hysteria",
     )
+
+    private val HYSTERIA2_DEFAULTS = setOf("alpn", "security")
+    private val HYSTERIA2_PARAMS = setOf("sni", "obfs", "obfs-password", "insecure", "fm", "dppass_backend") + HYSTERIA2_DEFAULTS
 
     private val VLESS_PARAMS = setOf(
         "type", "security", "sni", "fp", "pbk", "sid", "spx", "flow", "path", "host", "servicename", "mode", "alpn", "encryption",
@@ -90,6 +101,10 @@ object ShareLinkParser {
 
     fun isLink(line: String): Boolean = SCHEME.find(line.trim())?.range?.first == 0
 
+    /** Structural evidence for a profile list, not validation of a profile. */
+    internal fun hasSupportedScheme(line: String): Boolean =
+        SCHEME.find(line.trim())?.groupValues?.get(1)?.lowercase() in SUPPORTED
+
     /** [idPrefix] — префикс устойчивых id (обычно id подписки). */
     fun parse(link: String, idPrefix: String): Outcome<ServerProfile> {
         val text = link.trim()
@@ -105,6 +120,10 @@ object ShareLinkParser {
                 ),
             )
         }
+        if (scheme == "https-proxy") return httpsProxy(text, idPrefix)
+        PLAIN_PROXIES[scheme]?.let { return plainProxy(text, idPrefix, it) }
+        if (scheme == "vmess" && '@' !in text) return vmessJson(text, idPrefix)
+        if (scheme == "ss" && '@' !in text.substringBefore('#')) return legacyShadowsocks(text, idPrefix)
         val parts = split(text.substring(scheme.length + 3))
             ?: return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "ссылка $scheme:// без «секрет@хост:порт»")
         val host = Host.parse(parts.host) ?: return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "адрес сервера — не домен и не IP")
@@ -116,22 +135,67 @@ object ShareLinkParser {
             "ss" -> return shadowsocks(text, parts, endpoint, idPrefix)
         }
         val q = parts.query
-        val known = if (scheme == "vless") VLESS_PARAMS else TROJAN_PARAMS
+        val known = when (scheme) {
+            "vless" -> VLESS_PARAMS
+            "vmess" -> TROJAN_PARAMS + setOf("encryption", "alterid")
+            else -> TROJAN_PARAMS
+        }
         // `fm` без масок — то же, что без него; с масками — отказ с их именами (D-107).
-        val fm = q["fm"]?.takeUnless { emptyFinalMask(it) }
-        val unknown = q.keys.filter { it !in known && it != "fm" } + listOfNotNull(fm?.let(::finalMaskNames))
-        if (unknown.isNotEmpty()) return unsupported(unknown.sorted().joinToString())
-        if (q["encryption"].let { it != null && it != "none" }) return unsupported("encryption (кроме none)")
+        val fm = q["fm"]?.takeUnless { it.isBlank() }
+        val mask = fm?.let(::json)
+        val unknown = q.keys.filter { it !in known && it != "fm" }.toMutableList()
+        if (fm != null && (mask == null || mask.fields.isNotEmpty())) unknown += finalMaskNames(mask)
+        if (unknown.isNotEmpty()) {
+            val details = mutableListOf<Diagnostic>()
+            val tcp = mask?.get("tcp") as? JsonArray
+            if (tcp?.items?.any { ((it as? JsonObject)?.get("type") as? JsonString)?.value == "fragment" } == true) {
+                details += Diagnostic.info(DiagCode.SHARE_LINK_TCP_FRAGMENT_REJECTED, "разбиение TCP из подписки не применяется")
+            }
+            if ("vcn" in q) {
+                details += Diagnostic.info(DiagCode.SHARE_LINK_CERT_NAME_UNSUPPORTED, "параметр проверки имени сертификата не поддержан")
+            }
+            return unsupported(unknown.sorted().joinToString(), details)
+        }
+        if (scheme != "vmess" && q["encryption"].let { it != null && it != "none" }) return unsupported("encryption (кроме none)")
+        if (scheme == "vmess" && q["alterid"] !in setOf(null, "0")) return unsupported("alterId (только 0)")
         if (q["headertype"].let { it != null && it != "none" }) return unsupported("headerType (кроме none)")
         if (q["allowinsecure"] in setOf("1", "true") || q["insecure"] in setOf("1", "true")) {
             return Outcome.failure(DiagCode.INSECURE_TLS_REJECTED, "ссылка отключает проверку сертификата — такой профиль не принимается")
         }
 
+        if (listOf(q["allowinsecure"], q["insecure"]).any { it !in setOf(null, "0", "false") }) {
+            return unsupported("insecure / allowInsecure (кроме 0 и false)")
+        }
+        // D-05: известный ключ не означает, что выбранная комбинация его выражает.
+        // Пустые поля и стандартные заглушки типичных генераторов сохраняем.
+        val type = q["type"] ?: "tcp"
+        val securityType = q["security"] ?: if (scheme == "trojan") "tls" else "none"
+        val inapplicable = mutableListOf<String>()
+        if (type !in setOf("ws", "httpupgrade", "xhttp", "splithttp")) {
+            if (!q["host"].isNullOrEmpty()) inapplicable += "host"
+            if (q["path"] !in setOf(null, "", "/")) inapplicable += "path"
+        }
+        if (type != "grpc" && !q["servicename"].isNullOrEmpty()) inapplicable += "serviceName"
+        val grpcGun = type == "grpc" && q["mode"] == "gun"
+        if (!grpcGun && type !in setOf("xhttp", "splithttp") && q["mode"] !in setOf(null, "", "auto")) inapplicable += "mode"
+        if (securityType != "reality") {
+            for (key in listOf("pbk", "sid", "spx")) {
+                if (!q[key].isNullOrEmpty()) inapplicable += key
+            }
+        }
+        if (securityType != "tls" && !q["alpn"].isNullOrEmpty()) inapplicable += "alpn"
+        if (securityType == "none") {
+            for (key in listOf("sni", "fp")) {
+                if (!q[key].isNullOrEmpty()) inapplicable += key
+            }
+        }
+        if (inapplicable.isNotEmpty()) return unsupported(inapplicable.sorted().joinToString())
+
         val hostHeader = domainParam(q["host"])
         // Пустое значение — как отсутствие параметра; неверный путь или serviceName остаётся
         // как есть — его отвергает ConfigValidator.validateProfile с путём, как и у документа.
         val path = q["path"]?.takeIf { it.isNotEmpty() } ?: "/"
-        val transport = when (val type = q["type"] ?: "tcp") {
+        val transport = when (type) {
             "tcp", "raw" -> TransportSpec.Tcp
             "ws" -> TransportSpec.WebSocket(path, hostHeader)
             "httpupgrade" -> TransportSpec.HttpUpgrade(path, hostHeader)
@@ -152,7 +216,7 @@ object ShareLinkParser {
         if (q["extra"].let { !it.isNullOrEmpty() } && transport !is TransportSpec.XHttp) return unsupported("extra (только у xhttp)")
         val fp = q["fp"]?.let { f -> TlsFingerprint.entries.firstOrNull { it.wire == f } ?: return unsupported("fp") }
         val sni = domainParam(q["sni"])
-        val security = when (val s = q["security"] ?: if (scheme == "trojan") "tls" else "none") {
+        val security = when (securityType) {
             "none" -> SecuritySpec.None
             "tls" -> SecuritySpec.Tls(sni, q["alpn"]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList(), fp)
             "reality" -> SecuritySpec.Reality(
@@ -169,25 +233,120 @@ object ShareLinkParser {
             val flow = when (q["flow"]) {
                 null, "", "none" -> VlessFlow.NONE
                 "xtls-rprx-vision" -> VlessFlow.VISION
+                "xtls-rprx-vision-udp443" -> VlessFlow.VISION_UDP443
                 else -> return unsupported("flow")
             }
             ProtocolSpec.Vless(secret, flow)
+        } else if (scheme == "vmess") {
+            if (security !is SecuritySpec.Tls) return Outcome.failure(DiagCode.SECURITY_REQUIRED, "VMess AEAD требует TLS")
+            val cipher = VmessCipher.entries.firstOrNull { it.wire == (q["encryption"] ?: "auto") } ?: return unsupported("encryption (VMess AEAD)")
+            ProtocolSpec.Vmess(secret, cipher)
         } else {
             ProtocolSpec.Trojan(secret)
         }
-        return Outcome.Success(profile(text, parts, endpoint, idPrefix, protocol, transport, security))
+        val identity = if (grpcGun) withoutDefaults(text, setOf("mode")) else text
+        return Outcome.Success(profile(identity, parts, endpoint, idPrefix, protocol, transport, security))
     }
 
-    /**
-     * `hysteria2://пароль@хост:порт/?sni=…&obfs=salamander&obfs-password=…#имя`.
-     * Пароль — вся часть до «@» (в нём бывает «:»). Защита — всегда TLS;
-     * ALPN и отпечаток у Hysteria2 не задаются (`docs/CONFIG_FORMAT.md`, §3).
-     * Порт — один: диапазоны портов IR не выражает.
-     */
+    // Явное значение по умолчанию не меняет ID. Сохраняем исходную
+    // запись остальных полей, включая порядок и процентное кодирование.
+    private fun withoutDefaults(text: String, keys: Set<String>): String {
+        val query = text.substringBefore('#').substringAfter('?').split('&')
+            .filterNot { percentDecode(it.substringBefore('='))?.lowercase() in keys }
+        return text.substringBefore('?') + if (query.isEmpty()) "" else "?" + query.joinToString("&")
+    }
+
+    private fun plainProxy(text: String, prefix: String, kind: PlainProxyKind): Outcome<ServerProfile> {
+        val rest = text.substringAfter("://")
+        val parts = split(rest, proxy = true, userOptional = true) ?: return unsupported("${kind.wire}: адрес и явный порт")
+        if (parts.query.isNotEmpty()) return unsupported("${kind.wire}: параметры")
+        val host = Host.parse(parts.host) ?: return unsupported("${kind.wire}: адрес")
+        val port = parts.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return unsupported("${kind.wire}: порт")
+        val rawUserInfo = parts.rawUser
+        val authentication = if (kind.legacySocks) {
+            if (':' in rawUserInfo) return unsupported("${kind.wire}: пароль не поддерживается")
+            ProtocolSpec.PlainProxy(kind, parts.user.takeIf { it.isNotEmpty() }?.let(::Secret))
+        } else if (rawUserInfo.isEmpty()) {
+            ProtocolSpec.PlainProxy(kind)
+        } else {
+            val delimiter = rawUserInfo.indexOf(':')
+            if (delimiter <= 0) return unsupported("${kind.wire}: user:password")
+            val user = percentDecode(rawUserInfo.substring(0, delimiter)) ?: return unsupported("${kind.wire}: user")
+            val password = percentDecode(rawUserInfo.substring(delimiter + 1)) ?: return unsupported("${kind.wire}: password")
+            ProtocolSpec.PlainProxy(kind, Secret(user), Secret(password))
+        }
+        val profile = profile(text, parts, Endpoint(host, port), prefix, authentication, TransportSpec.Tcp, SecuritySpec.None)
+        return validatedProxy(profile)
+    }
+
+    private fun httpsProxy(text: String, prefix: String): Outcome<ServerProfile> {
+        val rest = text.substringAfter("://")
+        val parts = split(rest, proxy = true) ?: return unsupported("HTTPS CONNECT URI")
+        val rawUserInfo = parts.rawUser
+        val delimiter = rawUserInfo.indexOf(':')
+        if (delimiter <= 0) return unsupported("HTTPS CONNECT: user:password")
+        val user = percentDecode(rawUserInfo.substring(0, delimiter)) ?: return unsupported("HTTPS CONNECT: user")
+        val password = percentDecode(rawUserInfo.substring(delimiter + 1)) ?: return unsupported("HTTPS CONNECT: password")
+        val q = parts.query
+        if (q.keys.any { it !in setOf("sni", "security", "type", "insecure", "allowinsecure", "alpn") }) return unsupported("HTTPS CONNECT: параметры")
+        if (q["security"] !in setOf(null, "tls") || q["type"] !in setOf(null, "tcp", "raw")) return unsupported("HTTPS CONNECT: только TCP/TLS")
+        if (listOf(q["insecure"], q["allowinsecure"]).any { it !in setOf(null, "0", "false") }) {
+            return Outcome.failure(DiagCode.INSECURE_TLS_REJECTED, "HTTPS CONNECT требует проверки TLS")
+        }
+        val host = Host.parse(parts.host) ?: return unsupported("HTTPS CONNECT: адрес")
+        val port = parts.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return unsupported("HTTPS CONNECT: порт")
+        val protocol = ProtocolSpec.HttpsProxy(Secret(user), Secret(password))
+        val alpn = q["alpn"]?.split(',') ?: emptyList()
+        val security = SecuritySpec.Tls(domainParam(q["sni"]), alpn, null)
+        return validatedProxy(profile(text, parts, Endpoint(host, port), prefix, protocol, TransportSpec.Tcp, security))
+    }
+
+    private fun validatedProxy(profile: ServerProfile): Outcome<ServerProfile> {
+        val diagnostics = ConfigValidator.validateProfile(profile, "profile")
+        return if (diagnostics.any { it.isError }) Outcome.Failure(diagnostics) else Outcome.Success(profile, diagnostics)
+    }
+
+    private fun vmessJson(text: String, prefix: String): Outcome<ServerProfile> {
+        val raw = decodeBase64(text.substringAfter("://"), jsonWhitespace = true) ?: return unsupported("VMess JSON")
+        val item = json(raw) ?: return unsupported("VMess JSON")
+        fun str(key: String): String? = when (val value = item[key]) {
+            null -> null
+            is JsonString -> value.value
+            is JsonNumber -> value.text
+            else -> throw IllegalArgumentException()
+        }
+        return try {
+            val vmessKeys = setOf("v", "ps", "add", "port", "id", "aid", "scy", "net", "type", "host", "path", "tls", "sni", "alpn", "fp")
+            require(item.fields.keys.all { it in vmessKeys })
+            require(str("v") in setOf(null, "2") && str("aid") in setOf(null, "0"))
+            require(str("tls") == "tls")
+            val host = requireNotNull(str("add"))
+            require(Host.parse(host) != null && host.none { it in "@/?#%" || it.isWhitespace() })
+            val port = requireNotNull(str("port")?.toIntOrNull()).also { require(it in 1..65535) }
+            val id = requireNotNull(str("id"))
+            require(id.matches(Regex("[0-9a-fA-F-]{36}")))
+            val network = str("net") ?: "tcp"
+            require(network in setOf("tcp", "ws", "grpc", "httpupgrade"))
+            require(str("type") in setOf(null, "", "none") || (network == "grpc" && str("type") == "gun"))
+            val q = linkedMapOf("security" to "tls", "encryption" to (str("scy") ?: "auto"), "type" to network)
+            for (key in listOf("host", "sni", "alpn", "fp")) str(key)?.takeIf { it.isNotEmpty() }?.let { q[key] = it }
+            str("path")?.takeIf { it.isNotEmpty() }?.let { q[if (network == "grpc") "servicename" else "path"] = it }
+            val address = if (':' in host && !host.startsWith("[")) "[$host]" else host
+            val link = "vmess://$id@$address:$port?" + q.toSortedMap().entries.joinToString("&") { (k, value) -> "$k=${encodeLinkPart(value)}" } +
+                (str("ps")?.let { "#${encodeLinkPart(it)}" } ?: "")
+            parse(link, prefix)
+        } catch (_: IllegalArgumentException) {
+            unsupported("VMess JSON (только AEAD с TLS)")
+        }
+    }
+
+    /** Hysteria 2 использует всю часть до `@` как пароль и требует один исходящий порт. */
     private fun hysteria2(text: String, parts: Parts, endpoint: Endpoint, idPrefix: String): Outcome<ServerProfile> {
         val q = parts.query
         val unknown = q.keys.filter { it !in HYSTERIA2_PARAMS }
         if (unknown.isNotEmpty()) return unsupported(unknown.sorted().joinToString())
+        if (q["alpn"] !in setOf(null, "h3")) return unsupported("alpn (только h3)")
+        if (q["security"] !in setOf(null, "tls")) return unsupported("security (только tls)")
         if (q["insecure"] in setOf("1", "true")) {
             return Outcome.failure(DiagCode.INSECURE_TLS_REJECTED, "ссылка отключает проверку сертификата — такой профиль не принимается")
         }
@@ -208,17 +367,41 @@ object ShareLinkParser {
             return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "у obfs-password и маски salamander в fm разные пароли")
         }
         val salamander = obfsPassword ?: fm?.salamander
-        val protocol = ProtocolSpec.Hysteria2(Secret(parts.user), salamander?.let(::Secret), fm?.congestion, fm?.quic, fm?.hop)
+        val backend = when (q["dppass_backend"]) {
+            null -> Hysteria2Backend.XRAY
+            "upstream" -> Hysteria2Backend.UPSTREAM
+            else -> return unsupported("dppass_backend (допустимо upstream)")
+        }
+        val protocol = ProtocolSpec.Hysteria2(Secret(parts.user), salamander?.let(::Secret), fm?.congestion, fm?.quic, fm?.hop, backend)
         val security = SecuritySpec.Tls(domainParam(q["sni"]), emptyList(), null)
-        return Outcome.Success(profile(text, parts, endpoint, idPrefix, protocol, TransportSpec.Native, security), mask?.diagnostics.orEmpty())
+        val identity = if (q.keys.any { it in HYSTERIA2_DEFAULTS }) withoutDefaults(text, HYSTERIA2_DEFAULTS) else text
+        return Outcome.Success(profile(identity, parts, endpoint, idPrefix, protocol, TransportSpec.Native, security), mask?.diagnostics.orEmpty())
     }
 
     /**
      * `ss://ДАННЫЕ@хост:порт#имя`, где ДАННЫЕ — `метод:пароль` в base64
      * (стандартный или для URL, с дополнением или без) либо открыто с
-     * %-кодированием (SIP002). Только методы Shadowsocks-2022; старый AEAD
-     * и параметры (`plugin` и др.) — отказ с названием (D-16, D-05).
+     * %-кодированием (SIP002). Поддержаны методы SS-2022 и классические
+     * AEAD (D-131). За пределами IR параметры вроде `plugin` отклоняются.
      */
+    private fun legacyShadowsocks(text: String, prefix: String): Outcome<ServerProfile> {
+        val rest = text.substringAfter("://")
+        val encoded = rest.substringBefore('#')
+        if ('?' in encoded) return unsupported("legacy SS: параметры")
+        val authority = decodeBase64(encoded) ?: return unsupported("legacy SS: base64")
+        val at = authority.lastIndexOf('@')
+        if (at <= 0) return unsupported("legacy SS: адрес")
+        val credentials = authority.substring(0, at)
+        val remote = authority.substring(at + 1)
+        if (':' !in credentials || remote.any { it in "/?#%" || it.isWhitespace() }) return unsupported("legacy SS: адрес или данные")
+        val user = Base64.getUrlEncoder().withoutPadding().encodeToString(credentials.toByteArray(Charsets.UTF_8))
+        val fragment = if ('#' in rest) "#" + rest.substringAfter('#') else ""
+        val parts = split("$user@$remote$fragment") ?: return unsupported("legacy SS: адрес")
+        val host = Host.parse(parts.host) ?: return unsupported("legacy SS: адрес")
+        val port = parts.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return unsupported("legacy SS: порт")
+        return shadowsocks(text, parts, Endpoint(host, port), prefix)
+    }
+
     private fun shadowsocks(text: String, parts: Parts, endpoint: Endpoint, idPrefix: String): Outcome<ServerProfile> {
         if (parts.query.isNotEmpty()) return unsupported(parts.query.keys.sorted().joinToString())
         val credentials = if (':' in parts.user) {
@@ -229,15 +412,13 @@ object ShareLinkParser {
         }
         val method = credentials.substringBefore(':')
         val password = credentials.substringAfter(':', "")
+        if (password.any { it.isISOControl() }) return unsupported("ss: управляющий символ в пароле")
         if (method == credentials || password.isEmpty()) {
             return Outcome.failure(DiagCode.SHARE_LINK_INVALID, "ss:// без «метод:пароль»")
         }
-        // Имя метода повторяется в сообщении, только если оно известно: в испорченной
-        // ссылке до «:» может стоять секрет, а сообщения значений из ссылки не содержат.
-        val ss = ShadowsocksMethod.entries.firstOrNull { it.wire == method.lowercase() }
-            ?: return unsupported(
-                if (method.lowercase() in SS_LEGACY) "method=${method.lowercase()} (старый AEAD без защиты от повтора, D-16)" else "method (неизвестный метод)",
-            )
+        val canonicalMethod = method.lowercase().let { if (it == "chacha20-poly1305") "chacha20-ietf-poly1305" else it }
+        val ss = ShadowsocksMethod.entries.firstOrNull { it.wire == canonicalMethod }
+            ?: return unsupported("method (неподдерживаемый метод)")
         val protocol = ProtocolSpec.Shadowsocks(ss, Secret(password))
         return Outcome.Success(profile(text, parts, endpoint, idPrefix, protocol, TransportSpec.Tcp, SecuritySpec.None))
     }
@@ -480,9 +661,6 @@ object ShareLinkParser {
         return bits.toLong() / 8
     }
 
-    /** `fm` без содержания: пусто или `{}`. */
-    private fun emptyFinalMask(text: String): Boolean = text.isBlank() || json(text)?.fields?.isEmpty() == true
-
     /**
      * Что внутри `fm` у ссылки VLESS или Trojan (D-107): finalmask Xray
      * бывает у любого транспорта — маски `tcp`, `udp` и `quicParams`; IR их
@@ -490,8 +668,8 @@ object ShareLinkParser {
      * только «неподдержанные параметры: fm» — теперь называются ключи и
      * типы масок, без значений: в масках бывают пароли.
      */
-    private fun finalMaskNames(text: String): String {
-        val root = json(text) ?: return "fm (не объект JSON)"
+    private fun finalMaskNames(root: JsonObject?): String {
+        if (root == null) return "fm (не объект JSON)"
         val names = mutableListOf<String>()
         for ((key, value) in root.fields) {
             when {
@@ -532,14 +710,16 @@ object ShareLinkParser {
         return ServerProfile(ProfileId(id), name, endpoint, protocol, transport, security, CandidateHints())
     }
 
-    private fun decodeBase64(s: String): String? {
+    private fun decodeBase64(s: String, jsonWhitespace: Boolean = false): String? {
         val compact = s.trim().trimEnd('=')
         if (compact.isEmpty()) return null
         val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
         for (d in listOf(Base64.getDecoder(), Base64.getUrlDecoder())) {
             val bytes = runCatching { d.decode(padded) }.getOrNull() ?: continue
-            val text = runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString() }.getOrNull() ?: continue
-            if (text.none { it.code < 0x20 }) return text
+            val text = strictUtf8(bytes) ?: continue
+            // Pretty-printed VMess JSON is parsed strictly after decoding.
+            // SS credentials and authorities still reject all control bytes.
+            if (text.none { it.code < 0x20 && !(jsonWhitespace && it in "\t\r\n") }) return text
         }
         return null
     }
@@ -553,10 +733,10 @@ object ShareLinkParser {
      */
     private fun domainParam(value: String?): String? = value?.takeIf { it.isNotEmpty() }?.let { Host.normalizeDomain(it) ?: it }
 
-    private fun unsupported(what: String): Outcome.Failure = Outcome.Failure(
+    private fun unsupported(what: String, details: List<Diagnostic> = emptyList()): Outcome.Failure = Outcome.Failure(
         listOf(
             Diagnostic.error(DiagCode.SHARE_LINK_INVALID, "ссылка содержит то, что DPpass пока не выражает без потери смысла")
-                .withCause(Diagnostic.warning(DiagCode.SHARE_LINK_PARAM_UNSUPPORTED, "неподдержанные параметры: ${safeNames(what)}")),
+                .withCause(Diagnostic.warning(DiagCode.SHARE_LINK_PARAM_UNSUPPORTED, "неподдержанные параметры: ${safeNames(what)}").copy(causes = details)),
         ),
     )
 
@@ -564,18 +744,29 @@ object ShareLinkParser {
         if (c.isISOControl() || c in '\u202a'..'\u202e' || c in '\u2066'..'\u2069') '�' else c
     }.joinToString("")
 
-    private class Parts(val user: String, val host: String, val port: String, val query: Map<String, String>, val fragment: String?)
+    private class Parts(
+        val user: String,
+        val rawUser: String,
+        val host: String,
+        val port: String,
+        val query: Map<String, String>,
+        val fragment: String?,
+    )
 
-    private fun split(rest: String): Parts? {
+    private fun split(rest: String, userOptional: Boolean = false, proxy: Boolean = false): Parts? {
         val fragmentAt = rest.indexOf('#')
         val beforeFragment = if (fragmentAt >= 0) rest.substring(0, fragmentAt) else rest
-        val fragment = if (fragmentAt >= 0) percentDecode(rest.substring(fragmentAt + 1)) else null
+        val fragment = if (fragmentAt >= 0) (percentDecode(rest.substring(fragmentAt + 1)) ?: return null) else null
         val queryAt = beforeFragment.indexOf('?')
         val authority = (if (queryAt >= 0) beforeFragment.substring(0, queryAt) else beforeFragment).removeSuffix("/")
         val queryText = if (queryAt >= 0) beforeFragment.substring(queryAt + 1) else ""
         val at = authority.lastIndexOf('@')
-        if (at <= 0) return null
-        val user = percentDecode(authority.substring(0, at)) ?: return null
+        if (at == 0 || (at < 0 && !userOptional)) return null
+        val rawUser = if (at < 0) "" else authority.substring(0, at)
+        // Путь или второй @ не должны превращать часть адреса в пароль.
+        // Проверяем до декодирования, чтобы сохранить %40 и %2F в секретах.
+        if (proxy && ('@' in rawUser || authority.any { it == '/' || it == '\\' || it.isISOControl() })) return null
+        val user = percentDecode(rawUser) ?: return null
         val hostPort = authority.substring(at + 1)
         val (host, port) = if (hostPort.startsWith("[")) {
             val end = hostPort.indexOf(']')
@@ -586,6 +777,7 @@ object ShareLinkParser {
             if (colon <= 0) return null
             hostPort.substring(0, colon) to hostPort.substring(colon + 1)
         }
+        if (proxy && (port.any { it !in '0'..'9' } || (':' in host && !host.startsWith("[")))) return null
         val query = LinkedHashMap<String, String>()
         if (queryText.isNotEmpty()) {
             for (pair in queryText.split('&')) {
@@ -596,12 +788,13 @@ object ShareLinkParser {
                 query[k] = v
             }
         }
-        if (user.isEmpty() || host.isEmpty()) return null
-        return Parts(user, host, port, query, fragment)
+        if ((at >= 0 && user.isEmpty()) || host.isEmpty()) return null
+        return Parts(user, rawUser, host, port, query, fragment)
     }
 
     /** %XX → байты UTF-8; «+» остаётся «+» (это не форма HTML). */
     internal fun percentDecode(s: String): String? {
+        if (!s.hasValidUnicode()) return null
         if ('%' !in s) return s
         val out = java.io.ByteArrayOutputStream()
         var i = 0
@@ -610,7 +803,7 @@ object ShareLinkParser {
             if (c == '%') {
                 if (i + 2 >= s.length) return null
                 val hex = s.substring(i + 1, i + 3)
-                if (!hex.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) return null
+                if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
                 out.write(hex.toInt(16))
                 i += 3
             } else {
@@ -619,8 +812,7 @@ object ShareLinkParser {
                 i += count
             }
         }
-        // String(bytes, charset), а не ByteArrayOutputStream.toString(Charset): второго нет на Android ниже API 33.
-        return String(out.toByteArray(), Charsets.UTF_8)
+        return strictUtf8(out.toByteArray())
     }
 
     private val SCHEME = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]{1,15})://""")

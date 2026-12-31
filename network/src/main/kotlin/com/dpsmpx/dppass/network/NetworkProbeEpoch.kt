@@ -16,7 +16,9 @@ class NetworkProbeEpoch {
 
     fun begin(currentNetwork: () -> Long?): Snapshot? {
         val before = generation.get()
-        return currentNetwork()?.let { Snapshot(it, before) }
+        val handle = currentNetwork() ?: return null
+        // D-215. Колбэк мог сменить сеть и вернуть тот же handle, пока читали систему.
+        return if (generation.get() == before) Snapshot(handle, before) else null
     }
 
     fun status(probe: Snapshot, currentNetwork: () -> Long?): Status {

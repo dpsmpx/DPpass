@@ -127,6 +127,28 @@
                 android:value="vpn" />
         </service>
 
+        <!-- D-120: explicit debug-only experiment; no external intent or boot entry. -->
+        <service
+            android:name=".app.RootHotspotAndroidService"
+            android:enabled="${rootHotspotExperiment}"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="personal local-only hotspot experiment" />
+        </service>
+
+        <!-- D-163: separate opt-in debug package, no boot or exported command. -->
+        <service
+            android:name=".app.PersonalVpnAndroidService"
+            android:enabled="${personalVpnExperiment}"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="personal VPN loopback experiment" />
+        </service>
+
         <!-- Плитка быстрых настроек (D-40). Связывает только система (BIND_QUICK_SETTINGS_TILE). -->
         <service
             android:name=".app.DPpassTileService"

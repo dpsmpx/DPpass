@@ -38,10 +38,19 @@ android_screens() {
   # 26 и 29 — младшие ветки кода (D-104); ядро Xray грузится в JVM один раз.
   # Образы Robolectric загружаются через Gradle; повторяем сбой разрешения
   # зависимостей, сохраняя кеш при HTTP 429 и сразу возвращая ошибки тестов.
-  local sdk
+  local sdk fixtures="$ROOT/build/hostcheck/root-lifecycle"
+  if [[ "$(uname -s)" == Linux ]]; then
+    bash tools/hostcheck/root_lifecycle.sh build "$fixtures" || return 1
+    export DPPASS_ROOT_SOCKET_TEST_PIDFD="$fixtures/root-socket-test-pidfd"
+    export DPPASS_ROOT_SOCKET_TEST_HELPER="$fixtures/root-socket-test-helper"
+  fi
   for sdk in 36 26 29; do
     "${GRADLE[@]}" -Pdppass.robolectric -Pdppass.robolectric.sdk="$sdk" \
       -Pdppass.xray.lib=build/xray/host/libdppassxray.so :app:testDebugUnitTest || return 1
+    "$PY" tools/hostcheck/check_service_paths.py app/build/test-results/testDebugUnitTest || return 1
+    if [[ "$(uname -s)" == Linux ]]; then
+      bash tools/hostcheck/root_lifecycle.sh verify app/build/test-results/testDebugUnitTest || return 1
+    fi
   done
   echo "✓ экраны и ключевые пути на JVM: API 36, 26 и 29 (D-86, D-90, D-108)"
 }

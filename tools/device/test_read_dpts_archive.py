@@ -1,10 +1,14 @@
 import contextlib
 import io
+import os
+from types import SimpleNamespace
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
 
 import read_dpts_archive as a
+from device_artifact_digest import read_bounded_file
 
 ID = "00000000-0000-0000-0000-000000000001"
 OTHER = "00000000-0000-0000-0000-000000000002"
@@ -74,6 +78,40 @@ class ArchiveReaderTest(unittest.TestCase):
             a.parse(bundle(record(report=full + b"x")))
         with self.assertRaises(ValueError):
             a.parse(b"x" * (a.MAX_ARCHIVE_BYTES + 1))
+
+    def test_bounded_file_rejects_nonregular_empty_and_oversize(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            path = directory / "archive.txt"
+            path.write_bytes(b"1234")
+            self.assertEqual(b"1234", read_bounded_file(path, 4))
+            with self.assertRaises(ValueError):
+                read_bounded_file(path, 3)
+            path.write_bytes(b"")
+            with self.assertRaises(ValueError):
+                read_bounded_file(path, 4)
+            with self.assertRaises((ValueError, OSError)):
+                read_bounded_file(directory, 4)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo") and hasattr(os, "O_NONBLOCK"), "requires POSIX FIFO")
+    def test_fifo_is_rejected_without_waiting_for_a_writer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "not-a-regular-file"
+            os.mkfifo(path)
+            with self.assertRaises(ValueError):
+                a.load(path)
+
+    def test_changed_file_metadata_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "archive.txt"
+            path.write_bytes(bundle(record()))
+            real = path.stat()
+            changed = SimpleNamespace(st_dev=real.st_dev, st_ino=real.st_ino,
+                                      st_size=real.st_size, st_mtime_ns=real.st_mtime_ns + 1,
+                                      st_ctime_ns=real.st_ctime_ns)
+            with patch("device_artifact_digest.os.stat", return_value=changed):
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    a.load(path)
 
     def test_cli_lists_without_exposing_contents_and_rejects_missing_field(self):
         with tempfile.TemporaryDirectory() as tmp:
