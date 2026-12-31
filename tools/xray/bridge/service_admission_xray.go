@@ -2,7 +2,6 @@ package bridge
 
 import (
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/routing"
 )
 
 // The comparison worker shares the Xray TUN dispatcher only. Never
@@ -20,7 +19,7 @@ func serviceAdmissionScope(cfg *core.Config, tunIn *tunInbound, worker bool) str
 }
 
 func installInitialAdmission(inst *core.Instance, scope string, initial []byte) error {
-	d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher)
+	d, ok := sessionDispatcher(inst)
 	if !ok {
 		if initial == nil {
 			return nil
@@ -48,7 +47,7 @@ func updateServiceAdmission(inst *core.Instance, worker coreCompanion, raw []byt
 	if inst == nil {
 		return fail(KindContract, "service firewall: core unavailable")
 	}
-	d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher)
+	d, ok := sessionDispatcher(inst)
 	if !ok {
 		return fail(KindContract, "service firewall: dispatcher unavailable")
 	}

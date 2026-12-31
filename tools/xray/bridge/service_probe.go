@@ -18,9 +18,7 @@ import (
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/common"
-	routingsession "github.com/xtls/xray-core/features/routing/session"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/routing"
 )
 
 const maxServiceProbeBytes = 16 * 1024
@@ -44,7 +42,7 @@ func serviceProbeCore() (*core.Instance, bool) {
 	if current == nil || companion != nil || serviceProbeExhausted {
 		return nil, false
 	}
-	d, ok := current.GetFeature(routing.DispatcherType()).(*trackingDispatcher)
+	d, ok := sessionDispatcher(current)
 	if !ok || d.admission.scope != "local" {
 		return nil, false
 	}
@@ -122,7 +120,7 @@ func probeServiceHTTPSVia(token int64, host, tag string, maxBytes int, timeout t
 		// Incumbent and alternatives both require a base proxy decision
 		// BEFORE I/O. Automatic probes must not even perform a direct TLS
 		// handshake for destinations governed by DIRECT or BLOCK.
-		d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher)
+		d, ok := sessionDispatcher(inst)
 		if !ok || !d.serviceCandidateAllowed(ctx, dest, tag) || ctx.Err() != nil {
 			return nil, nil, errServiceAdmission
 		}
@@ -160,7 +158,7 @@ func (d *trackingDispatcher) serviceCandidateAllowed(ctx context.Context, dest x
 // grants permission. Never override an explicit forced outbound.
 func (d *trackingDispatcher) serviceBaseProxy(ctx context.Context) bool {
 	if d.router == nil || session.GetForcedOutboundTagFromContext(ctx) != "" { return false }
-	route, err := d.router.PickRoute(routingsession.AsRoutingContext(ctx))
+	route, err := d.router.PickRoute(routingContext(ctx))
 	if err == nil {
 		return route.GetOutboundTag() == proxyTag && d.outbounds.GetHandler(proxyTag) != nil
 	}

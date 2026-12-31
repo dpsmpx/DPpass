@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 MODULE = HERE.parents[1]
 sys.path.insert(0, str(MODULE))
 import check_xray  # noqa: E402
+import native  # noqa: E402
 
 VERSION = "26.12.22"
 XRAY = "github.com/xtls/xray-core"
@@ -173,7 +175,62 @@ def check_vless(work, env, repeat, mode):
     print(f"Xray {VERSION}, VLESS и Vision через REALITY, режим {mode}, прогонов {repeat}")
 
 
-def run(work, repeat, retention, v2fly, vless=None):
+def check_bridge(work, env, repeat):
+    """Мост приложения без тестового входа. Заменяем только адаптеры API."""
+    headers = native.jni_headers()
+    jdk = Path(headers[0]).parent / "bin"
+    machine = native.HOST_MACHINES.get(os.uname().machine)
+    if machine is None:
+        raise SystemExit("Неизвестная архитектура JVM хоста")
+    for package in ("jni", "localdpi", "zapret2"):
+        shutil.copytree(MODULE / package, work / package,
+                        ignore=shutil.ignore_patterns("*_test.go", "testdata"))
+    bridge = work / "bridge"
+    bridge.mkdir()
+    replaced = {"bridge_xray.go", "dispatcher_xray.go", "outbound_xray.go", "transport_xray.go",
+                "session_dns_xray.go", "session_features.go", "worker_instance_linux.go", "xhttp_xray_linux.go"}
+    for source in (MODULE / "bridge").glob("*.go"):
+        if source.name not in replaced and not source.name.endswith("_test.go"):
+            shutil.copyfile(source, bridge / source.name)
+    for name in ("dispatcher_xray.go", "route_xray.go", "outbound_xray.go", "transport_xray.go", "worker_xray.go"):
+        shutil.copyfile(HERE / "exchange" / name, bridge / name)
+    for name in ("bridge_xray.go", "service_pipe_test.go"):
+        shutil.copyfile(HERE / "bridge" / name, bridge / name)
+    for name in ("bridge_test.go", "policy_off_test.go", "conntrack_test.go", "dns_generation_test.go",
+                 "probe_fixture_linux_test.go", "probe_test.go", "service_admission_test.go", "service_flows_test.go",
+                 "service_udp_test.go", "service_probe_linux_test.go", "udp_local_linux_test.go"):
+        shutil.copyfile(MODULE / "bridge" / name, bridge / name)
+
+    binary = work / "bridge.test"
+    subprocess.run(["go", "test", "-mod=readonly", "-race", "-trimpath", "-vet=all", "-c", "-o", binary,
+                    "./bridge"], cwd=work, env=env, check=True)
+    listed = subprocess.check_output([binary, "-test.list=."], cwd=work, env=env, text=True).splitlines()
+    required = {"TestSingleInstanceAndPartialValidation", "TestUncertainCoreCleanupRemainsOccupied",
+                "TestProductionBuildRejectsLoopbackInbound", "TestServiceProbeRejectsStaleTokenAndLiveFirewall",
+                "TestDNSProbeGenerationStopDuringQuery", "TestUDPStopLocalSOCKS", "TestUDPStopDuringBurst"}
+    if missing := required.difference(listed):
+        raise SystemExit(f"Отсутствуют тесты моста: {sorted(missing)}")
+    library = work / native.LIBRARY
+    cgo = dict(env, CGO_CFLAGS=" ".join(f"-I{h}" for h in headers))
+    subprocess.run(["go", "build", "-mod=readonly", *native.BUILD_FLAGS, "-o", library, "./jni"],
+                   cwd=work, env=cgo, check=True)
+    _, _, exports = native.check_library(str(library), machine, True, 1, linux=True)
+    fixture = MODULE.parent / "v2fly/jni-fixture"
+    subprocess.run([jdk / "javac", "-encoding", "UTF-8", "-d", work, fixture / "SocketProtector.java",
+                    fixture / "XrayJni.java", HERE / "bridge/LocalBridge.java"], cwd=work, env=env, check=True)
+    assets = work / "assets"
+    assets.mkdir()
+    for _ in range(repeat):
+        # Относительные пути эталонов те же, что у go test ./bridge в проекте.
+        subprocess.run([binary, "-test.v", "-test.timeout=120s"], cwd=MODULE / "bridge",
+                       env=env, check=True, timeout=130)
+        subprocess.run([jdk / "java", "-cp", work, "com.dpsmpx.dppass.engine.xray.LocalBridge", library,
+                        VERSION, assets, MODULE.parents[1] / "tests/data/network/xray-udp-stop.json"],
+                       cwd=work, env=env, check=True, timeout=45)
+    print(f"Xray {VERSION}, мост Linux под -race, функций JNI {exports}, прогонов Go и JVM {repeat}")
+
+
+def run(work, repeat, retention, v2fly, vless=None, bridge=False):
     env = dict(check_xray.go_env(), GOWORK="off", CGO_ENABLED="1")
 
     def go(*args, **opts):
@@ -215,7 +272,7 @@ def run(work, repeat, retention, v2fly, vless=None):
         shutil.copyfile(MODULE.parents[1] / "tests/data/network" / name, work / name)
     shutil.copyfile(MODULE.parents[1] / "tests/data/xray/dns/mixed-udp-system/reality-1.json",
                     work / "mixed-dns.json")
-    for name in ("transport_xray.go", "transport_test.go", "session_test.go", "dispatcher_xray.go",
+    for name in ("transport_xray.go", "transport_test.go", "session_test.go", "session_builder_test.go", "dispatcher_xray.go",
                  "worker_xray.go", "worker_test.go", "route_xray.go", "route_test.go",
                  "outbound_xray.go", "candidate_test.go", "hysteria_test.go"):
         shutil.copyfile(HERE / "exchange" / name, exchange / name)
@@ -227,6 +284,10 @@ def run(work, repeat, retention, v2fly, vless=None):
     if check_xray.verify_corpus(str(xray), str(probe), VERSION, work):
         raise SystemExit(1)
 
+    if bridge:
+        check_bridge(work, env, repeat)
+        verify_manifest(work)
+        return
     if vless:
         check_vless(work, env, repeat, vless)
         verify_manifest(work)
@@ -275,6 +336,7 @@ def main():
     parser.add_argument("--repeat", type=int, default=1, help="число запусков теста TCP и UDP")
     parser.add_argument("--retention", action="store_true", help="сравнить удержание настроек, горутин и памяти на двух версиях")
     parser.add_argument("--v2fly", action="store_true", help="проверить отдельный V2Fly и VMess/TLS на loopback")
+    parser.add_argument("--bridge", action="store_true", help="проверить мост и JNI в JVM Linux после корпуса")
     parser.add_argument("--vless", choices=("delivery", "mixed", "race", "race-experiment"),
                         help="отдельная проверка VLESS и Vision после корпуса. Режим mixed проверяет обе версии "
                              "в обоих направлениях. Режимы race включают детектор "
@@ -282,10 +344,12 @@ def main():
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or args.repeat < 1:
         parser.error("Нужны Linux и положительное число повторов")
+    if args.bridge and (args.vless or args.retention or args.v2fly):
+        parser.error("--bridge запускает отдельную проверку без --vless, --retention и --v2fly")
     if args.vless and (args.retention or args.v2fly):
         parser.error("--vless запускает отдельную проверку без --retention и --v2fly")
     with tempfile.TemporaryDirectory(prefix="dppass-xray-") as directory:
-        run(Path(directory), args.repeat, args.retention, args.v2fly, args.vless)
+        run(Path(directory), args.repeat, args.retention, args.v2fly, args.vless, args.bridge)
 
 
 if __name__ == "__main__":

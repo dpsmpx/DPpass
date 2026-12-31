@@ -10,11 +10,7 @@ import (
 	"time"
 
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/common/session"
-	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/routing"
 	"github.com/xtls/xray-core/proxy/socks"
-	"github.com/xtls/xray-core/transport"
 	"github.com/xtls/xray-core/transport/internet/stat"
 )
 
@@ -33,7 +29,7 @@ type localProxy struct {
 }
 
 type localClient struct {
-	routing.Dispatcher
+	localDispatcher
 	owner  *localProxy
 	conn   stat.Connection
 	cancel context.CancelFunc
@@ -41,12 +37,11 @@ type localClient struct {
 }
 
 func newLocalProxy(ctx context.Context, cfg *socks.ServerConfig) (*localProxy, error) {
-	in := session.InboundFromContext(ctx)
-	inst := core.FromContext(ctx)
-	if in == nil || in.Tag != localTag || inst == nil {
+	inst := localInstance(ctx)
+	if inst == nil {
 		return nil, errors.New("мост: неверный вход локального прокси")
 	}
-	d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher)
+	d, ok := sessionDispatcher(inst)
 	if !ok || d.local != nil {
 		return nil, errors.New("мост: нет свободного диспетчера локального прокси")
 	}
@@ -54,18 +49,19 @@ func newLocalProxy(ctx context.Context, cfg *socks.ServerConfig) (*localProxy, e
 	if err != nil {
 		return nil, err
 	}
-	d.local = &localProxy{Server: server, clients: make(map[*localClient]struct{}), drained: make(chan struct{})}
-	return d.local, nil
+	local := &localProxy{Server: server, clients: make(map[*localClient]struct{}), drained: make(chan struct{})}
+	d.local = local
+	return local, nil
 }
 
-func (p *localProxy) Process(ctx context.Context, network xnet.Network, conn stat.Connection, dispatcher routing.Dispatcher) error {
+func (p *localProxy) Process(ctx context.Context, network xnet.Network, conn stat.Connection, dispatcher localDispatcher) error {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
 		return net.ErrClosed
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	client := &localClient{Dispatcher: dispatcher, owner: p, conn: conn, cancel: cancel}
+	client := &localClient{localDispatcher: dispatcher, owner: p, conn: conn, cancel: cancel}
 	p.clients[client] = struct{}{}
 	p.mu.Unlock()
 	defer func() {
@@ -84,7 +80,7 @@ func (p *localProxy) Process(ctx context.Context, network xnet.Network, conn sta
 // закрываем только управляющий TCP. Сам SOCKS завершит цикл чтения,
 // вызовет RemoveRay и лишь затем вернётся из Process. Если прервать
 // канал раньше, в Xray 26.11.9 terminate гоняется с getInboundRay.
-func (c *localClient) Dispatch(ctx context.Context, dest xnet.Destination) (*transport.Link, error) {
+func (c *localClient) Dispatch(ctx context.Context, dest xnet.Destination) (*proxyLink, error) {
 	if dest.Network == xnet.Network_UDP {
 		c.owner.mu.Lock()
 		if c.owner.closed {
@@ -94,7 +90,7 @@ func (c *localClient) Dispatch(ctx context.Context, dest xnet.Destination) (*tra
 		c.udp = true
 		c.owner.mu.Unlock()
 	}
-	return c.Dispatcher.Dispatch(ctx, dest)
+	return c.localDispatcher.Dispatch(ctx, dest)
 }
 
 // В Xray Close вызывают и TCP worker, и обработчик входа. Возвращаем

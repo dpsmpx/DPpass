@@ -26,21 +26,9 @@ import (
 	"github.com/xtls/xray-core/transport/internet"
 )
 
-// В 26.12.22 core.New создаёт DNS и правила до возврата экземпляра.
-// Разделяем сборку, чтобы они с самого начала видели обёртки DPpass.
-// Стенд принимает конфигурации без слушателей. Вид входа задаётся
-// владельцем сеанса и не выбирается из импортированного JSON.
-func newCandidateInstance(cfg *core.Config) (*core.Instance, error) {
-	return newCandidateSession(context.Background(), cfg, false)
-}
-
-func newCandidateSession(ctx context.Context, cfg *core.Config, local bool) (*core.Instance, error) {
-	if activeTransport.Load() != nil {
-		return nil, errors.New("стенд: транспорт предыдущей сессии ещё занят")
-	}
-	if len(cfg.Inbound) != 0 || len(cfg.Extension) != 0 {
-		return nil, errors.New("стенд: входы и расширения не поддержаны")
-	}
+// Для отдельной проверки исходящих готовим транспорт здесь. При запуске
+// через мост он уже подготовлен под блокировкой владельца сеанса.
+func assembleSession(ctx context.Context, cfg *core.Config, local, prepareTransport bool) (*core.Instance, error) {
 	base := new(core.Config)
 	var dnsConfig *appdns.Config
 	var routes *router.Config
@@ -89,11 +77,13 @@ func newCandidateSession(ctx context.Context, cfg *core.Config, local bool) (*co
 	if err != nil {
 		return nil, err
 	}
-	if err := prepareHTTPSConnect(cfg); err != nil {
-		return nil, errors.Join(err, inst.Close())
-	}
-	if err := beginTransportSession(cfg); err != nil {
-		return nil, errors.Join(err, inst.Close())
+	if prepareTransport {
+		if err := prepareHTTPSConnect(cfg); err != nil {
+			return nil, errors.Join(err, inst.Close())
+		}
+		if err := beginTransportSession(cfg); err != nil {
+			return nil, errors.Join(err, inst.Close())
+		}
 	}
 	if activeTransport.Load() != nil {
 		inst.AddComponents(transportLifetime{})
@@ -105,7 +95,7 @@ func newCandidateSession(ctx context.Context, cfg *core.Config, local bool) (*co
 }
 
 func attachCandidateSession(inst *core.Instance, cfg *appdns.Config, routes *router.Config, handlers []*core.OutboundHandlerConfig, local bool) error {
-	d := &trackingDispatcher{inner: new(dispatcher.DefaultDispatcher), outbounds: inst.Outbound}
+	d := &trackingDispatcher{inner: new(dispatcher.DefaultDispatcher), outbounds: inst.Outbound, router: inst.Router}
 	d.admission.scope = "tun"
 	if local {
 		d.admission.scope = "local"
@@ -142,6 +132,8 @@ func attachCandidateSession(inst *core.Instance, cfg *appdns.Config, routes *rou
 }
 
 type trackingDispatcher struct {
+	local         interface{ Close() error }
+	router        *router.Router
 	workerUDP     *workerUDPRouter
 	serviceRoutes serviceRouteBook
 	handlers      sessionActivity

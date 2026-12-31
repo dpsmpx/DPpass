@@ -13,7 +13,6 @@ import (
 
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
-	"github.com/xtls/xray-core/features/routing"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,7 +88,7 @@ func TestServiceCandidateRequiresBaseProxyAndCurrentAdmission(t *testing.T) {
 	config = []byte(strings.Replace(string(config), `{"tag": "block", "protocol": "blackhole"}`,
 		`{"tag": "block", "protocol": "blackhole"}, {"tag":"direct","protocol":"freedom"}, {"tag":"dppass:service-probe:0","protocol":"blackhole"}`, 1))
 	if err := StartWithServiceAdmission(config, NoTun, nil, []byte("v1\t0\t1\tlocal\nf:denied.example\t-\ttcp\t443")); err != nil { t.Fatal(err) }
-	d, ok := current.GetFeature(routing.DispatcherType()).(*trackingDispatcher)
+	d, ok := sessionDispatcher(current)
 	if !ok { t.Fatal("missing tracking dispatcher") }
 	allowed := func(host, tag string, internal bool) bool {
 		dest := xnet.TCPDestination(xnet.DomainAddress(host), 443)

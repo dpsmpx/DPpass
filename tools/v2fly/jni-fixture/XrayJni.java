@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 
 public final class XrayJni {
+    static native byte[] nativeVersion();
+    static native byte[] nativeValidate(byte[] config);
     static native byte[] nativeSetAssetDir(byte[] dir);
     static native byte[] nativeStartVerifiedWorker(byte[] cfg, byte[] payload, byte[] exe, byte[] digest,
                                                    int fd, int mtu, SocketProtector protector);

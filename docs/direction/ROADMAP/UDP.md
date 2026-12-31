@@ -127,7 +127,8 @@ bash tools/v2fly/check_candidate.sh
 только на отдельном тестовом сервере. Клиент использует исходное ядро.
 Обычная матрица без детектора работает со штатным Xray на обеих сторонах.
 
-Для U3 и U9 [тесты остановки](../../../tools/xray/bridge/udp_stop_linux_test.go)
+Для U3 и U9 тесты остановки [локального входа](../../../tools/xray/bridge/udp_local_linux_test.go)
+и [резолвера](../../../tools/xray/bridge/udp_stop_linux_test.go)
 используют мост DPpass со штатным Xray на Linux.
 Проверены SOCKS5 UDP ASSOCIATE в режиме без VPN и встроенный резолвер
 с двумя запросами A на одном канале. После Stop клиент не получает

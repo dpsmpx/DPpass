@@ -413,6 +413,20 @@ python3 tools/xray/testdata/candidate/run.py --repeat 5
 и остановки резолвера. [Адаптеры исходящих](research/HYSTERIA_UDP_RACE.md#адаптеры-исходящих-dppass)
 проверяются на локальных серверах без покупки подписок.
 
+Для [проверки моста и JNI](research/XRAY_LOCAL_WORKER.md#мост-и-jni-на-linux)
+нужны также JDK 21 с заголовками JNI и доступный IPv4 loopback.
+Если в PATH несколько JVM, задать `JAVA_HOME` для нужного JDK.
+
+```sh
+python3 tools/xray/testdata/candidate/run.py --bridge --repeat 3
+```
+
+Этот режим запускается отдельно. После проверки корпуса он собирает
+тесты моста с `-race` и библиотеку для JVM без тестового входа.
+Экспорт сверяется с объявлениями Kotlin. На каждый повтор нужны
+`PASS` от Go и `JNI 26.12.22 OK` от новой JVM. Проверка не требует
+права на создание TUN и не заменяет проверку Android.
+
 В `TestCandidateOutbounds` проверяются также
 [диспетчер и DNS сеанса](research/HYSTERIA_UDP_RACE.md#диспетчер-и-dns-сеанса)
 и [жизненный цикл транспортов](research/TRANSPORT_RETENTION.md#транспорты-xray-261222).

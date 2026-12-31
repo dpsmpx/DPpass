@@ -27,27 +27,7 @@ import (
 
 	"github.com/xtls/xray-core/common/platform"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/stats"
 	"github.com/xtls/xray-core/infra/conf/serial"
-
-	// Регистрируем обработчики встроенного ядра Xray (D-135). Пакет conf
-	// загружает конфигурацию, отдельный CLI проверяет эталоны компилятора.
-	_ "github.com/xtls/xray-core/app/dispatcher"
-	_ "github.com/xtls/xray-core/app/dns"
-	_ "github.com/xtls/xray-core/app/log"
-	_ "github.com/xtls/xray-core/app/policy"
-	_ "github.com/xtls/xray-core/app/proxyman/inbound"
-	_ "github.com/xtls/xray-core/app/proxyman/outbound"
-	_ "github.com/xtls/xray-core/app/router"
-	_ "github.com/xtls/xray-core/app/stats"
-	_ "github.com/xtls/xray-core/transport/internet/httpupgrade"
-	_ "github.com/xtls/xray-core/transport/internet/reality"
-	_ "github.com/xtls/xray-core/transport/internet/splithttp"
-	_ "github.com/xtls/xray-core/transport/internet/tagged/taggedimpl"
-	_ "github.com/xtls/xray-core/transport/internet/tcp"
-	_ "github.com/xtls/xray-core/transport/internet/tls"
-	_ "github.com/xtls/xray-core/transport/internet/udp"
-	_ "github.com/xtls/xray-core/transport/internet/websocket"
 )
 
 // Tun — вход TUN: fd платформы и MTU. FD < 0 — без fd: без TUN, а на
@@ -63,8 +43,8 @@ var NoTun = Tun{FD: -1}
 var (
 	mu       sync.Mutex
 	current  *core.Instance
-	uplink   stats.Counter
-	downlink stats.Counter
+	uplink   proxyCounter
+	downlink proxyCounter
 	assets   string
 	companion coreCompanion // retained until worker shutdown is confirmed
 	cleanupUncertain error // sticky: a failed core.Close cannot prove retirement
@@ -109,7 +89,7 @@ func Validate(config []byte) (full bool, err error) {
 	if current != nil || companion != nil || cleanupUncertain != nil {
 		return false, nil
 	}
-	inst, err := core.New(cfg)
+	inst, err := newValidationCore(cfg)
 	if err != nil {
 		return false, &Error{Kind: KindConfig, Err: err}
 	}
@@ -189,7 +169,7 @@ func startCoreWithAdmission(config []byte, tun Tun, p Protector, next coreCompan
 	// Учёт соединений (D-106): обёртка диспетчера — всегда, учёт — по SetConnTracking.
 	var inst *core.Instance
 	if next == nil {
-		inst, err = core.New(withConnTracking(cfg))
+		inst, err = newBridgeCore(cfg)
 	} else {
 		companion = next
 		inst, err = next.newCore(cfg)
@@ -197,8 +177,8 @@ func startCoreWithAdmission(config []byte, tun Tun, p Protector, next coreCompan
 	if err != nil {
 		return rollbackCoreStart(inst, coreFD, tun, &Error{Kind: KindConfig, Err: err})
 	}
-	sm, _ := inst.GetFeature(stats.ManagerType()).(stats.Manager)
-	var up, down stats.Counter
+	sm := sessionStats(inst)
+	var up, down proxyCounter
 	if sm != nil {
 		up, down = sm.GetCounter(uplinkCounter), sm.GetCounter(downlinkCounter)
 	}
@@ -325,7 +305,7 @@ func Traffic() (up, down int64, ok bool) {
 		return 0, 0, false
 	}
 	up, down = uplink.Value(), downlink.Value()
-	if sm, _ := current.GetFeature(stats.ManagerType()).(stats.Manager); sm != nil {
+	if sm := sessionStats(current); sm != nil {
 		for i := 0; i < 4; i++ {
 			u, d := serviceOutboundTraffic(sm, serviceRouteTag(i))
 			up += u
@@ -335,7 +315,7 @@ func Traffic() (up, down int64, ok bool) {
 	return up, down, true
 }
 
-func serviceOutboundTraffic(sm stats.Manager, tag string) (up, down int64) {
+func serviceOutboundTraffic(sm bridgeStats, tag string) (up, down int64) {
 	if c := sm.GetCounter("outbound>>>"+tag+">>>traffic>>>uplink"); c != nil { up = c.Value() }
 	if c := sm.GetCounter("outbound>>>"+tag+">>>traffic>>>downlink"); c != nil { down = c.Value() }
 	return
@@ -348,7 +328,7 @@ func DisplayTraffic() (up, down int64, ok bool) {
     mu.Lock()
     defer mu.Unlock()
     if current == nil { return 0, 0, false }
-    sm, _ := current.GetFeature(stats.ManagerType()).(stats.Manager)
+    sm := sessionStats(current)
     if sm == nil { return 0, 0, false }
     for _, tag := range []string{"proxy", "direct", "dppass:direct-split", "dppass:direct-share", serviceRouteTag(0), serviceRouteTag(1), serviceRouteTag(2), serviceRouteTag(3)} {
         if c := sm.GetCounter("outbound>>>"+tag+">>>traffic>>>uplink"); c != nil { up += c.Value() }

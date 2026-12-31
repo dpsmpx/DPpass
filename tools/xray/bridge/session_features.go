@@ -5,7 +5,6 @@ package bridge
 import (
 	"context"
 	"errors"
-	"time"
 
 	appdns "github.com/xtls/xray-core/app/dns"
 	"github.com/xtls/xray-core/common"
@@ -13,7 +12,6 @@ import (
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/dns/localdns"
 	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/features/routing"
 	"github.com/xtls/xray-core/proxy"
 	xhttp "github.com/xtls/xray-core/proxy/http"
 	"github.com/xtls/xray-core/proxy/socks"
@@ -42,29 +40,6 @@ func init() {
 	}))
 }
 
-// Входы у штатного Xray закрываются последними. Завершить резолвер
-// и локальный вход до разрыва транспортов и каналов диспетчера.
-func retireCoreSessions(inst *core.Instance) (<-chan struct{}, error) {
-	var pendingDNS <-chan struct{}
-	var err error
-	if inst != nil {
-		err = retireProxyFlows(inst)
-		if d, ok := inst.GetFeature(routing.DispatcherType()).(*trackingDispatcher); ok {
-			if d.resolver != nil {
-				dnsErr := d.resolver.retire()
-				err = errors.Join(err, dnsErr)
-				if dnsErr != nil && d.resolver.MayUseSystemResolver() {
-					pendingDNS = d.resolver.lookups.stop()
-				}
-			}
-			if d.local != nil {
-				err = errors.Join(err, d.local.Close())
-			}
-		}
-	}
-	return pendingDNS, errors.Join(err, retireTransportSession())
-}
-
 // В 26.11.9 proxyman не передаёт ошибку Close исходящего обработчика.
 // Ждём подтверждения здесь, чтобы при таймауте Stop вернул KindCleanup.
 // При Stop отзываем все выходы до ожидания первого из них. Новый запуск
@@ -73,10 +48,6 @@ func retireProxyFlows(inst *core.Instance) error {
 	manager, ok := inst.GetFeature(outbound.ManagerType()).(outbound.Manager)
 	if !ok {
 		return nil
-	}
-	type pendingProxy struct {
-		name    string
-		drained <-chan struct{}
 	}
 	var pending []pendingProxy
 	for _, handler := range manager.ListHandlers(context.Background()) {
@@ -91,17 +62,5 @@ func retireProxyFlows(inst *core.Instance) error {
 			}
 		}
 	}
-	if len(pending) == 0 {
-		return nil
-	}
-	timer := time.NewTimer(2 * time.Second)
-	defer timer.Stop()
-	for _, p := range pending {
-		select {
-		case <-p.drained:
-		case <-timer.C:
-			return errors.New("остановка " + p.name + " не подтверждена (D-199)")
-		}
-	}
-	return nil
+	return waitPendingProxies(pending)
 }
